@@ -50,13 +50,23 @@ pub fn repositories(i: Instance, tree: []const u8, all: []inventory.Issue) ![][]
     std.mem.sort([]const u8, result, {}, vcs.less);
     return result;
 }
+fn jjRead(i: Instance, repo: []const u8, args: []const []const u8) ![]const u8 {
+    // Pin the current operation so jj cannot merge concurrent operations during a read.
+    const pinned = try std.mem.concat(i.r.a, []const u8, &.{ &.{"--at-op=@"}, args });
+    return vcs.jjRead(i, repo, pinned) catch |err| {
+        if (std.mem.indexOf(u8, i.r.diagnostic orelse "", "The \"@\" expression resolved to more than one operation") != null)
+            return i.r.fail("multiple jj operations are current. Run `jj --ignore-working-copy log -r @` in this repository to merge them, then retry.", .{});
+        return err;
+    };
+}
 fn scan(i: Instance, row: *Row) !void {
     const repo = row.repo;
     var output: []const u8 = "";
     if (try vcs.useJJ(i, repo)) {
-        row.remote = std.mem.trim(u8, try vcs.jjRead(i, repo, &.{ "git", "remote", "list" }), " \t\r\n").len > 0;
-        const rev = if (row.remote) "(::visible_heads() ~ ::remote_bookmarks()) ~ empty() ~ root()" else "::visible_heads() ~ empty() ~ root()";
-        output = try vcs.jjRead(i, repo, &.{ "log", "--no-graph", "-r", rev, "-T", "commit_id.short(8) ++ \"\\t\" ++ committer.timestamp().format(\"%Y-%m-%d\") ++ \"\\t\" ++ if(description, description.first_line(), \"(no description)\") ++ \"\\t\" ++ local_bookmarks.map(|b| b.name()).join(\",\") ++ \"\\n\"" });
+        row.remote = std.mem.trim(u8, try jjRead(i, repo, &.{ "git", "remote", "list" }), " \t\r\n").len > 0;
+        const eligible = "::(working_copies() | bookmarks()) ~ empty() ~ root()";
+        const rev = if (row.remote) eligible ++ " ~ ::(remote_bookmarks() | remote_tags())" else eligible;
+        output = try jjRead(i, repo, &.{ "log", "--no-graph", "-r", rev, "-T", "commit_id.short(8) ++ \"\\t\" ++ committer.timestamp().format(\"%Y-%m-%d\") ++ \"\\t\" ++ if(description, description.first_line(), \"(no description)\") ++ \"\\t\" ++ local_bookmarks.map(|b| b.name()).join(\",\") ++ \"\\n\"" });
     } else if (vcs.exists(i, try i.r.path(&.{ repo, ".git" }))) {
         row.remote = std.mem.trim(u8, try vcs.gitRead(i, repo, &.{"remote"}), " \t\r\n").len > 0;
         var args: std.array_list.Managed([]const u8) = .init(i.r.a);

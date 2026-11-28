@@ -17,11 +17,14 @@ projects/*/progress.md. It always includes the selected Jeeves home.
 A reference into a sibling workspace maps to <org>/<repo>/<repo>.root in the
 configured tree. The command never searches HOME or arbitrary referenced paths.
 
-When jj is installed and the repository has .jj, the report counts nonempty commits across visible workspace heads that
-no remote bookmark contains. Otherwise, Git counts HEAD and local-branch commits that no
-remote-tracking branch contains. A repository without a remote shows **none**.
-All its eligible commits count. Uncommitted Git edits are not commits.
-jj reads do not snapshot the working copy, so unsnapshotted edits are absent.
+When jj is installed and the repository has .jj, the report starts from each
+workspace's recorded commit and each local bookmark. It counts their nonempty
+commits and ancestors, except those that a remote bookmark or tag contains.
+jj can still store drafts outside that local history. The report does not count them.
+Otherwise, Git counts HEAD and local-branch commits that no remote-tracking branch contains.
+A repository without a remote shows **none**. All its eligible commits count.
+Uncommitted Git edits are not commits. jj reads do not record working-copy edits
+or merge concurrent operations.
 A recorded nonempty jj working-copy commit can appear as (no description).
 
 The report uses existing local remote-tracking refs. It does not contact remotes.

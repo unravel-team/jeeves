@@ -1059,11 +1059,12 @@ The exported ledger is .beads/issues.jsonl. Inventory does not flush it.
 Make sure that its export is current before relying on the report.
 Malformed JSON lines are ignored, as in the Python baseline. A missing ledger fails the command.
 
-For jj, local-only means nonempty commits across visible heads that no remote bookmark contains.
+For jj, the report counts nonempty commits reachable from recorded workspace commits or local bookmarks.
+It excludes commits reachable from remote bookmarks or tags. Drafts outside the local history do not count.
 For Git, it means commits reachable from HEAD, local branches or registered worktree heads that no remote-tracking branch contains.
 No-remote repositories count all eligible commits and show **none** in the table.
 Local remote-tracking refs can be stale. Neither command fetches, adds remotes, or pushes.
-Local-changes does not snapshot jj workspaces and does not include uncommitted Git edits.
+Local-changes does not snapshot jj workspaces, merge concurrent jj operations, or include uncommitted Git edits.
 The JSON rows retain errors for each failed repository. The table includes these errors too.
 The count summary includes repositories with errors or no remote as pending, even with zero known commits.
 Zero reported commits is not proof of a complete backup.

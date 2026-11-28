@@ -64,6 +64,7 @@ const TaskEvent = struct {
     event: []const u8 = "tasks",
     ready: []const Row,
     active: []const Row,
+    inbox: []const Row,
     revisit: []const Row,
 
     fn fingerprint(e: TaskEvent, r: *Runtime) !Fingerprint {
@@ -84,7 +85,7 @@ pub fn run(i: Instance, interval: f64, checks: usize, watchdog_every: f64) !usiz
     while (checks == 0 or count < checks) {
         if (count > 0) try std.Io.sleep(r.io, .fromNanoseconds(@intFromFloat(interval * 1e9)), .awake);
         count += 1;
-        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
         defer arena.deinit();
         var poll_runtime: Runtime = .{ .a = arena.allocator(), .io = r.io, .env = r.env };
         var current = i;
@@ -98,21 +99,21 @@ pub fn run(i: Instance, interval: f64, checks: usize, watchdog_every: f64) !usiz
             const event: TaskEvent = .{
                 .ready = try summary(&poll_runtime, t.ready),
                 .active = try summary(&poll_runtime, t.active),
+                .inbox = try summary(&poll_runtime, t.inbox),
                 .revisit = try summary(&poll_runtime, t.revisit),
             };
             h.tasks_fingerprint = try event.fingerprint(&poll_runtime);
             // A first empty poll is quiet, but removing the last work is a change.
-            const changed = if (previous != null) !std.meta.eql(previous, h.tasks_fingerprint) else t.ready.len > 0 or t.active.len > 0 or t.revisit.len > 0;
+            const changed = if (previous != null) !std.meta.eql(previous, h.tasks_fingerprint) else t.ready.len > 0 or t.active.len > 0 or t.inbox.len > 0 or t.revisit.len > 0;
             if (changed) try state.appendJSON(&poll_runtime, events_path, event);
         } else |err| {
-            h.@"error" = poll_runtime.diagnostic orelse @import("errors.zig").reason(err);
+            h.@"error" = poll_runtime.takeDiagnostic(err);
             try state.appendJSON(&poll_runtime, events_path, .{ .event = "task-check-error", .@"error" = h.@"error".? });
         }
         try state.atomicJSON(&poll_runtime, heartbeat_path, h);
         previous = h.tasks_fingerprint;
-        @import("session_learning.zig").poll(current) catch |err| try state.appendJSON(&poll_runtime, events_path, .{ .event = "session-learning-check-error", .@"error" = poll_runtime.diagnostic orelse @import("errors.zig").reason(err) });
         if (result) |_| {
-            maybeWatchdog(current, watchdog_every) catch |err| try state.appendJSON(&poll_runtime, events_path, .{ .event = "watchdog-error", .@"error" = poll_runtime.diagnostic orelse @import("errors.zig").reason(err) });
+            maybeWatchdog(current, watchdog_every) catch |err| try state.appendJSON(&poll_runtime, events_path, .{ .event = "watchdog-error", .@"error" = poll_runtime.takeDiagnostic(err) });
         } else |_| {}
     }
     return count;

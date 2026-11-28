@@ -70,9 +70,8 @@ pub fn run(i: Instance) !Result {
     };
     if (tab) {
         result.tab_closed = closeTab(i, receipt) catch |err| {
-            const detail = r.diagnostic orelse @import("errors.zig").reason(err);
+            const detail = r.takeDiagnostic(err);
             result.note = try std.fmt.allocPrint(r.a, "{s} Could not close the tab: {s}", .{ note, detail });
-            r.diagnostic = null;
             return result;
         };
         if (!result.tab_closed) result.note = "No live manager; removed the stale startup receipt. Left the tab open because its foreground work is not a confirmed shell.";

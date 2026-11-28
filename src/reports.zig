@@ -93,12 +93,57 @@ pub fn sort(items: [][]const u8) void {
         }
     }.less);
 }
+fn findHeading(content: []const u8, heading: []const u8) ?struct { start: usize, end: usize } {
+    var pos: usize = 0;
+    while (pos <= content.len) {
+        const line_end = std.mem.indexOfScalarPos(u8, content, pos, '\n') orelse content.len;
+        const line = std.mem.trimEnd(u8, content[pos..line_end], " \t\r");
+        if (eql(u8, line, heading)) {
+            return .{ .start = pos, .end = if (line_end < content.len) line_end + 1 else content.len };
+        }
+        if (line_end == content.len) break;
+        pos = line_end + 1;
+    }
+    return null;
+}
+
+fn countHeading(content: []const u8, heading: []const u8) usize {
+    var count: usize = 0;
+    var pos: usize = 0;
+    while (pos <= content.len) {
+        const line_end = std.mem.indexOfScalarPos(u8, content, pos, '\n') orelse content.len;
+        const line = std.mem.trimEnd(u8, content[pos..line_end], " \t\r");
+        if (eql(u8, line, heading)) count += 1;
+        if (line_end == content.len) break;
+        pos = line_end + 1;
+    }
+    return count;
+}
+
+fn isTableSeparator(line: []const u8) bool {
+    const trimmed = trim(u8, line, " \t\r");
+    if (trimmed.len < 5 or trimmed[0] != '|' or trimmed[trimmed.len - 1] != '|') return false;
+    var cols: usize = 0;
+    var parts = std.mem.splitScalar(u8, trimmed[1 .. trimmed.len - 1], '|');
+    while (parts.next()) |cell| {
+        const c = trim(u8, cell, " \t");
+        if (c.len < 3) return false;
+        var dashes: usize = 0;
+        for (c, 0..) |ch, idx| {
+            if (ch == '-') dashes += 1 else if (ch == ':' and (idx == 0 or idx + 1 == c.len)) {} else return false;
+        }
+        if (dashes < 1) return false;
+        cols += 1;
+    }
+    return cols == 3;
+}
+
 pub fn entries(r: *Runtime, content: []const u8) ![][]const u8 {
-    const start = std.mem.indexOf(u8, content, "## Unread\n") orelse return &.{};
-    var tail = content[start + "## Unread\n".len ..];
+    const unread_h = findHeading(content, "## Unread") orelse return &.{};
+    var tail = content[unread_h.end..];
     if (std.mem.startsWith(u8, tail, "## ")) tail = tail[0..0] else if (std.mem.indexOf(u8, tail, "\n## ")) |end| tail = tail[0 .. end + 1];
     var positions: std.array_list.Managed(usize) = .init(r.a);
-    for (tail, 0..) |_, n| if ((n == 0 or tail[n - 1] == '\n') and std.mem.startsWith(u8, tail[n..], "- **")) {
+    for (tail, 0..) |_, n| if ((n == 0 or tail[n - 1] == '\n') and (std.mem.startsWith(u8, tail[n..], "- **") or std.mem.startsWith(u8, tail[n..], "* **"))) {
         try positions.append(n);
     };
     var result = List.init(r.a);
@@ -191,10 +236,10 @@ pub fn note(i: Instance, folder: []const u8, text: []const u8, opts: NoteOptions
     var split = std.mem.splitScalar(u8, if (std.mem.endsWith(u8, index, "\n")) index[0 .. index.len - 1] else index, '\n');
     var table: ?usize = null;
     while (split.next()) |line| {
-        if (eql(u8, line, "|---|---|---|") and table == null) table = lines.items.len;
+        if (isTableSeparator(line) and table == null) table = lines.items.len;
         try lines.append(line);
     }
-    if (table == null) return r.fail("report index has no '|---|---|---|' table separator", .{});
+    if (table == null) return r.fail("report index has no 3-column Markdown table separator", .{});
     const dir = try reportPath(i, &.{folder});
     const stat = std.Io.Dir.cwd().statFile(r.io, dir, .{}) catch |err| switch (err) {
         error.FileNotFound => null,
@@ -206,7 +251,9 @@ pub fn note(i: Instance, folder: []const u8, text: []const u8, opts: NoteOptions
     const kinds = [_][]const u8{ "progress", "decisions" };
     for (kinds, 0..) |kind, n| {
         const content = if (create) try std.fmt.allocPrint(r.a, "# {s}: {s}\n\n## Unread\n\n## Log\n", .{ opts.title, kind }) else try readReport(i, folder, kind);
-        if (std.mem.count(u8, content, "\n## Unread\n") != 1 or std.mem.count(u8, content, "\n## Log\n") != 1 or (std.mem.indexOf(u8, content, "\n## Unread\n") orelse 0) > (std.mem.indexOf(u8, content, "\n## Log\n") orelse 0)) return r.fail("{s}/{s}.md requires '## Unread' and '## Log' headings", .{ folder, kind });
+        const unread_h = findHeading(content, "## Unread");
+        const log_h = findHeading(content, "## Log");
+        if (countHeading(content, "## Unread") != 1 or countHeading(content, "## Log") != 1 or unread_h == null or log_h == null or unread_h.?.start > log_h.?.start) return r.fail("{s}/{s}.md requires '## Unread' and '## Log' headings", .{ folder, kind });
         reports[n] = content;
     }
     const selected: usize = if (opts.decision) 1 else 0;
@@ -214,7 +261,7 @@ pub fn note(i: Instance, folder: []const u8, text: []const u8, opts: NoteOptions
     var body_lines = std.mem.splitScalar(u8, body, '\n');
     try entry.writer.print("- **{s}** {s}", .{ try date(r), body_lines.next().? });
     while (body_lines.next()) |line| try entry.writer.print("\n  {s}", .{trimSpace(line)});
-    const at = std.mem.indexOf(u8, reports[selected], "## Unread\n").? + "## Unread\n".len;
+    const at = findHeading(reports[selected], "## Unread").?.end;
     reports[selected] = try std.fmt.allocPrint(r.a, "{s}\n{s}\n\n{s}", .{ reports[selected][0..at], entry.written(), std.mem.trimStart(u8, reports[selected][at..], "\n") });
     var cells: [3][]const u8 = .{ if (opts.title.len == 0) folder else opts.title, "", "" };
     const needle = try std.fmt.allocPrint(r.a, "]({s}/progress.md)", .{folder});
@@ -245,5 +292,6 @@ pub fn note(i: Instance, folder: []const u8, text: []const u8, opts: NoteOptions
         try state.atomicBytes(r, try reportPath(i, &.{ folder, try std.mem.concat(r.a, u8, &.{ kind, ".md" }) }), content);
     };
     state.atomicBytes(r, index_path, try std.mem.concat(r.a, u8, &.{ try std.mem.join(r.a, "\n", lines.items), "\n" })) catch |err| return r.fail("report saved but index update failed; inspect before retrying: {s}", .{r.diagnostic orelse try r.pathError("write", index_path, err)});
+    @import("projects_watch.zig").recordSelfWrite(i);
     return std.fmt.allocPrint(r.a, "Added to projects/{s}/{s}.md\n", .{ folder, kinds[selected] });
 }

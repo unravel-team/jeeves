@@ -2,8 +2,8 @@
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
 
-// Go's decoder leaves scalar/struct fields at their zero value for JSON null.
-// Here the corresponding Zig field defaults supply those zero values.
+// External tools (br, rex, herdr) may emit explicit JSON null for omitted string/array fields.
+// Stripping null object entries lets Zig struct field defaults apply cleanly.
 fn omitNullFields(value: *std.json.Value) void {
     switch (value.*) {
         .object => |*object| {
@@ -22,52 +22,15 @@ fn omitNullFields(value: *std.json.Value) void {
     }
 }
 
-// encoding/json folds ASCII field names and the two non-ASCII runes that
-// share an ASCII Unicode simple-fold class (long s and Kelvin sign).
-fn foldedEqual(key: []const u8, name: []const u8) bool {
-    var it = (std.unicode.Utf8View.init(key) catch return false).iterator();
-    var n: usize = 0;
-    while (it.nextCodepoint()) |rune| {
-        if (n == name.len) return false;
-        const c = switch (rune) {
-            0x17f => 's',
-            0x212a => 'k',
-            else => if (rune < 128) std.ascii.toLower(@intCast(rune)) else return false,
-        };
-        if (c != std.ascii.toLower(name[n])) return false;
-        n += 1;
+/// Preserves and restores a Runtime's diagnostic across recoverable probes so a
+/// caught internal failure can never leak a stale diagnostic onto a later error.
+pub const DiagnosticGuard = struct {
+    r: *Runtime,
+    saved: ?[]const u8,
+    pub fn deinit(self: DiagnosticGuard) void {
+        self.r.diagnostic = self.saved;
     }
-    return n == name.len;
-}
-fn foldFields(comptime T: type, a: std.mem.Allocator, value: *std.json.Value) !void {
-    switch (@typeInfo(T)) {
-        .optional => |o| try foldFields(o.child, a, value),
-        .pointer => |p| if (p.size == .slice and p.child != u8 and value.* == .array) {
-            for (value.array.items) |*item| try foldFields(p.child, a, item);
-        },
-        .@"struct" => {
-            if (value.* != .object) return;
-            var object: std.json.ObjectMap = .{};
-            for (value.object.keys(), value.object.values()) |key, raw| {
-                var canonical = key;
-                var exact = false;
-                inline for (@typeInfo(T).@"struct".field_names) |name| {
-                    if (std.mem.eql(u8, key, name)) exact = true;
-                }
-                if (!exact) inline for (@typeInfo(T).@"struct".field_names) |name| {
-                    if (foldedEqual(key, name)) canonical = name;
-                };
-                var child = raw;
-                inline for (@typeInfo(T).@"struct".field_names, @typeInfo(T).@"struct".field_types) |name, Field| {
-                    if (std.mem.eql(u8, canonical, name)) try foldFields(Field, a, &child);
-                }
-                try object.put(a, canonical, child);
-            }
-            value.* = .{ .object = object };
-        },
-        else => {},
-    }
-}
+};
 
 /// One command owns an arena. Domain results and diagnostics live until exit.
 pub const Runtime = struct {
@@ -79,6 +42,16 @@ pub const Runtime = struct {
     diagnostic: ?[]const u8 = null,
     prelude: ?[]const u8 = null,
 
+    pub fn guardDiagnostic(r: *Runtime) DiagnosticGuard {
+        const saved = r.diagnostic;
+        r.diagnostic = null;
+        return .{ .r = r, .saved = saved };
+    }
+    pub fn takeDiagnostic(r: *Runtime, err: anyerror) []const u8 {
+        const text = r.diagnostic orelse @import("errors.zig").reason(err);
+        r.diagnostic = null;
+        return text;
+    }
     pub fn fail(r: *Runtime, comptime format: []const u8, args: anytype) error{ Reported, OutOfMemory } {
         r.diagnostic = try std.fmt.allocPrint(r.a, format, args);
         return error.Reported;
@@ -116,12 +89,9 @@ pub const Runtime = struct {
     pub fn json(r: *Runtime, comptime T: type, bytes: []const u8) !T {
         const options: std.json.ParseOptions = .{ .ignore_unknown_fields = true, .allocate = .alloc_always, .duplicate_field_behavior = .use_last };
         if (T == std.json.Value) {
-            var value = (try std.json.parseFromSlice(T, r.a, bytes, options)).value;
-            @import("json_order.zig").decoded(&value);
-            return value;
+            return (try std.json.parseFromSlice(T, r.a, bytes, options)).value;
         }
         var value = (try std.json.parseFromSlice(std.json.Value, r.a, bytes, options)).value;
-        try foldFields(T, r.a, &value);
         omitNullFields(&value);
         return (try std.json.parseFromValue(T, r.a, value, options)).value;
     }

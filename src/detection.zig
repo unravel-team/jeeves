@@ -15,9 +15,9 @@ pub fn loginShell(r: *Runtime) !LoginShell {
         if (std.c.getpwuid(std.c.getuid())) |account| {
             const username: []const u8 = if (account.name) |name| std.mem.span(name) else "";
             const account_record = try std.fs.path.join(r.a, &.{ "/Users", username });
-            const old_diagnostic = r.diagnostic;
+            const guard = r.guardDiagnostic();
+            defer guard.deinit();
             const output = process.commandFor(r, ".", &.{ "dscl", ".", "-read", account_record, "UserShell" }, 3) catch null;
-            r.diagnostic = old_diagnostic;
             if (output) |bytes| {
                 var fields = std.mem.tokenizeAny(u8, bytes, " \t\r\n");
                 const key = fields.next() orelse "";
@@ -68,8 +68,8 @@ pub fn detectIntercom(i: *Instance) !void {
             dir = std.fs.path.dirname(dir) orelse "/";
         }
     }
-    const diagnostic = r.diagnostic;
-    defer r.diagnostic = diagnostic;
+    const guard = r.guardDiagnostic();
+    defer guard.deinit();
     for (candidates.items) |candidate| {
         i.config.intercom.package_dir = candidate;
         validateIntercomFiles(i.*) catch continue;

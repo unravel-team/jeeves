@@ -8,9 +8,31 @@ pub const Issue = struct {
     issue_type: []const u8 = "",
     assignee: []const u8 = "",
     title: []const u8 = "",
+    description: []const u8 = "",
+    parent: []const u8 = "",
     updated_at: ?[]const u8 = null,
     defer_until: ?[]const u8 = null,
     labels: ?[]const []const u8 = null,
+    pub fn jsonStringify(v: Issue, j: *std.json.Stringify) !void {
+        try j.beginObject();
+        inline for (.{ "id", "issue_type", "assignee", "title" }) |field| {
+            try j.objectField(field);
+            try j.write(@field(v, field));
+        }
+        if (v.updated_at) |s| {
+            try j.objectField("updated_at");
+            try j.write(s);
+        }
+        if (v.defer_until) |s| {
+            try j.objectField("defer_until");
+            try j.write(s);
+        }
+        if (v.labels) |s| {
+            try j.objectField("labels");
+            try j.write(s);
+        }
+        try j.endObject();
+    }
 };
 pub const Tasks = struct { ready: []Issue, active: []Issue, inbox: []Issue, revisit: []Issue };
 

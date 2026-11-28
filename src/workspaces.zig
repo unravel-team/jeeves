@@ -6,11 +6,11 @@ const inventory = @import("inventory.zig");
 const vcs = @import("vcs.zig");
 const V = std.json.Value;
 pub fn value(i: Instance, v: anytype) !V {
-    return @import("json_order.zig").map(i.r.a, v);
+    const bytes = try std.json.Stringify.valueAlloc(i.r.a, v, .{});
+    return (try std.json.parseFromSlice(V, i.r.a, bytes, .{ .allocate = .alloc_always })).value;
 }
 pub fn put(i: Instance, row: *V, key: []const u8, v: anytype) !void {
     try row.object.put(i.r.a, key, try value(i, v));
-    @import("json_order.zig").object(row);
 }
 fn refs(i: Instance, row: *V, path: []const u8, keep: []const u8, all: []inventory.Issue, cwds: []const []const u8) !void {
     try put(i, row, "open_beads", try inventory.references(i, all, &.{path}, true, false));

@@ -16,7 +16,7 @@ fn env(r: *Runtime, key: []const u8, default: []const u8) []const u8 {
     return if (v.len == 0) default else v;
 }
 pub fn destination(r: *Runtime, home: ?[]const u8) !Destination {
-    const d: Destination = .{ .host = env(r, "JEEVES_HOST", ""), .binary = env(r, "JEEVES_REMOTE_BIN", ""), .home = home orelse env(r, "JEEVES_HOME", ""), .shell = env(r, "JEEVES_REMOTE_SHELL", "fish"), .ssh = env(r, "JEEVES_SSH", "ssh") };
+    const d: Destination = .{ .host = env(r, "JEEVES_HOST", ""), .binary = env(r, "JEEVES_REMOTE_BIN", ""), .home = home orelse env(r, "JEEVES_HOME", ""), .shell = env(r, "JEEVES_REMOTE_SHELL", "sh"), .ssh = env(r, "JEEVES_SSH", "ssh") };
     if (d.host.len == 0 or d.binary.len == 0 or d.home.len == 0) return r.fail("remote mode requires JEEVES_HOST, JEEVES_REMOTE_BIN and --home or JEEVES_HOME", .{});
     if (d.host[0] == '-' or std.mem.indexOfAny(u8, d.host, "\r\n\x00") != null) return r.fail("invalid JEEVES_HOST", .{});
     if (!std.fs.path.isAbsolute(d.binary) or !std.fs.path.isAbsolute(d.home)) return r.fail("remote binary and Jeeves home must be absolute remote-host paths", .{});

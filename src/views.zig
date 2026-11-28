@@ -47,7 +47,10 @@ pub fn tasksTable(i: Instance, width: usize) ![]const u8 {
             for (items) |item| {
                 var who = tasks.owner(item.id, owners);
                 if (who.len == 0) who = if (item.assignee.len == 0 or std.mem.eql(u8, item.assignee, i.main_actor)) "main" else item.assignee;
-                const d = try detail(i, &cache, item.id);
+                const d: Detail = if (item.description.len != 0)
+                    .{ .id = item.id, .description = item.description, .parent = item.parent, .issue_type = item.issue_type }
+                else
+                    try detail(i, &cache, item.id);
                 var project = try projectLine(i, d.description);
                 if (project == null and d.parent.len != 0) {
                     const parent = try detail(i, &cache, d.parent);

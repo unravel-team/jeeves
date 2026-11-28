@@ -48,10 +48,9 @@ pub fn selection(i: Instance) !Selection {
     return detect(i);
 }
 pub fn name(i: Instance) []const u8 {
-    const s = selection(i) catch {
-        i.r.diagnostic = null;
-        return "the selected terminal host";
-    };
+    const guard = i.r.guardDiagnostic();
+    defer guard.deinit();
+    const s = selection(i) catch return "the selected terminal host";
     return if (eql(u8, s.terminal.backend, "herdr")) "Herdr" else "Rex";
 }
 pub fn guide(i: Instance) []const u8 {

@@ -43,34 +43,26 @@ fn writeAtomic(r: *Runtime, path: []const u8, bytes: []const u8) !void {
     // A durable rename also requires syncing the directory entry.
     try (std.Io.File{ .handle = dir.handle, .flags = .{ .nonblocking = false } }).sync(r.io);
 }
-pub fn atomicMap(r: *Runtime, path: []const u8, value: anytype) !void {
-    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    try atomicJSON(r, path, try @import("json_order.zig").map(arena.allocator(), value));
-}
 pub fn atomicJSON(r: *Runtime, path: []const u8, value: anytype) !void {
-    const a = std.heap.page_allocator;
+    var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
     const bytes = try std.json.Stringify.valueAlloc(a, value, .{ .whitespace = .indent_2, .emit_null_optional_fields = false });
-    defer a.free(bytes);
     const line = try std.mem.concat(a, u8, &.{ bytes, "\n" });
-    defer a.free(line);
     try atomicBytes(r, path, line);
 }
 pub fn appendJSON(r: *Runtime, path: []const u8, value: anytype) !void {
-    appendMap(r, path, value) catch |err| return r.failPath("write", path, err);
+    appendLine(r, path, value) catch |err| return r.failPath("write", path, err);
 }
-fn appendMap(r: *Runtime, path: []const u8, value: anytype) !void {
+fn appendLine(r: *Runtime, path: []const u8, value: anytype) !void {
     try privateDir(r, std.fs.path.dirname(path) orelse ".");
     const f = try std.Io.Dir.cwd().createFile(r.io, path, .{ .truncate = false, .permissions = .fromMode(0o600) });
     defer f.close(r.io);
-    const a = std.heap.page_allocator;
-    var arena = std.heap.ArenaAllocator.init(a);
+    var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
     defer arena.deinit();
-    const ordered = try @import("json_order.zig").map(arena.allocator(), value);
-    const bytes = try std.json.Stringify.valueAlloc(a, ordered, .{ .emit_null_optional_fields = false });
-    defer a.free(bytes);
+    const a = arena.allocator();
+    const bytes = try std.json.Stringify.valueAlloc(a, value, .{ .emit_null_optional_fields = false });
     const line = try std.mem.concat(a, u8, &.{ bytes, "\n" });
-    defer a.free(line);
     // std.Io's file options do not expose O_APPEND. Set it on the owned
     // descriptor so independent event writers cannot overwrite the same offset.
     const raw_flags = std.c.fcntl(f.handle, std.posix.F.GETFL);

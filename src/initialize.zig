@@ -15,8 +15,8 @@ fn available(r: *Runtime, tool: []const u8) bool {
     return true;
 }
 fn attempt(r: *Runtime, cwd: []const u8, argv: []const []const u8) ?[]const u8 {
-    const prior = r.diagnostic;
-    defer r.diagnostic = prior;
+    const guard = r.guardDiagnostic();
+    defer guard.deinit();
     const text = process.command(r, cwd, argv) catch return null;
     const trimmed = std.mem.trim(u8, text, " \t\r\n");
     return if (trimmed.len == 0) null else trimmed;

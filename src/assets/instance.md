@@ -436,11 +436,12 @@ The response also contains open inbox requests and tracked items whose deferred 
 An inbox record grants no execution authority.
 
 The watcher writes a heartbeat and appends JSON lines to `state_dir/events.jsonl`.
-It emits no task event for empty or unchanged readiness.
-Active work emits on every check, except work labeled `jeeves:needs-you`.
-That waiting work emits once per changed fingerprint.
-Due revisits also emit once per changed fingerprint.
-The heartbeat preserves fingerprints across watcher restarts.
+If an item appears, disappears, moves between ready, active and due revisit, or changes title, the watcher writes a `tasks` event.
+It ignores row order and edits that affect only fields the event does not show.
+The first empty list stays quiet. A change from work to an empty list emits once.
+Each manager's heartbeat preserves the last comparison across watcher restarts.
+The first check without a saved comparison reports any existing work.
+The watchdog still checks for stalled active work.
 Task-query errors append `task-check-error`, and later checks continue.
 Only one watcher can hold each manager's watch lock.
 

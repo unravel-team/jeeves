@@ -1091,43 +1091,75 @@ print(json.dumps({"name": os.environ["JEEVES_WORKER_NAME"],
         self.assertEqual(0, monitor.returncode, err)
         self.assertEqual(b'{"manager":1}\n', self.run_cli("events"))
 
-    def test_watch_fingerprints_errors_and_lock(self):
-        def watch(n):
-            self.assertEqual({"checks": n}, json.loads(self.run_cli("watch", "--checks", str(n), "--interval", "0")))
-        def events():
-            path = self.state / "events.jsonl"
-            return [json.loads(line) for line in path.read_text().split("\n") if line] if path.exists() else []
-        watch(2)
-        self.assertEqual([], events())
-        task = issue("ready<&\u2028", updated_at="2000-01-01T00:00:00Z")
-        self.seed(ready=[task])
-        watch(3)
-        self.assertEqual(1, len(events()))
-        self.seed(active=[task])
-        watch(2)
-        self.assertEqual(3, len(events()))
-        task["labels"] = ["jeeves:needs-you"]
-        self.seed(active=[task])
-        watch(3)
-        self.assertEqual(4, len(events()))
-        task["updated_at"] = "2000-01-02T00:00:00Z"
-        self.seed(active=[task])
-        watch(2)
-        self.assertEqual(5, len(events()))
-        if GO:
-            before = json.loads((self.state / "heartbeat.json").read_text())
-            self.run_cli("watch", "--checks", "1", "--interval", "0", binary=GO)
-            after = json.loads((self.state / "heartbeat.json").read_text())
-            for key in ("ready_fingerprint", "waiting_fingerprint", "revisit_fingerprint"):
-                self.assertEqual(before[key], after[key])
-            self.assertEqual(5, len(events()), "Go repeated a Zig-acknowledged change")
+    def watch(self, n, env=None):
+        self.assertEqual({"checks": n}, json.loads(self.run_cli("watch", "--checks", str(n), "--interval", "0", env=env)))
+        return [json.loads(line) for line in self.run_cli("events", env=env).splitlines()]
+
+    def test_watch_emits_only_reported_task_changes(self):
+        self.config["terminal"] = {"backend": "rex"}
+        self.save_config()
+        deputy = dict(self.env, JEEVES_DEPUTY="alpha")
+        epic = dict(issue("epic"), issue_type="epic", labels=["jeeves:deputy:alpha"])
+        task = issue("main.1", updated_at="2000-01-01T00:00:00Z")
+        other = issue("main.2")
+        delegated = issue("epic.1")
+        tracked = issue("track.1", defer_until="2000-01-01T00:00:00Z")
+        data = dict(epics=[epic], ready=[delegated], active=[task, other], tracked=[tracked])
+
+        def event(*, ready=(), active=(), revisit=()):
+            return dict(event="tasks", **{
+                bucket: [dict(id=row["id"], title=row["title"]) for row in rows]
+                for bucket, rows in dict(ready=ready, active=active, revisit=revisit).items()
+            })
+
+        self.seed(**data)
+        self.assertEqual([event(active=[task, other], revisit=[tracked])], self.watch(2))
+        self.assertEqual([event(ready=[delegated])], self.watch(2, deputy))
+        # Both processes restart after the other scope wrote its heartbeat.
+        self.assertEqual([], self.watch(1))
+        self.assertEqual([], self.watch(1, deputy))
+
+        task.update(updated_at="2000-01-02T00:00:00Z", labels=["jeeves:needs-you"])
+        tracked.update(defer_until="2000-01-02T00:00:00Z")
+        data["active"] = [other, task]
+        self.seed(**data)
+        self.assertEqual([], self.watch(1))
+
+        task["title"] = "Renamed task"
+        data["active"] = [task, other]
+        self.seed(**data)
+        self.assertEqual([event(active=[task, other], revisit=[tracked])], self.watch(1))
+        self.assertEqual([], self.watch(1, deputy))
+
+        data.update(active=[other], ready=[delegated, task])
+        self.seed(**data)
+        self.assertEqual([event(ready=[task], active=[other], revisit=[tracked])], self.watch(1))
+
+        data["tracked"] = []
+        self.seed(**data)
+        self.assertEqual([event(ready=[task], active=[other])], self.watch(1))
+
+        data["ready"] = [delegated]
+        self.seed(**data)
+        self.assertEqual([event(active=[other])], self.watch(1))
+
+        data["active"] = []
+        self.seed(**data)
+        self.assertEqual([event()], self.watch(2))
+        self.assertEqual([], self.watch(1))
+
+    def test_watch_errors_preserve_last_tasks_and_lock(self):
+        self.config["terminal"] = {"backend": "rex"}
+        self.save_config()
+        self.seed(ready=[issue("main.1")])
+        self.assertEqual(["tasks"], [row["event"] for row in self.watch(1)])
         self.seed(fail=True)
-        watch(2)
-        self.assertEqual(7, len(events()))
-        self.assertEqual("task-check-error", events()[-1]["event"])
+        self.assertEqual(["task-check-error"] * 2, [row["event"] for row in self.watch(2)])
         h = json.loads((self.state / "heartbeat.json").read_text())
         self.assertIn("synthetic child error", h["error"])
         self.assertEqual(0o600, (self.state / "heartbeat.json").stat().st_mode & 0o777)
+        self.seed(ready=[issue("main.1")])
+        self.assertEqual([], self.watch(1))
         with (self.state / "watch.lock").open("r") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.run_cli("watch", "--checks", "1", code=2)

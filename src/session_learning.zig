@@ -52,10 +52,10 @@ fn config(i: Instance) !Config {
         if (@field(c, name).len == 0) return i.r.fail("session-learning.{s} is required", .{name});
         @field(c, name) = try @import("instance.zig").resolvePath(i.r, i.root, @field(c, name));
     }
-    inline for (.{ "pi", "claude", "claude_live" }) |name| if (@field(c.sources, name).len > 0) {
+    inline for (.{ "pi", "claude", "claude_live", "agy" }) |name| if (@field(c.sources, name).len > 0) {
         @field(c.sources, name) = try @import("instance.zig").resolvePath(i.r, i.root, @field(c.sources, name));
     };
-    if (c.session_label.len == 0 or c.coordinator.len == 0 or c.persona.len == 0 or c.tools.rem.len == 0 or c.global_policy_sha256.len == 0 or (c.sources.pi.len == 0 and c.sources.claude.len == 0)) return i.r.fail("session-learning requires session_label, coordinator, persona, tools.rem, policy hash and source roots", .{});
+    if (c.session_label.len == 0 or c.coordinator.len == 0 or c.persona.len == 0 or c.tools.rem.len == 0 or c.global_policy_sha256.len == 0 or (c.sources.pi.len == 0 and c.sources.claude.len == 0 and c.sources.agy.len == 0)) return i.r.fail("session-learning requires session_label, coordinator, persona, tools.rem, policy hash and source roots", .{});
     if (std.mem.indexOfScalar(u8, c.tools.rem, '/') != null) c.tools.rem = try @import("instance.zig").resolvePath(i.r, i.root, c.tools.rem);
     _ = @import("tasks.zig").timestamp(c.initial_since) catch return i.r.fail("session-learning.initial_since must be RFC3339", .{});
     c.workspace = try @import("instance.zig").canonicalFuture(i.r, c.workspace);
@@ -117,7 +117,7 @@ fn event(i: Instance, phase: []const u8, until: []const u8, reason: []const u8, 
         try maps.put(i, &e, "bead", extract.string(extract.field(r, "bead")));
     }
     try state.appendJSON(i.r, try i.state("events.jsonl"), e);
-    try state.atomicMap(i.r, path, key);
+    try state.atomicJSON(i.r, path, key);
 }
 fn session(i: Instance, c: Config) ![]const u8 {
     const terminal = try host.read(i);
@@ -154,11 +154,11 @@ fn check(job: *Job, c: Config) !V {
     job.until = try formatTime(r, now);
     try preflight(i, c);
     var excluded = [_][]const u8{c.workspace};
-    const counts = try extract.inventory(r, .{ .since = cursor.until, .until = job.until, .pi_root = c.sources.pi, .claude_root = c.sources.claude, .claude_live = c.sources.claude_live, .exclude_cwd = &excluded });
+    const counts = try extract.inventory(r, .{ .since = cursor.until, .until = job.until, .pi_root = c.sources.pi, .claude_root = c.sources.claude, .claude_live = c.sources.claude_live, .agy_root = c.sources.agy, .exclude_cwd = &excluded });
     if (counts.pending_review == 0) {
         const reason = try std.fmt.allocPrint(r.a, "nothing reviewable: files={d}, pending_review={d}, skipped={d}", .{ counts.files, counts.pending_review, counts.skipped });
         const skipped = try maps.value(i, .{ .phase = "skipped", .since = cursor.until, .until = job.until, .reason = reason, .counts = counts });
-        try state.atomicMap(r, cursor_path, skipped);
+        try state.atomicJSON(r, cursor_path, skipped);
         try @import("learning_activity.zig").consume(i);
         // The event stream wakes the manager. Empty windows belong only in
         // learning state/logs, so this path cannot trigger a model turn.
@@ -170,8 +170,8 @@ fn check(job: *Job, c: Config) !V {
     const hex = std.fmt.bytesToHex(random, .lower);
     const id = try r.a.dupe(u8, &hex);
     const out = try r.path(&.{ c.output_dir, id });
-    const command = try std.fmt.allocPrint(r.a, "{s} --home {s}", .{ try @import("template.zig").shellQuote(r, try std.process.executablePathAlloc(r.io, r.a)), try @import("template.zig").shellQuote(r, i.root) });
-    var run_ = try maps.value(i, .{ .id = id, .since = cursor.until, .until = job.until, .cwd = c.workspace, .report_dir = try r.path(&.{ c.workspace, ".agents/plans", try std.mem.concat(r.a, u8, &.{ "session-learning-", id }) }), .coordinator = c.coordinator, .persona = c.persona, .sources = c.sources, .out = out, .extractor = try std.mem.concat(r.a, u8, &.{ command, " session-learning extract" }), .rem_skill_path = c.rem_skill_path, .rem = c.tools.rem, .agent = @import("agents.zig").selected(i.config.agents.worker), .agent_session_id = try i.config.agents.worker.sessionID(r, id), .agent_name = try std.mem.concat(r.a, u8, &.{ "session-learning:", id }) });
+    const exe = try @import("template.zig").shellQuote(r, try std.process.executablePathAlloc(r.io, r.a));
+    var run_ = try maps.value(i, .{ .id = id, .since = cursor.until, .until = job.until, .cwd = c.workspace, .report_dir = try r.path(&.{ c.workspace, ".agents/plans", try std.mem.concat(r.a, u8, &.{ "session-learning-", id }) }), .coordinator = c.coordinator, .persona = c.persona, .sources = c.sources, .out = out, .extractor = try std.mem.concat(r.a, u8, &.{ exe, " extract" }), .rem_skill_path = c.rem_skill_path, .rem = c.tools.rem, .agent = @import("agents.zig").selected(i.config.agents.worker), .agent_session_id = try i.config.agents.worker.sessionID(r, id), .agent_name = try std.mem.concat(r.a, u8, &.{ "session-learning:", id }) });
     const bytes = try i.command(i.config.tools.br, &.{ "create", try std.mem.concat(r.a, u8, &.{ "session-learning ", job.until[0..10] }), "--type", "task", "--status", "in_progress", "--labels", "job:session-learning", "--description", try std.json.Stringify.valueAlloc(r.a, run_, .{}), "--json" });
     const issue = try r.json(struct { id: []const u8 = "" }, bytes);
     if (issue.id.len == 0) return r.fail("ambiguous learning Bead creation; inspect ledger before retrying", .{});
@@ -185,10 +185,15 @@ fn check(job: *Job, c: Config) !V {
     try note(i, run_, "Launch intent before tab creation:");
     try state.privateDir(r, out);
     const prompt = try std.mem.concat(r.a, u8, &.{ @embedFile("assets/session-learning.md"), "\n## This run\n\n```json\n", try std.json.Stringify.valueAlloc(r.a, run_, .{ .whitespace = .indent_2 }), "\n```\n" });
-    const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), &.{try std.mem.concat(r.a, u8, &.{ "REM_PERSONA=", c.persona })}, try @import("agents.zig").workerArgv(i, i.config.agents.worker, extract.string(extract.field(run_, "agent_name")), extract.string(extract.field(run_, "agent_session_id")), prompt) });
+    const agents = @import("agents.zig");
+    const rules_dir = if (std.mem.eql(u8, i.config.agents.worker.program, "agy"))
+        try agents.writeRules(r, try r.path(&.{ out, "agy-rules" }), try agents.agyWorkerInstructions(i))
+    else
+        "";
+    const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), &.{try std.mem.concat(r.a, u8, &.{ "REM_PERSONA=", c.persona })}, try agents.workerArgvWithRules(i, i.config.agents.worker, extract.string(extract.field(run_, "agent_name")), extract.string(extract.field(run_, "agent_session_id")), prompt, rules_dir) });
     const created = try (try host.mutation(i)).launch(.{ .group = sid, .label = extract.string(extract.field(run_, "agent_name")), .cwd = c.workspace, .argv = payload });
     if (created.window_id.len == 0 or created.block_ids.len != 1 or created.block_ids[0].len == 0) return r.fail("ambiguous learning launch; inspect open Bead and terminal before retrying", .{});
-    try state.atomicMap(r, cursor_path, .{ .until = job.until });
+    try state.atomicJSON(r, cursor_path, .{ .until = job.until });
     try @import("learning_activity.zig").consume(i);
     try maps.put(i, &run_, "window_id", created.window_id);
     try maps.put(i, &run_, "block_id", created.block_ids[0]);

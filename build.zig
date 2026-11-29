@@ -19,10 +19,30 @@ pub fn build(b: *std.Build) void {
     const exe = b.addExecutable(.{ .name = "jeeves", .root_module = module });
     b.installArtifact(exe);
 
+    const spring_module = b.createModule(.{
+        .root_source_file = b.path("src/bin_spring_clean.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    spring_module.addOptions("build_options", options);
+    const spring_exe = b.addExecutable(.{ .name = "jeeves-spring-clean", .root_module = spring_module });
+    b.installArtifact(spring_exe);
+
+    const learning_module = b.createModule(.{
+        .root_source_file = b.path("src/bin_session_learning.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    learning_module.addOptions("build_options", options);
+    const learning_exe = b.addExecutable(.{ .name = "jeeves-session-learning", .root_module = learning_module });
+    b.installArtifact(learning_exe);
+
     // Zig's unused-variable, type, and other static diagnostics are errors.
     // Compile without installing an artifact during normal checks.
-    const check = b.step("check", "Compile the CLI and tests without installing");
+    const check = b.step("check", "Compile all CLIs and tests without installing");
     check.dependOn(&exe.step);
+    check.dependOn(&spring_exe.step);
+    check.dependOn(&learning_exe.step);
     const unit = b.addTest(.{ .root_module = module });
     check.dependOn(&unit.step);
 
@@ -40,28 +60,50 @@ pub fn build(b: *std.Build) void {
     clock_module.addImport("jeeves", module);
     const clock_cli = b.addExecutable(.{ .name = "jeeves-clock-test", .root_module = clock_module });
     check.dependOn(&clock_cli.step);
+
+    const clock_learning_module = b.createModule(.{
+        .root_source_file = b.path("tests/clock_learning.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    clock_learning_module.addImport("jeeves_session_learning", learning_module);
+    const clock_learning = b.addExecutable(.{ .name = "jeeves-session-learning-clock-test", .root_module = clock_learning_module });
+    check.dependOn(&clock_learning.step);
+
     const integration = b.addRunArtifact(runner);
     integration.addArtifactArg(clock_cli);
-    if (b.option([]const u8, "oracle", "Absolute reference executable for differential integration")) |oracle| {
-        integration.addArg("--oracle");
-        integration.addArg(oracle);
-    }
+    integration.addArtifactArg(spring_exe);
+    integration.addArtifactArg(clock_learning);
     const integration_step = b.step("test-integration", "Run isolated Zig executable integration contracts");
     integration_step.dependOn(&integration.step);
 
     const tests = b.step("test", "Run unit tests and CLI contract checks");
     tests.dependOn(integration_step);
     tests.dependOn(&b.addRunArtifact(unit).step);
+
     const version_check = b.addRunArtifact(exe);
     version_check.addArg("--version");
     version_check.expectStdOutEqual(b.fmt("jeeves {s}\n", .{version}));
     version_check.expectStdErrEqual("");
     tests.dependOn(&version_check.step);
 
+    const spring_version = b.addRunArtifact(spring_exe);
+    spring_version.addArg("--version");
+    spring_version.expectStdOutEqual(b.fmt("jeeves-spring-clean {s}\n", .{version}));
+    spring_version.expectStdErrEqual("");
+    tests.dependOn(&spring_version.step);
+
+    const learning_version = b.addRunArtifact(learning_exe);
+    learning_version.addArg("--version");
+    learning_version.expectStdOutEqual(b.fmt("jeeves-session-learning {s}\n", .{version}));
+    learning_version.expectStdErrEqual("");
+    tests.dependOn(&learning_version.step);
+
     const help_check = b.addRunArtifact(exe);
     help_check.addArg("--help");
     help_check.expectStdOutMatch("Usage: jeeves");
     help_check.expectStdOutMatch("--version");
+    help_check.expectStdOutMatch("worker");
     help_check.expectStdErrEqual("");
     tests.dependOn(&help_check.step);
 
@@ -78,11 +120,15 @@ pub fn build(b: *std.Build) void {
     contracts.setEnvironmentVariable("TMPDIR", scratch);
     contracts.step.dependOn(&prepare_scratch.step);
     contracts.addArtifactArg(exe);
+    contracts.addArtifactArg(spring_exe);
+    contracts.addArtifactArg(learning_exe);
     tests.dependOn(&contracts.step);
     const maintenance = b.addSystemCommand(&.{"./scripts/test-maintenance.py"});
     maintenance.setEnvironmentVariable("TMPDIR", scratch);
     maintenance.step.dependOn(&prepare_scratch.step);
     maintenance.addArtifactArg(exe);
+    maintenance.addArtifactArg(spring_exe);
+    maintenance.addArtifactArg(learning_exe);
     tests.dependOn(&maintenance.step);
     const installer = b.addSystemCommand(&.{ "python3", "scripts/test-install.py" });
     installer.addArtifactArg(exe);

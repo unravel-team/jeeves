@@ -61,7 +61,7 @@ const MCP = struct {
     fn repo(m: *MCP, e: spring.Entry) !void {
         if (e.stat.kind != .file or !repoDepth(m.s, e.path)) return;
         const parent = std.fs.path.basename(std.fs.path.dirname(e.path).?);
-        if (std.mem.eql(u8, e.name, ".mcp.json") or std.mem.eql(u8, e.name, "mcp.json") or ((std.mem.eql(u8, e.name, "settings.json") or std.mem.eql(u8, e.name, "settings.local.json")) and std.mem.eql(u8, parent, ".claude"))) try m.read(e.path);
+        if (std.mem.eql(u8, e.name, ".mcp.json") or std.mem.eql(u8, e.name, "mcp.json") or (std.mem.eql(u8, e.name, "mcp_config.json") and std.mem.eql(u8, parent, ".agents")) or ((std.mem.eql(u8, e.name, "settings.json") or std.mem.eql(u8, e.name, "settings.local.json")) and std.mem.eql(u8, parent, ".claude"))) try m.read(e.path);
     }
 };
 fn canonicalJSON(i: spring.Instance, v: V) anyerror![]const u8 {
@@ -94,7 +94,7 @@ fn repoDepth(s: *spring.Scan, path: []const u8) bool {
 }
 pub fn mcp(s: *spring.Scan) ![]V {
     var m: MCP = .{ .s = s, .rows = .init(s.i.r.a), .identities = .init(s.i.r.a), .seen = .init(s.i.r.a) };
-    for ([_][]const u8{ ".claude.json", ".claude/settings.json", ".claude/settings.local.json", "Library/Application Support/Claude/claude_desktop_config.json", ".pi/agent/settings.json", ".pi/agent/mcp.json", ".cursor/mcp.json", ".codex/config.json" }) |rel| try m.read(try s.path(rel));
+    for ([_][]const u8{ ".claude.json", ".claude/settings.json", ".claude/settings.local.json", "Library/Application Support/Claude/claude_desktop_config.json", ".pi/agent/settings.json", ".pi/agent/mcp.json", ".cursor/mcp.json", ".codex/config.json", ".gemini/config/mcp_config.json", ".gemini/antigravity-cli/settings.json" }) |rel| try m.read(try s.path(rel));
     const claude = try s.path(".claude");
     const entries = spring.vcs.directories(s.i, claude) catch &.{};
     for (entries) |name| if (std.mem.startsWith(u8, name, "settings") and std.mem.endsWith(u8, name, ".json")) {
@@ -182,7 +182,7 @@ const Skills = struct {
 };
 pub fn skills(s: *spring.Scan) ![]V {
     var k: Skills = .{ .s = s, .rows = .init(s.i.r.a), .seen = .init(s.i.r.a) };
-    for ([_][]const u8{ ".claude/skills", ".agents/skills", ".pi/agent/skills" }) |rel| try k.read(try s.path(rel));
+    for ([_][]const u8{ ".claude/skills", ".agents/skills", ".pi/agent/skills", ".gemini/config/skills" }) |rel| try k.read(try s.path(rel));
     try walk.agents(s, &.{try s.path(".claude/plugins")}, &k, Skills.plugin);
     try walk.ordinary(s, s.tree, &k, Skills.repo);
     for (k.rows.items) |*row| {

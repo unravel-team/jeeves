@@ -16,7 +16,7 @@ The repository tree is {{.Repositories}}. Use the selected Jeeves home, not this
 Read and follow `{{.Command}} skill show housekeeping` first.
 Run its inventory and retain its protection rules for active work and unique files.
 Do not perform cleanup as part of this review.
-Then run `{{.Command}} spring-clean`. It prints JSON with sections and errors.
+Then run `jeeves-spring-clean --home <home>`. It prints JSON with sections and errors.
 Use `--section processes|mcp_servers|skills|credentials|other` to repeat one section.
 Use `--since 2160h` for the default 90-day usage window, or another positive Go duration.
 One parallel transcript pass supplies credentials and MCP/skill usage. Credentials include old records regardless of the usage window.

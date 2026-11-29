@@ -104,7 +104,7 @@ pub fn run(s: *spring.Scan, budget: f64, credentials: bool, usage: bool) !Summar
     const before = s.errors.items.len;
     var d: Discovery = .{ .files = .init(s.i.r.a), .seen = .init(s.i.r.a) };
     var roots: std.array_list.Managed([]const u8) = .init(s.i.r.a);
-    for ([_][]const u8{ ".claude/projects", ".pi/agent/sessions", ".codex/sessions", ".cursor/chats", ".gemini/tmp" }) |rel| try roots.append(try s.path(rel));
+    for ([_][]const u8{ ".claude/projects", ".pi/agent/sessions", ".codex/sessions", ".cursor/chats", ".gemini/tmp", ".gemini/antigravity-cli/brain" }) |rel| try roots.append(try s.path(rel));
     try walk.agents(s, roots.items, &d, Discovery.visit);
     if (credentials) for ([_][]const u8{ ".zsh_history", ".bash_history", ".local/share/fish/fish_history" }) |rel| {
         if (s.expired()) break;

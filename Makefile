@@ -63,20 +63,24 @@ test: test-unit ## Run all default contracts, including Zig integration
 test-all: test ## Run all available tests (no external suites yet)
 
 .PHONY: build
-build: check-zig check test ## Wait for gates, then build release-safe binary with commit-count version
+build: check-zig check test ## Wait for gates, then build release-safe binaries with commit-count version
 	@version=$$($(VERSION_SCRIPT) build-version) || exit 2; \
 	zig build -Doptimize=ReleaseSafe -Dversion="$$version"
 	@mkdir -p bin
 	@install -m 755 zig-out/bin/jeeves bin/jeeves
+	@install -m 755 zig-out/bin/jeeves-spring-clean bin/jeeves-spring-clean
+	@install -m 755 zig-out/bin/jeeves-session-learning bin/jeeves-session-learning
 
 .PHONY: install
-install: build ## Build with gates, then install jeeves to BINDIR (default ~/.local/bin)
+install: build ## Build with gates, then install jeeves binaries to BINDIR (default ~/.local/bin)
 	@install -d "$(BINDIR)"
 	@install -m 755 bin/jeeves "$(BINDIR)/jeeves"
+	@install -m 755 bin/jeeves-spring-clean "$(BINDIR)/jeeves-spring-clean"
+	@install -m 755 bin/jeeves-session-learning "$(BINDIR)/jeeves-session-learning"
 
 .PHONY: uninstall
-uninstall: ## Remove only the installed jeeves executable without building
-	@rm -f -- "$(BINDIR)/jeeves"
+uninstall: ## Remove installed jeeves executables without building
+	@rm -f -- "$(BINDIR)/jeeves" "$(BINDIR)/jeeves-spring-clean" "$(BINDIR)/jeeves-session-learning"
 
 # Go reference: 23132157dcefcfeee8c2ac4f503b9ef83657dffc (scripts/reference.py).
 .PHONY: compare-go

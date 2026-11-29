@@ -95,6 +95,14 @@ pub fn run(s: *spring.Scan, path: []const u8, credential: bool, usage: bool) !St
     var line: std.array_list.Managed(u8) = .init(s.i.r.a);
     defer line.deinit();
     var session: []const u8 = std.fs.path.stem(path);
+    if (std.fs.path.dirname(path)) |logs_dir| if (std.mem.eql(u8, std.fs.path.basename(logs_dir), "logs")) {
+        if (std.fs.path.dirname(logs_dir)) |sys_dir| if (std.mem.eql(u8, std.fs.path.basename(sys_dir), ".system_generated")) {
+            if (std.fs.path.dirname(sys_dir)) |conv_dir| {
+                const conv = std.fs.path.basename(conv_dir);
+                if (conv.len > 0) session = conv;
+            }
+        };
+    };
     var key: std.array_list.Managed(u8) = .init(s.i.r.a);
     defer key.deinit();
     var key_line: usize = 0;
@@ -144,6 +152,7 @@ pub fn run(s: *spring.Scan, path: []const u8, credential: bool, usage: bool) !St
             if (decoded) |*record| {
                 result.json_records += 1;
                 stamp = spring.string(spring.field(record.*, "timestamp"));
+                if (stamp.len == 0) stamp = spring.string(spring.field(record.*, "created_at"));
                 if (stamp.len == 0) stamp = spring.string(spring.field(spring.field(record.*, "message"), "timestamp"));
                 const id = spring.string(spring.field(record.*, "sessionId"));
                 if (id.len > 0) session = try s.i.r.a.dupe(u8, id);

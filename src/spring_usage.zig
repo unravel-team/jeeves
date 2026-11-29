@@ -194,11 +194,9 @@ pub fn annotate(s: *spring.Scan, rows: *V, section: []const u8, complete: bool, 
             if (u.count == 0) try spring.appendFlag(s.i, row, "no_observed_usage_in_window");
         } else try spring.appendFlag(s.i, row, if (u.count == 0) "usage_unknown" else "usage_partial");
         if (sh) try spring.appendFlag(s.i, row, "usage_shared_between_configurations");
-        var value = try @import("json_order.zig").record(s.i.r.a, u.*);
-        // Go omits optional usage evidence fields rather than emitting null.
+        var value = try spring.maps.value(s.i, u.*);
         if (u.last_used == null) _ = value.object.orderedRemove("last_used");
         if (u.records_skipped == null) _ = value.object.orderedRemove("records_skipped");
         try row.object.put(s.i.r.a, "usage", value);
-        @import("json_order.zig").object(row);
     }
 }

@@ -19,10 +19,13 @@ def main():
     for arch, target in (("arm64", "aarch64-macos"), ("amd64", "x86_64-macos")):
         prefix = ROOT / ".agents/plans" / ("release-" + arch)
         subprocess.run(["zig", "build", "-Dtarget=" + target, "-Doptimize=ReleaseSafe", "-Dversion=" + version, "--prefix", str(prefix)], cwd=ROOT, check=True)
-        binary = prefix / "bin/jeeves"
-        archive = dist / f"jeeves_{version}_darwin_{arch}.tar.gz"
         with tarfile.open(archive, "w:gz") as tar:
-            for path, name, mode in ((binary, "jeeves", 0o755), (ROOT / "LICENSE", "LICENSE", 0o644)):
+            for path, name, mode in (
+                (prefix / "bin/jeeves", "jeeves", 0o755),
+                (prefix / "bin/jeeves-spring-clean", "jeeves-spring-clean", 0o755),
+                (prefix / "bin/jeeves-session-learning", "jeeves-session-learning", 0o755),
+                (ROOT / "LICENSE", "LICENSE", 0o644),
+            ):
                 info = tar.gettarinfo(str(path), arcname=name)
                 info.mode, info.uid, info.gid, info.uname, info.gname = mode, 0, 0, "", ""
                 with path.open("rb") as source:

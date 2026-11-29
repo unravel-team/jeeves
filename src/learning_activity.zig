@@ -7,7 +7,7 @@ const Instance = @import("instance.zig").Instance;
 const state = @import("state.zig");
 const Dir = std.Io.Dir;
 const Clock = struct { fingerprint: []const u8, quiet_since: f64, checked_at: f64, dispatched: bool = false };
-pub const Sources = struct { pi: []const u8 = "", claude: []const u8 = "", claude_live: []const u8 = "" };
+pub const Sources = struct { pi: []const u8 = "", claude: []const u8 = "", claude_live: []const u8 = "", agy: []const u8 = "" };
 const Kind = enum { session, live, inbox };
 
 const strings = @import("session_extract.zig");
@@ -38,6 +38,17 @@ fn coordinatorName(i: Instance, names: *IDs, path: []const u8, name: []const u8)
     }
 }
 fn coordinatorIDs(i: Instance, root: []const u8, ids: *IDs) !void {
+    // Also exclude explicitly recorded coordinator sessions (e.g., agy conversation IDs).
+    if (try i.r.read(try i.r.path(&.{ i.base_state, "coordinator-sessions.jsonl" }))) |bytes| {
+        var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
+        while (lines.next()) |line| {
+            const record = i.r.json(std.json.Value, line) catch continue;
+            const id = strings.string(strings.field(record, "session_id"));
+            if (id.len > 0) try ids.put(id, {});
+            const conv = strings.string(strings.field(record, "conversation_id"));
+            if (conv.len > 0) try ids.put(conv, {});
+        }
+    }
     if (root.len == 0) return;
     var names: IDs = .init(i.r.a);
     try coordinatorName(i, &names, try i.r.path(&.{ i.base_state, "manager.json" }), i.main_name);
@@ -139,7 +150,7 @@ fn fingerprint(i: Instance, sources: Sources) ![]const u8 {
     const watchdog_ids = try watchdogIDs(i);
     var session_ids = try watchdog_ids.clone();
     try coordinatorIDs(i, sources.claude_live, &session_ids);
-    for ([_][]const u8{ sources.pi, sources.claude }) |root| try tree(i, root, .session, session_ids, &rows);
+    for ([_][]const u8{ sources.pi, sources.claude, sources.agy }) |root| try tree(i, root, .session, session_ids, &rows);
     try tree(i, sources.claude_live, .live, session_ids, &rows);
     // Coordinator messages remain activity; only watchdog messages are automated.
     for ([_][]const u8{ "intercom", "deputies", "workers" }) |part| try tree(i, try i.r.path(&.{ i.base_state, part }), .inbox, watchdog_ids, &rows);

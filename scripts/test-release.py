@@ -25,9 +25,12 @@ for line in lines:
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest
     with tarfile.open(archive, "r:gz") as tar:
         members = tar.getmembers()
-        assert len(members) == 2 and {member.name for member in members} == {"jeeves", "LICENSE"}
+        assert {member.name for member in members} == {"jeeves", "jeeves-spring-clean", "jeeves-session-learning", "LICENSE"}
         binary, license = tar.getmember("jeeves"), tar.getmember("LICENSE")
         assert binary.isfile() and binary.mode == 0o755
+        for helper_name in ("jeeves-spring-clean", "jeeves-session-learning"):
+            helper = tar.getmember(helper_name)
+            assert helper.isfile() and helper.mode == 0o755
         assert license.isfile() and license.mode == 0o644
         assert tar.extractfile(license).read() == (ROOT / "LICENSE").read_bytes(), "wrong license bytes"
         data = tar.extractfile(binary).read()

@@ -224,7 +224,6 @@ pub fn run(i: Instance, o: Options) !V {
         s.section = name;
         s.deadline = clock(i) + 30000000000;
         const rows = if (std.mem.eql(u8, name, "processes")) try @import("spring_processes.zig").run(&s) else if (std.mem.eql(u8, name, "other")) try @import("spring_other.zig").run(&s) else if (std.mem.eql(u8, name, "skills")) try @import("spring_agents.zig").skills(&s) else try @import("spring_agents.zig").mcp(&s);
-        for (rows) |*row| @import("json_order.zig").object(row);
         try sections.object.put(i.r.a, name, .{ .array = .fromOwnedSlice(i.r.a, rows) });
         if (s.expired()) try s.problem(name, "section time budget exhausted; inventory is partial");
     }
@@ -238,21 +237,17 @@ pub fn run(i: Instance, o: Options) !V {
         if (credentials) {
             s.deadline = clock(i) + 30000000000;
             try @import("spring_repository.zig").annotate(&s);
-            try summaries.object.put(i.r.a, "credentials", try @import("json_order.zig").record(i.r.a, summary));
+            try summaries.object.put(i.r.a, "credentials", try maps.value(i, summary));
             try maps.put(i, &sections, "credentials", try @import("spring_credentials.zig").rows(&s));
         }
         if (usage) {
-            try summaries.object.put(i.r.a, "transcripts", try @import("json_order.zig").record(i.r.a, summary));
+            try summaries.object.put(i.r.a, "transcripts", try maps.value(i, summary));
             for ([_][]const u8{ "mcp_servers", "skills" }) |name| if (sections.object.getPtr(name)) |rows_| {
                 try @import("spring_usage.zig").annotate(&s, rows_, name, summary.read_complete, summary.records_skipped);
             };
         }
     }
-    @import("json_order.zig").object(&sections);
-    @import("json_order.zig").object(&summaries);
     const out = .{ .generated = try @import("session_learning.zig").formatTime(i.r, @intCast(@divFloor(now, 1000000000))), .since = try @import("session_learning.zig").formatTime(i.r, @intCast(@divFloor(since, 1000000000))), .sections = sections, .summaries = summaries, .errors = errors.items };
     const encoded = try std.json.Stringify.valueAlloc(i.r.a, out, .{});
-    // Go decodes the redacted report into any, converting every object to a map.
-    // Match that final boundary, including summaries and nested item records.
     return i.r.json(V, try @import("spring_credentials.zig").safe(i.r, encoded));
 }

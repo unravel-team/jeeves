@@ -1,8 +1,8 @@
 /** Embedded bridge. Only listen talks to the installed pi-intercom broker client.
- * Go owns instance resolution, asset extraction and the exclusive listener lock.
- * Other commands use the listener's local control socket, preserving one identity.
+ * Jeeves owns instance resolution, asset extraction, the exclusive listener lock,
+ * and native Zig control-socket clients (list/send/ask/reply).
  */
-import { appendFileSync, chmodSync, mkdirSync, rmSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -16,6 +16,7 @@ const SESSION_ID = context.session_id;
 const STATE = join(context.state_dir, "intercom");
 const CONTROL = join(STATE, "control.sock");
 const INBOX = join(STATE, "inbox.jsonl");
+const ASKS = join(STATE, "asks.json");
 
 type Request =
   | { op: "list" }
@@ -30,6 +31,27 @@ function emit(event: Record<string, unknown>) {
   // stdout wakes the watching agent; the inbox file survives that agent's restarts.
   appendFileSync(INBOX, line + "\n", { mode: 0o600 });
   process.stdout.write(line + "\n");
+}
+
+function loadAsks(): Map<string, string> {
+  const map = new Map<string, string>();
+  try {
+    const raw = JSON.parse(readFileSync(ASKS, "utf8"));
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      for (const [k, v] of Object.entries(raw)) {
+        if (typeof v === "string" && k.length > 0 && v.length > 0) map.set(k, v);
+      }
+    }
+  } catch {
+    // Missing or unreadable asks.json starts fresh without blocking startup.
+  }
+  return map;
+}
+
+function saveAsks(asks: Map<string, string>) {
+  const tmp = `${ASKS}.tmp.${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(Object.fromEntries(asks), null, 2) + "\n", { mode: 0o600 });
+  renameSync(tmp, ASKS);
 }
 
 function request(body: Request): Promise<Response> {
@@ -74,8 +96,8 @@ async function listen(): Promise<never> {
     if (typeof IntercomClient.prototype[method] !== "function") throw new Error(`unsupported pi-intercom client: ${method}`);
   }
 
-  // Inbound asks we may answer: message id -> sender session id.
-  const asks = new Map<string, string>();
+  // Inbound asks we may answer: message id -> sender session id (persisted across restarts).
+  const asks = loadAsks();
   let client: InstanceType<typeof IntercomClient> | null = null;
 
   const connectOnce = async () => {
@@ -85,7 +107,14 @@ async function listen(): Promise<never> {
     next.on("message", (from: { id: string; name?: string; cwd: string }, message: {
       id: string; replyTo?: string; expectsReply?: boolean; content: { text: string; attachments?: unknown[] };
     }) => {
-      if (message.expectsReply) asks.set(message.id, from.id);
+      if (message.expectsReply) {
+        asks.set(message.id, from.id);
+        try {
+          saveAsks(asks);
+        } catch {
+          // Keep in-memory routing even if persistence fails.
+        }
+      }
       emit({
         event: "message", id: message.id, from: from.name ?? from.id, from_id: from.id, cwd: from.cwd,
         ...(message.replyTo ? { reply_to: message.replyTo } : {}),
@@ -148,7 +177,14 @@ async function listen(): Promise<never> {
     const { to, ...message } = options;
     const result = await client.send(to, message);
     if (!result.delivered) return { ok: false, error: result.reason ?? "delivery failed" };
-    if (body.op === "reply") asks.delete(body.id);
+    if (body.op === "reply") {
+      asks.delete(body.id);
+      try {
+        saveAsks(asks);
+      } catch {
+        // Delivery succeeded; do not fail reply after the fact.
+      }
+    }
     return { ok: true, id: result.id, delivery: result.delivery ?? "delivered" };
   };
 
@@ -183,60 +219,9 @@ async function listen(): Promise<never> {
   return new Promise<never>(() => {});
 }
 
-function parse(argv: string[]) {
-  const [command, ...rest] = argv;
-  const flags: Record<string, string | boolean> = {};
-  for (let i = 0; i < rest.length; i++) {
-    const key = rest[i];
-    if (!key.startsWith("--")) throw new Error(`unexpected argument: ${key}`);
-    if (key === "--no-wake") flags.noWake = true;
-    else if (i + 1 < rest.length) flags[key.slice(2)] = rest[++i];
-    else throw new Error(`${key} needs a value`);
-  }
-  const allowed: Record<string, string[]> = {
-    listen: [], list: [], send: ["to", "text", "noWake"], ask: ["to", "text", "noWake"], reply: ["id", "text"],
-  };
-  if (!allowed[command]) throw new Error("usage: jeeves intercom <listen|list|send|ask|reply>");
-  for (const key of Object.keys(flags)) if (!allowed[command].includes(key)) throw new Error(`unexpected flag: ${key}`);
-  return { command, flags };
-}
-
-async function text(value: string | boolean | undefined): Promise<string> {
-  if (typeof value !== "string" || value.length === 0) throw new Error("--text is required (use - to read stdin)");
-  if (value !== "-") return value;
-  let input = "";
-  for await (const chunk of process.stdin) input += chunk;
-  return input.trimEnd();
-}
-
 async function main(argv: string[]): Promise<number> {
-  const { command, flags } = parse(argv);
-  const required = (key: string) => {
-    if (typeof flags[key] !== "string") throw new Error(`--${key} is required`);
-    return flags[key] as string;
-  };
-  let response: Response;
-  switch (command) {
-    case "listen":
-      return listen();
-    case "list":
-      response = await request({ op: "list" });
-      break;
-    case "send":
-    case "ask":
-      response = await request({
-        op: "send", to: required("to"), text: await text(flags.text),
-        ...(command === "ask" ? { expectsReply: true } : {}), ...(flags.noWake ? { noWake: true } : {}),
-      });
-      break;
-    case "reply":
-      response = await request({ op: "reply", id: required("id"), text: await text(flags.text) });
-      break;
-    default:
-      throw new Error("usage: jeeves intercom <listen|list|send|ask|reply> [--to <session>] [--id <message-id>] [--text <text|->] [--no-wake]");
-  }
-  process.stdout.write(JSON.stringify(response) + "\n");
-  return response.ok ? 0 : 1;
+  if (argv.length === 1 && argv[0] === "listen") return listen();
+  throw new Error("usage: jeeves intercom listen");
 }
 
 main(process.argv.slice(2)).then(

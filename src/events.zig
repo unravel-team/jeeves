@@ -2,45 +2,102 @@
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
 const Instance = @import("instance.zig").Instance;
+const Runtime = @import("runtime.zig").Runtime;
 const state = @import("state.zig");
+const projects_watch = @import("projects_watch.zig");
 
-pub fn run(original: Instance, out: *std.Io.Writer, follow: bool, poll: f64) !void {
+const CursorEntry = struct {
+    inode: ?u64 = null,
+    offset: u64 = 0,
+};
+
+pub const Mode = enum { once, follow, wait };
+
+pub fn run(original: Instance, out: *std.Io.Writer, mode: Mode, poll: f64, include_projects: bool) !void {
     const scope = try @import("worker_intercom.zig").resolve(original);
     if (scope.owner) |owner| {
-        try @import("worker_intercom.zig").runUntilExit(owner, original.r, drain, .{ scope.instance, out, follow, poll, true });
-    } else try drain(scope.instance, out, follow, poll, false);
+        try @import("worker_intercom.zig").runUntilExit(owner, original.r, drain, .{ scope.instance, out, mode, poll, true, false });
+    } else try drain(scope.instance, out, mode, poll, false, include_projects);
 }
-fn drain(i: Instance, out: *std.Io.Writer, follow: bool, poll: f64, worker: bool) !void {
+
+fn loadCursors(r: *Runtime, checkpoint: []const u8) !std.StringHashMap(CursorEntry) {
+    var map: std.StringHashMap(CursorEntry) = .init(r.a);
+    const bytes = (try r.read(checkpoint)) orelse return map;
+    const saved = try r.json(std.json.Value, bytes);
+    if (saved != .object) return r.fail("invalid event cursor", .{});
+    for (saved.object.keys(), saved.object.values()) |key, value| {
+        switch (value) {
+            .null => try map.put(key, .{ .inode = null, .offset = 0 }),
+            .integer => |n| {
+                if (n < 0) return r.fail("invalid negative cursor", .{});
+                try map.put(key, .{ .inode = null, .offset = @intCast(n) });
+            },
+            .object => |obj| {
+                const off = obj.get("offset") orelse return r.fail("invalid event cursor", .{});
+                if (off != .integer or off.integer < 0) return r.fail("invalid event cursor", .{});
+                var inode: ?u64 = null;
+                if (obj.get("inode")) |ino| switch (ino) {
+                    .null => {},
+                    .integer => |v| {
+                        if (v < 0) return r.fail("invalid event cursor", .{});
+                        inode = @intCast(v);
+                    },
+                    else => return r.fail("invalid event cursor", .{}),
+                };
+                try map.put(key, .{ .inode = inode, .offset = @intCast(off.integer) });
+            },
+            else => return r.fail("invalid event cursor", .{}),
+        }
+    }
+    return map;
+}
+
+fn saveCursors(r: *Runtime, checkpoint: []const u8, cursors: std.StringHashMap(CursorEntry)) !void {
+    var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var root: std.json.ObjectMap = .{};
+    var it = cursors.iterator();
+    while (it.next()) |entry| {
+        var obj: std.json.ObjectMap = .{};
+        if (entry.value_ptr.inode) |ino| try obj.put(a, "inode", .{ .integer = @intCast(ino) });
+        try obj.put(a, "offset", .{ .integer = @intCast(entry.value_ptr.offset) });
+        try root.put(a, entry.key_ptr.*, .{ .object = obj });
+    }
+    try state.atomicJSON(r, checkpoint, std.json.Value{ .object = root });
+}
+
+fn drain(i: Instance, out: *std.Io.Writer, mode: Mode, poll: f64, worker: bool, include_projects: bool) !void {
     const r = i.r;
     const held = try state.lock(r, try i.state("events.lock"), false);
     defer held.close(r.io);
-    var cursor: std.json.ObjectMap = .{};
     const checkpoint = try i.state("events-cursor.json");
-    if (try r.read(checkpoint)) |bytes| {
-        const saved = try r.json(std.json.Value, bytes);
-        if (saved != .object) return r.fail("invalid event cursor", .{});
-        cursor = saved.object;
-        for (cursor.values()) |*offset| {
-            if (offset.* == .null) offset.* = .{ .integer = 0 };
-            if (offset.* != .integer) return r.fail("invalid event cursor", .{});
-        }
-    }
+    var cursors = try loadCursors(r, checkpoint);
     const paths = [_][]const u8{ try i.state("events.jsonl"), try i.state("intercom/inbox.jsonl") };
+    const watch_projects = mode != .once and !worker and include_projects;
+    var proj_watcher = projects_watch.Watcher.init(std.heap.smp_allocator, 3);
+    defer proj_watcher.deinit();
+    var line: std.array_list.Managed(u8) = .init(std.heap.smp_allocator);
+    defer line.deinit();
     while (true) {
+        var cursor_dirty = false;
+        var emitted = false;
         for (if (worker) paths[1..] else paths[0..]) |path| {
             const f = std.Io.Dir.cwd().openFile(r.io, path, .{}) catch |err| switch (err) {
                 error.FileNotFound => continue,
                 else => return err,
             };
             defer f.close(r.io);
-            const previous = cursor.get(path) orelse std.json.Value{ .integer = 0 };
-            if (previous != .integer or previous.integer < 0) return r.fail("invalid negative cursor", .{});
-            var offset: u64 = @intCast(previous.integer);
-            if (offset > (try f.stat(r.io)).size) offset = 0;
+            const st = try f.stat(r.io);
+            const current_inode: u64 = @intCast(st.inode);
+            const prev = cursors.get(path) orelse CursorEntry{};
+            var offset = prev.offset;
+            // Reset to 0 if the file was replaced (different inode) or truncated.
+            if ((prev.inode != null and prev.inode.? != current_inode) or offset > st.size) offset = 0;
             var buffer: [16384]u8 = undefined;
-            var line: std.array_list.Managed(u8) = .init(std.heap.page_allocator);
-            defer line.deinit();
+            line.clearRetainingCapacity();
             var read_at = offset;
+            var advanced = false;
             while (true) {
                 const n = try f.readPositional(r.io, &.{&buffer}, read_at);
                 if (n == 0) break;
@@ -49,17 +106,40 @@ fn drain(i: Instance, out: *std.Io.Writer, follow: bool, poll: f64, worker: bool
                 for (buffer[0..n], 0..) |c, at| if (c == '\n') {
                     try line.appendSlice(buffer[begin .. at + 1]);
                     try out.writeAll(line.items);
-                    try out.flush();
                     offset += line.items.len;
-                    try cursor.put(r.a, path, .{ .integer = @intCast(offset) });
-                    try state.atomicMap(r, checkpoint, std.json.Value{ .object = cursor });
+                    advanced = true;
+                    emitted = true;
                     line.clearRetainingCapacity();
                     begin = at + 1;
                 };
                 try line.appendSlice(buffer[begin..n]);
             }
+            if (advanced) {
+                // Flush output before checkpointing the durable cursor (at-least-once delivery),
+                // batching fsyncs per drained burst instead of per single line.
+                try out.flush();
+                try cursors.put(path, .{ .inode = current_inode, .offset = offset });
+                cursor_dirty = true;
+            }
         }
-        if (!follow) return;
+        if (cursor_dirty) try saveCursors(r, checkpoint, cursors);
+        if (watch_projects) {
+            var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+            defer arena.deinit();
+            var scoped: Runtime = .{ .a = arena.allocator(), .io = r.io, .env = r.env };
+            var current = i;
+            current.r = &scoped;
+            const proj_emitted = proj_watcher.pollStep(current, out) catch |err| blk: {
+                if (err == error.Canceled or err == error.WriteFailed) return err;
+                try std.json.Stringify.value(.{ .@"error" = scoped.takeDiagnostic(err), .event = "projects-watch-error" }, .{}, out);
+                try out.writeByte('\n');
+                try out.flush();
+                break :blk true;
+            };
+            if (proj_emitted) emitted = true;
+        }
+        if (mode == .once) return;
+        if (mode == .wait and emitted) return;
         try std.Io.sleep(r.io, .fromNanoseconds(@intFromFloat(poll * 1e9)), .awake);
     }
 }

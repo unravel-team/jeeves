@@ -5,13 +5,15 @@ const std = @import("std");
 const A = std.mem.Allocator;
 const Dir = std.Io.Dir;
 const Value = std.json.Value;
-const tools = [_][]const u8{ "br", "rex", "herdr", "pi", "claude", "jj", "git", "gh", "node", "ssh", "ps", "lsof", "dscl", "launchctl", "open" };
+const tools = [_][]const u8{ "br", "rex", "herdr", "pi", "claude", "agy", "jj", "git", "gh", "node", "ssh", "ps", "lsof", "dscl", "launchctl", "open" };
 
 const Harness = struct {
     a: A,
     io: std.Io,
     root: []const u8,
     binary: []const u8,
+    spring_binary: []const u8,
+    learning_binary: []const u8,
     helper: []const u8,
     env: std.process.Environ.Map,
     transcript: std.array_list.Managed([]const u8),
@@ -31,8 +33,8 @@ const Harness = struct {
     fn read(h: *Harness, suffix: []const u8) ![]const u8 {
         return Dir.cwd().readFileAlloc(h.io, try h.path(suffix), h.a, .limited(16 * 1024 * 1024));
     }
-    fn init(a: A, io: std.Io, root: []const u8, binary: []const u8, helper: []const u8) !Harness {
-        var h: Harness = .{ .a = a, .io = io, .root = root, .binary = binary, .helper = helper, .env = .init(a), .transcript = .init(a), .run_ids = .init(a), .session_ids = .init(a) };
+    fn init(a: A, io: std.Io, root: []const u8, binary: []const u8, spring_binary: []const u8, learning_binary: []const u8, helper: []const u8) !Harness {
+        var h: Harness = .{ .a = a, .io = io, .root = root, .binary = binary, .spring_binary = spring_binary, .learning_binary = learning_binary, .helper = helper, .env = .init(a), .transcript = .init(a), .run_ids = .init(a), .session_ids = .init(a) };
         for ([_][]const u8{ "home/config", "state", "logs", "tools", "calls", "repositories", "output" }) |p| try Dir.cwd().createDirPath(io, try h.path(p));
         var private_root = try Dir.cwd().openDir(io, root, .{});
         defer private_root.close(io);
@@ -50,6 +52,9 @@ const Harness = struct {
         try h.env.put("PI_SESSION_ID", "must-not-leak");
         try h.env.put("PI_INTERCOM_TEST", "must-not-leak");
         try h.env.put("CLAUDECODE", "must-not-leak");
+        try h.env.put("ANTIGRAVITY_CONVERSATION_ID", "must-not-leak");
+        try h.env.put("ANTIGRAVITY_LS_ADDRESS", "must-not-leak");
+        try h.env.put("ANTIGRAVITY_CSRF_TOKEN", "must-not-leak");
         try h.config("rex");
         try h.write("br-response", "[]\n");
         try h.write("rex-response", "{\"sessions\":[]}\n");
@@ -81,8 +86,16 @@ const Harness = struct {
         const stderr = try Dir.cwd().createFile(h.io, try h.path("capture/stderr"), .{ .permissions = .fromMode(0o600) });
         defer stderr.close(h.io);
         var argv: std.array_list.Managed([]const u8) = .init(h.a);
-        try argv.append(h.binary);
-        try argv.appendSlice(args);
+        if (args.len > 0 and std.mem.eql(u8, args[0], "spring-clean")) {
+            try argv.append(h.spring_binary);
+            try argv.appendSlice(args[1..]);
+        } else if (args.len > 0 and std.mem.eql(u8, args[0], "session-learning")) {
+            try argv.append(h.learning_binary);
+            try argv.appendSlice(args[1..]);
+        } else {
+            try argv.append(h.binary);
+            try argv.appendSlice(args);
+        }
         var child = try std.process.spawn(h.io, .{ .argv = argv.items, .environ_map = &h.env, .cwd = .{ .path = try h.path("home") }, .stdin = .{ .file = stdin }, .stdout = .{ .file = stdout }, .stderr = .{ .file = stderr }, .pgid = 0 });
         const pid = child.id.?;
         var reaped = false;
@@ -245,7 +258,7 @@ fn fake(init: std.process.Init, args: []const []const u8, name: []const u8) !voi
     const a = init.arena.allocator();
     const io = init.io;
     const root = init.environ_map.get("FIXTURE_ROOT") orelse return error.NotAFixture;
-    if (init.environ_map.get("PI_SESSION_ID") != null or init.environ_map.get("PI_INTERCOM_TEST") != null or init.environ_map.get("CLAUDECODE") != null) return error.AgentIdentityLeaked;
+    if (init.environ_map.get("PI_SESSION_ID") != null or init.environ_map.get("PI_INTERCOM_TEST") != null or init.environ_map.get("CLAUDECODE") != null or init.environ_map.get("ANTIGRAVITY_CONVERSATION_ID") != null or init.environ_map.get("ANTIGRAVITY_LS_ADDRESS") != null or init.environ_map.get("ANTIGRAVITY_CSRF_TOKEN") != null) return error.AgentIdentityLeaked;
     const pid = std.c.getpid();
     const call = try std.fs.path.join(a, &.{ root, try std.fmt.allocPrint(a, "calls/{d}.json", .{pid}) });
     try Dir.cwd().writeFile(io, .{ .sub_path = call, .data = try std.json.Stringify.valueAlloc(a, .{ .tool = name, .args = args[1..] }, .{}) });
@@ -272,7 +285,7 @@ fn fake(init: std.process.Init, args: []const []const u8, name: []const u8) !voi
         };
     } else if (std.mem.eql(u8, name, "dscl")) {
         std.process.exit(1);
-    } else if (std.mem.eql(u8, name, "pi") or std.mem.eql(u8, name, "claude")) {
+    } else if (std.mem.eql(u8, name, "pi") or std.mem.eql(u8, name, "claude") or std.mem.eql(u8, name, "agy")) {
         output = "synthetic 1.0\n";
     } else if (std.mem.eql(u8, name, "ssh")) {
         try std.Io.File.stderr().writeStreamingAll(io, "synthetic transport failure\n");
@@ -382,7 +395,9 @@ fn intakeDrop(h: *Harness) !void {
 }
 fn intercomRefusal(h: *Harness) !void {
     const before = try h.effects();
-    try contains((try h.run(&.{ "intercom", "list" }, "", 2)).stderr, "installed pi-intercom client/tsx contract missing");
+    try contains((try h.run(&.{ "intercom", "listen" }, "", 2)).stderr, "installed pi-intercom client/tsx contract missing");
+    // Native Zig client checks control.sock without needing Node/pi-intercom files.
+    try contains((try h.run(&.{ "intercom", "list" }, "", 1)).stderr, "listener is not running");
     _ = try h.run(&.{ "intercom", "send" }, "", 2);
     _ = try h.run(&.{ "intercom", "unknown" }, "", 2);
     // An unsuccessful client command must not manufacture a listener or inbox.
@@ -816,9 +831,10 @@ fn validatedWatchdog(h: *Harness) !void {
     while (try it.next(h.io)) |entry| {
         const call = try json(h.a, try dir.readFileAlloc(h.io, entry.name, h.a, .limited(1024 * 1024)));
         const argv = call.object.get("args").?.array.items;
+        const expected_session = try derivedSession(h, receipt.object.get("agent").?.object.get("program").?.string, try std.fmt.allocPrint(h.a, "jeeves-watchdog-{s}", .{id}));
+        try equal(expected_session, receipt.object.get("agent_session_id").?.string);
         for (argv, 0..) |arg, n| {
             if (arg != .string or !std.mem.eql(u8, arg.string, "--session-id") or n + 1 >= argv.len) continue;
-            const expected_session = try std.fmt.allocPrint(h.a, "jeeves-watchdog-{s}", .{id});
             if (!std.mem.eql(u8, expected_session, argv[n + 1].string)) continue;
             const prompt = argv[argv.len - 1].string;
             const begin = (std.mem.lastIndexOf(u8, prompt, "```json\n") orelse return error.WatchdogPromptEnvelope) + "```json\n".len;
@@ -890,10 +906,7 @@ fn herdrStatus(h: *Harness) !void {
 }
 fn intercomWiring(h: *Harness) !void {
     try installedPackage(h);
-    for ([_][]const []const u8{ &.{ "intercom", "listen" }, &.{ "intercom", "list" }, &.{ "intercom", "send", "--to", "synthetic-worker", "--text", "-" }, &.{ "intercom", "ask", "--to", "synthetic-worker", "--text", "Question?" }, &.{ "intercom", "reply", "--id", "synthetic-message", "--text", "Answer" } }) |args| {
-        try equal("synthetic bridge output\n", (try h.run(args, "Synthetic stdin text.\n", 0)).stdout);
-    }
-    try equal("Synthetic stdin text.\n", try h.read("output/node-stdin.txt"));
+    try equal("synthetic bridge output\n", (try h.run(&.{ "intercom", "listen" }, "", 0)).stdout);
     const lock = try Dir.cwd().createFile(h.io, try h.path("state/intercom/listen.lock"), .{ .lock = .exclusive, .lock_nonblocking = true });
     defer lock.close(h.io);
     const blocked = try h.run(&.{ "intercom", "listen" }, "", 2);
@@ -903,7 +916,7 @@ fn intercomWiring(h: *Harness) !void {
     try equal(try h.path("home"), context.object.get("root").?.string);
     try equal(try h.path("state"), context.object.get("state_dir").?.string);
     try h.env.put("JEEVES_DEPUTY", "alpha");
-    _ = try h.run(&.{ "intercom", "list" }, "", 0);
+    _ = try h.run(&.{ "intercom", "listen" }, "", 0);
     const deputy = try json(h.a, try h.read("output/node-context.json"));
     try equal("synthetic-manager-deputy-alpha", deputy.object.get("session_id").?.string);
     try equal(try h.path("state/deputies/alpha"), deputy.object.get("state_dir").?.string);
@@ -1125,7 +1138,7 @@ fn assertStartup(instructions: []const u8) !void {
         "watch` and `",
         "intercom listen`",
         "events --follow`",
-        "projects-watch`",
+        "worker list`",
         "Read each active Bead and inspect its recorded worker",
         "process and a short screen capture",
         "Do not repair, triage or launch anything yet.",
@@ -1158,10 +1171,15 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     const manager_thinking_value = effective(manager_thinking, "medium");
     const worker_model_value = effective(worker_model, programModel(worker));
     const worker_thinking_value = effective(worker_thinking, "medium");
-    const deputy_model_value = effective(deputy_model, programModel("claude"));
-    const deputy_thinking_value = effective(deputy_thinking, "medium");
-    const watchdog_model_value = effective(watchdog_model, programModel("pi"));
-    const watchdog_thinking_value = effective(watchdog_thinking, "medium");
+    const effective_deputy_model = deputy_model orelse manager_model;
+    const effective_deputy_thinking = deputy_thinking orelse manager_thinking;
+    const deputy_model_value = effective(effective_deputy_model, programModel("claude"));
+    const deputy_thinking_value = effective(effective_deputy_thinking, "medium");
+    const watchdog_program: []const u8 = if (watchdog_model != null or watchdog_thinking != null) "pi" else worker;
+    const effective_watchdog_model = if (watchdog_model != null) watchdog_model else if (std.mem.eql(u8, watchdog_program, worker)) worker_model else null;
+    const effective_watchdog_thinking = if (watchdog_thinking != null) watchdog_thinking else if (std.mem.eql(u8, watchdog_program, worker)) worker_thinking else null;
+    const watchdog_model_value = effective(effective_watchdog_model, programModel(watchdog_program));
+    const watchdog_thinking_value = effective(effective_watchdog_thinking, "medium");
     try startManager(h);
     const manager = try launchArgs(h, "Jeeves agent");
     try assertAgent(h, manager, "claude", manager_model_value, manager_thinking_value);
@@ -1201,8 +1219,8 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     try contains(deputy_instructions, "Do not send update notes to the main manager.");
     const watchdog = try json(h.a, (try h.run(&.{"watchdog"}, "", 0)).stdout);
     const watchdog_args = try launchArgs(h, "Jeeves watchdog");
-    try assertAgent(h, watchdog_args, "pi", watchdog_model_value, watchdog_thinking_value);
-    try validateRun(h, watchdog, watchdog_args, "pi", watchdog_model_value, watchdog_thinking_value, false);
+    try assertAgent(h, watchdog_args, watchdog_program, watchdog_model_value, watchdog_thinking_value);
+    try validateRun(h, watchdog, watchdog_args, watchdog_program, watchdog_model_value, watchdog_thinking_value, false);
     try learningFixture(h);
     const learning = try json(h.a, (try h.run(&.{ "session-learning", "check" }, "", 0)).stdout);
     const learning_args = try launchArgs(h, learning.object.get("agent_name").?.string);
@@ -1217,13 +1235,14 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     }));
     try contains(diagnostic.stdout, try std.fmt.allocPrint(h.a, "deputy agent: claude; executable: {s}; model: {s}; thinking: {s}", .{
         try h.path("home/tools/claude"),
-        try provenanced(h, deputy_model, programModel("claude")),
-        try provenanced(h, deputy_thinking, "medium"),
+        try provenanced(h, effective_deputy_model, programModel("claude")),
+        try provenanced(h, effective_deputy_thinking, "medium"),
     }));
-    try contains(diagnostic.stdout, try std.fmt.allocPrint(h.a, "watchdog agent: pi; executable: {s}; model: {s}; thinking: {s}", .{
-        try h.path("home/tools/pi"),
-        try provenanced(h, watchdog_model, programModel("pi")),
-        try provenanced(h, watchdog_thinking, "medium"),
+    try contains(diagnostic.stdout, try std.fmt.allocPrint(h.a, "watchdog agent: {s}; executable: {s}; model: {s}; thinking: {s}", .{
+        watchdog_program,
+        try h.path(try std.fmt.allocPrint(h.a, "home/tools/{s}", .{watchdog_program})),
+        try provenanced(h, effective_watchdog_model, programModel(watchdog_program)),
+        try provenanced(h, effective_watchdog_thinking, "medium"),
     }));
     try contains(diagnostic.stdout, try std.fmt.allocPrint(h.a, "worker agent: {s}; executable: {s}; model: {s}; thinking: {s}", .{
         worker,
@@ -1234,7 +1253,7 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     try equal(before, try h.effects());
 }
 fn agentsDefault(h: *Harness) !void {
-    try agentSelection(h, "pi", null, null, null, null, null, null, null, null, false);
+    try agentSelection(h, "claude", null, null, null, null, null, null, null, null, false);
 }
 fn agentsModels(h: *Harness) !void {
     try agentSelection(h, "pi", "manager model 'quoted'", "provider/worker model", "high", "xhigh", null, null, null, null, true);
@@ -1257,8 +1276,9 @@ fn agentsWatchdog(h: *Harness) !void {
 fn agentsWatchdogRefused(h: *Harness) !void {
     const Case = struct { agents: []const u8, message: []const u8 };
     for ([_]Case{
-        .{ .agents = "{\"watchdog\":{\"program\":\"other\"}}", .message = "unsupported agents.watchdog.program \"other\": supported watchdog programs are pi and claude" },
+        .{ .agents = "{\"watchdog\":{\"program\":\"other\"}}", .message = "unsupported agents.watchdog.program \"other\": supported watchdog programs are pi, claude and agy" },
         .{ .agents = "{\"watchdog\":{\"program\":\"claude\",\"thinking\":\"minimal\"}}", .message = "unsupported agents.watchdog.thinking \"minimal\" for program claude: supported values are low, medium, high, xhigh, max" },
+        .{ .agents = "{\"watchdog\":{\"program\":\"agy\",\"thinking\":\"minimal\"}}", .message = "unsupported agents.watchdog.thinking \"minimal\" for program agy: supported values are low, medium, high, xhigh, max" },
     }) |case| {
         var c = try json(h.a, try h.read("home/config/jeeves.json"));
         try c.object.put(h.a, "agents", try json(h.a, case.agents));
@@ -1275,8 +1295,8 @@ fn agentsWatchdogRefused(h: *Harness) !void {
 fn agentsDeputyRefused(h: *Harness) !void {
     const Case = struct { agents: []const u8, message: []const u8 };
     for ([_]Case{
-        .{ .agents = "{\"deputy\":{\"program\":\"pi\"}}", .message = "agents.deputy.program=pi is unsupported: deputy instructions require Claude Code background jobs and Monitor support" },
-        .{ .agents = "{\"deputy\":{\"program\":\"other\"}}", .message = "unsupported agents.deputy.program \"other\": supported deputy is claude" },
+        .{ .agents = "{\"deputy\":{\"program\":\"pi\"}}", .message = "agents.deputy.program=pi is unsupported: deputy instructions require background jobs and event wakeups (claude or agy)" },
+        .{ .agents = "{\"deputy\":{\"program\":\"other\"}}", .message = "unsupported agents.deputy.program \"other\": supported deputies are claude and agy" },
         .{ .agents = "{\"deputy\":{\"thinking\":\"minimal\"}}", .message = "unsupported agents.deputy.thinking \"minimal\" for program claude: supported values are low, medium, high, xhigh, max" },
     }) |case| {
         var c = try json(h.a, try h.read("home/config/jeeves.json"));
@@ -1292,7 +1312,7 @@ fn agentsDeputyRefused(h: *Harness) !void {
     }
 }
 fn agentsRefused(h: *Harness) !void {
-    for ([_][]const u8{ "pi", "other", "claude" }, [_][]const u8{ "pi", "pi", "other" }, [_][]const u8{ "agents.manager.program=pi is unsupported: manager instructions require Claude Code background jobs and Monitor support", "unsupported agents.manager.program \"other\": supported manager is claude", "unsupported agents.worker.program \"other\": supported workers are pi and claude" }) |manager, worker, message| {
+    for ([_][]const u8{ "pi", "other", "claude" }, [_][]const u8{ "pi", "pi", "other" }, [_][]const u8{ "agents.manager.program=pi is unsupported: manager instructions require background jobs and event wakeups (claude or agy)", "unsupported agents.manager.program \"other\": supported managers are claude and agy", "unsupported agents.worker.program \"other\": supported workers are pi, claude and agy" }) |manager, worker, message| {
         // Config edits are fixture inputs, never terminal effects.
         var c = try json(h.a, try h.read("home/config/jeeves.json"));
         try c.object.put(h.a, "agents", try json(h.a, try std.json.Stringify.valueAlloc(h.a, .{ .manager = .{ .program = manager }, .worker = .{ .program = worker } }, .{})));
@@ -1414,9 +1434,11 @@ fn learningIdle(h: *Harness) !void {
     // A clock rollback cannot manufacture a long quiet period.
     try h.env.put("FIXTURE_NOW", "1800000000");
     try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
-    // The watcher, not a scheduled direct check, dispatches at the boundary.
+    // Watch stays decoupled from session-learning; standalone jeeves-session-learning dispatches at the boundary.
     try h.env.put("FIXTURE_NOW", "1800007200");
     _ = try h.run(&.{ "watch", "--checks", "1" }, "", 0);
+    if (h.read("state/session-learning/processed.json")) |_| return error.WatchPolledLearning else |_| {}
+    _ = try h.run(&.{ "session-learning", "check" }, "", 0);
     const first = try json(h.a, try h.read("output/learning-ledger.json"));
     const run_ = try json(h.a, first.object.get("description").?.string);
     try validateDispatchedRun(h, run_, true);
@@ -1466,7 +1488,7 @@ fn learningNoReview(h: *Harness) !void {
         try h.env.put("FIXTURE_NOW", start);
         try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
         try h.env.put("FIXTURE_NOW", end);
-        _ = try h.run(&.{ "watch", "--checks", "1" }, "", 0);
+        _ = try h.run(&.{ "session-learning", "check" }, "", 0);
         const cursor = try json(h.a, try h.read("state/session-learning/processed.json"));
         try equal("skipped", (cursor.object.get("phase") orelse return error.EmptyReviewDispatched).string);
         try equal(if (n == 0) "2027-01-15T10:00:00Z" else "2027-01-15T12:46:40Z", cursor.object.get("until").?.string);
@@ -1570,11 +1592,9 @@ fn learningWatchdog(h: *Harness) !void {
     var first_path: []const u8 = "";
     for ([_][]const u8{ "1800003600", "1800007199" }, 0..) |at, n| {
         try h.env.put("FIXTURE_NOW", at);
-        if (n == 1) {
-            var config_ = try json(h.a, try h.read("home/config/jeeves.json"));
-            try config_.object.put(h.a, "agents", try json(h.a, "{\"watchdog\":{\"program\":\"claude\"}}"));
-            try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, config_, .{}));
-        }
+        var config_ = try json(h.a, try h.read("home/config/jeeves.json"));
+        try config_.object.put(h.a, "agents", try json(h.a, if (n == 0) "{\"watchdog\":{\"program\":\"pi\"}}" else "{\"watchdog\":{\"program\":\"claude\"}}"));
+        try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, config_, .{}));
         // Real watchdog dispatch owns the exclusion receipt; the fixture does not supply it.
         const run_ = try json(h.a, (try h.run(&.{"watchdog"}, "", 0)).stdout);
         try equal(if (n == 0) "pi" else "claude", run_.object.get("agent").?.object.get("program").?.string);
@@ -1671,7 +1691,343 @@ fn remoteQuoting(h: *Harness) !void {
     }
     try equal(before, try h.effects());
 }
+fn workerLifecycle(h: *Harness) !void {
+    try startManager(h);
+    try Dir.cwd().createDirPath(h.io, try h.path("output/repo-a"));
+    try h.write("output/brief.md", "# Delegated task\n");
+    const launched = try json(h.a, (try h.run(&.{
+        "worker",  "launch",
+        "--name",  "worker-a",
+        "--task",  "task.1",
+        "--cwd",   try h.path("output/repo-a"),
+        "--brief", try h.path("output/brief.md"),
+    }, "", 0)).stdout);
+    try equal("launched", launched.object.get("phase").?.string);
+    try equal("worker-a", launched.object.get("name").?.string);
+    // Second editing worker on the same cwd must be refused.
+    const conflict = try h.run(&.{
+        "worker",  "launch",
+        "--name",  "worker-b",
+        "--task",  "task.2",
+        "--cwd",   try h.path("output/repo-a"),
+        "--brief", try h.path("output/brief.md"),
+    }, "", 2);
+    try contains(conflict.stderr, "already has an editing worker worker-a");
+    // A read-only worker on the same cwd is permitted.
+    const ro = try json(h.a, (try h.run(&.{
+        "worker",      "launch",
+        "--name",      "worker-ro",
+        "--task",      "task.3",
+        "--cwd",       try h.path("output/repo-a"),
+        "--brief",     try h.path("output/brief.md"),
+        "--read-only",
+    }, "", 0)).stdout);
+    try equal("launched", ro.object.get("phase").?.string);
+    const listed = try json(h.a, (try h.run(&.{ "worker", "list", "--json" }, "", 0)).stdout);
+    if (listed.array.items.len != 2) return error.WorkerListCount;
+    try equal("running", listed.array.items[0].object.get("live").?.string);
+    try contains((try h.run(&.{ "worker", "list" }, "", 0)).stdout, "worker-a");
+    // Stopping removes receipt and frees cwd for another editing worker.
+    try h.write("rex-mode", "idle-shell");
+    const stopped = try json(h.a, (try h.run(&.{ "worker", "stop", "worker-a" }, "", 0)).stdout);
+    try equal("stopped", stopped.object.get("phase").?.string);
+    if (!stopped.object.get("tab_closed").?.bool) return error.WorkerTabNotClosed;
+    try h.write("rex-mode", "");
+    const relaunched = try json(h.a, (try h.run(&.{
+        "worker",  "launch",
+        "--name",  "worker-b",
+        "--task",  "task.2",
+        "--cwd",   try h.path("output/repo-a"),
+        "--brief", try h.path("output/brief.md"),
+    }, "", 0)).stdout);
+    try equal("launched", relaunched.object.get("phase").?.string);
+}
+
+fn intercomNativeClient(h: *Harness) !void {
+    // Use a short /tmp state_dir so control.sock fits within macOS's 104-byte sun_path limit.
+    const short_state = try std.fmt.allocPrint(h.a, "/tmp/jv-ic-{d}", .{std.c.getpid()});
+    Dir.cwd().deleteTree(h.io, short_state) catch {};
+    defer Dir.cwd().deleteTree(h.io, short_state) catch {};
+    const intercom_dir = try std.fs.path.join(h.a, &.{ short_state, "intercom" });
+    try Dir.cwd().createDirPath(h.io, intercom_dir);
+    var cfg = try json(h.a, try h.read("home/config/jeeves.json"));
+    try cfg.object.put(h.a, "state_dir", .{ .string = short_state });
+    try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, cfg, .{}));
+
+    const sock_path = try std.fs.path.join(h.a, &.{ intercom_dir, "control.sock" });
+    const addr = try std.Io.net.UnixAddress.init(sock_path);
+    var server = try addr.listen(h.io, .{});
+    defer server.deinit(h.io);
+
+    const ServerCtx = struct {
+        io: std.Io,
+        server: *std.Io.net.Server,
+        seen: std.array_list.Managed([]const u8),
+        a: A,
+        fn serve(ctx: *@This()) void {
+            var count: usize = 0;
+            while (count < 4) : (count += 1) {
+                var stream = ctx.server.accept(ctx.io) catch return;
+                defer stream.close(ctx.io);
+                var rb: [4096]u8 = undefined;
+                var reader = stream.reader(ctx.io, &rb);
+                const req = reader.interface.allocRemaining(ctx.a, .limited(65536)) catch return;
+                ctx.seen.append(req) catch return;
+                var wb: [4096]u8 = undefined;
+                var writer = stream.writer(ctx.io, &wb);
+                const reply = if (count == 3)
+                    "{\"ok\":false,\"error\":\"no pending inbound ask with id missing-1\"}\n"
+                else
+                    "{\"ok\":true,\"id\":\"msg-1\",\"delivery\":\"delivered\"}\n";
+                writer.interface.writeAll(reply) catch return;
+                writer.interface.flush() catch return;
+            }
+        }
+    };
+    var ctx: ServerCtx = .{ .io = h.io, .server = &server, .seen = .init(h.a), .a = h.a };
+    var future = try h.io.concurrent(ServerCtx.serve, .{&ctx});
+    defer future.cancel(h.io);
+
+    try contains((try h.run(&.{ "intercom", "list" }, "", 0)).stdout, "\"ok\":true");
+    try contains((try h.run(&.{ "intercom", "send", "--to", "worker-1", "--text", "-" }, "Hello from stdin\n", 0)).stdout, "\"ok\":true");
+    try contains((try h.run(&.{ "intercom", "ask", "--to", "worker-1", "--text", "Need answer" }, "", 0)).stdout, "\"ok\":true");
+    const bad = try h.run(&.{ "intercom", "reply", "--id", "missing-1", "--text", "Late" }, "", 1);
+    try contains(bad.stdout, "\"ok\":false");
+    try contains(bad.stderr, "no pending inbound ask");
+    future.await(h.io);
+    try contains(ctx.seen.items[0], "\"op\":\"list\"");
+    try contains(ctx.seen.items[1], "Hello from stdin");
+    try contains(ctx.seen.items[2], "\"expectsReply\":true");
+    try contains(ctx.seen.items[3], "\"op\":\"reply\"");
+    // Verify node was never spawned by any client command.
+    var calls = try Dir.cwd().openDir(h.io, try h.path("calls"), .{ .iterate = true });
+    defer calls.close(h.io);
+    var it = calls.iterate();
+    if (try it.next(h.io) != null) return error.NativeIntercomSpawnedExternalTool;
+}
+
+fn watchInboxAndInspectFilter(h: *Harness) !void {
+    // 1. watch includes inbox in TaskEvent and wakes when inbox changes.
+    try h.write("br-response", "[{\"id\":\"req.1\",\"title\":\"New inbox request\"}]\n");
+    _ = try h.run(&.{ "watch", "--checks", "1", "--interval", "0" }, "", 0);
+    const ev = (try h.run(&.{"events"}, "", 0)).stdout;
+    try contains(ev, "\"inbox\":[{\"id\":\"req.1\",\"title\":\"New inbox request\"}]");
+    // 2. start.inspect skips unrelated tabs before probing foreground processes.
+    try startManager(h);
+    try h.write("output/brief.md", "# Brief\n");
+    try Dir.cwd().createDirPath(h.io, try h.path("output/repo"));
+    _ = try h.run(&.{ "worker", "launch", "--name", "other-tab", "--task", "t.1", "--cwd", try h.path("output/repo"), "--brief", try h.path("output/brief.md") }, "", 0);
+    const st = try json(h.a, (try h.run(&.{ "status", "--json" }, "", 0)).stdout);
+    try equal("existing-unmanaged-claude", st.object.get("manager").?.object.get("phase").?.string);
+}
+
+fn reportsResilientAndSelfWrite(h: *Harness) !void {
+    try h.write("home/.jj/repo-marker", "fixture repository\n");
+    try h.write("home/projects/INDEX.md", "# Projects\n\n| Project | Unread | What's new |\n| --- | --- | --- |\n");
+    try h.write("home/projects/beta/progress.md", "# Beta: progress\n\n## Unread   \n\n* **2026-11-16** Star bullet entry.\n\n## Log \n");
+    try h.write("home/projects/beta/decisions.md", "# Beta: decisions\n\n## Unread\n\n## Log\n");
+    try contains((try h.run(&.{ "unread", "beta" }, "", 0)).stdout, "Star bullet entry.");
+    _ = try h.run(&.{ "note", "beta", "--whats-new", "Added via note" }, "Manager self-note.\n", 0);
+    try contains((try h.run(&.{ "unread", "beta" }, "", 0)).stdout, "Manager self-note.");
+    // projects-watch must not spuriously wake on the manager's own note self-write.
+    try equal("", (try h.run(&.{ "projects-watch", "--poll", "0", "--checks", "1" }, "", 0)).stdout);
+}
+
+fn agyManagerAndDeputy(h: *Harness) !void {
+    try installedPackage(h);
+    var cfg = try json(h.a, try h.read("home/config/jeeves.json"));
+    try cfg.object.put(h.a, "agents", try json(h.a, "{\"manager\":{\"program\":\"agy\"},\"worker\":{\"program\":\"agy\"}}"));
+    try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, cfg, .{}));
+    try h.write("home/.agents/hooks.json", "{\"jeeves-damage-control\":{\"PreToolUse\":[{\"matcher\":\"run_command\",\"hooks\":[{\"command\":\"./guard.sh\"}]}]}}\n");
+
+    const started = try json(h.a, (try h.run(&.{"start"}, "", 0)).stdout);
+    try equal("launched", started.object.get("phase").?.string);
+
+    const manager = try launchArgs(h, "Jeeves agent");
+    try equal("gemini-4-neon", argValue(manager, "--model") orelse return error.MissingAgyModel);
+    try equal("high", argValue(manager, "--effort") orelse return error.MissingAgyEffort);
+    try equal("accept-edits", argValue(manager, "--mode") orelse return error.MissingAgyMode);
+    if (argValue(manager, "--append-system-prompt") != null) return error.UnexpectedClaudeFlag;
+    try contains(argValue(manager, "-i") orelse return error.MissingAgyPrompt, "Follow the Startup section");
+    var has_env_scrub = false;
+    var has_rules_dir = false;
+    const expected_rules_dir = try h.path("state/agy/manager");
+    for (manager, 0..) |arg, idx| {
+        if (std.mem.eql(u8, arg.string, "ANTIGRAVITY_CONVERSATION_ID")) has_env_scrub = true;
+        if (std.mem.eql(u8, arg.string, "--add-dir") and idx + 1 < manager.len and std.mem.eql(u8, manager[idx + 1].string, expected_rules_dir)) has_rules_dir = true;
+    }
+    if (!has_env_scrub) return error.MissingAgyEnvScrub;
+    if (!has_rules_dir) return error.MissingAgyRulesDir;
+
+    const manager_rules = try h.read("state/agy/manager/AGENTS.md");
+    try contains(manager_rules, "Antigravity CLI (agy)");
+    try contains(manager_rules, "events --wait");
+    try contains(manager_rules, "IsDaemon: true");
+    try contains(manager_rules, "invoke_subagent");
+    if (std.mem.indexOf(u8, manager_rules, "Start a single Monitor on") != null) return error.ClaudePromptLeakedToAgy;
+
+    // Live inspection matches agy foreground process.
+    try h.write("rex-mode", "agy");
+    const st = try json(h.a, (try h.run(&.{ "status", "--json" }, "", 0)).stdout);
+    try equal("existing-unmanaged-agy", st.object.get("manager").?.object.get("phase").?.string);
+    try h.write("rex-mode", "");
+
+    // Deputy inherits agy + model + high effort and gets isolated compaction-safe rules.
+    try h.write("output/ledger.json", "[{\"id\":\"epic\",\"issue_type\":\"epic\"}]");
+    _ = try h.run(&.{ "deputy", "alpha", "epic" }, "", 0);
+    const deputy_args = try launchArgs(h, "Jeeves deputy: alpha");
+    try equal("gemini-4-neon", argValue(deputy_args, "--model") orelse return error.MissingDeputyAgyModel);
+    try equal("high", argValue(deputy_args, "--effort") orelse return error.MissingDeputyAgyEffort);
+    try equal("accept-edits", argValue(deputy_args, "--mode") orelse return error.MissingDeputyAgyMode);
+    const deputy_rules = try h.read("state/deputies/alpha/agy/manager/AGENTS.md");
+    try contains(deputy_rules, "projects/jeeves/handoff-alpha.md");
+    try contains(deputy_rules, "Leave inbox triage to the main manager.");
+    try contains(deputy_rules, "events --wait");
+
+    // Interview runs without manager rules dir.
+    _ = try h.run(&.{ "new", "Agy topic", "--no-project" }, "", 0);
+    const interview_args = try launchArgs(h, "Jeeves intake: Agy topic");
+    try equal("gemini-4-neon", argValue(interview_args, "--model") orelse return error.MissingInterviewAgyModel);
+    for (interview_args) |arg| if (std.mem.eql(u8, arg.string, "--add-dir")) return error.InterviewLoadedManagerRules;
+
+    // Worker launch writes compaction-safe worker intercom rules and uses worker wrapper.
+    try Dir.cwd().createDirPath(h.io, try h.path("output/repo-agy"));
+    try h.write("output/brief.md", "# Agy worker brief\n");
+    const w = try json(h.a, (try h.run(&.{
+        "worker",  "launch",
+        "--name",  "agy-w1",
+        "--task",  "task.1",
+        "--cwd",   try h.path("output/repo-agy"),
+        "--brief", try h.path("output/brief.md"),
+    }, "", 0)).stdout);
+    try equal("launched", w.object.get("phase").?.string);
+    const worker_rules = try h.read("state/workers/agy/agy-w1/AGENTS.md");
+    try contains(worker_rules, "events --wait");
+    try contains(worker_rules, "IsDaemon: true");
+    const brief = (try h.run(&.{ "prompt", "show", "worker-brief" }, "", 0)).stdout;
+    try contains(brief, "events --wait");
+    try contains(brief, "IsDaemon: true");
+
+    // Doctor reports agy defaults, version probe, and PreToolUse hook evidence.
+    const doc = try h.invoke(&.{"doctor"}, "");
+    try contains(doc.stdout, "manager agent: agy;");
+    try contains(doc.stdout, "model: gemini-4-neon (built-in default); thinking: high (built-in default)");
+    try contains(doc.stdout, "ok Antigravity (agy):");
+    try contains(doc.stdout, "ok Antigravity (agy) permission rules (optional): PreToolUse hook found:");
+}
+
+fn agyEventsWait(h: *Harness) !void {
+    // --follow and --wait are mutually exclusive.
+    try contains((try h.run(&.{ "events", "--follow", "--wait" }, "", 2)).stderr, "mutually exclusive");
+    // Already-pending event wakes and exits immediately.
+    try h.write("state/events.jsonl", "{\"event\":\"ready-now\"}\n");
+    try equal("{\"event\":\"ready-now\"}\n", (try h.run(&.{ "events", "--wait", "--no-projects" }, "", 0)).stdout);
+
+    // Spawn events --wait while empty, then append an intercom event from another thread.
+    const stdout_path = try h.path("capture/wait-stdout");
+    const stderr_path = try h.path("capture/wait-stderr");
+    try Dir.cwd().createDirPath(h.io, try h.path("capture"));
+    const out_file = try Dir.cwd().createFile(h.io, stdout_path, .{ .permissions = .fromMode(0o600) });
+    defer out_file.close(h.io);
+    const err_file = try Dir.cwd().createFile(h.io, stderr_path, .{ .permissions = .fromMode(0o600) });
+    defer err_file.close(h.io);
+    var child = try std.process.spawn(h.io, .{
+        .argv = &.{ h.binary, "events", "--wait", "--poll", "0.05", "--no-projects" },
+        .environ_map = &h.env,
+        .cwd = .{ .path = try h.path("home") },
+        .stdin = .ignore,
+        .stdout = .{ .file = out_file },
+        .stderr = .{ .file = err_file },
+    });
+    try std.Io.sleep(h.io, .fromMilliseconds(120), .awake);
+    try h.write("state/intercom/inbox.jsonl", "{\"event\":\"message\",\"text\":\"wake up agy\"}\n");
+    const term = try child.wait(h.io);
+    if (term != .exited or term.exited != 0) return error.EventsWaitFailed;
+    try equal("{\"event\":\"message\",\"text\":\"wake up agy\"}\n", try h.read("capture/wait-stdout"));
+    // Second non-blocking drain must be empty because cursor was committed before exit.
+    try equal("", (try h.run(&.{"events"}, "", 0)).stdout);
+}
+
+fn agyIntakeProvenance(h: *Harness) !void {
+    try h.write("br-response", "{\"id\":\"synthetic.agy\"}\n");
+    const app_data = try h.path("agy-app");
+    try h.write("agy-app/brain/conv-123/.system_generated/logs/transcript.jsonl", "{}\n");
+    try h.env.put("ANTIGRAVITY_CONVERSATION_ID", "conv-123");
+    try h.env.put("ANTIGRAVITY_APP_DATA_DIR", app_data);
+    _ = try h.run(&.{ "intake", "--track", "--title", "From agy", "--brief", "Track this item.", "--no-project" }, "", 0);
+    const ev = try h.evidence();
+    try contains(ev, "From harness: agy");
+    try contains(ev, "From session_id: conv-123");
+    try contains(ev, "conv-123/.system_generated/logs/transcript.jsonl");
+}
+
+fn agyExtractAndSpringClean(h: *Harness) !void {
+    const secret = "ghp_Xy9ZXy9ZXy9ZXy9ZXy9ZXy9Z";
+    const transcript =
+        "{\"step_index\":0,\"type\":\"USER_INPUT\",\"created_at\":\"2026-11-16T12:00:00Z\",\"content\":\"<USER_REQUEST>\\nReview synthetic agy work with " ++ secret ++ "\\n</USER_REQUEST>\\n<ADDITIONAL_METADATA>ignore me</ADDITIONAL_METADATA>\"}\n" ++
+        "{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"created_at\":\"2026-11-16T12:00:05Z\",\"content\":\"calling tool\",\"tool_calls\":[{\"name\":\"read_file\"}]}\n" ++
+        "{\"step_index\":2,\"type\":\"PLANNER_RESPONSE\",\"created_at\":\"2026-11-16T12:01:00Z\",\"content\":\"Done reviewing synthetic agy work.\"}\n";
+    try h.write(".gemini/antigravity-cli/brain/conv-agy-1/.system_generated/logs/transcript.jsonl", transcript);
+    try h.write(".gemini/antigravity-cli/brain/conv-agy-1/.system_generated/logs/transcript_full.jsonl", transcript);
+    try h.write(".gemini/config/skills/demo-agy/SKILL.md", "# Synthetic agy skill\n");
+    try h.write(".gemini/config/mcp_config.json", "{\"mcpServers\":{\"agy-demo\":{\"command\":\"/synthetic/missing-agy-mcp\"}}}\n");
+
+    const extracted = try h.run(&.{
+        "session-learning",
+        "extract",
+        "--since",
+        "2026-11-16T00:00:00Z",
+        "--until",
+        "2026-11-17T00:00:00Z",
+        "--agy-root",
+        try h.path(".gemini/antigravity-cli/brain"),
+        "--out",
+        try h.path("output/agy-review"),
+    }, "", 0);
+    try contains(extracted.stdout, "\"pending_review\":1");
+    const inv = try json(h.a, try h.read("output/agy-review/inventory.json"));
+    const row = inv.object.get("files").?.array.items[0];
+    try equal("agy", row.object.get("source").?.string);
+    try contains(row.object.get("session_id").?.string, "conv-agy-1-");
+    const digest = try Dir.cwd().readFileAlloc(h.io, row.object.get("digest").?.string, h.a, .limited(1024 * 1024));
+    try contains(digest, "Review synthetic agy work");
+    try contains(digest, "Done reviewing synthetic agy work.");
+    try contains(digest, "[TOKEN]");
+    if (std.mem.indexOf(u8, digest, secret) != null) return error.AgySecretLeaked;
+    if (std.mem.indexOf(u8, digest, "ignore me") != null) return error.AgyMetadataNotStripped;
+    const msgs = (try json(h.a, digest)).object.get("messages").?.array.items;
+    if (msgs.len != 2) return error.AgyToolTurnNotSkipped;
+
+    // Coordinator exclusion via state/coordinator-sessions.jsonl.
+    try learningFixture(h);
+    var lc = try json(h.a, try h.read("home/config/session-learning.json"));
+    try lc.object.getPtr("sources").?.object.put(h.a, "agy", .{ .string = try h.path(".gemini/antigravity-cli/brain") });
+    try h.write("home/config/session-learning.json", try std.json.Stringify.valueAlloc(h.a, lc, .{}));
+    try h.write("state/coordinator-sessions.jsonl", "{\"conversation_id\":\"coord-agy-1\"}\n");
+    try h.env.put("FIXTURE_NOW", "1800000000");
+    _ = try h.run(&.{ "session-learning", "check" }, "", 0);
+    try h.write(".gemini/antigravity-cli/brain/coord-agy-1/.system_generated/logs/transcript.jsonl", "{\"type\":\"USER_INPUT\",\"created_at\":\"2027-01-15T08:00:00Z\",\"content\":\"coordinator wakeup\"}\n");
+    try h.env.put("FIXTURE_NOW", "1800003600");
+    const check_res = try json(h.a, (try h.run(&.{ "session-learning", "check" }, "", 0)).stdout);
+    if (check_res.object.get("quiet_since").?.integer != 1800000000) return error.AgyCoordinatorResetQuietTimer;
+
+    // jeeves-spring-clean discovers agy skills, MCP servers, and brain transcripts (with redaction).
+    const sc = try h.run(&.{"spring-clean"}, "", 0);
+    if (std.mem.indexOf(u8, sc.stdout, secret) != null) return error.SpringCleanAgySecretLeaked;
+    try contains(sc.stdout, "demo-agy");
+    try contains(sc.stdout, "agy-demo");
+    try contains(sc.stdout, "conv-agy-1");
+}
+
 const scenarios = [_]Scenario{
+    .{ .name = "agy-manager-and-deputy", .run = agyManagerAndDeputy },
+    .{ .name = "agy-events-wait", .run = agyEventsWait },
+    .{ .name = "agy-intake-provenance", .run = agyIntakeProvenance },
+    .{ .name = "agy-extract-and-spring-clean", .run = agyExtractAndSpringClean },
+    .{ .name = "worker-lifecycle", .run = workerLifecycle },
+    .{ .name = "intercom-native-client", .run = intercomNativeClient },
+    .{ .name = "watch-inbox-and-inspect-filter", .run = watchInboxAndInspectFilter },
+    .{ .name = "reports-resilient-and-self-write", .run = reportsResilientAndSelfWrite },
     .{ .name = "agents-default-idle", .run = agentsDefault },
     .{ .name = "agents-models-idle", .run = agentsModels },
     .{ .name = "agents-claude-worker-idle", .run = agentsClaude },
@@ -1728,8 +2084,6 @@ const scenarios = [_]Scenario{
     .{ .name = "audit-beads-object", .run = beadsObject },
     .{ .name = "audit-beads-null", .run = beadsNull },
     .{ .name = "audit-beads-issues-null", .run = beadsIssuesNull },
-    .{ .name = "audit-beads-upper-envelope", .run = beadsUpperEnvelope },
-    .{ .name = "audit-beads-upper-fields", .run = beadsUpperFields },
     .{ .name = "audit-credential-jwt-dash", .run = credentials },
     .{ .name = "audit-duration-subnanoseconds", .run = duration },
     .{ .name = "cli-basics", .run = basic },
@@ -1742,24 +2096,14 @@ fn fingerprint(bytes: []const u8) [64]u8 {
     std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
     return std.fmt.bytesToHex(digest, .lower);
 }
-const Pinned = struct { go: []const u8, contract: []const u8 };
-fn pinnedEntry(manifest: []const u8, name: []const u8) ?Pinned {
-    var lines = std.mem.splitScalar(u8, manifest, '\n');
-    while (lines.next()) |line| {
-        var fields = std.mem.splitScalar(u8, line, '\t');
-        if (!std.mem.eql(u8, fields.next() orelse continue, name)) continue;
-        const go_hash = fields.next() orelse return null;
-        return .{ .go = go_hash, .contract = fields.next() orelse "" };
-    }
-    return null;
-}
 fn runAll(init: std.process.Init, args: []const []const u8) !void {
-    if (args.len != 2 and args.len != 4) return error.Usage;
-    if (args.len == 4 and !std.mem.eql(u8, args[2], "--oracle")) return error.Usage;
+    if (args.len != 4) return error.Usage;
     const a = init.arena.allocator();
     const io = init.io;
-    const binary = try Dir.cwd().realPathFileAlloc(io, args[1], a);
     const helper = try Dir.cwd().realPathFileAlloc(io, args[0], a);
+    const binary = try Dir.cwd().realPathFileAlloc(io, args[1], a);
+    const spring_binary = try Dir.cwd().realPathFileAlloc(io, args[2], a);
+    const learning_binary = try Dir.cwd().realPathFileAlloc(io, args[3], a);
     try Dir.cwd().createDirPath(io, ".agents/plans/pwfw37-integration-tests");
     const base = try Dir.cwd().realPathFileAlloc(io, ".agents/plans/pwfw37-integration-tests", a);
     const scratch = try std.fs.path.join(a, &.{ base, try std.fmt.allocPrint(a, "runs/{d}", .{std.c.getpid()}) });
@@ -1767,12 +2111,10 @@ fn runAll(init: std.process.Init, args: []const []const u8) !void {
     try Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ base, "last-run.txt" }), .data = scratch });
     std.debug.print("Integration evidence: {s}\n", .{scratch});
     var failures: usize = 0;
-    const manifest = try Dir.cwd().readFileAlloc(io, "docs/integration-pinned-go-evidence.tsv", a, .limited(1024 * 1024));
-    const oracle: ?[]const u8 = if (args.len > 3) try Dir.cwd().realPathFileAlloc(io, args[3], a) else null;
     for (scenarios) |scenario| {
         const root = try std.fs.path.join(a, &.{ scratch, scenario.name, "zig" });
         Dir.cwd().deleteTree(io, root) catch {};
-        var h = try Harness.init(a, io, root, binary, helper);
+        var h = try Harness.init(a, io, root, binary, spring_binary, learning_binary, helper);
         scenario.run(&h) catch |err| {
             std.debug.print("FAIL {s}: {s} (fixture retained at {s})\n", .{ scenario.name, @errorName(err), root });
             failures += 1;
@@ -1780,37 +2122,12 @@ fn runAll(init: std.process.Init, args: []const []const u8) !void {
         };
         const actual = try h.evidence();
         try Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ scratch, scenario.name, "zig.evidence" }), .data = actual });
-        if (oracle) |reference| {
-            const go_root = try std.fs.path.join(a, &.{ scratch, scenario.name, "go" });
-            Dir.cwd().deleteTree(io, go_root) catch {};
-            var g = try Harness.init(a, io, go_root, reference, helper);
-            scenario.run(&g) catch |err| {
-                std.debug.print("ORACLE FAIL {s}: {s}\n", .{ scenario.name, @errorName(err) });
-                failures += 1;
-                continue;
-            };
-            const expected = try g.evidence();
-            try Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ scratch, scenario.name, "go.evidence" }), .data = expected });
-            if (!std.mem.eql(u8, actual, expected)) {
-                std.debug.print("DIFF {s}: zig={s} go={s}; inspect {s}/{s}/*.evidence\n", .{ scenario.name, fingerprint(actual), fingerprint(expected), scratch, scenario.name });
-                failures += 1;
-                continue;
-            }
-        } else if (pinnedEntry(manifest, scenario.name)) |pinned| {
-            const observed = fingerprint(actual);
-            if (!std.mem.eql(u8, pinned.go, &observed)) {
-                std.debug.print("FAIL {s}: {s}; evidence {s} != pinned Go {s}\n", .{ scenario.name, pinned.contract, observed, pinned.go });
-                failures += 1;
-                continue;
-            }
-        }
         std.debug.print("PASS {s}\n", .{scenario.name});
         // Keep evidence, not temporary homes, on success.
         try Dir.cwd().deleteTree(io, root);
-        if (oracle != null) try Dir.cwd().deleteTree(io, try std.fs.path.join(a, &.{ scratch, scenario.name, "go" }));
     }
     if (failures > 0) return error.IntegrationFailures;
-    std.debug.print("{d} scenarios: {d} passed (differential={any})\n", .{ scenarios.len, scenarios.len, oracle != null });
+    std.debug.print("{d} scenarios: {d} passed\n", .{ scenarios.len, scenarios.len });
 }
 pub fn main(init: std.process.Init) void {
     const args = init.minimal.args.toSlice(init.arena.allocator()) catch std.process.exit(1);

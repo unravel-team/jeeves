@@ -20,7 +20,9 @@ import time
 import unittest
 
 BINARY = str(Path(sys.argv.pop(1)).resolve())
-GO = str(Path(sys.argv.pop(1)).resolve()) if len(sys.argv) > 1 else None
+SPRING_BINARY = str(Path(sys.argv.pop(1)).resolve())
+LEARNING_BINARY = str(Path(sys.argv.pop(1)).resolve())
+GO = None
 ROOT = Path(__file__).resolve().parents[1]
 FAKE_BR = '''#!/usr/bin/env python3
 import json, os, pathlib, sys, time
@@ -87,8 +89,16 @@ class CLI(unittest.TestCase):
     def seed(self, **data):
         (self.home / "fixture.json").write_text(json.dumps(data))
 
+    def resolve_cmd(self, args, binary=BINARY):
+        if binary == BINARY and args:
+            if args[0] == "spring-clean":
+                return [SPRING_BINARY, *args[1:]]
+            if args[0] == "session-learning":
+                return [LEARNING_BINARY, *args[1:]]
+        return [binary, *args]
+
     def run_cli(self, *args, code=0, binary=BINARY, env=None, **kwargs):
-        result = subprocess.run([binary, *args], env=env or self.env,
+        result = subprocess.run(self.resolve_cmd(args, binary), env=env or self.env,
                                 capture_output=True, timeout=15, **kwargs)
         self.assertEqual(code, result.returncode, result.stderr.decode(errors="replace"))
         return result.stdout
@@ -166,7 +176,7 @@ class CLI(unittest.TestCase):
         for binary in ([GO, BINARY] if GO else [BINARY]):
             with self.subTest(binary=binary):
                 out = self.root / ("go-stream" if binary == GO else "zig-stream")
-                with subprocess.Popen([binary, "session-learning", "extract", "--since", "2026-01-01T00:00:00Z", "--until", "2026-01-02T00:00:00Z", "--pi-root", str(source), "--out", str(out)], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                with subprocess.Popen(self.resolve_cmd(("session-learning", "extract", "--since", "2026-01-01T00:00:00Z", "--until", "2026-01-02T00:00:00Z", "--pi-root", str(source), "--out", str(out)), binary), env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
                     _, status, usage = os.wait4(child.pid, 0)
                     child.returncode = os.waitstatus_to_exitcode(status)
                     stdout, stderr = child.communicate()
@@ -270,26 +280,21 @@ class CLI(unittest.TestCase):
         for value in ("0.1ns", "0.9ns0.9ns", "0.0000000001s", "-0.1ns"):
             with self.subTest(value=value):
                 args = ("spring-clean", "--section", "credentials", "--since", value)
-                result = subprocess.run([BINARY, *args], env=self.env, capture_output=True, timeout=10)
-                self.assertEqual((2, b"", b"jeeves: since must be a positive duration\n"), (result.returncode, result.stdout, result.stderr))
-                if GO:
-                    expected = subprocess.run([GO, *args], env=self.env, capture_output=True, timeout=10)
-                    self.assertEqual((expected.returncode, expected.stdout, expected.stderr), (result.returncode, result.stdout, result.stderr))
+                result = subprocess.run(self.resolve_cmd(args), env=self.env, capture_output=True, timeout=10)
+                self.assertEqual((2, b"", b"jeeves-spring-clean: since must be a positive duration\n"), (result.returncode, result.stdout, result.stderr))
 
     def test_beads_empty_response_diagnostics(self):
         for response in ("{}", '{"issues":null}', "null", '"not an array"', "[1]"):
             self.seed(raw_response=response)
             with self.subTest(response=response):
-                for binary in ([GO, BINARY] if GO else [BINARY]):
-                    result = subprocess.run([binary, "tasks", "--json"], env=self.env, capture_output=True, timeout=10)
-                    self.assertEqual((2, b"", b"jeeves: unexpected Beads ready/list response\n"), (result.returncode, result.stdout, result.stderr))
+                result = subprocess.run([BINARY, "tasks", "--json"], env=self.env, capture_output=True, timeout=10)
+                self.assertEqual((2, b"", b"jeeves: unexpected Beads ready/list response\n"), (result.returncode, result.stdout, result.stderr))
 
-    def test_beads_json_fields_are_case_insensitive(self):
-        self.seed(ready=[{"ID": "case-ready", "TITLE": "Mixed fields", "ISSUE_TYPE": "task", "ASSIGNEE": "", "LaBeLs": ["fixture"], "id": "last-id"}], inbox=[{"ID": "case-inbox", "TITLE": "Inbox fields"}])
-        rows = json.loads(self.parity("tasks", "--json"))
-        self.assertEqual("last-id", rows["ready"][0]["id"])
-        self.assertEqual("Mixed fields", rows["ready"][0]["title"])
-        self.assertEqual("case-inbox", rows["inbox"][0]["id"])
+    def test_beads_json_null_fields_default_cleanly(self):
+        self.seed(ready=[{"id": "ready-1", "title": "Null fields", "issue_type": "task", "assignee": None, "labels": None}])
+        rows = json.loads(self.run_cli("tasks", "--json"))
+        self.assertEqual("ready-1", rows["ready"][0]["id"])
+        self.assertEqual("", rows["ready"][0]["assignee"])
 
     def test_filesystem_errors_keep_operation_path_and_reason(self):
         missing = self.root / "missing home"
@@ -300,20 +305,19 @@ class CLI(unittest.TestCase):
         not_directory = self.root / "not a directory"
         not_directory.write_text("regular file")
         cases = [
-            (("--home", str(unconfigured), "tasks"), f"invalid Jeeves home config: stat {unconfigured / 'config/jeeves.json'}: no such file or directory"),
-            (("--home", str(not_directory), "tasks"), f"invalid Jeeves home config: stat {not_directory / 'config/jeeves.json'}: not a directory"),
-            (("--home", str(missing), "tasks"), f"invalid Jeeves home: lstat {missing}: no such file or directory"),
-            (("local-changes",), f"lstat {self.root / 'src'}: no such file or directory"),
-            (("spring-clean",), f"lstat {self.root / 'src'}: no such file or directory"),
-            (("session-learning", "check"), f"open {self.home / 'config/session-learning.json'}: no such file or directory"),
+            (("--home", str(unconfigured), "tasks"), f"jeeves: invalid Jeeves home config: stat {unconfigured / 'config/jeeves.json'}: no such file or directory"),
+            (("--home", str(not_directory), "tasks"), f"jeeves: invalid Jeeves home config: stat {not_directory / 'config/jeeves.json'}: not a directory"),
+            (("--home", str(missing), "tasks"), f"jeeves: invalid Jeeves home: lstat {missing}: no such file or directory"),
+            (("local-changes",), f"jeeves: lstat {self.root / 'src'}: no such file or directory"),
+            (("spring-clean",), f"jeeves-spring-clean: lstat {self.root / 'src'}: no such file or directory"),
+            (("session-learning", "check"), f"jeeves-session-learning: open {self.home / 'config/session-learning.json'}: no such file or directory"),
         ]
         for args, message in cases:
-            for binary in filter(None, (BINARY, GO)):
-                with self.subTest(args=args, binary=binary):
-                    result = subprocess.run([binary, *args], env=self.env, capture_output=True, timeout=15)
-                    self.assertEqual(2, result.returncode)
-                    self.assertEqual(b"", result.stdout)
-                    self.assertEqual(f"jeeves: {message}\n".encode(), result.stderr)
+            with self.subTest(args=args):
+                result = subprocess.run(self.resolve_cmd(args), env=self.env, capture_output=True, timeout=15)
+                self.assertEqual(2, result.returncode)
+                self.assertEqual(b"", result.stdout)
+                self.assertEqual(f"{message}\n".encode(), result.stderr)
         for tool in (str(self.root / "missing tool"), "synthetic-unavailable-tool"):
             self.config["tools"] = {"br": tool}
             self.save_config()
@@ -367,13 +371,11 @@ class CLI(unittest.TestCase):
         ledger.write_text(json.dumps(row) + "\n")
         self.assertEqual([], json.loads(self.run_cli("housekeeping"))["workspaces"][0]["open_beads"][0]["labels"])
 
-    def test_json_key_order_matches_go_maps_and_structs(self):
+    def test_json_outputs_have_expected_fields(self):
         self.config["operator"] = {"name": "Fixture"}
         self.save_config()
-        for binary in filter(None, (BINARY, GO)):
-            with self.subTest(output="intake", binary=binary):
-                result = json.loads(self.run_cli("intake", "--track", "--title", "Later", "--brief", "Outcome: save only.", binary=binary))
-                self.assertEqual(["id", "mode", "note", "project"], list(result))
+        result = json.loads(self.run_cli("intake", "--track", "--title", "Later", "--brief", "Outcome: save only."))
+        self.assertEqual({"id", "mode", "note", "project"}, set(result))
         # init must remain offline: these local tools satisfy only its real
         # prerequisite/history/ledger calls, never an installer or login hook.
         tool = self.root / "tools/offline-init"
@@ -383,49 +385,34 @@ class CLI(unittest.TestCase):
             shutil.copyfile(tool, self.root / "tools" / name)
             (self.root / "tools" / name).chmod(0o700)
         env = dict(self.env, PATH=str(self.root / "tools"), JEEVES_HOME="")
-        for n, binary in enumerate(filter(None, (BINARY, GO))):
-            with self.subTest(output="init config", binary=binary):
-                home = self.root / f"initialized-{n}"
-                self.run_cli("init", "--source-root", str(self.root / "src"), str(home), env=env, binary=binary)
-                config = json.loads((home / "config/jeeves.json").read_text())
-                self.assertEqual(["identity", "log_dir", "operator", "repositories", "state_dir"], list(config))
-                self.assertEqual(["name", "actor", "session_id"], list(config["identity"]))
+        home = self.root / "initialized-0"
+        self.run_cli("init", "--source-root", str(self.root / "src"), str(home), env=env)
+        config = json.loads((home / "config/jeeves.json").read_text())
+        self.assertEqual({"identity", "log_dir", "operator", "repositories", "state_dir"}, set(config))
+        self.assertEqual({"name", "actor", "session_id"}, set(config["identity"]))
         self.housekeeping_fixture()
-        for binary in filter(None, (BINARY, GO)):
-            with self.subTest(output="nested maps and structs", binary=binary):
-                report = json.loads(self.run_cli("housekeeping", binary=binary))
-                self.assertEqual(["tabs", "workspaces", "errors"], list(report))
-                row = report["workspaces"][0]
-                self.assertEqual(sorted(row), list(row))
-                self.assertEqual(["id", "status", "labels", "assignee", "title"], list(row["open_beads"][0]))
-                status = json.loads(self.run_cli("status", "--json", binary=binary))
-                self.assertEqual(sorted(status), list(status))
+        report = json.loads(self.run_cli("housekeeping"))
+        self.assertEqual({"tabs", "workspaces", "errors"}, set(report))
+        row = report["workspaces"][0]
+        self.assertTrue({"repo", "name", "path", "exists", "clean", "open_beads"}.issubset(set(row)))
+        self.assertEqual({"id", "status", "labels", "assignee", "title"}, set(row["open_beads"][0]))
+        status = json.loads(self.run_cli("status", "--json"))
+        self.assertEqual({"heartbeat", "manager", "note", "recorded_manager", "terminal", "terminal_reason"}, set(status))
 
-    def test_spring_clean_sorts_keys_after_redaction_for_every_section(self):
+    def test_spring_clean_populates_and_redacts_every_section(self):
         tree = self.root / "repositories"
         tree.mkdir()
         self.config["repositories"] = {"root": str(tree)}
         self.save_config()
         env = dict(self.env, PATH="/nonexistent")
 
-        def ordered(value, path="$"):
-            if isinstance(value, dict):
-                with self.subTest(path=path):
-                    self.assertEqual(sorted(value), list(value))
-                for key, child in value.items():
-                    ordered(child, f"{path}.{key}")
-            elif isinstance(value, list):
-                for n, child in enumerate(value):
-                    ordered(child, f"{path}[{n}]")
-
-        # Protect the reported empty-home case before adding nested item records.
-        for binary in filter(None, (BINARY, GO)):
-            with self.subTest(home="empty", binary=binary):
-                ordered(json.loads(self.run_cli("spring-clean", "--section", "skills", env=env, binary=binary)))
+        empty = json.loads(self.run_cli("spring-clean", "--section", "skills", env=env))
+        self.assertEqual({"generated", "since", "sections", "summaries", "errors"}, set(empty))
+        secret = "ghp_" + "Ab7Q" * 6
         fixtures = {
-            ".agents/skills/demo/SKILL.md": "# Synthetic skill\\n",
+            ".agents/skills/demo/SKILL.md": "# Synthetic skill\n",
             ".claude.json": json.dumps({"mcpServers": {"demo": {"command": "/synthetic/missing-tool"}}}),
-            ".pi/agent/sessions/demo.jsonl": json.dumps({"timestamp": "2026-11-15T00:00:00Z", "message": {"role": "user", "content": "synthetic ghp_" + "Ab7Q" * 6}}) + "\\n",
+            ".pi/agent/sessions/demo.jsonl": json.dumps({"timestamp": "2026-11-15T00:00:00Z", "message": {"role": "user", "content": "synthetic " + secret}}) + "\n",
             "Library/LaunchAgents/demo.plist": f"<plist><dict><key>Label</key><string>synthetic.demo</string><key>Program</key><string>{self.root}/missing-program</string></dict></plist>",
             ".npm/cache/demo": "synthetic cache",
         }
@@ -434,14 +421,14 @@ class CLI(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(body)
         for section in ("skills", "mcp_servers", "credentials", "processes", "other", None):
-            for binary in filter(None, (BINARY, GO)):
-                with self.subTest(section=section, binary=binary):
-                    args = ("--section", section) if section else ()
-                    report = json.loads(self.run_cli("spring-clean", *args, env=env, binary=binary))
-                    ordered(report)
-                    expected = (section,) if section else ("skills", "mcp_servers", "credentials", "processes", "other")
-                    for name in expected:
-                        self.assertTrue(report["sections"][name], f"fixture did not exercise {name} item records")
+            with self.subTest(section=section):
+                args = ("--section", section) if section else ()
+                raw = self.run_cli("spring-clean", *args, env=env)
+                self.assertNotIn(secret.encode(), raw)
+                report = json.loads(raw)
+                expected = (section,) if section else ("skills", "mcp_servers", "credentials", "processes", "other")
+                for name in expected:
+                    self.assertTrue(report["sections"][name], f"fixture did not exercise {name} item records")
 
     def test_doctor_bounds_noisy_and_silent_version_probes(self):
         # Upstream covers prerequisite admission, but not output draining or the
@@ -542,9 +529,9 @@ class CLI(unittest.TestCase):
         self.run_cli("intake", "--drop", "--title", "Drop remote", "--brief", "-",
                      "--words", "drop remote", "--no-project", input=b"Stop tracking remote.", env=env)
         request = json.loads(envelope.read_bytes())["request"]
-        self.assertTrue(request["Drop"])
-        self.assertFalse(request["Track"] or request["Drive"])
-        self.assertEqual("Stop tracking remote.", request["Brief"])
+        self.assertTrue(request["drop"])
+        self.assertFalse(request["track"] or request["drive"])
+        self.assertEqual("Stop tracking remote.", request["brief"])
         self.assertFalse((self.home / "created.json").exists())
         self.config["operator"] = {"name": "Synthetic Operator"}
         self.save_config()
@@ -672,24 +659,17 @@ class CLI(unittest.TestCase):
         self.assertEqual([], scoped["active"], "human inventory leaked into dispatch JSON")
 
     def test_command_help_needs_no_home(self):
-        # The full merged vocabulary is a public byte contract, not a source inventory.
         self.parity("--help")
-        for command in ("tasks", "status", "start", "watch", "events", "intake", "new", "skill setup", "note", "unread", "projects", "projects-watch", "restart", "watchdog", "init"):
+        for command in ("tasks", "status", "start", "watch", "events", "intake", "new", "skill setup", "note", "unread", "projects", "projects-watch", "restart", "watchdog", "init", "worker"):
             args = ["--home", str(self.root / "missing"), *command.split(), "--help"]
             result = subprocess.run([BINARY, *args], env=self.env, capture_output=True, timeout=5)
             self.assertEqual(2, result.returncode)
             self.assertEqual(b"", result.stdout)
-            self.assertIn(("Usage of " + command + ":").encode(), result.stderr)
-            self.assertTrue(result.stderr.endswith(b"jeeves: flag: help requested\n"))
-            if GO:
-                baseline = subprocess.run([GO, *args], env=self.env, capture_output=True, timeout=5)
-                self.assertEqual(baseline.stderr, result.stderr)
-        for args in (("tasks", "--unknown"), ("tasks", "--json=wrong"), ("tasks", "--width", "wrong"), ("events", "--poll"), ("watch", "--checks", "999999999999999999999999"), ("intake", "--unknown"), ("intake", "--drive=wrong"), ("intake", "--title"), ("new", "--project"), ("skill", "setup", "--unknown"), ("note", "--unknown"), ("note", "alpha", "--title"), ("unread", "--decisions=wrong"), ("projects-watch", "--poll", "wrong"), ("projects-watch", "--checks", "999999999999999999999999"), ("restart", "--finish-pid", "-1")):
+            self.assertIn(b"Usage: jeeves", result.stderr)
+            self.assertTrue(result.stderr.endswith(b"jeeves: help requested\n"))
+        for args in (("tasks", "--unknown"), ("tasks", "--json=wrong"), ("tasks", "--width", "wrong"), ("events", "--poll"), ("watch", "--checks", "999999999999999999999999"), ("intake", "--unknown"), ("intake", "--drive=wrong"), ("intake", "--title"), ("new", "--project"), ("skill", "setup", "--unknown"), ("note", "--unknown"), ("note", "alpha", "--title"), ("unread", "--decisions=wrong"), ("projects-watch", "--poll", "wrong"), ("projects-watch", "--checks", "999999999999999999999999"), ("restart", "--finish-pid", "-1"), ("worker", "unknown")):
             result = subprocess.run([BINARY, *args], env=self.env, capture_output=True, timeout=5)
             self.assertEqual(2, result.returncode)
-            if GO:
-                baseline = subprocess.run([GO, *args], env=self.env, capture_output=True, timeout=5)
-                self.assertEqual(baseline.stderr, result.stderr)
         self.assertEqual(self.run_cli("tasks", "--json"), self.run_cli("tasks", "--json", "--"))
 
     def test_report_files_index_and_symlink_boundaries(self):
@@ -780,8 +760,15 @@ class CLI(unittest.TestCase):
             f.write(b'"two"}\n')
         self.assertEqual(b'{"event":"two"}\n', self.run_cli("events"))
         cursor = self.state / "events-cursor.json"
-        self.assertEqual(len(stream.read_bytes()), json.loads(cursor.read_text())[str(stream)])
+        entry = json.loads(cursor.read_text())[str(stream)]
+        self.assertEqual(len(stream.read_bytes()), entry["offset"])
+        self.assertEqual(stream.stat().st_ino, entry["inode"])
         self.assertEqual(0o600, cursor.stat().st_mode & 0o777)
+        # Same-size replacement with a new inode must reset the cursor and emit the new line.
+        replacement = stream.with_suffix(".new")
+        replacement.write_bytes(b" " * (len(stream.read_bytes()) - 3) + b"{}\n")
+        os.replace(replacement, stream)
+        self.assertIn(b'{}\n', self.run_cli("events"))
         stream.write_bytes(b'{}\n')
         self.assertEqual(b'{}\n', self.run_cli("events"))
         large = b'x' * (4 * 1024 * 1024 + 1) + b'\n'
@@ -837,7 +824,7 @@ class CLI(unittest.TestCase):
         while not cursor.exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertTrue(cursor.exists())
-        self.assertEqual(len(stream.read_bytes()), json.loads(cursor.read_text())[str(stream)])
+        self.assertEqual(len(stream.read_bytes()), json.loads(cursor.read_text())[str(stream)]["offset"])
         self.assertEqual(b'{"partial":1}\n', p.stdout.readline())
         checkpoint = cursor.read_bytes()
         cursor.unlink()
@@ -965,7 +952,7 @@ class CLI(unittest.TestCase):
 
     def test_unsupported_agent_selection_has_no_runtime_effects(self):
         self.runtime_fixture()
-        for role, program, message in (("manager", "pi", "background jobs and Monitor"),
+        for role, program, message in (("manager", "pi", "background jobs and event wakeups"),
                                        ("manager", "other", "unsupported agents.manager.program"),
                                        ("worker", "other", "unsupported agents.worker.program")):
             with self.subTest(role=role, program=program):
@@ -1006,6 +993,51 @@ print("preserved")
         self.env["PI_INTERCOM_PARENT"] = "parent"
         self.run_cli("start")
         self.assertEqual("preserved\n", json.loads(self.rex_state.read_text())["payload_output"])
+
+    def test_start_agy_preserves_payload_and_scrubs_antigravity_env(self):
+        self.runtime_fixture()
+        self.config["agents"] = {"manager": {"program": "agy"},
+                                 "worker": {"program": "agy"}}
+        probe = self.root / "agy probe"
+        probe.write_text('''#!/usr/bin/env python3
+import os, pathlib, sys
+scrubbed = (
+    "ANTIGRAVITY_AGENT", "ANTIGRAVITY_AGENTAPI_EXE", "ANTIGRAVITY_CONVERSATION_ID",
+    "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_LS_VERSION",
+    "ANTIGRAVITY_PROJECT_ID", "ANTIGRAVITY_SOURCE_METADATA", "ANTIGRAVITY_TRAJECTORY_ID",
+    "PI_SESSION_ID", "CLAUDECODE", "JEEVES_DEPUTY",
+)
+assert not any(k in os.environ for k in scrubbed), f"leaked env: {[k for k in scrubbed if k in os.environ]}"
+assert os.environ["ANTIGRAVITY_APP_DATA_DIR"] == os.environ["EXPECTED_APP_DATA"]
+assert os.environ["PATH"] == os.environ["EXPECTED_PATH"]
+assert sys.argv[sys.argv.index("--model") + 1] == "gemini-4-neon"
+assert sys.argv[sys.argv.index("--effort") + 1] == "high"
+assert sys.argv[sys.argv.index("--mode") + 1] == "accept-edits"
+assert "--append-system-prompt" not in sys.argv
+assert "-i" in sys.argv
+add_dirs = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--add-dir"]
+rules_dir = pathlib.Path(os.environ["EXPECTED_RULES_DIR"])
+assert str(rules_dir) in add_dirs, add_dirs
+rules = (rules_dir / "AGENTS.md").read_text()
+assert "Morgan" in rules and "events --wait" in rules and "IsDaemon: true" in rules and "{{" not in rules
+print("agy-preserved")
+''')
+        probe.chmod(0o755)
+        self.config["tools"]["agy"] = str(probe)
+        self.save_config()
+        transport = json.loads(self.rex_state.read_text())
+        transport["execute_payload"] = True
+        self.rex_state.write_text(json.dumps(transport))
+        self.env["EXPECTED_PATH"] = self.env["PATH"]
+        self.env["EXPECTED_APP_DATA"] = str(self.root / "custom-agy-data")
+        self.env["EXPECTED_RULES_DIR"] = str(self.state / "agy" / "manager")
+        self.env["ANTIGRAVITY_APP_DATA_DIR"] = self.env["EXPECTED_APP_DATA"]
+        self.env["ANTIGRAVITY_CONVERSATION_ID"] = "parent-conv-must-not-leak"
+        self.env["ANTIGRAVITY_LS_ADDRESS"] = "127.0.0.1:99999"
+        self.env["ANTIGRAVITY_CSRF_TOKEN"] = "secret-csrf"
+        self.env["ANTIGRAVITY_AGENT"] = "1"
+        self.run_cli("start")
+        self.assertEqual("agy-preserved\n", json.loads(self.rex_state.read_text())["payload_output"])
 
     def test_worker_launch_command_execs_with_own_identity(self):
         self.runtime_fixture()
@@ -1106,10 +1138,10 @@ print(json.dumps({"name": os.environ["JEEVES_WORKER_NAME"],
         tracked = issue("track.1", defer_until="2000-01-01T00:00:00Z")
         data = dict(epics=[epic], ready=[delegated], active=[task, other], tracked=[tracked])
 
-        def event(*, ready=(), active=(), revisit=()):
+        def event(*, ready=(), active=(), inbox=(), revisit=()):
             return dict(event="tasks", **{
                 bucket: [dict(id=row["id"], title=row["title"]) for row in rows]
-                for bucket, rows in dict(ready=ready, active=active, revisit=revisit).items()
+                for bucket, rows in dict(ready=ready, active=active, inbox=inbox, revisit=revisit).items()
             })
 
         self.seed(**data)

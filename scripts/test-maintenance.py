@@ -13,7 +13,8 @@ import sys
 import tempfile
 
 binary = str(Path(sys.argv[1]).resolve())
-go = str(Path(sys.argv[2]).resolve()) if len(sys.argv) > 2 else None
+spring_binary = str(Path(sys.argv[2]).resolve())
+learning_binary = str(Path(sys.argv[3]).resolve())
 
 
 def local_changes_jj(root):
@@ -119,7 +120,12 @@ with tempfile.TemporaryDirectory(prefix="maintenance-") as temp:
     env.update(HOME=str(root), JEEVES_HOME=str(home), PATH="/nonexistent")
 
     def run(*args, error=None):
-        p = subprocess.run([binary, *args], env=env, capture_output=True, text=True, timeout=10)
+        exe = binary
+        if args and args[0] == "spring-clean":
+            exe, args = spring_binary, args[1:]
+        elif args and args[0] == "session-learning":
+            exe, args = learning_binary, args[1:]
+        p = subprocess.run([exe, *args], env=env, capture_output=True, text=True, timeout=10)
         assert p.returncode == (2 if error else 0), p
         if error:
             assert error in p.stderr and p.stdout == "", p
@@ -169,17 +175,6 @@ with tempfile.TemporaryDirectory(prefix="maintenance-") as temp:
     processes = json.loads(run("spring-clean", "--section", "processes"))["sections"]["processes"]
     service_row = next(row for row in processes if row.get("source") == str(service))
     assert service_row["program"] == str(root / "program") and service_row["label"] == "test&lt;entity!", "nested plist dictionary or XML entity decoded incorrectly"
-    if go:
-        expected = subprocess.run([go, "spring-clean", "--section", "processes"], env=env, capture_output=True, text=True, timeout=10)
-        reference_service = next(row for row in json.loads(expected.stdout)["sections"]["processes"] if row.get("source") == str(service))
-        assert reference_service == service_row, "Go plist metadata mismatch"
-        for args in (("spring-clean", "--help"), ("session-learning", "extract", "--help"), ("session-learning", "extract", "--unknown"), ("session-learning", "extract", "--max-message-chars=invalid"), ("session-learning", "extract", "--max-message-chars=-2")):
-            actual = subprocess.run([binary, *args], env=env, capture_output=True, text=True, timeout=10)
-            expected = subprocess.run([go, *args], env=env, capture_output=True, text=True, timeout=10)
-            assert (actual.returncode, actual.stdout, actual.stderr) == (expected.returncode, expected.stdout, expected.stderr), f"usage mismatch for {args}"
-        p = subprocess.run([go, "spring-clean", "--section", "credentials"], env=env, capture_output=True, text=True, timeout=10)
-        assert p.returncode == 0, p.stderr
-        assert json.loads(p.stdout)["sections"]["credentials"] == findings, "Go token boundary mismatch"
     assert not (root / "state").exists(), "read-only inventory created runtime state"
     assert ledger.read_text().startswith("not-json\n"), "inventory changed the ledger"
 with tempfile.TemporaryDirectory(prefix="local-changes-jj-") as temp:

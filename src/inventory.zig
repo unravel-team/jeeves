@@ -30,7 +30,7 @@ pub fn issues(i: Instance) ![]Issue {
     var result: std.array_list.Managed(Issue) = .init(i.r.a);
     var it = std.mem.splitScalar(u8, bytes, '\n');
     while (it.next()) |line| {
-        if (line.len > 16 * 1024 * 1024) return i.r.fail("bufio.Scanner: token too long", .{});
+        if (line.len > 16 * 1024 * 1024) return i.r.fail("Beads record exceeds 16 MiB limit", .{});
         var item = i.r.json(Issue, line) catch continue;
         item.text = line;
         try result.append(item);
@@ -86,6 +86,12 @@ pub fn hostTabs(i: Instance, terminal: host.Host, all: []Issue, errors: *std.arr
             return vcs.less({}, a.session_id, b.session_id);
         }
     }.less);
+    const current = blk: {
+        const guard = i.r.guardDiagnostic();
+        defer guard.deinit();
+        break :blk terminal.current() catch host.Location{};
+    };
+    const worker_receipts = @import("workers.zig").loadAll(i) catch &.{};
     for (listing) |s| {
         const detail = terminal.snapshot(s.session_id) catch |err| {
             try errors.append(vcs.errorText(i, err));
@@ -98,6 +104,11 @@ pub fn hostTabs(i: Instance, terminal: host.Host, all: []Issue, errors: *std.arr
             const qualified = std.mem.startsWith(u8, s.session_id, "herdr:");
             try needles.append(if (qualified) try std.mem.concat(i.r.a, u8, &.{ s.session_id, "/", w.window_id }) else w.window_id);
             var protected = std.mem.eql(u8, w.label, i.main_manager_tab) or std.mem.eql(u8, w.label, "Jeeves watchdog") or std.mem.startsWith(u8, w.label, i.config.rex.deputy_tab_prefix);
+            for (worker_receipts) |wr| {
+                if (std.mem.eql(u8, wr.session_id, s.session_id) and std.mem.eql(u8, wr.window_id, w.window_id) and wr.task_id.len > 0) {
+                    try needles.append(wr.task_id);
+                }
+            }
             for (w.layers) |layer| for (layer.blocks) |b| {
                 var message: []const u8 = "";
                 const p = terminal.foreground(s.session_id, b.block_id) catch |err| blk: {
@@ -118,10 +129,6 @@ pub fn hostTabs(i: Instance, terminal: host.Host, all: []Issue, errors: *std.arr
                     args = std.mem.trim(u8, args, " \t\r\n");
                     args = args[0..@min(300, args.len)];
                 }
-                const current = terminal.current() catch blk: {
-                    i.r.diagnostic = null;
-                    break :blk host.Location{};
-                };
                 const own = (std.mem.eql(u8, current.group, s.session_id) or (std.mem.eql(u8, current.terminal.backend, "rex") and current.group.len == 0)) and std.mem.eql(u8, current.pane, b.block_id);
                 protected = protected or own;
                 var idle = false;

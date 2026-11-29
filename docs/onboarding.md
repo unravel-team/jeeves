@@ -426,6 +426,11 @@ It does not replace the manager or start the requested work.
 There is no `approve` command or automatic acceptance button.
 Approval is an explicit conversation with the manager, bounded by your permission policy and recorded task scope.
 Before a worker launch, review the outcome, exact working copy, checks, and exclusions.
+Pass a readable tab title such as `--title "Review storage tests"` to `jeeves worker launch`.
+Without a title, the tab uses the worker name. Use that name for `worker stop`.
+Rex uses the working directory name as the session label. For `atlas/atlas.root` and `atlas/atlas.review`, it uses `atlas`.
+Use `--session NAME` to select a different Rex session. If no session matches, the worker opens in the first tab of a new session.
+If several labels match exactly, launch stops without choosing one. Herdr keeps workers in the coordination workspace.
 For example: “Drive the documentation task in this working copy. Use a visible Pi worker. Local commits only. Stop for my review.”
 Do not use this wording to expand a track request silently. Explicitly approve its change to drive first.
 

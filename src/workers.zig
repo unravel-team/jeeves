@@ -6,13 +6,14 @@ const Runtime = @import("runtime.zig").Runtime;
 const state = @import("state.zig");
 const start = @import("start.zig");
 const host = @import("terminal_host.zig");
-const deputies = @import("deputies.zig");
 const agents = @import("agents.zig");
 const table = @import("table.zig");
 
 const eql = std.mem.eql;
 
 pub const LaunchOptions = struct {
+    title: ?[]const u8 = null,
+    session: ?[]const u8 = null,
     name: []const u8 = "",
     task: []const u8 = "",
     cwd: []const u8 = "",
@@ -22,6 +23,7 @@ pub const LaunchOptions = struct {
 };
 
 pub const Receipt = struct {
+    title: []const u8 = "",
     name: []const u8 = "",
     task_id: []const u8 = "",
     coordinator: []const u8 = "",
@@ -40,6 +42,7 @@ pub const Receipt = struct {
 };
 
 pub const Listed = struct {
+    title: []const u8,
     name: []const u8,
     task_id: []const u8,
     coordinator: []const u8,
@@ -110,14 +113,35 @@ pub fn loadAll(i: Instance) ![]Receipt {
     return result.items;
 }
 
-fn panePresent(session: host.Session, window_id: []const u8, block_id: []const u8) bool {
+fn windowForPane(session: host.Session, block_id: []const u8) ?[]const u8 {
     for (session.windows) |w| {
-        if (window_id.len > 0 and !eql(u8, w.window_id, window_id)) continue;
         for (w.layers) |layer| for (layer.blocks) |b| {
-            if (eql(u8, b.block_id, block_id)) return true;
+            if (eql(u8, b.block_id, block_id)) return w.window_id;
         };
     }
-    return false;
+    return null;
+}
+
+fn panePresent(session: host.Session, window_id: []const u8, block_id: []const u8) bool {
+    return eql(u8, windowForPane(session, block_id) orelse return false, window_id);
+}
+
+fn projectLabel(cwd: []const u8) []const u8 {
+    const base = std.fs.path.basename(cwd);
+    const parent = std.fs.path.basename(std.fs.path.dirname(cwd) orelse return base);
+    if (parent.len > 0 and std.mem.startsWith(u8, base, parent) and
+        base.len > parent.len + 1 and base[parent.len] == '.') return parent;
+    return base;
+}
+
+test "derive project session label from the working directory" {
+    for ([_][]const u8{ "/repos/atlas/atlas.root", "/repos/atlas/atlas.review", "/repos/atlas", "/repos/atlas/atlas2.review", "/repos/atlas.v2" }, [_][]const u8{ "atlas", "atlas", "atlas", "atlas2.review", "atlas.v2" }) |cwd, label|
+        try std.testing.expectEqualStrings(label, projectLabel(cwd));
+}
+
+fn validateLabel(r: *Runtime, flag: []const u8, label: []const u8) !void {
+    if (std.mem.trim(u8, label, " ").len == 0 or label[0] == '-') return r.fail("{s} needs a nonblank label that does not start with '-'", .{flag});
+    for (label) |c| if (std.ascii.isControl(c)) return r.fail("{s} cannot contain control characters", .{flag});
 }
 
 pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
@@ -126,8 +150,10 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     if (std.mem.trim(u8, opts.task, " \t\r\n").len == 0) return r.fail("--task is required", .{});
     if (opts.cwd.len == 0) return r.fail("--cwd is required", .{});
     if (opts.brief.len == 0) return r.fail("--brief is required", .{});
-    if (eql(u8, opts.name, i.main_manager_tab) or eql(u8, opts.name, "Jeeves watchdog") or std.mem.startsWith(u8, opts.name, i.config.rex.deputy_tab_prefix)) {
-        return r.fail("worker name conflicts with a reserved coordinator or watchdog tab label", .{});
+    const title = opts.title orelse opts.name;
+    try validateLabel(r, "--title", title);
+    if (eql(u8, title, i.main_manager_tab) or eql(u8, title, "Jeeves watchdog") or std.mem.startsWith(u8, title, i.config.rex.deputy_tab_prefix)) {
+        return r.fail("worker title conflicts with a reserved coordinator or watchdog tab label", .{});
     }
     if (agents.executable(i.config, i.config.agents.worker.program).len == 0) return r.fail("worker executable is required", .{});
     const caller_cwd = try std.process.currentPathAlloc(r.io, r.a);
@@ -140,10 +166,27 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
 
     const held = try state.lock(r, try r.path(&.{ i.base_state, "workers.lock" }), true);
     defer held.close(r.io);
-    const s = try deputies.coordinationSession(i);
+    const terminal = try host.mutation(i);
+    const rex = eql(u8, terminal.owned.backend, "rex");
+    if (!rex and opts.session != null) return r.fail("--session selects a Rex session only", .{});
+    const label = if (rex) opts.session orelse projectLabel(cwd) else i.config.rex.session_label;
+    try validateLabel(r, "--session", label);
+    const sessions = try terminal.groups();
+    var sid: []const u8 = "";
+    for (sessions) |s| if (eql(u8, s.label, label)) {
+        if (sid.len != 0) return r.fail("multiple sessions named '{s}'; choose a unique --session label", .{label});
+        if (s.session_id.len == 0) return r.fail("session '{s}' has no ID", .{label});
+        sid = s.session_id;
+    };
+    if (!rex and sid.len == 0) return r.fail("run start first: expected a coordination workspace", .{});
     const existing = try loadAll(i);
     for (existing) |rec| {
-        const live = rec.block_id.len > 0 and eql(u8, rec.session_id, s.session_id) and panePresent(s, rec.window_id, rec.block_id);
+        if (!eql(u8, rec.name, opts.name) and (opts.read_only or rec.read_only or !eql(u8, rec.cwd, cwd))) continue;
+        if (!rec.terminal.same(terminal.owned)) return r.fail("worker {s} belongs to another terminal; inspect its receipt", .{rec.name});
+        const live = for (sessions) |s| {
+            if (rec.block_id.len > 0 and eql(u8, rec.session_id, s.session_id))
+                break panePresent(try terminal.snapshot(rec.session_id), rec.window_id, rec.block_id);
+        } else false;
         const launching = eql(u8, rec.phase, "launching");
         if (eql(u8, rec.name, opts.name) and (live or launching)) {
             return r.fail("worker {s} already has an active or unconfirmed launch (pane {s}); inspect or stop it first", .{ rec.name, rec.block_id });
@@ -160,6 +203,7 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
 
     var receipt: Receipt = .{
         .name = opts.name,
+        .title = title,
         .task_id = opts.task,
         .coordinator = i.config.identity.name,
         .cwd = cwd,
@@ -168,8 +212,8 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         .phase = "launching",
         .agent = agents.selected(i.config.agents.worker),
         .agent_session_id = agent_session_id,
-        .terminal = (try host.selection(i)).terminal,
-        .session_id = s.session_id,
+        .terminal = terminal.owned,
+        .session_id = sid,
         .started_at = r.now(),
         .note = "Launch intent; no terminal creation has been confirmed.",
     };
@@ -184,7 +228,16 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         try @import("process.zig").terminalEnv(r),
         try agents.workerArgvWithRules(i, i.config.agents.worker, opts.name, agent_session_id, prompt, rules_dir),
     });
-    const created = try (try host.mutation(i)).launch(.{ .group = s.session_id, .label = opts.name, .cwd = cwd, .argv = payload });
+    var created = try terminal.launch(.{ .group = sid, .group_label = label, .label = title, .cwd = cwd, .argv = payload });
+    if (sid.len == 0) {
+        if (created.session_id.len == 0 or created.initial_windows.len != 1) return r.fail("ambiguous new worker session; inspect before retrying", .{});
+        receipt.session_id = created.session_id;
+        created.block_ids = created.initial_windows[0].block_ids;
+        if (created.block_ids.len == 1 and created.block_ids[0].len > 0) {
+            const snapshot = try terminal.snapshot(created.session_id);
+            created.window_id = windowForPane(snapshot, created.block_ids[0]) orelse "";
+        }
+    }
     if (created.window_id.len == 0 or created.block_ids.len != 1 or created.block_ids[0].len == 0) {
         return r.fail("ambiguous worker launch for {s}; inspect before retrying", .{opts.name});
     }
@@ -211,7 +264,7 @@ pub fn list(i: Instance) ![]Listed {
         var live: []const u8 = "unknown";
         if (eql(u8, rec.phase, "launching") or rec.block_id.len == 0) {
             live = "unconfirmed";
-        } else if (terminal) |term| {
+        } else if (terminal) |term| if (rec.terminal.same(term.owned)) {
             const snap: ?host.Session = if (snapshots.get(rec.session_id)) |cached| cached else blk: {
                 const guard = r.guardDiagnostic();
                 defer guard.deinit();
@@ -222,8 +275,9 @@ pub fn list(i: Instance) ![]Listed {
             if (snap) |s| {
                 live = if (panePresent(s, rec.window_id, rec.block_id)) "running" else "pane-gone";
             }
-        }
+        };
         try out.append(.{
+            .title = rec.title,
             .name = rec.name,
             .task_id = rec.task_id,
             .coordinator = rec.coordinator,
@@ -282,6 +336,7 @@ pub fn stop(i: Instance, name: []const u8, keep_tab: bool) !StopResult {
     var pane_found = false;
     var extra_panes = false;
     const terminal = try host.read(i);
+    if (!rec.terminal.same(terminal.owned)) return r.fail("worker belongs to another terminal; refusing to stop it", .{});
     if (rec.session_id.len > 0 and rec.block_id.len > 0) {
         const snap: ?host.Session = blk: {
             const guard = r.guardDiagnostic();

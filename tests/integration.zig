@@ -1704,25 +1704,37 @@ fn workerLifecycle(h: *Harness) !void {
     }, "", 0)).stdout);
     try equal("launched", launched.object.get("phase").?.string);
     try equal("worker-a", launched.object.get("name").?.string);
-    // Second editing worker on the same cwd must be refused.
+    const project_id = launched.object.get("session_id").?.string;
+    if (std.mem.eql(u8, project_id, "session:1")) return error.WorkerInManagerSession;
+    try equal("worker-a", launched.object.get("title").?.string);
+    const initial = try json(h.a, try h.read("output/rex-state.json"));
+    try equal("repo-a", initial.object.get("sessions").?.array.items[1].object.get("label").?.string);
+    if (try windowCount(h) != 2) return error.UnusedWorkerWindow;
+    // Changing session must not bypass the editing lock.
     const conflict = try h.run(&.{
-        "worker",  "launch",
-        "--name",  "worker-b",
-        "--task",  "task.2",
-        "--cwd",   try h.path("output/repo-a"),
-        "--brief", try h.path("output/brief.md"),
+        "worker",    "launch",
+        "--name",    "worker-b",
+        "--task",    "task.2",
+        "--cwd",     try h.path("output/repo-a"),
+        "--brief",   try h.path("output/brief.md"),
+        "--session", "Review",
     }, "", 2);
     try contains(conflict.stderr, "already has an editing worker worker-a");
     // A read-only worker on the same cwd is permitted.
     const ro = try json(h.a, (try h.run(&.{
         "worker",      "launch",
         "--name",      "worker-ro",
+        "--title",     "Review storage tests",
         "--task",      "task.3",
         "--cwd",       try h.path("output/repo-a"),
         "--brief",     try h.path("output/brief.md"),
         "--read-only",
     }, "", 0)).stdout);
     try equal("launched", ro.object.get("phase").?.string);
+    try equal(project_id, ro.object.get("session_id").?.string);
+    try equal("Review storage tests", ro.object.get("title").?.string);
+    const transport = try json(h.a, try h.read("output/rex-state.json"));
+    try equal("Review storage tests", transport.object.get("windows").?.array.items[2].object.get("label").?.string);
     const listed = try json(h.a, (try h.run(&.{ "worker", "list", "--json" }, "", 0)).stdout);
     if (listed.array.items.len != 2) return error.WorkerListCount;
     try equal("running", listed.array.items[0].object.get("live").?.string);
@@ -1732,15 +1744,28 @@ fn workerLifecycle(h: *Harness) !void {
     const stopped = try json(h.a, (try h.run(&.{ "worker", "stop", "worker-a" }, "", 0)).stdout);
     try equal("stopped", stopped.object.get("phase").?.string);
     if (!stopped.object.get("tab_closed").?.bool) return error.WorkerTabNotClosed;
+    const remaining = (try json(h.a, try h.read("output/rex-state.json"))).object.get("windows").?.array.items;
+    if (remaining.len != 2) return error.WrongWorkerTabClosed;
+    try equal("Jeeves agent", remaining[0].object.get("label").?.string);
+    try equal(ro.object.get("window_id").?.string, remaining[1].object.get("window_id").?.string);
     try h.write("rex-mode", "");
     const relaunched = try json(h.a, (try h.run(&.{
-        "worker",  "launch",
-        "--name",  "worker-b",
-        "--task",  "task.2",
-        "--cwd",   try h.path("output/repo-a"),
-        "--brief", try h.path("output/brief.md"),
+        "worker",    "launch",
+        "--name",    "worker-b",
+        "--task",    "task.2",
+        "--cwd",     try h.path("output/repo-a"),
+        "--brief",   try h.path("output/brief.md"),
+        "--session", "Review",
     }, "", 0)).stdout);
-    try equal("launched", relaunched.object.get("phase").?.string);
+    const overridden = try json(h.a, try h.read("output/rex-state.json"));
+    const group = overridden.object.get("sessions").?.array.items[2];
+    try equal("Review", group.object.get("label").?.string);
+    try equal(group.object.get("session_id").?.string, relaunched.object.get("session_id").?.string);
+
+    try h.write("rex-mode", "duplicate-sessions");
+    const ambiguous = try h.run(&.{ "worker", "launch", "--name", "another", "--task", "task.4", "--cwd", try h.path("output/repo-a"), "--brief", try h.path("output/brief.md"), "--session", "Jeeves", "--read-only" }, "", 2);
+    try contains(ambiguous.stderr, "multiple sessions named 'Jeeves'");
+    if (try windowCount(h) != 3) return error.AmbiguousWorkerCreated;
 }
 
 fn intercomNativeClient(h: *Harness) !void {

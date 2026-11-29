@@ -198,6 +198,10 @@ fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Option
                     o.worker_launch.read_only = try parseBool(r, .worker, f.key, f.value);
                 } else if (eql(u8, f.key, "name")) {
                     o.worker_launch.name = try needValue(r, .worker, rest, &n, f.key, f.value);
+                } else if (eql(u8, f.key, "title")) {
+                    o.worker_launch.title = try needValue(r, .worker, rest, &n, f.key, f.value);
+                } else if (eql(u8, f.key, "session")) {
+                    o.worker_launch.session = try needValue(r, .worker, rest, &n, f.key, f.value);
                 } else if (eql(u8, f.key, "task")) {
                     o.worker_launch.task = try needValue(r, .worker, rest, &n, f.key, f.value);
                 } else if (eql(u8, f.key, "cwd")) {

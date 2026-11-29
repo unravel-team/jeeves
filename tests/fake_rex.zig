@@ -3,10 +3,11 @@
 //! Minimal stateful Rex protocol fake. It never executes a terminal payload.
 const std = @import("std");
 const Dir = std.Io.Dir;
-const Window = struct { window_id: []const u8, label: []const u8, layers: []const Layer };
+const Session = struct { session_id: []const u8, label: []const u8 };
+const Window = struct { session_id: []const u8 = "session:1", window_id: []const u8, label: []const u8, layers: []const Layer };
 const Layer = struct { blocks: []const Block };
 const Block = struct { block_id: []const u8 };
-const State = struct { exists: bool = false, next: usize = 1, windows: []const Window = &.{}, observed_intents: usize = 0 };
+const State = struct { sessions: []const Session = &.{}, exists: bool = false, next: usize = 1, windows: []const Window = &.{}, observed_intents: usize = 0 };
 fn read(a: std.mem.Allocator, io: std.Io, root: []const u8, suffix: []const u8) !?[]const u8 {
     return Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ root, suffix }), a, .limited(1024 * 1024)) catch |err| switch (err) {
         error.FileNotFound => null,
@@ -28,14 +29,16 @@ pub fn run(a: std.mem.Allocator, io: std.Io, root: []const u8, args: []const []c
     if (std.mem.eql(u8, command, "whoami")) {
         return std.json.Stringify.valueAlloc(a, .{ .endpoint = if (std.mem.eql(u8, mode, "remote")) "tcp://not-local.invalid:9999" else if (std.mem.eql(u8, mode, "other-server")) "unix:///other-synthetic.sock" else "unix:///synthetic.sock" }, .{});
     } else if (std.mem.eql(u8, command, "ls")) {
-        const Session = struct { session_id: []const u8, label: []const u8 };
-        const sessions: []const Session = if (std.mem.eql(u8, mode, "duplicate-sessions")) &.{ .{ .session_id = "session:1", .label = "Jeeves" }, .{ .session_id = "session:2", .label = "Jeeves" } } else if (other_session) &.{ .{ .session_id = "session:1", .label = "Jeeves" }, .{ .session_id = "session:2", .label = "Other work" } } else if (state.exists) &.{.{ .session_id = "session:1", .label = "Jeeves" }} else &.{};
+        const sessions: []const Session = if (std.mem.eql(u8, mode, "duplicate-sessions")) &.{ .{ .session_id = "session:1", .label = "Jeeves" }, .{ .session_id = "session:2", .label = "Jeeves" } } else if (other_session) &.{ .{ .session_id = "session:1", .label = "Jeeves" }, .{ .session_id = "session:2", .label = "Other work" } } else if (state.sessions.len != 0) state.sessions else if (state.exists) &.{.{ .session_id = "session:1", .label = "Jeeves" }} else &.{};
         return std.json.Stringify.valueAlloc(a, .{ .sessions = sessions }, .{});
     } else if (std.mem.eql(u8, command, "session")) {
         const moved = std.mem.eql(u8, args[4], "session:2");
         if (moved and std.mem.eql(u8, mode, "other-session-error")) try fail(io, "synthetic failure inspecting the second session\n");
-        const windows = if (other_session and !moved) &.{} else state.windows;
-        return std.json.Stringify.valueAlloc(a, .{ .session_id = args[4], .label = if (moved) "Other work" else "Jeeves", .windows = windows }, .{});
+        var windows: std.array_list.Managed(Window) = .init(a);
+        for (state.windows) |w| {
+            if (if (other_session) moved else std.mem.eql(u8, w.session_id, args[4])) try windows.append(w);
+        }
+        return std.json.Stringify.valueAlloc(a, .{ .session_id = args[4], .label = if (moved) "Other work" else "Jeeves", .windows = windows.items }, .{});
     } else if (std.mem.eql(u8, command, "block")) {
         if (std.mem.eql(u8, mode, "no-foreground")) return "{\"foreground\":null}";
         const program = if (std.mem.eql(u8, mode, "idle-shell") or std.mem.eql(u8, args[7], "block:extra")) "sh" else if (std.mem.eql(u8, mode, "other-work")) "make" else if (std.mem.eql(u8, mode, "agy")) "agy" else "claude";
@@ -43,6 +46,11 @@ pub fn run(a: std.mem.Allocator, io: std.Io, root: []const u8, args: []const []c
     } else if (std.mem.eql(u8, command, "new") or (std.mem.eql(u8, command, "window") and args.len > 3 and std.mem.eql(u8, args[3], "new"))) {
         if (std.mem.eql(u8, mode, "fail-before-create")) try fail(io, "synthetic failure before terminal creation\n");
         const is_group = std.mem.eql(u8, command, "new");
+        const sid = if (is_group) blk: {
+            const sid = try std.fmt.allocPrint(a, "session:{d}", .{state.sessions.len + 1});
+            state.sessions = try std.mem.concat(a, Session, &.{ state.sessions, &.{.{ .session_id = sid, .label = args[3] }} });
+            break :blk sid;
+        } else args[5];
         state.exists = true;
         const label = if (is_group) value(args, "--window") catch "" else args[6];
         const wid = try std.fmt.allocPrint(a, "window:{d}", .{state.next});
@@ -61,15 +69,15 @@ pub fn run(a: std.mem.Allocator, io: std.Io, root: []const u8, args: []const []c
             blocks[0] = .{ .block_id = bid };
             const layers = try a.alloc(Layer, 1);
             layers[0] = .{ .blocks = blocks };
-            windows[state.windows.len] = .{ .window_id = wid, .label = label, .layers = layers };
+            windows[state.windows.len] = .{ .session_id = sid, .window_id = wid, .label = label, .layers = layers };
             state.windows = windows;
             state.next += 1;
         }
-        out = if (is_group) try std.json.Stringify.valueAlloc(a, .{ .session_id = "session:1", .initial_windows = .{.{ .block_ids = .{bid} }} }, .{}) else try std.json.Stringify.valueAlloc(a, .{ .window_id = wid, .block_ids = .{bid} }, .{});
+        out = if (is_group) try std.json.Stringify.valueAlloc(a, .{ .session_id = sid, .initial_windows = .{.{ .block_ids = .{bid} }} }, .{}) else try std.json.Stringify.valueAlloc(a, .{ .window_id = wid, .block_ids = .{bid} }, .{});
     } else if (std.mem.eql(u8, command, "window") and args.len > 3 and std.mem.eql(u8, args[3], "close")) {
         if (std.mem.eql(u8, mode, "close-error")) try fail(io, "synthetic tab close failure\n");
         var windows: std.array_list.Managed(Window) = .init(a);
-        for (state.windows) |w| if (!std.mem.eql(u8, w.window_id, args[6])) try windows.append(w);
+        for (state.windows) |w| if (!std.mem.eql(u8, w.window_id, args[6]) or !std.mem.eql(u8, w.session_id, args[5])) try windows.append(w);
         state.windows = windows.items;
         out = "{}";
     } else return error.UnsupportedRexOperation;

@@ -8,6 +8,9 @@ const tasks = @import("tasks.zig");
 const events = @import("events.zig");
 const reports = @import("reports.zig");
 const workers = @import("workers.zig");
+test {
+    _ = workers;
+}
 const version = @import("build_options").version;
 
 const help =

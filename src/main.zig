@@ -6,6 +6,8 @@ const Runtime = @import("runtime.zig").Runtime;
 const instance = @import("instance.zig");
 const tasks = @import("tasks.zig");
 const events = @import("events.zig");
+const reports = @import("reports.zig");
+const workers = @import("workers.zig");
 const version = @import("build_options").version;
 
 const help =
@@ -27,14 +29,12 @@ const help =
     \\  tasks        Readable ready, active, inbox and due tracked work; --json for raw output.
     \\  watch        Check Beads and append durable wake-up events.
     \\               --interval SECONDS --checks N (0 means unbounded)
-    \\  events       Print complete task and intercom lines with durable cursors.
-    \\               --follow --poll SECONDS
-    \\  intercom     listen | list | send | ask | reply (installed pi-intercom client).
+    \\  events       Print complete task, intercom, and (in --follow/--wait mode) report-edit events.
+    \\               --follow | --wait --poll SECONDS --no-projects
+    \\  intercom     listen | list | send | ask | reply (native control socket client; Node listener).
+    \\  worker       launch | list | stop; manage visible workers with receipts and cwd locks.
     \\  housekeeping Inventory terminal tabs and configured jj workspaces or Git worktrees (no cleanup).
-    \\  spring-clean Read-only cleanup review JSON; --section NAME --since 2160h.
-    \\               --credential-budget 10m (shared transcript scan; discovery budgets are 30s).
     \\  local-changes Report tracked local-only commits; --json or --commits.
-    \\  session-learning check | extract; configured visible review or private digests.
     \\  skill        show NAME | setup --target PATH (instance-neutral links).
     \\  prompt       show worker-brief (rendered for the selected instance).
     \\  intake       File an inbox request, never launch work.
@@ -51,9 +51,13 @@ const help =
     \\  stop         Terminate the main manager, close its tab and clear its receipt.
     \\  watchdog     Open one read-only worker check for supervised active work.
     \\
+    \\Standalone maintenance binaries:
+    \\  jeeves-spring-clean      Read-only system, MCP, skill, and credential audit JSON.
+    \\  jeeves-session-learning  Inactivity-gated session learning check and private extractor.
+    \\
     \\JEEVES_HOST declares remote operation for all commands except help/version/skill.
     \\Set JEEVES_REMOTE_BIN and JEEVES_HOME to absolute remote-host paths.
-    \\JEEVES_REMOTE_SHELL selects fish (default) or sh quoting. JEEVES_SSH defaults to ssh.
+    \\JEEVES_REMOTE_SHELL selects sh (default) or fish quoting. JEEVES_SSH defaults to ssh.
     \\Bare intake edits locally before remote filing. Remote new uses the remote terminal backend.
     \\Runtime commands require config/jeeves.json in the selected Jeeves home.
     \\Only init --start-at-login can install a service, after confirmation.
@@ -61,11 +65,13 @@ const help =
     \\
 ;
 
+fn writeJSON(out: *std.Io.Writer, value: anytype) !void {
+    try std.json.Stringify.value(value, .{}, out);
+    try out.writeByte('\n');
+}
+
 fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
     if (try @import("remote.zig").route(r, args)) return;
-    if (try @import("l3.zig").parse(r, args)) |l3_options| {
-        return @import("l3.zig").run(try instance.resolve(r, l3_options.home), l3_options, out);
-    }
     var options = try cli.parse(r, args);
     switch (options.command) {
         .help => return out.writeAll(help),
@@ -76,32 +82,16 @@ fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
         .intake, .new => return @import("intake.zig").run(r, @tagName(options.command), options.rest, options.home, out),
         else => {},
     }
-    if (options.command == .@"session-learning" and options.learning_extract) {
-        try std.json.Stringify.value(try @import("session_extract.zig").run(r, options.extract), .{}, out);
-        return out.writeByte('\n');
-    }
     if (options.width == 0) options.width = @import("terminal.zig").stdoutWidth();
-    if ((options.command == .tasks or options.command == .status) and !options.json and options.width < 11) return r.fail("table needs at least 11 terminal columns; widen the terminal or use --json", .{});
+    if ((options.command == .tasks or options.command == .status or (options.command == .worker and options.worker_action == .list)) and !options.json and options.width < 11) {
+        return r.fail("table needs at least 11 terminal columns; widen the terminal or use --json", .{});
+    }
     const i = try instance.resolve(r, options.home);
     switch (options.command) {
-        .@"spring-clean" => {
-            try std.json.Stringify.value(try @import("spring_clean.zig").run(i, options.spring), .{}, out);
-            try out.writeByte('\n');
-        },
-        .@"session-learning" => {
-            try std.json.Stringify.value(try @import("session_learning.zig").run(i), .{}, out);
-            try out.writeByte('\n');
-        },
-        .housekeeping => {
-            try std.json.Stringify.value(try @import("inventory.zig").run(i), .{}, out);
-            try out.writeByte('\n');
-        },
+        .housekeeping => try writeJSON(out, try @import("inventory.zig").run(i)),
         .@"local-changes" => {
             const rows = try @import("local_changes.zig").run(i);
-            if (options.json) {
-                try std.json.Stringify.value(rows, .{}, out);
-                try out.writeByte('\n');
-            } else try @import("local_changes.zig").table(i, rows, options.commits, out);
+            if (options.json) try writeJSON(out, rows) else try @import("local_changes.zig").table(i, rows, options.commits, out);
         },
         .tasks => {
             if (options.json) {
@@ -110,26 +100,49 @@ fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
                 try out.writeByte('\n');
             } else try out.writeAll(try @import("views.zig").tasksTable(i, options.width));
         },
-        .events => try events.run(i, out, options.follow, options.poll),
+        .events => {
+            const mode: events.Mode = if (options.follow) .follow else if (options.wait) .wait else .once;
+            try events.run(i, out, mode, options.poll, options.include_projects);
+        },
         .watch => {
             const count = try @import("watch.zig").run(i, options.interval orelse i.config.watch.interval_seconds orelse 600, options.checks, options.watchdog_interval orelse i.config.watchdog.interval_seconds orelse 3600);
-            try std.json.Stringify.value(.{ .checks = count }, .{}, out);
-            try out.writeByte('\n');
+            try writeJSON(out, .{ .checks = count });
         },
-        .start => {
-            const result = try @import("start.zig").start(i, options.open_app);
-            try std.json.Stringify.value(result, .{}, out);
-            try out.writeByte('\n');
-        },
+        .start => try writeJSON(out, try @import("start.zig").start(i, options.open_app)),
         .status => {
             const result = try @import("start.zig").status(i);
-            if (options.json) {
-                try std.json.Stringify.value(result, .{}, out);
-                try out.writeByte('\n');
-            } else try out.writeAll(try @import("views.zig").statusTable(i, result, options.width));
+            if (options.json) try writeJSON(out, result) else try out.writeAll(try @import("views.zig").statusTable(i, result, options.width));
+        },
+        .intercom => try @import("assets.zig").intercom(i, options.rest, out),
+        .worker => switch (options.worker_action) {
+            .launch => try writeJSON(out, try workers.launch(i, options.worker_launch)),
+            .list => {
+                const items = try workers.list(i);
+                if (options.json) try writeJSON(out, items) else try out.writeAll(try workers.listTable(i, items, options.width));
+            },
+            .stop => try writeJSON(out, try workers.stop(i, options.name, options.keep_tab)),
+        },
+        .note => {
+            var buffer: [4096]u8 = undefined;
+            var input = std.Io.File.Reader.init(.stdin(), r.io, &buffer);
+            const text = try input.interface.allocRemaining(r.a, .unlimited);
+            try out.writeAll(try reports.note(i, options.project, text, options.note));
+        },
+        .unread => try out.writeAll(try reports.unread(i, options.project, options.decisions, options.needs_you)),
+        .projects => try out.writeAll(try reports.projects(i)),
+        .@"projects-watch" => try @import("projects_watch.zig").run(i, out, options.projects_poll, options.checks),
+        .deputy => try writeJSON(out, try @import("deputies.zig").appoint(i, options.name, options.epics, options.projects)),
+        .release => try writeJSON(out, try @import("deputies.zig").release(i, options.name)),
+        .watchdog => {
+            try std.json.Stringify.value(try @import("watchdog.zig").dispatch(i), .{ .emit_null_optional_fields = false }, out);
+            try out.writeByte('\n');
+        },
+        .stop => try writeJSON(out, try @import("stop.zig").run(i)),
+        .restart => {
+            if ((options.finish_pid == 0) != (options.finish_start.len == 0)) return r.fail("internal restart requires both PID and birth evidence", .{});
+            try writeJSON(out, try @import("restart.zig").run(i, options.finish_pid, options.finish_start));
         },
         .help, .version, .doctor, .init, .skill, .prompt, .intake, .new => unreachable,
-        .intercom => try @import("assets.zig").intercom(i, options.rest),
     }
 }
 

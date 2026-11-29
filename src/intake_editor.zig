@@ -56,7 +56,7 @@ fn original(r: *Runtime, req: Request, project: []const u8) ![]const u8 {
         \\# Acceptance: Matching reports appear as I type. Clearing search shows all reports.
         \\# Links: See docs/report-viewer.md in the project for the current page layout.
         \\
-    , .{ if (req.Drop) "drop" else if (req.Track) "track" else "drive", project });
+    , .{ if (req.drop) "drop" else if (req.track) "track" else "drive", project });
 }
 fn parseDraft(r: *Runtime, data: []const u8, initial: Request) !Request {
     var req = initial;
@@ -79,19 +79,19 @@ fn parseDraft(r: *Runtime, data: []const u8, initial: Request) !Request {
         try seen.put(key, {});
         if (std.mem.eql(u8, key, "mode")) {
             if (!std.mem.eql(u8, value, "track") and !std.mem.eql(u8, value, "drive") and !std.mem.eql(u8, value, "drop")) return r.fail("mode must be track, drive or drop", .{});
-            req.Track = std.mem.eql(u8, value, "track");
-            req.Drive = std.mem.eql(u8, value, "drive");
-            req.Drop = std.mem.eql(u8, value, "drop");
-        } else if (std.mem.eql(u8, key, "title")) req.Title = value else if (std.mem.eql(u8, key, "project")) {
-            req.Project = value;
-            req.NoProject = value.len == 0;
+            req.track = std.mem.eql(u8, value, "track");
+            req.drive = std.mem.eql(u8, value, "drive");
+            req.drop = std.mem.eql(u8, value, "drop");
+        } else if (std.mem.eql(u8, key, "title")) req.title = value else if (std.mem.eql(u8, key, "project")) {
+            req.project = value;
+            req.no_project = value.len == 0;
         } else if (std.mem.eql(u8, key, "brief")) {
             in_brief = true;
             try brief.writer.writeAll(value);
         } else return r.fail("unknown field {s}", .{key});
     }
     for ([_][]const u8{ "mode", "title", "project", "brief" }) |key| if (!seen.contains(key)) return r.fail("missing field {s}", .{key});
-    req.Brief = intake.trim(brief.written());
+    req.brief = intake.trim(brief.written());
     return req;
 }
 fn editorWords(r: *Runtime, value: []const u8) ![][]const u8 {
@@ -141,7 +141,7 @@ fn editorWords(r: *Runtime, value: []const u8) ![][]const u8 {
     return words.items;
 }
 pub fn collect(r: *Runtime, req: Request, prefill: []const u8) !Draft {
-    if (@as(u3, @intFromBool(req.Track)) + @intFromBool(req.Drive) + @intFromBool(req.Drop) > 1) return r.fail("choose exactly one of --track, --drive or --drop", .{});
+    if (@as(u3, @intFromBool(req.track)) + @intFromBool(req.drive) + @intFromBool(req.drop) > 1) return r.fail("choose exactly one of --track, --drive or --drop", .{});
     var editor = r.env.get("VISUAL") orelse "";
     if (intake.trim(editor).len == 0) editor = r.env.get("EDITOR") orelse "";
     if (intake.trim(editor).len == 0) return r.fail("set VISUAL or EDITOR to fill an intake request", .{});
@@ -170,6 +170,6 @@ pub fn collect(r: *Runtime, req: Request, prefill: []const u8) !Draft {
     const edited = (r.read(draft.path) catch |err| return draft.failed(r, err)) orelse return draft.failed(r, error.FileNotFound);
     if (std.mem.eql(u8, bytes, edited)) return draft;
     const result = parseDraft(r, edited, req) catch |err| return draft.failed(r, err);
-    if (intake.trim(result.Title).len != 0 and intake.trim(result.Brief).len != 0) draft.request = result;
+    if (intake.trim(result.title).len != 0 and intake.trim(result.brief).len != 0) draft.request = result;
     return draft;
 }

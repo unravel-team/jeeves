@@ -62,7 +62,8 @@ Keep environment secrets, private keys, cloud credentials, agent authentication 
 ## Antigravity CLI (`agy`) manager, deputies, and workers
 
 Antigravity CLI reads lifecycle hooks from `<home>/.agents/hooks.json` (project scope) and `~/.gemini/config/hooks.json` (user scope), and CLI settings from `~/.gemini/antigravity-cli/settings.json` (or `$ANTIGRAVITY_APP_DATA_DIR/settings.json`).
-Jeeves launches `agy` managers and deputies with `--mode accept-edits` and `--add-dir` for the runtime state directory, log directory, and a role-specific `AGENTS.md` directory so coordinator rules survive `/compact`.
+Jeeves starts every `agy` session with `--mode auto` to accept file edits and safe commands. It does not pass `--dangerously-skip-permissions` or change sandbox settings.
+Managers and deputies also use `--add-dir` for the runtime state directory, log directory, and a role-specific `AGENTS.md` directory so coordinator rules survive `/compact`.
 Install a reviewed `PreToolUse` hook (see [agy-hooks.example.json](examples/agy-hooks.example.json) and [agy-damage-control.sh](examples/agy-damage-control.sh)) to hard-deny pushes, publishing, destructive deletions, and credential paths across `run_command`, `read_file`, `write_file`, and `edit_file`.
 Doctor checks for `PreToolUse` entries in `~/.gemini/config/hooks.json` and `<home>/.agents/hooks.json`, or sandbox/mode/permissions/hooks keys in `settings.json`, when any configured role uses `agy`.
 

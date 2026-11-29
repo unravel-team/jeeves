@@ -1833,6 +1833,11 @@ fn reportsResilientAndSelfWrite(h: *Harness) !void {
     try equal("", (try h.run(&.{ "projects-watch", "--poll", "0", "--checks", "1" }, "", 0)).stdout);
 }
 
+fn expectAgyAuto(args: []const Value) !void {
+    try equal("auto", argValue(args, "--mode") orelse return error.MissingAgyMode);
+    for (args) |arg| if (std.mem.eql(u8, arg.string, "--dangerously-skip-permissions")) return error.AgyPermissionsBypassed;
+}
+
 fn agyManagerAndDeputy(h: *Harness) !void {
     try installedPackage(h);
     var cfg = try json(h.a, try h.read("home/config/jeeves.json"));
@@ -1846,7 +1851,7 @@ fn agyManagerAndDeputy(h: *Harness) !void {
     const manager = try launchArgs(h, "Jeeves agent");
     try equal("gemini-4-neon", argValue(manager, "--model") orelse return error.MissingAgyModel);
     try equal("high", argValue(manager, "--effort") orelse return error.MissingAgyEffort);
-    try equal("accept-edits", argValue(manager, "--mode") orelse return error.MissingAgyMode);
+    try expectAgyAuto(manager);
     if (argValue(manager, "--append-system-prompt") != null) return error.UnexpectedClaudeFlag;
     try contains(argValue(manager, "-i") orelse return error.MissingAgyPrompt, "Follow the Startup section");
     var has_env_scrub = false;
@@ -1873,12 +1878,12 @@ fn agyManagerAndDeputy(h: *Harness) !void {
     try h.write("rex-mode", "");
 
     // Deputy inherits agy + model + high effort and gets isolated compaction-safe rules.
-    try h.write("output/ledger.json", "[{\"id\":\"epic\",\"issue_type\":\"epic\"}]");
+    try h.write("output/ledger.json", "[{\"id\":\"epic\",\"issue_type\":\"epic\"},{\"id\":\"task.1\",\"status\":\"in_progress\",\"assignee\":\"jeeves\"}]");
     _ = try h.run(&.{ "deputy", "alpha", "epic" }, "", 0);
     const deputy_args = try launchArgs(h, "Jeeves deputy: alpha");
     try equal("gemini-4-neon", argValue(deputy_args, "--model") orelse return error.MissingDeputyAgyModel);
     try equal("high", argValue(deputy_args, "--effort") orelse return error.MissingDeputyAgyEffort);
-    try equal("accept-edits", argValue(deputy_args, "--mode") orelse return error.MissingDeputyAgyMode);
+    try expectAgyAuto(deputy_args);
     const deputy_rules = try h.read("state/deputies/alpha/agy/manager/AGENTS.md");
     try contains(deputy_rules, "projects/jeeves/handoff-alpha.md");
     try contains(deputy_rules, "Leave inbox triage to the main manager.");
@@ -1888,6 +1893,7 @@ fn agyManagerAndDeputy(h: *Harness) !void {
     _ = try h.run(&.{ "new", "Agy topic", "--no-project" }, "", 0);
     const interview_args = try launchArgs(h, "Jeeves intake: Agy topic");
     try equal("gemini-4-neon", argValue(interview_args, "--model") orelse return error.MissingInterviewAgyModel);
+    try expectAgyAuto(interview_args);
     for (interview_args) |arg| if (std.mem.eql(u8, arg.string, "--add-dir")) return error.InterviewLoadedManagerRules;
 
     // Worker launch writes compaction-safe worker intercom rules and uses worker wrapper.
@@ -1901,12 +1907,20 @@ fn agyManagerAndDeputy(h: *Harness) !void {
         "--brief", try h.path("output/brief.md"),
     }, "", 0)).stdout);
     try equal("launched", w.object.get("phase").?.string);
+    try expectAgyAuto(try launchArgs(h, "agy-w1"));
     const worker_rules = try h.read("state/workers/agy/agy-w1/AGENTS.md");
     try contains(worker_rules, "events --wait");
     try contains(worker_rules, "IsDaemon: true");
     const brief = (try h.run(&.{ "prompt", "show", "worker-brief" }, "", 0)).stdout;
     try contains(brief, "events --wait");
     try contains(brief, "IsDaemon: true");
+    try contains(brief, "'--mode' 'auto'");
+
+    _ = try h.run(&.{"watchdog"}, "", 0);
+    try expectAgyAuto(try launchArgs(h, "Jeeves watchdog"));
+    try learningFixture(h);
+    const learning = try json(h.a, (try h.run(&.{ "session-learning", "check" }, "", 0)).stdout);
+    try expectAgyAuto(try launchArgs(h, learning.object.get("agent_name").?.string));
 
     // Doctor reports agy defaults, version probe, and PreToolUse hook evidence.
     const doc = try h.invoke(&.{"doctor"}, "");

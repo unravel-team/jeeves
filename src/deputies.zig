@@ -103,7 +103,7 @@ pub fn appoint(i: Instance, name: []const u8, epics: []const []const u8, project
         var dirs: std.array_list.Managed([]const u8) = .init(r.a);
         try dirs.appendSlice(&.{ rules_dir, i.base_state });
         if (i.config.log_dir.len != 0) try dirs.append(i.config.log_dir);
-        break :blk try agents.argvWithExtra(r, i.config, deputy_agent, deputy.config.identity.name, "", "", deputy_trigger, .{ .add_dirs = dirs.items, .mode = "accept-edits" });
+        break :blk try agents.argvWithDirs(r, i.config, deputy_agent, deputy.config.identity.name, "", "", deputy_trigger, dirs.items);
     } else try agents.argv(r, i.config, deputy_agent, deputy.config.identity.name, "", prompt, deputy_trigger);
     const payload = try std.mem.concat(r.a, []const u8, &.{ try process.terminalEnv(r), &.{try std.mem.concat(r.a, u8, &.{ "JEEVES_DEPUTY=", name })}, deputy_argv });
     const created = (try host.mutation(i)).launch(.{ .group = s.session_id, .label = try tab(i, name), .cwd = i.root, .argv = payload }) catch |err| return r.fail("ownership transferred; inspect before retrying: {s}", .{r.diagnostic orelse @import("errors.zig").reason(err)});

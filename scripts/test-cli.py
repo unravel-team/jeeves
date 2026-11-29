@@ -1012,7 +1012,8 @@ assert os.environ["ANTIGRAVITY_APP_DATA_DIR"] == os.environ["EXPECTED_APP_DATA"]
 assert os.environ["PATH"] == os.environ["EXPECTED_PATH"]
 assert sys.argv[sys.argv.index("--model") + 1] == "gemini-4-neon"
 assert sys.argv[sys.argv.index("--effort") + 1] == "high"
-assert sys.argv[sys.argv.index("--mode") + 1] == "accept-edits"
+assert sys.argv[sys.argv.index("--mode") + 1] == "auto"
+assert "--dangerously-skip-permissions" not in sys.argv
 assert "--append-system-prompt" not in sys.argv
 assert "-i" in sys.argv
 add_dirs = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--add-dir"]

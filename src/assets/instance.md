@@ -230,6 +230,7 @@ To override any value, add this optional section to `config/jeeves.json`:
 Omitted `model` and `thinking` use the built-in program defaults above.
 Set either to an empty string to use the agent's own default instead. Jeeves then
 passes no model or thinking argument and leaves that choice to the agent.
+Every Antigravity CLI session uses `--mode auto` to accept file edits and safe commands. Jeeves does not request blanket approval.
 Jeeves passes a nonempty model unchanged as one `--model` argument.
 It passes thinking as `--effort` for Claude Code and Antigravity CLI (`agy`), and `--thinking` for Pi.
 It does not test account access to that model.

@@ -17,11 +17,6 @@ const pi_thinking = [_][]const u8{ "off", "minimal", "low", "medium", "high", "x
 
 const eql = std.mem.eql;
 
-pub const LaunchExtra = struct {
-    add_dirs: []const []const u8 = &.{},
-    mode: []const u8 = "",
-};
-
 pub const Agent = struct {
     program: []const u8 = "",
     /// Omitted uses the selected program's built-in model.
@@ -155,20 +150,20 @@ pub fn writeRules(r: *Runtime, dir: []const u8, content: []const u8) ![]const u8
 }
 
 pub fn argv(r: *Runtime, c: Config, a: Agent, name: []const u8, session_id: []const u8, system: []const u8, prompt: []const u8) ![]const []const u8 {
-    return argvWithExtra(r, c, a, name, session_id, system, prompt, .{});
+    return argvWithDirs(r, c, a, name, session_id, system, prompt, &.{});
 }
 
-pub fn argvWithExtra(r: *Runtime, c: Config, a: Agent, name: []const u8, session_id: []const u8, system: []const u8, prompt: []const u8, extra: LaunchExtra) ![]const []const u8 {
+pub fn argvWithDirs(r: *Runtime, c: Config, a: Agent, name: []const u8, session_id: []const u8, system: []const u8, prompt: []const u8, add_dirs: []const []const u8) ![]const []const u8 {
     var args: std.array_list.Managed([]const u8) = .init(r.a);
     try args.append(executable(c, a.program));
     if (model(a).len != 0) try args.appendSlice(&.{ "--model", model(a) });
     if (thinking(a).len != 0) try args.appendSlice(&.{ thinkingFlag(a.program), thinking(a) });
     if (eql(u8, a.program, "agy")) {
-        if (extra.mode.len != 0) try args.appendSlice(&.{ "--mode", extra.mode });
-        for (extra.add_dirs, 0..) |dir, idx| {
+        try args.appendSlice(&.{ "--mode", "auto" });
+        for (add_dirs, 0..) |dir, idx| {
             if (dir.len == 0) continue;
             var dup = false;
-            for (extra.add_dirs[0..idx]) |prev| if (eql(u8, prev, dir)) {
+            for (add_dirs[0..idx]) |prev| if (eql(u8, prev, dir)) {
                 dup = true;
                 break;
             };
@@ -227,7 +222,7 @@ pub fn workerArgvWithRules(i: @import("instance.zig").Instance, agent: Agent, na
         const add_dirs: []const []const u8 = if (rules_dir.len != 0) dirs[0..2] else dirs[1..2];
         return std.mem.concat(r.a, []const u8, &.{
             wrapper,
-            try argvWithExtra(r, c, agent, name, session_id, "", prompt, .{ .add_dirs = add_dirs, .mode = "accept-edits" }),
+            try argvWithDirs(r, c, agent, name, session_id, "", prompt, add_dirs),
         });
     }
     const command = try std.mem.concat(r.a, u8, &.{ "/usr/bin/env -u JEEVES_HOST ", try @import("skills.zig").toolCommand(i) });

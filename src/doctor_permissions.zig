@@ -70,44 +70,96 @@ fn safety(r: *Runtime, root: []const u8) !?[]const u8 {
     }
     return null;
 }
-pub fn checks(r: *Runtime, i: ?Instance) ![]const Check {
-    const home = r.env.get("HOME") orelse "";
-    const agent = try @import("instance.zig").resolvePath(r, home, r.env.get("PI_CODING_AGENT_DIR") orelse ".pi/agent");
-    var worker: Check = .{ .name = "worker safety extension", .optional = true, .fix = fix, .detail = "no recognized Pi damage-control installation found; equivalents need manual review" };
-    const roots = [_][]const u8{ agent, if (i) |selected| try r.path(&.{ selected.root, ".pi" }) else agent };
-    const pi_worker = if (i) |selected| std.mem.eql(u8, selected.config.agents.worker.program, "pi") or std.mem.eql(u8, selected.config.agents.watchdog.program, "pi") else true;
-    for (if (pi_worker) roots[0..] else roots[0..0]) |root| if (try safety(r, root)) |evidence| {
-        worker.ok = true;
-        worker.detail = try std.fmt.allocPrint(r.a, "damage-control files found: {s}; loading and enforcement not verified", .{evidence});
-        break;
-    };
-    var manager: Check = .{ .name = "Claude Code permission rules", .optional = true, .fix = fix, .detail = "no permission rules, modes, or PreToolUse hook keys found in user or selected-home settings" };
-    var paths: std.array_list.Managed([]const u8) = .init(r.a);
-    try paths.append(try r.path(&.{ r.env.get("CLAUDE_CONFIG_DIR") orelse try r.path(&.{ home, ".claude" }), "settings.json" }));
-    if (i) |selected| {
-        try paths.append(try r.path(&.{ selected.root, ".claude/settings.json" }));
-        try paths.append(try r.path(&.{ selected.root, ".claude/settings.local.json" }));
+fn agyPreToolUse(hooks: std.json.Value) bool {
+    if (hooks != .object) return false;
+    var it = hooks.object.iterator();
+    while (it.next()) |entry| {
+        const spec = entry.value_ptr.*;
+        if (spec != .object) continue;
+        if (spec.object.get("enabled")) |enabled| if (enabled == .bool and !enabled.bool) continue;
+        if (items(field(spec, "PreToolUse")).len > 0) return true;
     }
-    for (paths.items) |path| {
-        const settings = json(r, path) orelse continue;
-        const permissions = field(settings, "permissions");
+    return false;
+}
+fn agyCheck(r: *Runtime, home: []const u8, i: ?Instance) !Check {
+    var check: Check = .{ .name = "Antigravity (agy) permission rules", .optional = true, .fix = fix, .detail = "no PreToolUse hooks or CLI settings found in user or selected-home agy configuration" };
+    var hook_paths: std.array_list.Managed([]const u8) = .init(r.a);
+    try hook_paths.append(try r.path(&.{ home, ".gemini/config/hooks.json" }));
+    if (i) |selected| try hook_paths.append(try r.path(&.{ selected.root, ".agents/hooks.json" }));
+    for (hook_paths.items) |path| {
+        const hooks = json(r, path) orelse continue;
+        if (agyPreToolUse(hooks)) {
+            check.ok = true;
+            check.detail = try std.fmt.allocPrint(r.a, "PreToolUse hook found: {s}; coverage, trust and enforcement not verified", .{path});
+            return check;
+        }
+    }
+    const app_data = r.env.get("ANTIGRAVITY_APP_DATA_DIR") orelse try r.path(&.{ home, ".gemini/antigravity-cli" });
+    const settings_path = try r.path(&.{ app_data, "settings.json" });
+    if (json(r, settings_path)) |settings| {
         var kind: []const u8 = "";
-        for ([_][]const u8{ "allow", "ask", "deny" }) |name| for (items(field(permissions, name))) |rule| {
-            if (std.mem.trim(u8, string(rule), " \t\r\n").len > 0) kind = "allow/ask/deny rules";
-        };
-        if (kind.len == 0) {
-            if (settings.object.contains("autoMode")) kind = "autoMode key" else if (permissions == .object and permissions.object.contains("defaultMode")) kind = "permissions.defaultMode key" else {
-                const hooks = field(settings, "hooks");
-                if (hooks == .object and hooks.object.contains("PreToolUse")) kind = "PreToolUse hook key";
+        for ([_][]const u8{ "sandbox", "mode", "permissions", "hooks" }) |key| {
+            if (settings.object.contains(key)) {
+                kind = try std.fmt.allocPrint(r.a, "{s} setting", .{key});
+                break;
             }
         }
         if (kind.len > 0) {
-            manager.ok = true;
-            manager.detail = try std.fmt.allocPrint(r.a, "{s} found: {s}; coverage, trust and enforcement not verified", .{ kind, path });
-            break;
+            check.ok = true;
+            check.detail = try std.fmt.allocPrint(r.a, "{s} found: {s}; coverage, trust and enforcement not verified", .{ kind, settings_path });
         }
     }
-    if (i == null) manager.detail = try std.mem.concat(r.a, u8, &.{ manager.detail, "; no valid selected home: project settings not checked" });
-    if (!pi_worker) return r.a.dupe(Check, &.{manager});
-    return r.a.dupe(Check, &.{ worker, manager });
+    if (i == null and !check.ok) check.detail = try std.mem.concat(r.a, u8, &.{ check.detail, "; no valid selected home: project hooks not checked" });
+    return check;
+}
+pub fn checks(r: *Runtime, i: ?Instance) ![]const Check {
+    const home = r.env.get("HOME") orelse "";
+    const ag = @import("agents.zig");
+    const agent = try @import("instance.zig").resolvePath(r, home, r.env.get("PI_CODING_AGENT_DIR") orelse ".pi/agent");
+    var result: std.array_list.Managed(Check) = .init(r.a);
+    const pi_used = if (i) |selected| ag.usesProgram(selected.config, "pi") else true;
+    const claude_used = if (i) |selected| ag.usesProgram(selected.config, "claude") else true;
+    const agy_used = if (i) |selected| ag.usesProgram(selected.config, "agy") else false;
+    if (pi_used) {
+        var worker: Check = .{ .name = "worker safety extension", .optional = true, .fix = fix, .detail = "no recognized Pi damage-control installation found; equivalents need manual review" };
+        const roots = [_][]const u8{ agent, if (i) |selected| try r.path(&.{ selected.root, ".pi" }) else agent };
+        for (roots) |root| if (try safety(r, root)) |evidence| {
+            worker.ok = true;
+            worker.detail = try std.fmt.allocPrint(r.a, "damage-control files found: {s}; loading and enforcement not verified", .{evidence});
+            break;
+        };
+        try result.append(worker);
+    }
+    if (claude_used) {
+        var manager: Check = .{ .name = "Claude Code permission rules", .optional = true, .fix = fix, .detail = "no permission rules, modes, or PreToolUse hook keys found in user or selected-home settings" };
+        var paths: std.array_list.Managed([]const u8) = .init(r.a);
+        try paths.append(try r.path(&.{ r.env.get("CLAUDE_CONFIG_DIR") orelse try r.path(&.{ home, ".claude" }), "settings.json" }));
+        if (i) |selected| {
+            try paths.append(try r.path(&.{ selected.root, ".claude/settings.json" }));
+            try paths.append(try r.path(&.{ selected.root, ".claude/settings.local.json" }));
+        }
+        for (paths.items) |path| {
+            const settings = json(r, path) orelse continue;
+            const permissions = field(settings, "permissions");
+            var kind: []const u8 = "";
+            for ([_][]const u8{ "allow", "ask", "deny" }) |name| for (items(field(permissions, name))) |rule| {
+                if (std.mem.trim(u8, string(rule), " \t\r\n").len > 0) kind = "allow/ask/deny rules";
+            };
+            if (kind.len == 0) {
+                if (settings.object.contains("autoMode")) kind = "autoMode key" else if (permissions == .object and permissions.object.contains("defaultMode")) kind = "permissions.defaultMode key" else {
+                    const hooks = field(settings, "hooks");
+                    if (hooks == .object and hooks.object.contains("PreToolUse")) kind = "PreToolUse hook key";
+                }
+            }
+            if (kind.len > 0) {
+                manager.ok = true;
+                manager.detail = try std.fmt.allocPrint(r.a, "{s} found: {s}; coverage, trust and enforcement not verified", .{ kind, path });
+                break;
+            }
+        }
+        if (i == null) manager.detail = try std.mem.concat(r.a, u8, &.{ manager.detail, "; no valid selected home: project settings not checked" });
+        try result.append(manager);
+    }
+    if (agy_used) try result.append(try agyCheck(r, home, i));
+    return result.items;
 }

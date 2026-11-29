@@ -45,7 +45,7 @@ pub fn managerAlive(i: Instance, pid: i32) bool {
     // Keep the positive kill result if ps fails or cannot establish a state.
     var buf: [16]u8 = undefined;
     const id = std.fmt.bufPrint(&buf, "{d}", .{pid}) catch unreachable;
-    const a = std.heap.page_allocator;
+    const a = std.heap.smp_allocator;
     const ps = std.process.run(a, i.r.io, .{
         .argv = &.{ "/bin/ps", "-p", id, "-o", "stat=" },
         .stdout_limit = .limited(1024),
@@ -68,13 +68,29 @@ pub fn inspect(i: Instance) !Inspection {
     if (sid.len == 0) return .{};
     const s = try terminal.snapshot(sid);
     var found: ?Receipt = null;
-    for (s.windows) |w| for (w.layers) |layer| for (layer.blocks) |block| {
-        const p = try terminal.foreground(sid, block.block_id);
-        if (std.mem.eql(u8, p.location.terminal.backend, "herdr") and !std.mem.eql(u8, p.location.tab, w.window_id)) return i.r.fail("manager pane changed tabs during observation", .{});
-        if (!std.mem.eql(u8, w.label, i.config.rex.manager_tab) or !std.mem.eql(u8, std.fs.path.basename(p.foreground.argv0), std.fs.path.basename(i.config.tools.claude)) or !std.mem.eql(u8, p.foreground.cwd, i.root)) continue;
-        if (found != null) return i.r.fail("multiple matching managers; ask the operator which to use", .{});
-        found = .{ .phase = "existing-unmanaged-claude", .session_id = sid, .window_id = w.window_id, .block_id = block.block_id, .cwd = i.root, .pid = p.foreground.pid, .note = "Reused existing Claude Code; no input sent and no duplicate launched." };
-    };
+    const manager_program = i.config.agents.manager.program;
+    const manager_exe = @import("agents.zig").executable(i.config, manager_program);
+    for (s.windows) |w| {
+        // Filter by manager tab label before probing pane foreground processes so
+        // unrelated worker/deputy/interview tabs never cause N+1 probes or abort inspection.
+        if (!std.mem.eql(u8, w.label, i.config.rex.manager_tab)) continue;
+        for (w.layers) |layer| for (layer.blocks) |block| {
+            const p = try terminal.foreground(sid, block.block_id);
+            if (std.mem.eql(u8, p.location.terminal.backend, "herdr") and !std.mem.eql(u8, p.location.tab, w.window_id)) return i.r.fail("manager pane changed tabs during observation", .{});
+            if (!std.mem.eql(u8, std.fs.path.basename(p.foreground.argv0), std.fs.path.basename(manager_exe)) or !std.mem.eql(u8, p.foreground.cwd, i.root)) continue;
+            if (found != null) return i.r.fail("multiple matching managers; ask the operator which to use", .{});
+            const is_agy = std.mem.eql(u8, manager_program, "agy");
+            found = .{
+                .phase = if (is_agy) "existing-unmanaged-agy" else "existing-unmanaged-claude",
+                .session_id = sid,
+                .window_id = w.window_id,
+                .block_id = block.block_id,
+                .cwd = i.root,
+                .pid = p.foreground.pid,
+                .note = if (is_agy) "Reused existing Antigravity CLI; no input sent and no duplicate launched." else "Reused existing Claude Code; no input sent and no duplicate launched.",
+            };
+        };
+    }
     if (found) |*manager| {
         const h: Heartbeat = if (try i.r.read(try i.state("heartbeat.json"))) |bytes| try i.r.json(Heartbeat, bytes) else .{};
         const selected = (try host.selection(i)).terminal;
@@ -85,7 +101,8 @@ pub fn inspect(i: Instance) !Inspection {
 }
 fn validate(i: Instance) !void {
     _ = try host.selection(i);
-    if (i.config.tools.claude.len == 0) return i.r.fail("tools.claude is required", .{});
+    const prog = i.config.agents.manager.program;
+    if (@import("agents.zig").executable(i.config, prog).len == 0) return i.r.fail("tools.{s} is required", .{prog});
 }
 pub fn status(i: Instance) !Status {
     try validate(i);
@@ -116,6 +133,7 @@ pub fn managerPrompt(i: Instance) ![]const u8 {
     for (keys, vals) |key, value| try values.put(key, value);
     try values.put("Terminal", host.name(i));
     try values.put("TerminalGuide", host.guide(i));
+    try values.put("ManagerProgram", if (i.deputy.len != 0) i.config.agents.deputy.program else i.config.agents.manager.program);
     try values.put("WorkerProgram", i.config.agents.worker.program);
     try values.put("WorkerCommand", try @import("agents.zig").workerCommand(i));
     return template.render(r, @embedFile("assets/manager.md"), values);
@@ -169,7 +187,18 @@ pub fn startLocked(i: Instance, open_app: bool) !Receipt {
     const prompt = try managerPrompt(i);
     var intent: Receipt = .{ .terminal = (try host.selection(i)).terminal, .phase = "launching", .cwd = i.root, .started_at = r.now(), .note = "Launch intent; no terminal creation has been confirmed." };
     try state.atomicJSON(r, path, intent);
-    const payload = try std.mem.concat(r.a, []const u8, &.{ try process.terminalEnv(r), try @import("agents.zig").argv(r, i.config, i.config.agents.manager, i.config.identity.name, "", prompt, "You are starting as the manager. Follow the Startup section of your manager instructions now.") });
+    const agents = @import("agents.zig");
+    const manager_agent = i.config.agents.manager;
+    const is_agy = std.mem.eql(u8, manager_agent.program, "agy");
+    const startup_trigger = "You are starting as the manager. Follow the Startup section of your manager instructions now.";
+    const agent_argv = if (is_agy) blk: {
+        const rules_dir = try agents.writeRules(r, try i.state("agy/manager"), prompt);
+        var dirs: std.array_list.Managed([]const u8) = .init(r.a);
+        try dirs.appendSlice(&.{ rules_dir, i.config.state_dir });
+        if (i.config.log_dir.len != 0) try dirs.append(i.config.log_dir);
+        break :blk try agents.argvWithExtra(r, i.config, manager_agent, i.config.identity.name, "", "", startup_trigger, .{ .add_dirs = dirs.items, .mode = "accept-edits" });
+    } else try agents.argv(r, i.config, manager_agent, i.config.identity.name, "", prompt, startup_trigger);
+    const payload = try std.mem.concat(r.a, []const u8, &.{ try process.terminalEnv(r), agent_argv });
     var sid = live.sid;
     if (sid.len != 0) {
         const created = try (try host.mutation(i)).launch(.{ .group = sid, .label = i.config.rex.manager_tab, .cwd = i.root, .argv = payload });
@@ -189,7 +218,7 @@ pub fn startLocked(i: Instance, open_app: bool) !Receipt {
     }
     intent.phase = "launched";
     intent.session_id = sid;
-    intent.note = "Terminal host confirmed dispatch. Verify Claude startup and its watcher heartbeat.";
+    intent.note = if (is_agy) "Terminal host confirmed dispatch. Verify Antigravity CLI startup and its watcher heartbeat." else "Terminal host confirmed dispatch. Verify Claude startup and its watcher heartbeat.";
     try state.atomicJSON(r, path, intent);
     return intent;
 }

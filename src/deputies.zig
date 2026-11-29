@@ -87,17 +87,28 @@ pub fn appoint(i: Instance, name: []const u8, epics: []const []const u8, project
         try mutate(i, id, &.{ "--add-label", try std.mem.concat(r.a, u8, &.{ "jeeves:deputy:", name }) });
         try owners.put(id, name);
     }
-    try state.atomicMap(r, try deputy.state("projects.json"), .{ .projects = projects });
+    try state.atomicJSON(r, try deputy.state("projects.json"), .{ .projects = projects });
     var moved = List.init(r.a);
     for (active) |task| if (eql(u8, tasks.owner(task.id, owners), name)) {
         try mutate(i, task.id, &.{ "--assignee", deputy.config.identity.actor });
         try moved.append(task.id);
     };
     try state.atomicJSON(r, try deputy.state("manager.json"), start.Receipt{ .terminal = (try host.selection(i)).terminal, .phase = "launching", .cwd = i.root, .started_at = r.now(), .note = "Ownership transferred; inspect ledger and terminal before retrying any failed launch." });
-    const payload = try std.mem.concat(r.a, []const u8, &.{ try process.terminalEnv(r), &.{try std.mem.concat(r.a, u8, &.{ "JEEVES_DEPUTY=", name })}, try @import("agents.zig").argv(r, i.config, i.config.agents.deputy, deputy.config.identity.name, "", prompt, try std.fmt.allocPrint(r.a, "You are deputy '{s}', owning initiatives {s}. Follow Startup; do not triage inbox or appoint/release/restart managers.", .{ name, try std.mem.join(r.a, ", ", epics) })) });
+    const agents = @import("agents.zig");
+    const deputy_agent = i.config.agents.deputy;
+    const is_agy = eql(u8, deputy_agent.program, "agy");
+    const deputy_trigger = try std.fmt.allocPrint(r.a, "You are deputy '{s}', owning initiatives {s}. Follow Startup; do not triage inbox or appoint/release/restart managers.", .{ name, try std.mem.join(r.a, ", ", epics) });
+    const deputy_argv = if (is_agy) blk: {
+        const rules_dir = try agents.writeRules(r, try deputy.state("agy/manager"), prompt);
+        var dirs: std.array_list.Managed([]const u8) = .init(r.a);
+        try dirs.appendSlice(&.{ rules_dir, i.base_state });
+        if (i.config.log_dir.len != 0) try dirs.append(i.config.log_dir);
+        break :blk try agents.argvWithExtra(r, i.config, deputy_agent, deputy.config.identity.name, "", "", deputy_trigger, .{ .add_dirs = dirs.items, .mode = "accept-edits" });
+    } else try agents.argv(r, i.config, deputy_agent, deputy.config.identity.name, "", prompt, deputy_trigger);
+    const payload = try std.mem.concat(r.a, []const u8, &.{ try process.terminalEnv(r), &.{try std.mem.concat(r.a, u8, &.{ "JEEVES_DEPUTY=", name })}, deputy_argv });
     const created = (try host.mutation(i)).launch(.{ .group = s.session_id, .label = try tab(i, name), .cwd = i.root, .argv = payload }) catch |err| return r.fail("ownership transferred; inspect before retrying: {s}", .{r.diagnostic orelse @import("errors.zig").reason(err)});
     if (created.window_id.len == 0 or created.block_ids.len != 1) return r.fail("ambiguous deputy terminal; inspect before retrying", .{});
-    const receipt: start.Receipt = .{ .terminal = (try host.selection(i)).terminal, .phase = "launched", .session_id = s.session_id, .window_id = created.window_id, .block_id = created.block_ids[0], .cwd = i.root, .started_at = r.now(), .note = "Verify deputy Claude and watcher before relying on it." };
+    const receipt: start.Receipt = .{ .terminal = (try host.selection(i)).terminal, .phase = "launched", .session_id = s.session_id, .window_id = created.window_id, .block_id = created.block_ids[0], .cwd = i.root, .started_at = r.now(), .note = if (is_agy) "Verify deputy Antigravity CLI and watcher before relying on it." else "Verify deputy Claude and watcher before relying on it." };
     try state.atomicJSON(r, try deputy.state("manager.json"), receipt);
     return .{ .deputy = name, .intercom_name = deputy.config.identity.name, .initiatives = epics, .projects = projects, .reassigned = moved.items, .session_id = receipt.session_id, .window_id = receipt.window_id, .block_id = receipt.block_id, .note = receipt.note };
 }

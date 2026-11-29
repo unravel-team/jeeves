@@ -14,7 +14,7 @@ pub const Config = struct {
     operator: struct { name: []const u8 = "" } = .{},
     identity: struct { name: []const u8 = "Jeeves", actor: []const u8 = "jeeves", session_id: []const u8 = "" } = .{},
     rex: struct { session_label: []const u8 = "Jeeves", manager_tab: []const u8 = "Jeeves agent", deputy_tab_prefix: []const u8 = "Jeeves deputy: ", app: []const u8 = "Rex" } = .{},
-    tools: struct { jj: []const u8 = "", git: []const u8 = "", rex: []const u8 = "", br: []const u8 = "", claude: []const u8 = "", node: []const u8 = "", pi: []const u8 = "" } = .{},
+    tools: struct { jj: []const u8 = "", git: []const u8 = "", rex: []const u8 = "", br: []const u8 = "", claude: []const u8 = "", node: []const u8 = "", pi: []const u8 = "", agy: []const u8 = "" } = .{},
     watch: struct { interval_seconds: ?f64 = null } = .{},
     watchdog: struct { interval_seconds: ?f64 = null } = .{},
     restart: struct { timeout_seconds: ?f64 = null } = .{},

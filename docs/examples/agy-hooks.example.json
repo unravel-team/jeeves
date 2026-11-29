@@ -1,0 +1,16 @@
+{
+  "jeeves-damage-control": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|read_file|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./agy-damage-control.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

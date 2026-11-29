@@ -32,10 +32,9 @@ pub fn dispatch(i: Instance) !Run {
         var inbox = try i.state("intercom/inbox.jsonl");
         if (std.mem.eql(u8, task.assignee, i.main_actor)) name = i.main_name else if (std.mem.startsWith(u8, task.assignee, prefix)) {
             const deputy = task.assignee[prefix.len..];
-            @import("instance.zig").validDeputy(r, deputy) catch {
-                r.diagnostic = null;
-                continue;
-            };
+            const guard = r.guardDiagnostic();
+            defer guard.deinit();
+            @import("instance.zig").validDeputy(r, deputy) catch continue;
             name = try std.mem.concat(r.a, u8, &.{ i.main_name, "-", deputy });
             inbox = try r.path(&.{ i.base_state, "deputies", deputy, "intercom/inbox.jsonl" });
         }
@@ -76,7 +75,12 @@ pub fn dispatch(i: Instance) !Run {
     // cannot keep the session-learning inactivity timer alive forever.
     try state.appendJSON(r, try i.state("watchdog-sessions.jsonl"), .{ .session_id = run.agent_session_id.? });
     try state.atomicJSON(r, path, run);
-    const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), try @import("agents.zig").workerArgv(i, i.config.agents.watchdog, tab, run.agent_session_id.?, prompt) });
+    const agents = @import("agents.zig");
+    const rules_dir = if (std.mem.eql(u8, i.config.agents.watchdog.program, "agy"))
+        try agents.writeRules(r, try r.path(&.{ i.base_state, "watchdog", "agy", id }), try agents.agyWorkerInstructions(i))
+    else
+        "";
+    const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), try agents.workerArgvWithRules(i, i.config.agents.watchdog, tab, run.agent_session_id.?, prompt, rules_dir) });
     const created = try (try host.mutation(i)).launch(.{ .group = s.session_id, .label = tab, .cwd = i.root, .argv = payload });
     if (created.window_id.len == 0 or created.block_ids.len != 1) return r.fail("ambiguous watchdog launch; inspect before retrying", .{});
     run.phase = "launched";

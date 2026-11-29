@@ -125,9 +125,13 @@ pub fn run(r: *Runtime, home: ?[]const u8, args: []const []const u8, out: *std.I
     if (r.diagnostic) |message| check.detail = message else if (selected) |i| {
         var fields: std.array_list.Managed([]const u8) = .init(r.a);
         const c = i.config;
-        inline for (.{ .{ "operator.name", c.operator.name }, .{ "log_dir", c.log_dir }, .{ "identity.session_id", c.identity.session_id }, .{ "tools.br", c.tools.br }, .{ "tools.claude", c.tools.claude }, .{ "tools.node", c.tools.node }, .{ "tools.pi", c.tools.pi }, .{ "intercom.package_dir", c.intercom.package_dir } }) |f| if (f[1].len == 0) {
+        const ag = @import("agents.zig");
+        inline for (.{ .{ "operator.name", c.operator.name }, .{ "log_dir", c.log_dir }, .{ "identity.session_id", c.identity.session_id }, .{ "tools.br", c.tools.br }, .{ "tools.node", c.tools.node }, .{ "intercom.package_dir", c.intercom.package_dir } }) |f| if (f[1].len == 0) {
             try fields.append(f[0]);
         };
+        if (ag.usesProgram(c, "claude") and c.tools.claude.len == 0) try fields.append("tools.claude");
+        if (ag.usesProgram(c, "pi") and c.tools.pi.len == 0) try fields.append("tools.pi");
+        if (ag.usesProgram(c, "agy") and c.tools.agy.len == 0) try fields.append("tools.agy");
         check.ok = fields.items.len == 0;
         check.detail = if (check.ok) "valid configuration" else try std.mem.concat(r.a, u8, &.{ "required fields: ", try std.mem.join(r.a, ", ", fields.items) });
     } else {
@@ -143,7 +147,7 @@ pub fn run(r: *Runtime, home: ?[]const u8, args: []const []const u8, out: *std.I
     try @import("agents.zig").resolve(r, &i.config);
     const agents = @import("agents.zig");
     for ([_][]const u8{ "manager", "deputy", "worker", "watchdog" }, [_]agents.Agent{ i.config.agents.manager, i.config.agents.deputy, i.config.agents.worker, i.config.agents.watchdog }) |role, agent| {
-        try emit(r, out, .{ .name = try std.mem.concat(r.a, u8, &.{ role, " agent" }), .ok = true, .detail = try std.fmt.allocPrint(r.a, "{s}; executable: {s}; model: {s}; thinking: {s}", .{ agent.program, agents.executable(i.config, agent.program), try selectionValue(r, agent.model, agents.programModel(agent.program)), try selectionValue(r, agent.thinking, agents.default_thinking) }) }, &missing);
+        try emit(r, out, .{ .name = try std.mem.concat(r.a, u8, &.{ role, " agent" }), .ok = true, .detail = try std.fmt.allocPrint(r.a, "{s}; executable: {s}; model: {s}; thinking: {s}", .{ agent.program, agents.executable(i.config, agent.program), try selectionValue(r, agent.model, agents.programModel(agent.program)), try selectionValue(r, agent.thinking, agents.programThinking(agent.program)) }) }, &missing);
     }
     const host = @import("terminal_host.zig");
     const selected_terminal = (if (selected != null) host.selection(i) else host.detect(i)) catch null;
@@ -159,8 +163,9 @@ pub fn run(r: *Runtime, home: ?[]const u8, args: []const []const u8, out: *std.I
     const jj = std.mem.eql(u8, try @import("vcs.zig").preferred(r, i.config.tools.jj), "jj");
     const Tool = struct { name: []const u8, path: []const u8, fix: []const u8, optional: bool = false };
     const tools = [_]Tool{
-        .{ .name = "Pi", .path = i.config.tools.pi, .fix = "Install Pi: https://github.com/badlogic/pi-mono/tree/main/packages/coding-agent", .optional = !std.mem.eql(u8, i.config.agents.worker.program, "pi") and !std.mem.eql(u8, i.config.agents.watchdog.program, "pi") },
-        .{ .name = "Claude Code", .path = i.config.tools.claude, .fix = "Install Claude Code: https://code.claude.com/docs/en/setup" },
+        .{ .name = "Pi", .path = i.config.tools.pi, .fix = "Install Pi: https://github.com/badlogic/pi-mono/tree/main/packages/coding-agent", .optional = !agents.usesProgram(i.config, "pi") },
+        .{ .name = "Claude Code", .path = i.config.tools.claude, .fix = "Install Claude Code: https://code.claude.com/docs/en/setup", .optional = !agents.usesProgram(i.config, "claude") },
+        .{ .name = "Antigravity (agy)", .path = i.config.tools.agy, .fix = "Install Antigravity CLI (agy): https://antigravity.google/docs/cli/reference.md", .optional = !agents.usesProgram(i.config, "agy") },
         .{ .name = "br", .path = i.config.tools.br, .fix = "Install beads_rust: https://github.com/Dicklesworthstone/beads_rust" },
         .{ .name = "jj", .path = i.config.tools.jj, .fix = "Install jj or Git: https://jj-vcs.github.io/jj/latest/install-and-setup/", .optional = !jj },
         .{ .name = "Node", .path = i.config.tools.node, .fix = "Install Node.js >=20.6: https://nodejs.org/en/download" },

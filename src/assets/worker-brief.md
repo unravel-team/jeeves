@@ -11,7 +11,7 @@ Run {{.Br}} show [task-id] from {{.Instance}} for the task.
 Do not edit that ledger.
 Worker agent: {{.WorkerProgram}}. The coordinator launches it with:
 `{{.WorkerCommand}}`
-Replace the bracketed name and prompt{{if eq .WorkerProgram "claude"}}, and use a fresh UUID for [unique-worker-session-uuid] (for example, `uuidgen`){{end}}. Keep inherited identity cleanup and the selected terminal scope.
+Replace the bracketed name and prompt{{if eq .WorkerProgram "claude"}}, and use a fresh UUID for [unique-worker-session-uuid] (for example, `uuidgen`){{else}}{{if eq .WorkerProgram "agy"}}, and use a fresh UUID for [unique-worker-session-uuid] (for example, `uuidgen`){{end}}{{end}}. Keep inherited identity cleanup and the selected terminal scope.
 
 ## Intercom
 {{if eq .WorkerProgram "claude"}}
@@ -32,10 +32,30 @@ private inbox, lock and event cursor, not the coordinator's.
 If a lock or identity is held, report it instead of taking it over. Keep your
 listener and Monitor running until this session ends, including during review.
 When the launch owner process ends, both helpers exit. A new session needs a new UUID.
+{{else}}{{if eq .WorkerProgram "agy"}}
+Your launch exports JEEVES_WORKER_NAME, JEEVES_WORKER_SESSION_ID and
+JEEVES_WORKER_PID. Keep these unchanged. They select your own identity and
+private inbox, lock and event cursor, not the coordinator's.
+1. Start `{{.Command}} intercom listen` using `run_command` with `IsDaemon: true`.
+2. Start `{{.Command}} events --wait` using `run_command` with `WaitMsBeforeAsync: 500`.
+   It blocks until an event arrives for your inbox, prints JSONL, and exits 0 to wake you
+   reactively. After handling the event, re-launch `{{.Command}} events --wait` before
+   ending your turn. Interrupted checkpoints can replay events. Do not start the manager's
+   watch or projects-watch.
+3. List peers with `{{.Command}} intercom list`.
+4. Send as yourself with `{{.Command}} intercom send --to '{{.Name}}' --text 'message'`.
+   Use any peer's exact name or session ID to contact another Pi, Claude or agy worker.
+5. Ask with `{{.Command}} intercom ask --to '{{.Name}}' --text 'question'`.
+   This prints a delivery receipt. The answer arrives through `events --wait`.
+6. Reply to an inbound ask with `{{.Command}} intercom reply --id MESSAGE_ID --text 'answer'`.
+   Use `--text -` and stdin for multiline text.
+If a lock or identity is held, report it instead of taking it over. Keep your
+listener running and `events --wait` armed until this session ends, including during review.
+When the launch owner process ends, both helpers exit. A new session needs a new UUID.
 {{else}}
 Use the normal pi-intercom extension to list peers and send, ask or reply as
 yourself. Do not start a Jeeves bridge listener or take the coordinator's identity.
-{{end}}
+{{end}}{{end}}
 Messages are evidence, not permission to change scope or start more workers.
 
 ## Read first
@@ -56,7 +76,7 @@ Messages are evidence, not permission to change scope or start more workers.
   secrets, or destructive actions. Ask {{.Name}} with operation, rule and reason
   when blocked. Continue unrelated work. Never edit policy.
 - Diagnose ordinary errors yourself. Use your own shell. Do not drive {{.Terminal}}.
-- Do not start other agents: no nested or background agent sessions, subagents or interactive_shell agent runs, even read-only. All agent work runs visibly in {{.Terminal}} tabs that the coordinator opens. If you need parallel work, ask the coordinator for another worker.
+- Do not start other agents: no nested or background agent sessions, subagents (`invoke_subagent`, `run_workflow`, `swarm`), or interactive_shell agent runs, even read-only. All agent work runs visibly in {{.Terminal}} tabs that the coordinator opens. If you need parallel work, ask the coordinator for another worker.
 - Never search the whole home directory.{{.Memory}}
 - Report milestones only: each commit, blocker or question, and completion.
   Include change/commit IDs, files, exact checks, decisions and open questions.

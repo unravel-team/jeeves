@@ -54,7 +54,8 @@ pub fn workerBrief(i: Instance) ![]const u8 {
     try data.put("Terminal", @import("terminal_host.zig").name(i));
     try data.put("TerminalGuide", @import("terminal_host.zig").guide(i));
     const command = try toolCommand(i);
-    try data.put("Command", if (std.mem.eql(u8, i.config.agents.worker.program, "claude")) try std.mem.concat(r.a, u8, &.{ "/usr/bin/env -u JEEVES_HOST ", command }) else command);
+    const bridge_worker = std.mem.eql(u8, i.config.agents.worker.program, "claude") or std.mem.eql(u8, i.config.agents.worker.program, "agy");
+    try data.put("Command", if (bridge_worker) try std.mem.concat(r.a, u8, &.{ "/usr/bin/env -u JEEVES_HOST ", command }) else command);
     try data.put("WorkerProgram", i.config.agents.worker.program);
     try data.put("WorkerCommand", try @import("agents.zig").workerCommand(i));
     return template.render(r, @embedFile("assets/worker-brief.md"), data);
@@ -103,12 +104,12 @@ pub fn run(r: *Runtime, command: []const u8, args: []const []const u8, home: ?[]
             const key = if (eq) |at| flag[0..at] else flag;
             if (std.mem.eql(u8, key, "help") or std.mem.eql(u8, key, "h")) {
                 r.prelude = @import("usage.zig").forCommand(.skill);
-                return r.fail("flag: help requested", .{});
+                return r.fail("help requested", .{});
             }
-            if (!std.mem.eql(u8, key, "target")) return @import("cli.zig").flagError(r, .skill, "flag provided but not defined: -{s}", .{key});
+            if (!std.mem.eql(u8, key, "target")) return @import("cli.zig").flagError(r, .skill, "unknown flag --{s}", .{key});
             target = if (eq) |at| flag[at + 1 ..] else value: {
                 n += 1;
-                if (n == args.len) return @import("cli.zig").flagError(r, .skill, "flag needs an argument: -target", .{});
+                if (n == args.len) return @import("cli.zig").flagError(r, .skill, "flag --target requires a value", .{});
                 break :value args[n];
             };
         }
@@ -122,9 +123,7 @@ pub fn run(r: *Runtime, command: []const u8, args: []const []const u8, home: ?[]
             try setupOne(r, target, owner, name, try skill(r, name, null));
             try links.put(r.a, name, .{ .string = try r.path(&.{ target, name }) });
         }
-        var sorted: std.json.Value = .{ .object = links };
-        @import("json_order.zig").object(&sorted);
-        try std.json.Stringify.value(.{ .skills = sorted, .target = target }, .{}, out);
+        try std.json.Stringify.value(.{ .skills = std.json.Value{ .object = links }, .target = target }, .{}, out);
         return out.writeByte('\n');
     }
     if (args.len != 2 or !std.mem.eql(u8, args[0], "show")) return r.fail("usage: {s} show NAME", .{command});

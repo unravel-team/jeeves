@@ -2,8 +2,8 @@
 
 Jeeves helps you coordinate project work through interactive agents.
 A Claude Code manager tracks requests in Beads and delegates approved work to workers in visible terminal tabs.
-Managers run Claude Code with Opus 5.5 and medium thinking by default. Workers run Pi with gpt-6.2-sol and medium thinking.
-[Agent selection](src/assets/instance.md#agent-selection) keeps the program, model and thinking level configurable for each role. It also supports Claude Code workers and optional deputy and watchdog selections.
+Managers, deputies, workers, and watchdogs run Claude Code with Opus 5.5 and medium thinking by default.
+[Agent selection](src/assets/instance.md#agent-selection) keeps the program, model and thinking level configurable for each role, supporting Claude Code (`claude`), Antigravity CLI (`agy`), and Pi (`pi`) for workers/watchdogs.
 You review the results and control permissions. Jeeves is not a headless agent scheduler.
 The CLI uses Zig 0.17.0 and its standard library. A release installation does not need Zig or Go.
 Optional [session learning](src/assets/instance.md#session-learning) checks for sessions to review after two hours without activity.

@@ -36,11 +36,12 @@ pub fn target(i: Instance, candidate: start.Receipt, expected: i32, stamp: []con
             if (eql(u8, b.block_id, receipt.block_id) and eql(u8, w.label, i.config.rex.manager_tab)) matched = true;
         };
     };
-    if (!matched or p.pid <= 1 or !start.managerAlive(i, p.pid) or !eql(u8, p.cwd, i.root) or !eql(u8, std.fs.path.basename(p.argv0), std.fs.path.basename(i.config.tools.claude)) or (expected != 0 and expected != p.pid) or (receipt.pid != 0 and receipt.pid != p.pid)) return r.fail("recorded manager is not live or matching; inspect before restarting", .{});
+    const manager_exe = @import("agents.zig").executable(i.config, i.config.agents.manager.program);
+    if (!matched or p.pid <= 1 or !start.managerAlive(i, p.pid) or !eql(u8, p.cwd, i.root) or !eql(u8, std.fs.path.basename(p.argv0), std.fs.path.basename(manager_exe)) or (expected != 0 and expected != p.pid) or (receipt.pid != 0 and receipt.pid != p.pid)) return r.fail("recorded manager is not live or matching; inspect before restarting", .{});
     if (count != 1) return r.fail("manager tab contains other panes; refusing unrelated work", .{});
     const pid = try std.fmt.allocPrint(r.a, "{d}", .{p.pid});
     const comm = try i.command("/bin/ps", &.{ "-p", pid, "-o", "comm=" });
-    if (!eql(u8, std.fs.path.basename(std.mem.trim(u8, comm, " \t\r\n")), std.fs.path.basename(i.config.tools.claude))) return r.fail("OS process does not match configured manager; refusing signal", .{});
+    if (!eql(u8, std.fs.path.basename(std.mem.trim(u8, comm, " \t\r\n")), std.fs.path.basename(manager_exe))) return r.fail("OS process does not match configured manager; refusing signal", .{});
     const birth = std.mem.trim(u8, try i.command("/bin/ps", &.{ "-p", pid, "-o", "lstart=" }), " \t\r\n");
     if (birth.len == 0 or (stamp.len != 0 and !eql(u8, birth, stamp))) return r.fail("manager PID was replaced; refusing signal", .{});
     receipt.pid = p.pid;
@@ -63,7 +64,7 @@ pub fn run(i: Instance, finish_pid: i32, stamp: []const u8) !Result {
         if (setsid() < 0) return error.DetachFailed;
     }
     return restart(i, finish_pid, stamp) catch |err| {
-        if (finish_pid != 0) state.atomicMap(r, try i.state("restart.json"), .{ .phase = "failed", .manager_pid = finish_pid, .@"error" = r.diagnostic orelse @import("errors.zig").reason(err), .finished_at = r.now() }) catch {};
+        if (finish_pid != 0) state.atomicJSON(r, try i.state("restart.json"), .{ .phase = "failed", .manager_pid = finish_pid, .@"error" = r.diagnostic orelse @import("errors.zig").reason(err), .finished_at = r.now() }) catch {};
         return err;
     };
 }
@@ -131,7 +132,7 @@ fn restart(i: Instance, finish_pid: i32, stamp: []const u8) !Result {
         const log = std.Io.Dir.cwd().openFile(r.io, log_path, .{ .mode = .write_only }) catch |err| return r.failPath("open", log_path, err);
         defer log.close(r.io);
         var env = try @import("process.zig").cleanEnv(r);
-        try state.atomicMap(r, try i.state("restart.json"), .{ .phase = "requested", .manager_pid = receipt.pid, .started_at = r.now() });
+        try state.atomicJSON(r, try i.state("restart.json"), .{ .phase = "requested", .manager_pid = receipt.pid, .started_at = r.now() });
         const child = try std.process.spawn(r.io, .{
             .argv = &.{ try std.process.executablePathAlloc(r.io, r.a), "--home", i.root, "restart", "--finish-pid", try std.fmt.allocPrint(r.a, "{d}", .{receipt.pid}), "--finish-start", t.birth },
             .cwd = .{ .path = i.root },
@@ -147,7 +148,10 @@ fn restart(i: Instance, finish_pid: i32, stamp: []const u8) !Result {
     _ = try retire(i, receipt, "no replacement launched");
     const result = try start.startLocked(i, false);
     if (!eql(u8, result.phase, "launched")) return r.fail("old manager still visible in the terminal; inspect before retrying", .{});
-    try (try host.mutation(i)).closeTab(receipt.session_id, receipt.window_id, receipt.block_id);
-    try state.atomicMap(r, try i.state("restart.json"), .{ .phase = "replaced", .old_manager_pid = receipt.pid, .finished_at = r.now() });
+    var close_error: ?[]const u8 = null;
+    (try host.mutation(i)).closeTab(receipt.session_id, receipt.window_id, receipt.block_id) catch |err| {
+        close_error = r.takeDiagnostic(err);
+    };
+    try state.atomicJSON(r, try i.state("restart.json"), .{ .phase = "replaced", .old_manager_pid = receipt.pid, .finished_at = r.now(), .close_error = close_error });
     return .{ .replaced = result };
 }

@@ -9,6 +9,7 @@ Do not disguise the command or use another tool to evade the refusal.
 The files below are examples for review, not approved policy for your machine:
 
 - [Claude Code example](examples/claude-settings.example.json) uses ordinary `permissions.allow`, `ask`, and `deny` rules.
+- [Antigravity CLI (agy) hooks example](examples/agy-hooks.example.json) and [hook script](examples/agy-damage-control.sh) use `PreToolUse` hooks for command and credential-path guardrails.
 - [Pi damage-control example](examples/pi-damage-control.example.yaml) uses the version 2 policy format.
 - [Doctor guide](doctor.md) explains the read-only installation checks.
 
@@ -57,6 +58,13 @@ Read-deny rules cover Claude's Read tool, not every way a shell command can acce
 Shell wrappers, aliases, command options, alternate publishing tools, and scripts need separate review.
 Add your actual credential locations without opening or copying their contents.
 Keep environment secrets, private keys, cloud credentials, agent authentication files, and private transcripts outside agent access.
+
+## Antigravity CLI (`agy`) manager, deputies, and workers
+
+Antigravity CLI reads lifecycle hooks from `<home>/.agents/hooks.json` (project scope) and `~/.gemini/config/hooks.json` (user scope), and CLI settings from `~/.gemini/antigravity-cli/settings.json` (or `$ANTIGRAVITY_APP_DATA_DIR/settings.json`).
+Jeeves launches `agy` managers and deputies with `--mode accept-edits` and `--add-dir` for the runtime state directory, log directory, and a role-specific `AGENTS.md` directory so coordinator rules survive `/compact`.
+Install a reviewed `PreToolUse` hook (see [agy-hooks.example.json](examples/agy-hooks.example.json) and [agy-damage-control.sh](examples/agy-damage-control.sh)) to hard-deny pushes, publishing, destructive deletions, and credential paths across `run_command`, `read_file`, `write_file`, and `edit_file`.
+Doctor checks for `PreToolUse` entries in `~/.gemini/config/hooks.json` and `<home>/.agents/hooks.json`, or sandbox/mode/permissions/hooks keys in `settings.json`, when any configured role uses `agy`.
 
 ## Pi workers
 

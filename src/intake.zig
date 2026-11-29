@@ -8,15 +8,15 @@ const state = @import("state.zig");
 const start = @import("start.zig");
 
 pub const Request = struct {
-    Track: bool = false,
-    Drive: bool = false,
-    Drop: bool = false,
-    Title: []const u8 = "",
-    Brief: []const u8 = "",
-    Words: []const u8 = "",
-    Project: []const u8 = "",
-    Topic: []const u8 = "",
-    NoProject: bool = false,
+    track: bool = false,
+    drive: bool = false,
+    drop: bool = false,
+    title: []const u8 = "",
+    brief: []const u8 = "",
+    words: []const u8 = "",
+    project: []const u8 = "",
+    topic: []const u8 = "",
+    no_project: bool = false,
 };
 pub const Context = struct { caller_cwd: ?[]const u8 = null, origin: ?[]const []const u8 = null };
 pub const Project = struct { path: []const u8 = "", inferred: bool = false };
@@ -44,10 +44,10 @@ fn exists(r: *Runtime, path: []const u8) bool {
     return true;
 }
 pub fn project(r: *Runtime, req: Request, context: Context) !Project {
-    if (req.NoProject and req.Project.len != 0) return r.fail("--project and --no-project are mutually exclusive", .{});
-    if (req.NoProject) return .{};
+    if (req.no_project and req.project.len != 0) return r.fail("--project and --no-project are mutually exclusive", .{});
+    if (req.no_project) return .{};
     const cwd = try std.process.currentPathAlloc(r.io, r.a);
-    if (req.Project.len != 0) return .{ .path = try instance.canonicalFuture(r, try instance.resolvePath(r, cwd, req.Project)) };
+    if (req.project.len != 0) return .{ .path = try instance.canonicalFuture(r, try instance.resolvePath(r, cwd, req.project)) };
     if (context.caller_cwd) |p| if (p.len == 0) return .{};
     var p = try instance.canonicalFuture(r, context.caller_cwd orelse cwd);
     const home = std.Io.Dir.cwd().realPathFileAlloc(r.io, r.env.get("HOME") orelse "", r.a) catch "";
@@ -71,6 +71,7 @@ pub fn provenance(r: *Runtime) ![][]const u8 {
     const cwd = try std.process.currentPathAlloc(r.io, r.a);
     try lines.append(try std.fmt.allocPrint(r.a, "From cwd: {s}", .{cwd}));
     const claude = r.env.get("CLAUDE_CODE_SESSION_ID") orelse "";
+    const agy = r.env.get("ANTIGRAVITY_CONVERSATION_ID") orelse "";
     const pi = r.env.get("PI_SESSION_ID") orelse "";
     const transcript = r.env.get("PI_SESSION_FILE") orelse "";
     if (claude.len != 0) {
@@ -80,6 +81,12 @@ pub fn provenance(r: *Runtime) ![][]const u8 {
             c.* = '-';
         };
         const path = try r.path(&.{ r.env.get("HOME") orelse "", ".claude/projects", munged, try std.mem.concat(r.a, u8, &.{ claude, ".jsonl" }) });
+        const st = std.Io.Dir.cwd().statFile(r.io, path, .{}) catch null;
+        if (st != null and st.?.kind == .file) try lines.append(try std.fmt.allocPrint(r.a, "From transcript: {s}", .{path}));
+    } else if (agy.len != 0) {
+        try lines.appendSlice(&.{ "From harness: agy", try std.fmt.allocPrint(r.a, "From session_id: {s}", .{agy}) });
+        const app_data = r.env.get("ANTIGRAVITY_APP_DATA_DIR") orelse try r.path(&.{ r.env.get("HOME") orelse "", ".gemini/antigravity-cli" });
+        const path = try r.path(&.{ app_data, "brain", agy, ".system_generated/logs/transcript.jsonl" });
         const st = std.Io.Dir.cwd().statFile(r.io, path, .{}) catch null;
         if (st != null and st.?.kind == .file) try lines.append(try std.fmt.allocPrint(r.a, "From transcript: {s}", .{path}));
     } else if (pi.len != 0 or transcript.len != 0) {
@@ -107,15 +114,15 @@ fn requestedAt(r: *Runtime) ![]const u8 {
 }
 pub fn file(i: Instance, req: Request, context: Context) !std.json.Value {
     const r = i.r;
-    if (@as(u3, @intFromBool(req.Track)) + @intFromBool(req.Drive) + @intFromBool(req.Drop) != 1) return r.fail("choose exactly one of --track, --drive or --drop", .{});
-    if (trim(req.Title).len == 0 or trim(req.Brief).len == 0) return r.fail("a title and a non-empty brief are required", .{});
+    if (@as(u3, @intFromBool(req.track)) + @intFromBool(req.drive) + @intFromBool(req.drop) != 1) return r.fail("choose exactly one of --track, --drive or --drop", .{});
+    if (trim(req.title).len == 0 or trim(req.brief).len == 0) return r.fail("a title and a non-empty brief are required", .{});
     if (i.config.operator.name.len == 0) return r.fail("operator.name is required", .{});
     const p = try project(r, req, context);
-    const mode: []const u8 = if (req.Drop) "drop" else if (req.Track) "track" else "drive";
-    const authority = if (req.Drop) "Stop tracking the matching initiative through the manager's drop protocol; do not start new work." else if (req.Track) "None. Record and keep this for a later revisit; do not start work." else try std.fmt.allocPrint(r.a, "Local work within the stated scope, up to review. Nothing public or outside this machine without {s}'s explicit approval for that specific action.", .{i.config.operator.name});
+    const mode: []const u8 = if (req.drop) "drop" else if (req.track) "track" else "drive";
+    const authority = if (req.drop) "Stop tracking the matching initiative through the manager's drop protocol; do not start new work." else if (req.track) "None. Record and keep this for a later revisit; do not start work." else try std.fmt.allocPrint(r.a, "Local work within the stated scope, up to review. Nothing public or outside this machine without {s}'s explicit approval for that specific action.", .{i.config.operator.name});
     var desc: std.Io.Writer.Allocating = .init(r.a);
-    try desc.writer.print("{s}\n\n---\nMode: {s}\nAuthority: {s}", .{ trim(req.Brief), mode, authority });
-    if (req.Words.len != 0) try desc.writer.print("\n{s}'s words: {s}", .{ i.config.operator.name, req.Words });
+    try desc.writer.print("{s}\n\n---\nMode: {s}\nAuthority: {s}", .{ trim(req.brief), mode, authority });
+    if (req.words.len != 0) try desc.writer.print("\n{s}'s words: {s}", .{ i.config.operator.name, req.words });
     if (p.path.len != 0) try desc.writer.print("\nProject: {s}{s}", .{ p.path, if (p.inferred) " (from cwd)" else "" });
     try desc.writer.print("\nRequested at: {s}", .{try requestedAt(r)});
     if (context.origin) |origin| {
@@ -128,24 +135,24 @@ pub fn file(i: Instance, req: Request, context: Context) !std.json.Value {
     if (context.caller_cwd) |cwd| if (cwd.len != 0) {
         try desc.writer.print("\nFrom remote cwd (mapped): {s}", .{cwd});
     };
-    const output = try i.command(i.config.tools.br, &.{ "create", trim(req.Title), "--type", "task", "--labels", try std.mem.concat(r.a, u8, &.{ "jeeves:inbox,jeeves:", mode }), "--description", desc.written(), "--json" });
+    const output = try i.command(i.config.tools.br, &.{ "create", trim(req.title), "--type", "task", "--labels", try std.mem.concat(r.a, u8, &.{ "jeeves:inbox,jeeves:", mode }), "--description", desc.written(), "--json" });
     const created = r.json(struct { id: []const u8 = "" }, output) catch return r.fail("unexpected Beads create response; inspect ledger before retrying", .{});
     if (created.id.len == 0) return r.fail("unexpected Beads create response; inspect ledger before retrying", .{});
-    state.appendJSON(r, try r.path(&.{ i.base_state, "events.jsonl" }), .{ .event = "inbox", .id = created.id, .mode = mode, .title = trim(req.Title) }) catch |err| return r.fail("request {s} created but inbox wake-up failed: {s}; do not refile", .{ created.id, r.diagnostic orelse try r.pathError("append", try r.path(&.{ i.base_state, "events.jsonl" }), err) });
+    state.appendJSON(r, try r.path(&.{ i.base_state, "events.jsonl" }), .{ .event = "inbox", .id = created.id, .mode = mode, .title = trim(req.title) }) catch |err| return r.fail("request {s} created but inbox wake-up failed: {s}; do not refile", .{ created.id, r.diagnostic orelse try r.pathError("append", try r.path(&.{ i.base_state, "events.jsonl" }), err) });
     return r.json(std.json.Value, try std.json.Stringify.valueAlloc(r.a, .{ .id = created.id, .mode = mode, .note = try std.fmt.allocPrint(r.a, "Filed for {s} to triage. Nothing has started.", .{i.config.identity.name}), .project = if (p.path.len == 0) @as(?[]const u8, null) else p.path }, .{}));
 }
 pub fn interview(i: Instance, req: Request, context: Context) !std.json.Value {
     const r = i.r;
     const p = try project(r, req, context);
     const guide = try @import("skills.zig").skill(r, "tell-jeeves", i);
-    const prompt = try std.fmt.allocPrint(r.a, "Use the following tell-jeeves skill as an interview. Clarify only missing details, file the request, report its ID and stop. Do not act as manager or start work.\n\n{s}\nTopic: {s}\n{s}", .{ guide, req.Topic, if (p.path.len == 0) "No project directory yet (pass --no-project)." else try std.fmt.allocPrint(r.a, "Project: {s} (pass it as --project).", .{p.path}) });
+    const prompt = try std.fmt.allocPrint(r.a, "Use the following tell-jeeves skill as an interview. Clarify only missing details, file the request, report its ID and stop. Do not act as manager or start work.\n\n{s}\nTopic: {s}\n{s}", .{ guide, req.topic, if (p.path.len == 0) "No project directory yet (pass --no-project)." else try std.fmt.allocPrint(r.a, "Project: {s} (pass it as --project).", .{p.path}) });
     const held = try state.lock(r, try i.state("startup.lock"), true);
     defer held.close(r.io);
     const endpoint = try @import("terminal_host.zig").probe(i, true);
     if (!std.mem.startsWith(u8, endpoint, "unix://")) return r.fail("interviews require a local terminal server", .{});
     const live = try start.inspect(i);
     if (live.sid.len == 0) return r.fail("no configured terminal session; run start before opening an interview", .{});
-    const label = try std.fmt.allocPrint(r.a, "{s} intake{s}{s}", .{ i.config.identity.name, if (req.Topic.len != 0) ": " else "", req.Topic });
+    const label = try std.fmt.allocPrint(r.a, "{s} intake{s}{s}", .{ i.config.identity.name, if (req.topic.len != 0) ": " else "", req.topic });
     if (std.mem.eql(u8, label, i.config.rex.manager_tab)) return r.fail("interview label conflicts with rex.manager_tab", .{});
     const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), try @import("agents.zig").argv(r, i.config, i.config.agents.manager, "", "", "", prompt) });
     return (try (try @import("terminal_host.zig").mutation(i)).launch(.{ .group = live.sid, .label = label, .cwd = i.root, .argv = payload })).raw;
@@ -162,7 +169,7 @@ pub fn parse(r: *Runtime, command: []const u8, args: []const []const u8) !Parsed
     var p: Parsed = .{ .editor = intake };
     var n: usize = 0;
     if (!intake and args.len != 0 and !std.mem.startsWith(u8, args[0], "-")) {
-        p.request.Topic = args[0];
+        p.request.topic = args[0];
         n = 1;
     }
     while (n < args.len) : (n += 1) {
@@ -175,28 +182,28 @@ pub fn parse(r: *Runtime, command: []const u8, args: []const []const u8) !Parsed
         var value: ?[]const u8 = if (eq) |at| flag[at + 1 ..] else null;
         if (std.mem.eql(u8, key, "help") or std.mem.eql(u8, key, "h")) {
             r.prelude = @import("usage.zig").forCommand(cmd);
-            return r.fail("flag: help requested", .{});
+            return r.fail("help requested", .{});
         }
         const string = std.mem.eql(u8, key, "project") or (!intake and std.mem.eql(u8, key, "caller-home-relative")) or (intake and (std.mem.eql(u8, key, "title") or std.mem.eql(u8, key, "brief") or std.mem.eql(u8, key, "words")));
         const boolean = std.mem.eql(u8, key, "no-project") or (intake and (std.mem.eql(u8, key, "track") or std.mem.eql(u8, key, "drive") or std.mem.eql(u8, key, "drop") or std.mem.eql(u8, key, "request-stdin")));
         if (boolean) {
-            const b = if (value) |v| if (std.mem.eql(u8, v, "true") or std.mem.eql(u8, v, "TRUE") or std.mem.eql(u8, v, "True") or std.mem.eql(u8, v, "1") or std.mem.eql(u8, v, "t") or std.mem.eql(u8, v, "T")) true else if (std.mem.eql(u8, v, "false") or std.mem.eql(u8, v, "FALSE") or std.mem.eql(u8, v, "False") or std.mem.eql(u8, v, "0") or std.mem.eql(u8, v, "f") or std.mem.eql(u8, v, "F")) false else return @import("cli.zig").flagError(r, cmd, "invalid boolean value {s} for -{s}: parse error", .{ try std.json.Stringify.valueAlloc(r.a, v, .{}), key }) else true;
-            if (std.mem.eql(u8, key, "no-project")) p.request.NoProject = b else if (std.mem.eql(u8, key, "track")) p.request.Track = b else if (std.mem.eql(u8, key, "drive")) p.request.Drive = b else if (std.mem.eql(u8, key, "drop")) p.request.Drop = b else p.received = b;
+            const b = try @import("cli.zig").parseBool(r, cmd, key, value);
+            if (std.mem.eql(u8, key, "no-project")) p.request.no_project = b else if (std.mem.eql(u8, key, "track")) p.request.track = b else if (std.mem.eql(u8, key, "drive")) p.request.drive = b else if (std.mem.eql(u8, key, "drop")) p.request.drop = b else p.received = b;
             continue;
         }
-        if (!string) return @import("cli.zig").flagError(r, cmd, "flag provided but not defined: -{s}", .{key});
+        if (!string) return @import("cli.zig").flagError(r, cmd, "unknown flag --{s}", .{key});
         if (value == null) {
             n += 1;
-            if (n == args.len) return @import("cli.zig").flagError(r, cmd, "flag needs an argument: -{s}", .{key});
+            if (n == args.len) return @import("cli.zig").flagError(r, cmd, "flag --{s} requires a value", .{key});
             value = args[n];
         }
-        if (std.mem.eql(u8, key, "project")) p.request.Project = value.? else if (!intake and std.mem.eql(u8, key, "caller-home-relative")) p.context.caller_cwd = value.? else if (intake and std.mem.eql(u8, key, "title")) {
-            p.request.Title = value.?;
+        if (std.mem.eql(u8, key, "project")) p.request.project = value.? else if (!intake and std.mem.eql(u8, key, "caller-home-relative")) p.context.caller_cwd = value.? else if (intake and std.mem.eql(u8, key, "title")) {
+            p.request.title = value.?;
             p.editor = false;
         } else if (intake and std.mem.eql(u8, key, "brief")) {
-            p.request.Brief = value.?;
+            p.request.brief = value.?;
             p.editor = false;
-        } else if (intake and std.mem.eql(u8, key, "words")) p.request.Words = value.? else return r.fail("flag provided but not defined: -{s}", .{key});
+        } else if (intake and std.mem.eql(u8, key, "words")) p.request.words = value.? else return r.fail("unknown flag --{s}", .{key});
     }
     if (p.received and args.len != 1) return r.fail("--request-stdin cannot be combined with request flags", .{});
     return p;
@@ -207,23 +214,23 @@ fn collectInput(r: *Runtime, p: *Parsed) !void {
         if ((if (r.env.get("JEEVES_HOST")) |host| host.len else @as(usize, 0)) != 0) return r.fail("structured intake must not forward again", .{});
         const body = try stdin(r);
         const Envelope = struct { request: Request = .{}, relative_cwd: []const u8 = "", host: []const u8 = "", provenance: [][]const u8 = &.{} };
-        const envelope = std.json.parseFromSlice(Envelope, r.a, body, .{ .allocate = .alloc_always }) catch |err| return r.fail("invalid remote request: {s}", .{@import("errors.zig").reason(err)});
+        const envelope = std.json.parseFromSlice(Envelope, r.a, body, .{ .allocate = .alloc_always, .ignore_unknown_fields = true }) catch |err| return r.fail("invalid remote request: {s}", .{@import("errors.zig").reason(err)});
         p.request = envelope.value.request;
         p.context.caller_cwd = try @import("remote.zig").mapCwd(r, envelope.value.relative_cwd);
         p.context.origin = try std.mem.concat(r.a, []const u8, &.{ &.{try std.fmt.allocPrint(r.a, "Caller host (supplied, unverified): {s}", .{envelope.value.host})}, envelope.value.provenance });
         p.editor = false;
-    } else if (std.mem.eql(u8, p.request.Brief, "-")) p.request.Brief = try stdin(r);
+    } else if (std.mem.eql(u8, p.request.brief, "-")) p.request.brief = try stdin(r);
 }
 pub fn run(r: *Runtime, command: []const u8, args: []const []const u8, home: ?[]const u8, out: *std.Io.Writer) !void {
     var p = try parse(r, command, args);
     try collectInput(r, &p);
-    if (p.request.NoProject and p.request.Project.len != 0) return r.fail("--project and --no-project are mutually exclusive", .{});
+    if (p.request.no_project and p.request.project.len != 0) return r.fail("--project and --no-project are mutually exclusive", .{});
     const remote = (if (r.env.get("JEEVES_HOST")) |host| host.len else @as(usize, 0)) != 0;
     const destination = if (remote) try @import("remote.zig").destination(r, home) else null;
     const i: ?Instance = if (!remote) try instance.resolve(r, home) else null;
     if (p.editor) {
         var prefill = (try project(r, p.request, p.context)).path;
-        if (remote and p.request.Project.len == 0 and !p.request.NoProject and prefill.len != 0) {
+        if (remote and p.request.project.len == 0 and !p.request.no_project and prefill.len != 0) {
             const user_home = try r.realPath(r.env.get("HOME") orelse "");
             const rel = try std.fs.path.relativeAlloc(r.a, "/", r.env, user_home, prefill);
             prefill = if (rel.len != 0 and !std.mem.eql(u8, rel, "..") and !std.mem.startsWith(u8, rel, "../")) try std.mem.concat(r.a, u8, &.{ "~/", rel }) else "";

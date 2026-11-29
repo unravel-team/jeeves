@@ -202,11 +202,16 @@ No agent configuration is required. The built-in defaults are:
 | --- | --- | --- | --- |
 | Manager and `new` interview | Claude Code (`claude`) | `claude-opus-5-5` | `medium` |
 | Deputy | Claude Code (`claude`) | `claude-opus-5-5` | `medium` |
-| Worker and session learning | Pi (`pi`) | `openai/gpt-6.2-sol` | `medium` |
-| Watchdog | Pi (`pi`) | `openai/gpt-6.2-sol` | `medium` |
+| Worker and session learning | Claude Code (`claude`) | `claude-opus-5-5` | `medium` |
+| Watchdog | Claude Code (`claude`) | `claude-opus-5-5` | `medium` |
+
+Built-in program defaults when switching programs:
+- `claude`: `claude-opus-5-5`, thinking `medium` (`--effort`)
+- `agy`: `gemini-4-neon`, thinking `high` (`--effort`)
+- `pi`: `openai/gpt-6.2-sol`, thinking `medium` (`--thinking`; workers and watchdogs only)
 
 Jeeves does not change account configuration.
-If several providers are authenticated, a bare Pi model name fails.
+If several providers are authenticated in Pi, a bare Pi model name fails.
 Keep the provider prefix in a configured model, or keep the provider-qualified default.
 
 To override any value, add this optional section to `config/jeeves.json`:
@@ -214,30 +219,28 @@ To override any value, add this optional section to `config/jeeves.json`:
 ```json
 {
   "agents": {
-    "manager": { "program": "claude", "model": "claude-fable-5-2", "thinking": "medium" },
-    "deputy": { "program": "claude", "model": "claude-opus-5-5", "thinking": "medium" },
+    "manager": { "program": "agy", "model": "gemini-4-neon", "thinking": "high" },
+    "deputy": { "program": "agy", "model": "gemini-4-neon", "thinking": "high" },
     "worker": { "program": "pi", "model": "openai/gpt-6.2-sol", "thinking": "medium" },
     "watchdog": { "program": "pi", "model": "openai/gpt-6.2-sol", "thinking": "medium" }
   }
 }
 ```
 
-Omitted `model` and `thinking` use the built-in defaults above.
+Omitted `model` and `thinking` use the built-in program defaults above.
 Set either to an empty string to use the agent's own default instead. Jeeves then
 passes no model or thinking argument and leaves that choice to the agent.
 Jeeves passes a nonempty model unchanged as one `--model` argument.
-It passes thinking as `--effort` for Claude Code and `--thinking` for Pi.
+It passes thinking as `--effort` for Claude Code and Antigravity CLI (`agy`), and `--thinking` for Pi.
 It does not test account access to that model.
 
 The optional `agents.deputy` selection applies to deputy tabs only.
-When it is omitted, deputies use the built-in manager defaults above, not the
-configured `agents.manager` values. Set it to give the main manager and deputies
-different models, or to override deputy thinking.
+When omitted, deputies inherit `agents.manager`'s program, model, and thinking.
+Set it to give the main manager and deputies different programs, models, or thinking levels.
 
 The optional `agents.watchdog` selection applies to the watchdog check only.
-When it is omitted, the watchdog uses the built-in worker defaults above, not the
-configured `agents.worker` values. Set it to run the watchdog on a different model
-from ordinary workers. Session learning keeps the worker selection.
+When omitted, the watchdog inherits `agents.worker`'s program, model, and thinking.
+Set it to run the watchdog on a different model from ordinary workers. Session learning keeps the worker selection.
 
 Claude Code accepts thinking `low`, `medium`, `high`, `xhigh` and `max`.
 Pi accepts `off`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`.

@@ -132,6 +132,8 @@ pub fn build(b: *std.Build) void {
     tests.dependOn(&maintenance.step);
     const installer = b.addSystemCommand(&.{ "python3", "scripts/test-install.py" });
     installer.addArtifactArg(exe);
+    installer.addArtifactArg(spring_exe);
+    installer.addArtifactArg(learning_exe);
     tests.dependOn(&installer.step);
     const version_contracts = b.addSystemCommand(&.{"./scripts/test-version.py"});
     version_contracts.setEnvironmentVariable("TMPDIR", scratch);

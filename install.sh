@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Unravel.tech, Vedang Manerikar
-# Private GitHub release installer. No sudo or user configuration.
+# Public GitHub release installer. No sudo or user configuration.
 set -eu
 
 fail() {
@@ -20,14 +20,14 @@ case $(uname -m) in
     *) fail 'Supported architectures: arm64 and amd64 (x86_64).' ;;
 esac
 
-command -v gh >/dev/null 2>&1 || fail 'GitHub CLI (gh) is required. Install it from https://cli.github.com, then run gh auth login.'
-gh auth status --hostname github.com >/dev/null 2>&1 || fail 'GitHub login is required. Run gh auth login and use an account with access to unravel-team/jeeves.'
-
-repo=unravel-team/jeeves
+command -v curl >/dev/null 2>&1 || fail 'curl is required for HTTPS downloads.'
+repo=${JEEVES_REPO:-unravel-team/jeeves}
+base=https://github.com/$repo/releases
 if [ "$#" -eq 1 ]; then
     tag=$1
 else
-    tag=$(gh release view --repo "$repo" --json tagName --jq .tagName) || fail 'Cannot find the latest release. Make sure your GitHub account can read unravel-team/jeeves.'
+    latest=$(curl --proto '=https' --proto-redir '=https' -fsSL -o /dev/null -w '%{url_effective}' "$base/latest") || fail 'Cannot find the latest release.'
+    case $latest in "$base/tag/"*) tag=${latest##*/} ;; *) fail 'Cannot find the latest release tag.' ;; esac
 fi
 case $tag in
     v[0-9]*.[0-9]*.[0-9]*) ;;
@@ -52,12 +52,14 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/jeeves-install.XXXXXXXX") || fail 'Cannot crea
 staged=
 cleanup() {
     rm -rf "$work"
-    if [ -n "$staged" ]; then rm -f "$staged"; fi
+    if [ -n "$staged" ]; then rm -rf "$staged"; fi
 }
 trap cleanup 0
 trap 'exit 1' HUP INT TERM
 
-gh release download "$tag" --repo "$repo" --pattern "$asset" --pattern SHA256SUMS --dir "$work" || fail "Cannot download $tag for $os/$arch. Make sure the release exists and your account can read it."
+for file in "$asset" SHA256SUMS; do
+    curl --proto '=https' --proto-redir '=https' -fsSL -o "$work/$file" "$base/download/$tag/$file" || fail "Cannot download $file for $tag."
+done
 expected=$(awk -v asset="$asset" '$2 == asset {print $1; count++} END {if (count != 1) exit 1}' "$work/SHA256SUMS") || fail "Missing or duplicate checksum for $asset."
 [ "${#expected}" -eq 64 ] || fail 'Invalid SHA-256 checksum.'
 case $expected in *[!0-9a-f]*) fail 'Invalid SHA-256 checksum.' ;; esac
@@ -69,16 +71,19 @@ fi
 actual=${actual%% *}
 [ "$actual" = "$expected" ] || fail "SHA-256 mismatch for $asset. Nothing was installed."
 
-tar -xzf "$work/$asset" -C "$work" jeeves
-[ -f "$work/jeeves" ] && [ ! -L "$work/jeeves" ] || fail 'The archive must contain a regular jeeves executable.'
+commands='jeeves jeeves-spring-clean jeeves-session-learning'
 bindir=$HOME/.local/bin
 mkdir -p "$bindir"
-staged=$(mktemp "$bindir/.jeeves.XXXXXXXX")
-cp "$work/jeeves" "$staged"
-chmod 0755 "$staged"
-mv -f "$staged" "$bindir/jeeves"
-staged=
-printf 'Installed %s at %s/jeeves\n' "$tag" "$bindir"
+staged=$(mktemp -d "$bindir/.jeeves.XXXXXXXX")
+for name in $commands; do
+    tar -xOzf "$work/$asset" "$name" > "$staged/$name" || fail "Cannot extract $name."
+    [ -s "$staged/$name" ] || fail "Missing executable: $name."
+    chmod 0755 "$staged/$name"
+done
+for name in $commands; do
+    mv -f "$staged/$name" "$bindir/$name"
+done
+printf 'Installed %s in %s\n' "$tag" "$bindir"
 case :${PATH:-}: in
     *:"$bindir":*) ;;
     *) printf 'Warning: %s is not on PATH. Add it to your shell PATH before using jeeves.\n' "$bindir" >&2 ;;

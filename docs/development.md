@@ -26,7 +26,7 @@ Text mode sends diagnostics to standard error. If a pipe reader closes standard 
 
 ## Build and run
 
-The full default test suite requires `br`, jj, Git, fish, sh, Node, and installed pi-intercom with its sibling tsx loader.
+The full default test suite requires `br`, jj, Git, fish, and sh.
 Runtime supports jj or Git. The full development suite exercises both and requires both.
 Tests use temporary homes, temporary skill targets, fake Rex/Herdr/SSH, test-owned shells, and a private intercom broker.
 They do not use live terminals, real SSH connections, models, personal ledgers, or host services.

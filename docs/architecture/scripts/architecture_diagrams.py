@@ -44,11 +44,11 @@ def overview():
     s = base("system and boundaries", "Installed helpers support visible agents. Operator-owned rules govern every action.")
     s.zone("host", 40, 125, 1630, 720, "Execution host · macOS + existing login environment")
     card(s, "entry", 0, 0, "Operator / approved launchd job", ["CLI input or reviewed service argv", "Remote caller uses existing SSH", "Init login startup needs confirmation"], "neutral")
-    card(s, "tool", 1, 0, "Installed Zig CLI", ["Resolve selected Jeeves home", "Check Beads, use normalized host", "src/assets embeds prompts + bridge"])
+    card(s, "tool", 1, 0, "Installed Zig CLI", ["Resolve selected Jeeves home", "Check Beads, use normalized host", "Built-in prompts and messaging"])
     card(s, "agents", 2, 0, "Visible Rex / Herdr terminals", ["Claude Code main and deputies", "Pi or Claude workers in workspaces", "Selected worker: watchdog + learning"], "computer")
     card(s, "home", 0, 1, "Jeeves home · durable content", ["config/, AGENTS.md, .beads/", "projects/ reports and INDEX.md", "prompts/, jobs/, launchagents/"], "data")
     card(s, "state", 1, 1, "state_dir / separate log_dir", ["Receipts, locks, cursors, heartbeat", "events.jsonl + intercom inbox", "Private state outside the home"], "owned")
-    card(s, "outside", 2, 1, "External tools and services", ["br owns ledger; jj or Git owns history", "Installed pi-intercom owns broker", "Models run through agent tools"], "model")
+    card(s, "outside", 2, 1, "External tools and services", ["br owns ledger; jj or Git owns history", "Agent CLIs run interactive sessions", "Models run through agent tools"], "model")
     s.arrow("entry_tool", "entry.r", "tool.l")
     s.arrow("tool_agents", "tool.r", "agents.l")
     s.arrow("home_tool", "home.t", "tool.b:0.2", via=[(300, 470), (730, 470)], both=True)
@@ -63,7 +63,7 @@ def components():
     s.zone("pkg", 40, 125, 1630, 720, "src/main.zig → domain files · std.Io + shared Runtime / Instance")
     card(s, "cli", 0, 0, "CLI and presentation", ["main.zig routes remote first", "cli.zig + l3.zig parse arguments", "views.zig + table.zig render output"], "app")
     card(s, "instance", 1, 0, "Home + shared boundaries", ["instance.zig resolves configuration", "state.zig: synced writes and locks", "process.zig + child.zig: owned I/O"])
-    card(s, "runtime", 2, 0, "Coordination helpers", ["tasks.zig → watch.zig → events.zig", "assets.zig → assets/intercom.mts", "terminal_host.zig → Rex / Herdr"])
+    card(s, "runtime", 2, 0, "Coordination helpers", ["tasks.zig → watch.zig → events.zig", "listener → native intercom broker", "terminal_host.zig → Rex / Herdr"])
     card(s, "requests", 0, 1, "Requests and reports", ["intake.zig + intake_editor.zig", "remote.zig + transport.zig: SSH", "reports.zig + projects_watch.zig"])
     card(s, "maintenance", 1, 1, "Maintenance evidence", ["inventory.zig + workspaces.zig", "local_changes.zig", "spring_clean.zig + spring_*.zig"])
     card(s, "assets", 2, 1, "Assets and learning", ["skills.zig: neutral managed guides", "session_learning.zig: admission", "session_extract.zig: private digests"], "factory")
@@ -124,7 +124,7 @@ def request_to_review():
     s.arrow("triage_launch", "triage.b", "launch.t", dashed=True)
     s.arrow("launch_worker", "launch.l", "worker.r", dashed=True)
     s.arrow("worker_review", "worker.l", "review.r", dashed=True)
-    return notes(s, [("Filing is not dispatch", ["Intake adds no ready label and starts no worker. A post-create event error names the ID: do not refile."]), ("Intercom message route", ["Pi extension or Claude session listener ↔ installed broker ↔ manager / deputy / peer. Each listener has its own socket and identity."]), ("Code versus agent protocol", ["src/intake.zig, remote.zig and reports.zig enforce CLI effects. src/assets/manager.md and worker-brief.md instruct agents."])])
+    return notes(s, [("Filing is not dispatch", ["Intake adds no ready label and starts no worker. A post-create event error names the ID: do not refile."]), ("Intercom message route", ["Session listener ↔ native broker ↔ manager / deputy / peer. Each listener has its own identity and inbox."]), ("Code versus agent protocol", ["src/intake.zig, remote.zig and reports.zig enforce CLI effects. src/assets/manager.md and worker-brief.md instruct agents."])])
 
 
 @diagram

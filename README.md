@@ -16,7 +16,7 @@ Jeeves runs only on Apple Silicon macOS. It uses Rex or Herdr as the terminal ho
 When both are installed, Jeeves prefers Rex. Herdr targets version 0.9.5 and public protocol 22.
 Read [terminal selection and ownership](src/assets/instance.md#terminal-selection-and-ownership) before the first launch.
 
-Install Rex or Herdr, Beads Rust (`br`), your chosen agent CLI, Node, and pi-intercom with its adjacent tsx loader. Use your own tool accounts.
+Install Rex or Herdr, Beads Rust (`br`), and your chosen agent CLI. Use your own tool accounts.
 Follow the [pinned installation procedure](docs/release.md#install-or-upgrade). For private releases, sign in with `gh auth login`. Public releases need no login. After installation, run `jeeves update --check` to compare versions or `jeeves update` to upgrade.
 The installer verifies the archive checksum and installs all three commands under `~/.local/bin` without sudo.
 It does not install dependencies, create a home, change permissions, or start agents.
@@ -45,7 +45,7 @@ An agent message or report cannot override your policies.
 - [Module map](docs/layout.md): Find implementation owners and boundaries.
 - [Integration tests](docs/integration-tests.md): Read the offline test contracts and their limits.
 
-The executable embeds prompts, skills, the command reference, and the intercom bridge.
+The executable embeds prompts, skills, the command reference, and the native intercom broker.
 The reference link above points to the same source that `jeeves skill show instance-guide` prints.
 Your Jeeves home holds your ledger, reports, rules, and configuration. None belongs in this tool repository.
 

@@ -18,7 +18,7 @@ Jeeves is a command-line tool for an interactive project coordinator.
 All roles default to Claude Code with Opus 5.5 and medium thinking. Managers, deputies, and interviews can also use Antigravity CLI (`agy`). Workers and watchdogs can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
 See [agent selection](../src/assets/instance.md#agent-selection) for per-role settings.
 Beads is the task ledger, which records work and its status.
-Pi-intercom carries messages between agents.
+Jeeves intercom carries messages between registered agents.
 Deterministic helpers check tasks and deliver events without idle model polling.
 The manager reads those events through Claude Code's Monitor feature.
 
@@ -44,7 +44,7 @@ There are three storage locations:
 
 | Location | Contents |
 |---|---|
-| Installed executable | Shared commands, prompts, skills, reference guide, and intercom bridge. |
+| Installed executable | Shared commands, prompts, skills, reference guide, and native messaging. |
 | Jeeves home, normally `~/jeeves` | Your ledger, reports, rules, editable manager prompt, and configuration. |
 | Separate state and log directories | Recovery receipts, event cursors, locks, attempt briefs, and logs. Init chooses these paths. |
 
@@ -66,23 +66,18 @@ Prepare these requirements on the Mac that will run the manager:
 | [Rex and its `rex` CLI](https://www.superlogical.com/rex/docs/automate/agent-skill), or [Herdr and its `herdr` CLI](https://herdr.dev) | Visible interactive terminals and process inspection. Rex is the default preference. Herdr targets 0.9.5 and public protocol 22. |
 | [Claude Code, `claude`](https://code.claude.com/docs/en/quickstart) | The manager and separate request interviews. It needs background jobs and Monitor support. |
 | [Pi, `pi`](https://pi.dev/docs/latest/quickstart) | Optional for workers and watchdog reviews. |
-| Installed [pi-intercom](https://www.npmjs.com/package/pi-intercom) package and adjacent `tsx` loader | Manager-to-worker messaging through the installed client API. |
 | [Beads Rust, `br`](https://github.com/Dicklesworthstone/beads_rust) | Task creation, queries, claims, and review status. Use this Rust implementation, not another `bd` implementation. |
 | [jj](https://docs.jj-vcs.dev/latest/install-and-setup/) or Git | Versioned homes and project history. Jeeves prefers installed jj but leaves Git-only repositories as Git. |
-| Node 20.6 or later | The embedded TypeScript intercom bridge. |
 | Antigravity CLI, `agy` | Optional alternative to Claude Code. |
 | `curl` | Public HTTPS release downloads. |
 
 Use each tool's own installation and authentication procedure.
-Use a Node version that also meets your installed Pi version's requirements.
-Doctor enforces only the bridge's Node 20.6 minimum, not every dependency's minimum.
 Review your selected host's agent skill and integration setup before delegating terminal operations.
 Only the operator approves installation of those integrations. Jeeves does not install them.
 Make sure that your selected agents can run interactively with your chosen model access.
 Keep credentials in those tools' supported credential stores, not a Jeeves brief.
 The selected terminal host must use your working login environment.
-Use compatible pi-intercom package files as described in [the package contract](../src/assets/instance.md#intercom-package-contract).
-A passing version request alone does not prove broker compatibility.
+See [the intercom protocol](intercom.md) for message delivery and identity rules.
 
 Zig and Go are not required for a release installation.
 SSH is required only for a second Mac. rem is required only for optional session learning.
@@ -102,7 +97,7 @@ jeeves --help
 jeeves doctor
 ```
 
-Doctor checks tools, package files, the login shell, and recognizable permission evidence.
+Doctor checks tools, the login shell, and recognizable permission evidence.
 It does not create a home, contact a terminal server, start a broker, launch an agent, or repair anything.
 A required failure returns exit status 1 and a repair hint. Fix it before continuing.
 Optional failures do not change the exit status. Read the permission warnings anyway.
@@ -574,7 +569,7 @@ The onboarding workflow is checked with the CLI's existing process suites, tempo
 They exercise installer downloads, doctor, init, service approval, manager startup, requests, reports, deputies, and remote routing.
 Installer checks use fake GitHub responses. Launches use fake Rex or Herdr and test-owned PTY shells.
 Remote checks use fake SSH and actual fish/sh parsing.
-Intercom integration uses the installed package with a private synthetic broker.
+Intercom tests use a private native broker and real listeners.
 No live model, real SSH connection, host service, installed host binary, or existing Jeeves home changes during these checks.
 These tests do not prove agent judgment, effective permission enforcement, or a live first-run experience.
 Read [the integration contracts](integration-tests.md) for the offline coverage map.

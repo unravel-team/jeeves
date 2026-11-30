@@ -71,13 +71,13 @@ Domain files own their behavior, with small shared routing edits. No registratio
 L2 keeps structured request input separate from argument parsing in `intake.zig`.
 `intake_editor.zig` collects a local draft before either local filing or remote transport.
 `transport.zig` passes streams through and gives canceled interactive children three seconds to exit before forced cleanup.
-The intercom broker protocol remains in the unchanged embedded TypeScript bridge, through the installed client.
-The bridge uses the same per-instance, per-deputy, and per-worker state paths as Go.
+`intercom_broker.zig` routes local messages. `intercom_wire.zig` defines the versioned JSON frames.
+The native listener uses the same per-instance, per-deputy, and per-worker state paths as Go.
 `worker_intercom.zig` scopes only messaging, not task ownership or manager commands.
 It hashes the home path and worker session into a short private directory name.
-Its owner watcher races the bridge or event reader through `Io.Select` and joins cancellation before cleanup.
+Its owner watcher races the listener or event reader through `Io.Select` and joins cancellation before cleanup.
 The listener waits for the event lock before removing worker state. Manager and deputy state remain intact.
-`agents.zig` supplies the Claude `exec` wrapper and local bridge instructions for watchdog, learning, and rendered worker commands.
+`agents.zig` supplies the Claude `exec` wrapper and local listener instructions for watchdog, learning, and rendered worker commands.
 `remote.zig` refuses worker intercom or events before SSH. Pi workers retain the extension route.
 
 L3 implements `reports.zig`, `projects_watch.zig`, `deputies.zig`, `restart.zig`, and `watchdog.zig`.

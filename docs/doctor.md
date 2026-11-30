@@ -18,7 +18,7 @@ Invalid command arguments return status 2.
 
 ## Required and optional items
 
-The required executables are the selected terminal host, selected agents, br, Node, and either jj or Git.
+The required executables are the selected terminal host, selected agents, br, and either jj or Git.
 Doctor reports each agent role, program, executable path, model, and thinking level.
 It reports manager, deputy, worker and watchdog roles.
 It marks each model and thinking level as a built-in default or configuration.
@@ -38,11 +38,9 @@ Doctor uses the same tool detection as initialization and runtime commands.
 If jj is available, doctor prefers it. Otherwise, Git is required.
 Each must answer a version request within three seconds.
 Doctor uses `rex version` for Rex and `ssh -V` for SSH.
-It uses `--version` for Herdr, Pi, Claude Code, br, jj, Node, Git, and rem.
+It uses `--version` for Herdr, Pi, Claude Code, br, jj, Git, and rem.
 The Herdr adapter targets 0.9.5 and requires public protocol 22 at runtime.
 Doctor reports only the CLI version. It does not connect to a socket or check the running server protocol.
-Node must report version 20.6 or later for the bridge's `--import` invocation.
-Other tools have no enforced minimum version because Jeeves does not define one.
 On macOS, doctor uses `dscl` to read `UserShell` for the current account.
 If that lookup fails, including a permission-policy refusal, it uses `SHELL`.
 If `SHELL` is empty, it uses `/bin/sh`.
@@ -53,11 +51,7 @@ The result reports the shell path and its source.
 The shell must be executable.
 Doctor does not start an interactive shell or read its startup files.
 
-The required packages are pi-intercom and its sibling tsx loader.
-The command reads their versions from `package.json`.
-It requires the client, spawn, and configuration modules that the bridge imports.
-It also requires `tsx/dist/loader.mjs`.
-These checks establish the installed file layout, not API or broker compatibility.
+Jeeves includes its own intercom broker. Doctor does not start it.
 
 When jj is available, Git is optional. Otherwise, jj is optional and Git is required.
 SSH and rem are optional installation checks.
@@ -81,7 +75,7 @@ An `ok` result is file evidence, not proof of effective permissions or enforceme
 Custom equivalent extensions and other policy sources require manual review.
 See the permission guide for exact detection limits and example files.
 
-## Home selection and package discovery
+## Home selection
 
 Doctor uses the normal home selector: `--home`, then `JEEVES_HOME`, then the nearest ancestor with `config/jeeves.json`.
 Without a selection or marker, it checks an existing `~/jeeves` home.
@@ -91,17 +85,10 @@ It does not try another home after that error.
 
 For a selected home, doctor uses the existing configuration parser and path rules.
 It also reports missing startup and worker fields.
-Configured executable and package paths take precedence over installation discovery.
+Configured executable paths take precedence over installation discovery.
 The command never prints the complete configuration or creates its state directory.
 It does not query or repair the Beads ledger.
 
-Without a configured package path, doctor inspects the Pi installation.
-If `PI_CODING_AGENT_DIR` is set, it first looks in that directory's `npm/node_modules`.
-Otherwise, it first looks in `~/.pi/agent/npm/node_modules`.
-It then checks nearby `node_modules` and `lib/node_modules` directories of the resolved Pi and Node executables.
-Initialization and doctor share this bounded package discovery.
-This supports a Pi executable installed through a symbolic link.
-It does not search the whole user home, run a package manager, or download dependencies.
 
 With `JEEVES_HOST` set, doctor follows the normal remote command route.
 It checks the execution host, not the caller's laptop.
@@ -117,8 +104,7 @@ Installed executables remain responsible for their own behavior during a version
 
 A passing result does not prove that the selected terminal server is running, Claude Code supports Monitor, authentication works, or the manager has folder trust.
 Those facts need separately approved runtime checks.
-Package layout checks do not execute the installed TypeScript modules.
-The private-broker integration suite remains the owner of bridge compatibility evidence.
+The intercom integration test checks messaging with a private broker.
 
 The default Python CLI suite tests noisy and silent version probes against doctor's shorter deadline.
 The Zig `doctor-read-only` scenario checks unchanged home and runtime files.
@@ -127,8 +113,7 @@ These tests run executable commands with fake tools and temporary homes.
 
 The optional pinned Go suite adds its unchanged `TestDoctor`, `TestCLI`, and `TestRemoteShellTransport` cases against Zig.
 Those cases cover Rex-only, Herdr-only, both-host and neither-host installations, explicit choices, and invalid choices.
-They cover missing tools, unusable executables, an old Node version, missing package files, and selected-home errors.
-They also cover package discovery, configured path precedence, exit status, and unchanged HOME contents.
+They cover missing tools, unusable executables, configured paths, selected-home errors, exit status, and unchanged HOME contents.
 Permission cases cover absent, empty, malformed, user, project, local, and unrelated configuration files.
 Mode and hook cases cover recognized keys, null values, unrelated hook events, and suppression of configured values in output.
 Worker cases cover extension discovery, custom agent directories, explicit paths, installed packages, disabled packages, and YAML-only layouts.

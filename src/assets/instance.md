@@ -1,5 +1,8 @@
 # Run Jeeves with a selected home
 
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+Copyright (C) 2026 Unravel.tech, Vedang Manerikar -->
+
 L1 provides `start`, `status`, `tasks`, `watch`, `events`, and `intercom`.
 L2 adds `skill`, `prompt`, `intake` and `new`.
 L3 adds project reports and reply notifications.
@@ -768,11 +771,14 @@ jeeves --home /absolute/example-home prompt show worker-brief
 jeeves skill setup --target /absolute/temporary-agent-skills
 ```
 
-Setup requires an explicit target. It links tell-jeeves, housekeeping, and local-changes into that directory and
-stores content-addressed versions in the adjacent `<target>.jeeves-assets` directory.
-Repeated setup is safe. Upgrades replace only a verified managed link.
-Unrelated files, directories, links, and edited managed guides cause an error.
-Setup never installs a service, edits a Jeeves home, or selects a HOME target.
+By default, setup installs independent loaders in `~/.agents/skills` and `~/.claude/skills`.
+With `--project`, setup installs in the current directory's `.agents/skills` and creates relative links in `.claude/skills`.
+With `--target PATH`, setup installs loaders in that skills directory only.
+Each loader tells the agent to read the full guide with `jeeves skill show NAME`.
+Run `jeeves skill status` or `jeeves skill remove` with the same scope.
+Setup and remove print each changed path. Neither command changes unrelated files or edited loaders.
+In user scope, both commands remove verified legacy loaders under `~/.pi/agent/skills`.
+Old links without a Jeeves ownership marker stay in place for manual review.
 The maintenance skills follow the same neutral installation and explicit rendering rules.
 Use `skill show housekeeping` or `skill show local-changes`.
 Explicit rendering requires repositories.root. Housekeeping also renders the configured manager tab and session label.
@@ -1483,7 +1489,7 @@ Keep these choices in the Jeeves home's operator instructions unless an implemen
 | 33. Review browser | `review.browser_app` is not implemented. Give the operator a file path. Open a browser only with explicit authority. |
 | 34. LaunchAgents | Keep concrete labels, paths, arguments, cwd, logs and schedules in Jeeves home plists. Review explicit symlinks/bootstrap before service changes. Commands must select the Jeeves home. Never add automatic KeepAlive recovery. |
 | 35. Permission policy | Keep Claude configuration and Pi damage-control policy operator-owned. Never generate, embed, copy, or relax them. Configuration is not a sandbox. |
-| 36. Skill targets | Use explicit `skill setup --target PATH`. Never scan HOME or overwrite unrelated destinations. |
+| 36. Skill targets | Use `skill setup` for user loaders or `--project` for project loaders. Never overwrite unrelated destinations. |
 
 The JSON schema does not enforce these operator procedures.
 The coordinator must read the Jeeves home instructions before assigning work.

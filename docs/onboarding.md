@@ -1,5 +1,8 @@
 # Get started with Jeeves
 
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+Copyright (C) 2026 Unravel.tech, Vedang Manerikar -->
+
 This guide takes you from a new installation to reviewing a worker's result.
 It describes Jeeves 1.0, with Rex as the default terminal host and Herdr as an alternative.
 The [Herdr section](#optional-herdr-terminal-host) explains its first-launch requirements and safety limits.
@@ -304,17 +307,16 @@ Read the bundled skill without installing anything:
 jeeves skill show tell-jeeves
 ```
 
-To install the bundled skills into Pi's default user skill directory, run after approving that local write:
+To make the skills available to your agents, run:
 
 ```sh
-jeeves skill setup --target ~/.pi/agent/skills
+jeeves skill setup
+jeeves skill status
 ```
 
-If you use a custom Pi agent directory, select its actual skills directory instead.
-Setup also installs the maintenance guides. It uses managed links and an adjacent `<target>.jeeves-assets` directory.
-It refuses unrelated files, links, or edited managed content. A conflict can leave earlier guides installed.
-Do not overwrite an existing skill to silence that error.
-Use an explicit target for Claude or another supported skill directory, as described in [the reference](../src/assets/instance.md#bundled-skills-and-worker-briefs).
+Setup installs independent loaders under `~/.agents/skills` and `~/.claude/skills`.
+Use `jeeves skill remove` to remove the loaders. Jeeves leaves unrelated files alone.
+For project and custom locations, see [the reference](../src/assets/instance.md#bundled-skills-and-worker-briefs).
 
 In an agent that loads the skill, ask it to tell Jeeves about your request.
 Say whether to track the idea, drive the local task, or drop an initiative.

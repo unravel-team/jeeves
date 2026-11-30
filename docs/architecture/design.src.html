@@ -1,4 +1,6 @@
 <!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+Copyright (C) 2026 Unravel.tech, Vedang Manerikar -->
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -104,7 +106,7 @@
 <p>Bridge extraction writes <code>assets/SHA256/intercom.mts</code> under the current runtime scope. Existing differing bytes fail. <code>assets.lock</code> serializes extraction. <code>intercom/control.sock</code> is a private local command socket. It is not broker storage. Pending inbound ask mappings live only in the bridge process and disappear on listener restart.</p>
 <p>Skill setup writes <code>TARGET.jeeves-assets/HASH/NAME/SKILL.md</code> and atomic directory symlinks at TARGET/NAME. <code>setup.lock</code> serializes installation. Managed link ownership and content hashes must agree before replacement. Old versions remain. Editor intake uses an exclusive private temporary draft. Successful or canceled collection removes it. Filing failure retains it with a diagnostic for recovery.</p>
 <p>Only <code>init --start-at-login</code> offers a LaunchAgent. After confirmation it writes a new plist with label, login-shell argv, working directory, RunAtLoad, and stdout/stderr paths. Existing plists fail. Bootstrap failure reports the saved path. Home job/prompts/launchagents directories can also contain operator material read by inventory. The CLI does not define a general scheduler schema for them.</p>
-<p>Process-held exclusive locks cover startup, watch, events, projects-watch, intercom listener, assets, watchdog, learning job, extraction, skill setup, terminal pin/launch, and base ownership/reports. New lock files use mode 0600. New private directories request 0700. Generic privateDir does not repair permissions on existing directories. Extraction adds explicit mode/type checks. A leftover lock file alone is not stale-lock evidence.</p>
+<p>Process-held exclusive locks cover startup, watch, events, projects-watch, intercom listener, assets, watchdog, learning job, extraction, terminal pin/launch, and base ownership/reports. New lock files use mode 0600. New private directories request 0700. Generic privateDir does not repair permissions on existing directories. Extraction adds explicit mode/type checks. A leftover lock file alone is not stale-lock evidence.</p>
 <p class="sources">Code: <code class="source">src/assets.zig</code>, <code class="source">src/assets/intercom.mts</code>, <code class="source">src/skills.zig</code>, <code class="source">src/intake_editor.zig</code>, <code class="source">src/initialize.zig</code>, <code class="source">src/state.zig</code>, <code class="source">src/workspaces.zig</code>, <code class="source">src/spring_other.zig</code>.</p>
 </section>
 <section id="components"><h2>4. Component specifications</h2>

@@ -54,7 +54,7 @@ Your Jeeves home holds your ledger, reports, rules, and configuration. None belo
 See [NOTICE](NOTICE) for the terms that cover the Unicode ranges derived from Go.
 
 The project is licensed under the [GNU General Public License](LICENSE), version 3 or (at your option) any later version.
-SPDX-License-Identifier: `GPL-3.0-or-later`.
+`SPDX-License-Identifier: GPL-3.0-or-later`.
 
 Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 
@@ -76,8 +76,10 @@ along with this program. See [LICENSE](LICENSE). If not, see
 
 `jeeves skill show NAME` prints a guide without installing files or selecting a home.
 The bundled skills are `tell-jeeves`, `housekeeping`, `local-changes`, and `spring-clean`.
-`jeeves skill setup --target PATH` installs neutral guides through content-addressed links.
-It refuses unrelated destinations and modified managed guides. It preserves older versions.
+`jeeves skill setup` installs small loaders in `~/.agents/skills` and `~/.claude/skills`.
+Each loader tells the agent to run `jeeves skill show NAME` for the full guide.
+Use `jeeves skill status` to inspect the installation and `jeeves skill remove` to remove it.
+Add `--project` to manage skills in the current directory, or `--target PATH` for one custom skills directory.
 An explicit `--home` renders a guide for that instance. `prompt show worker-brief` always resolves an instance.
 Keep each skill command paired with its bundled guide. Test installation ownership and refusal through the executable.
 

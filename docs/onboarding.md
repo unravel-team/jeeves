@@ -1,7 +1,7 @@
 # Get started with Jeeves
 
 This guide takes you from a new installation to reviewing a worker's result.
-It describes Jeeves 0.4, with Rex as the default terminal host and Herdr as an alternative.
+It describes Jeeves 1.0, with Rex as the default terminal host and Herdr as an alternative.
 The [Herdr section](#optional-herdr-terminal-host) explains its first-launch requirements and safety limits.
 Follow steps 1 through 9 for the first local workflow. Deputies and a second Mac are optional.
 
@@ -12,10 +12,8 @@ or [troubleshooting](#12-troubleshoot-without-expanding-authority).
 ## 1. Understand what runs and who decides
 
 Jeeves is a command-line tool for an interactive project coordinator.
-The manager is a Claude Code session in the selected terminal host.
-Managers use Claude Code with Opus 5.5 and medium thinking by default.
-Workers run Pi with gpt-6.2-sol and medium thinking by default in visible tabs.
-You can change each program, model and thinking level, including Claude Code workers, through [agent selection](../src/assets/instance.md#agent-selection).
+All roles default to Claude Code with Opus 5.5 and medium thinking. Managers, deputies, and interviews can also use Antigravity CLI (`agy`). Workers and watchdogs can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
+See [agent selection](../src/assets/instance.md#agent-selection) for per-role settings.
 Beads is the task ledger, which records work and its status.
 Pi-intercom carries messages between agents.
 Deterministic helpers check tasks and deliver events without idle model polling.
@@ -64,19 +62,20 @@ Prepare these requirements on the Mac that will run the manager:
 |---|---|
 | [Rex and its `rex` CLI](https://www.superlogical.com/rex/docs/automate/agent-skill), or [Herdr and its `herdr` CLI](https://herdr.dev) | Visible interactive terminals and process inspection. Rex is the default preference. Herdr targets 0.9.5 and public protocol 22. |
 | [Claude Code, `claude`](https://code.claude.com/docs/en/quickstart) | The manager and separate request interviews. It needs background jobs and Monitor support. |
-| [Pi, `pi`](https://pi.dev/docs/latest/quickstart) | Workers and read-only watchdog reviews. |
+| [Pi, `pi`](https://pi.dev/docs/latest/quickstart) | Optional for workers and watchdog reviews. |
 | Installed [pi-intercom](https://www.npmjs.com/package/pi-intercom) package and adjacent `tsx` loader | Manager-to-worker messaging through the installed client API. |
 | [Beads Rust, `br`](https://github.com/Dicklesworthstone/beads_rust) | Task creation, queries, claims, and review status. Use this Rust implementation, not another `bd` implementation. |
 | [jj](https://docs.jj-vcs.dev/latest/install-and-setup/) or Git | Versioned homes and project history. Jeeves prefers installed jj but leaves Git-only repositories as Git. |
 | Node 20.6 or later | The embedded TypeScript intercom bridge. |
-| [GitHub CLI, `gh`](https://cli.github.com) | Authenticated release installation. Your account needs repository access while it is private. |
+| Antigravity CLI, `agy` | Optional alternative to Claude Code. |
+| `curl` | Public HTTPS release downloads. |
 
 Use each tool's own installation and authentication procedure.
 Use a Node version that also meets your installed Pi version's requirements.
 Doctor enforces only the bridge's Node 20.6 minimum, not every dependency's minimum.
 Review your selected host's agent skill and integration setup before delegating terminal operations.
 Only the operator approves installation of those integrations. Jeeves does not install them.
-Make sure that Claude Code and Pi can run interactively with your chosen model access.
+Make sure that your selected agents can run interactively with your chosen model access.
 Keep credentials in those tools' supported credential stores, not a Jeeves brief.
 The selected terminal host must use your working login environment.
 Use compatible pi-intercom package files as described in [the package contract](../src/assets/instance.md#intercom-package-contract).
@@ -88,37 +87,8 @@ If you need to build before a release exists, see [development](development.md).
 
 ## 3. Install Jeeves and run doctor
 
-The one-line installer requires this installer on GitHub and a release built from this source.
-This documentation does not assert that a Zig release is available.
-Older published tags can still contain the Go implementation.
-If the required release is unavailable, ask the maintainer or use the approved source-build procedure.
-The project is licensed under the [GNU General Public License](../LICENSE), version 3 or (at your option) any later version.
-SPDX-License-Identifier: `GPL-3.0-or-later`.
-
-If your installed GitHub CLI needs authentication, run:
-
-```sh
-gh auth login
-```
-
-Review [what the installer does](release.md#install-or-upgrade), then run:
-
-```sh
-gh api repos/unravel-team/jeeves/contents/install.sh -H 'Accept: application/vnd.github.raw' | sh
-```
-
-The script detects the Mac architecture and downloads the latest release through `gh`.
-It compares the archive with its SHA-256 checksum and installs only `~/.local/bin/jeeves`, without sudo.
-It creates no home, skill installation, service, or agent session.
-Checksums detect mismatched downloads. They do not authenticate the publisher independently of GitHub.
-
-If policy requires scripts to run by path, download and review the script first:
-
-```sh
-gh api repos/unravel-team/jeeves/contents/install.sh -H 'Accept: application/vnd.github.raw' > install-jeeves.sh
-chmod +x install-jeeves.sh
-./install-jeeves.sh
-```
+Follow [Install or upgrade](release.md#install-or-upgrade) to download a pinned public release for your Mac. You do not need a GitHub account. If no release exists, follow the [source build guide](development.md).
+The installer verifies the archive and installs `jeeves`, `jeeves-spring-clean`, and `jeeves-session-learning` without sudo. It does not start a session.
 
 If the installer reports that `~/.local/bin` is absent, use your shell's normal PATH setup.
 Then run:
@@ -294,7 +264,7 @@ jeeves --home ~/jeeves tasks
 
 For Rex, open its application yourself to view the session.
 The optional `start --open-app` form also opens the configured Rex application. Herdr rejects this flag.
-Startup creates or reuses one matching Claude Code manager in the selected host.
+Startup creates or reuses one matching manager in the selected host.
 It does not send input to a reused manager.
 Do not rename the manager tab or add unrelated panes. Recovery depends on exact terminal and process evidence.
 If Claude asks for folder trust or authentication, review the prompt yourself.
@@ -418,7 +388,7 @@ For a longer conversation, after the manager's terminal session exists, run:
 jeeves --home ~/jeeves new 'Discuss a documentation task'
 ```
 
-This opens a separate Claude Code interview tab. It files one request and stops.
+This opens a separate interview tab. It files one request and stops.
 It does not replace the manager or start the requested work.
 
 ## 8. Approve a worker and review the result
@@ -434,7 +404,7 @@ If several labels match exactly, launch stops without choosing one. Herdr keeps 
 For example: “Drive the documentation task in this working copy. Use a visible Pi worker. Local commits only. Stop for my review.”
 Do not use this wording to expand a track request silently. Explicitly approve its change to drive first.
 
-The manager renders a worker brief and opens the visible Pi tab.
+The manager renders a worker brief and opens the visible worker tab.
 The brief names the coordinator, task, working directory, acceptance checks, and rules.
 A worker must not start nested agents or drive other terminals.
 Only one editing worker uses a working copy at a time.
@@ -498,7 +468,7 @@ There is no automatic mark-read command or reply interpreter.
 
 ## 10. Use deputies when an initiative needs its own coordinator
 
-A deputy is another Claude Code coordinator, not another implementation worker.
+A deputy is another coordinator, not another implementation worker.
 It owns selected epics and exclusive report folders while sharing the same home and ledger.
 The main manager remains the inbox router.
 Appoint deputies only after you approve the transfer of coordination.
@@ -574,7 +544,7 @@ See [remote operation](../src/assets/instance.md#run-ordinary-commands-over-exis
 
 | Symptom | Next action |
 |---|---|
-| Installer cannot find a release or repository | Make sure that the first release exists and your `gh` account has access. See [release troubleshooting](release.md#install-or-upgrade). |
+| Installer cannot find a release or repository | Make sure that the first release exists and the tag is public. See [release troubleshooting](release.md#install-or-upgrade). |
 | `jeeves` is not found after installation | Inspect the installer warning and your shell's PATH setup for `~/.local/bin`. Do not replace the agent's PATH. |
 | Doctor reports a required item as missing | Use its repair hint, then rerun doctor. Jeeves never installs the missing tool. |
 | Doctor passes but an agent stops | Inspect authentication, folder trust, Monitor support, and effective policy. Doctor does not prove them. |
@@ -603,5 +573,5 @@ Remote checks use fake SSH and actual fish/sh parsing.
 Intercom integration uses the installed package with a private synthetic broker.
 No live model, real SSH connection, host service, installed host binary, or existing Jeeves home changes during these checks.
 These tests do not prove agent judgment, effective permission enforcement, or a live first-run experience.
-Read [the integration contracts](integration-tests.md) for the standalone and differential coverage map.
+Read [the integration contracts](integration-tests.md) for the offline coverage map.
 For exact flags and recovery behavior, use [the command reference](../src/assets/instance.md) or `jeeves skill show instance-guide`.

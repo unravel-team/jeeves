@@ -1,10 +1,6 @@
 # Agent selection design note
 
-Managers require Claude Code. Workers use Pi by default and can select Claude Code.
-The built-in defaults are Claude Code `claude-opus-5-5` with `medium` thinking for
-managers, deputies and interviews. Workers and session learning use Pi
-`openai/gpt-6.2-sol` with `medium` thinking. The watchdog uses the same built-in
-worker defaults unless configured.
+All roles default to Claude Code with Opus 5.5 and medium thinking. Managers, deputies, and interviews can also use Antigravity CLI (`agy`). Workers and watchdogs can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
 Read [agent selection](../instance.md#agent-selection) for configuration fields and launch behavior.
 
 ## Configuration resolution
@@ -14,7 +10,7 @@ accept `program`, `model` and `thinking`.
 An omitted model or thinking level uses the built-in default for the selected
 program. An explicit empty string omits that argument and leaves the choice to
 the agent. Defaults belong to the program: Claude Code defaults to
-`claude-opus-5-5` and Pi defaults to `openai/gpt-6.2-sol`.
+`claude-opus-5-5` Antigravity defaults to `gemini-4-neon` with high effort, and Pi defaults to `openai/gpt-6.2-sol`.
 `agents.deputy` is optional and applies to deputy tabs only. When it is omitted,
 deputies use the built-in manager defaults, not the configured main manager
 values. The main manager and interviews keep `agents.manager`.
@@ -33,7 +29,7 @@ opens a terminal, and the message lists the accepted values.
 
 The Zig owner is `src/agents.zig`. The terminal adapters launch the selected program with its normal interactive arguments.
 Manager startup and interviews use the manager selection. Deputy tabs use the deputy selection. The watchdog check uses the watchdog selection. Session-learning reviews use the worker selection.
-No selection adds permission overrides or changes an existing session.
+The operator owns the effective policy. Selecting a program does not change an existing session.
 Read [the module map](../../../docs/layout.md) for the launch and worker-messaging owners.
 
 Claude workers receive a derived UUID and private intercom instructions.

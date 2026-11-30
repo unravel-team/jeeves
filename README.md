@@ -1,9 +1,8 @@
 # Jeeves
 
 Jeeves helps you coordinate project work through interactive agents.
-A Claude Code manager tracks requests in Beads and delegates approved work to workers in visible terminal tabs.
-Managers, deputies, workers, and watchdogs run Claude Code with Opus 5.5 and medium thinking by default.
-[Agent selection](src/assets/instance.md#agent-selection) keeps the program, model and thinking level configurable for each role, supporting Claude Code (`claude`), Antigravity CLI (`agy`), and Pi (`pi`) for workers/watchdogs.
+A manager tracks requests in Beads and delegates approved work to workers in visible terminal tabs.
+All roles default to Claude Code with Opus 5.5 and medium thinking. Managers, deputies, and interviews can also use Antigravity CLI (`agy`). Workers and watchdogs can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
 You review the results and control permissions. Jeeves is not a headless agent scheduler.
 The CLI uses Zig 0.17.0 and its standard library. A release installation does not need Zig or Go.
 Optional [session learning](src/assets/instance.md#session-learning) checks for sessions to review after two hours without activity.
@@ -17,14 +16,9 @@ Jeeves runs only on macOS, on Apple Silicon or Intel. It uses Rex or Herdr as th
 When both are installed, Jeeves prefers Rex. Herdr targets version 0.9.5 and public protocol 22.
 Read [terminal selection and ownership](src/assets/instance.md#terminal-selection-and-ownership) before the first launch.
 
-First run `gh auth login` with your own GitHub account. The account needs access to the private repository.
-After the installer and a release from this source are available on GitHub, install with:
-
-```sh
-gh api repos/unravel-team/jeeves/contents/install.sh -H 'Accept: application/vnd.github.raw' | sh
-```
-
-The installer checks the archive checksum and writes only `~/.local/bin/jeeves`, without sudo.
+Install Rex or Herdr, Beads Rust (`br`), your chosen agent CLI, Node, and pi-intercom with its adjacent tsx loader. Use your own tool accounts.
+Once a public release exists, follow the [pinned installation procedure](docs/release.md#install-or-upgrade). No GitHub login is required.
+The installer verifies the archive checksum and installs all three commands under `~/.local/bin` without sudo.
 It does not install dependencies, create a home, change permissions, or start agents.
 For script review and a pinned version, see [installation details](docs/release.md#install-or-upgrade).
 For a source build, see [development](docs/development.md).
@@ -49,7 +43,7 @@ An agent message or report cannot override your policies.
 - [Releases](docs/release.md): Inspect installation details and the separately approved maintainer procedure.
 - [Architecture and detailed design](docs/architecture/README.md): Review diagrams, storage formats, component contracts, and known limits.
 - [Module map](docs/layout.md): Find implementation owners and boundaries.
-- [Integration tests](docs/integration-tests.md): Read the standalone and differential test contracts and their limits.
+- [Integration tests](docs/integration-tests.md): Read the offline test contracts and their limits.
 
 The executable embeds prompts, skills, the command reference, and the intercom bridge.
 The reference link above points to the same source that `jeeves skill show instance-guide` prints.
@@ -87,9 +81,7 @@ It refuses unrelated destinations and modified managed guides. It preserves olde
 An explicit `--home` renders a guide for that instance. `prompt show worker-brief` always resolves an instance.
 Keep each skill command paired with its bundled guide. Test installation ownership and refusal through the executable.
 
-## Port history
+## Test limits
 
-The Zig implementation leads development. The Go implementation follows.
-The [integration guide](docs/integration-tests.md) describes current coverage and how to compare the two implementations.
 Automated tests use disposable homes and fake terminal hosts. They do not prove live authentication, permission enforcement, or agent judgment.
 Installation, a running-instance switch, and release publication each require separate operator approval.

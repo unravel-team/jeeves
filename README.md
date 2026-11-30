@@ -1,7 +1,7 @@
 # Jeeves
 
 Jeeves helps you coordinate project work through interactive agents.
-A manager tracks requests in Beads and delegates approved work to workers in visible terminal tabs.
+A manager tracks requests in Beads and delegates all approved execution work to workers in visible terminal tabs, including work on Jeeves itself.
 All roles default to Claude Code with Opus 5.5 and medium thinking. Managers, deputies, and interviews can also use Antigravity CLI (`agy`). Workers and watchdogs can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
 You review the results and control permissions. Jeeves is not a headless agent scheduler.
 The CLI uses Zig 0.17.0 and its standard library. A release installation does not need Zig or Go.

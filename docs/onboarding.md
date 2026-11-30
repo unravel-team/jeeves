@@ -403,10 +403,12 @@ Without a title, the tab uses the worker name. Use that name for `worker stop`.
 Rex uses the working directory name as the session label. For `atlas/atlas.root` and `atlas/atlas.review`, it uses `atlas`.
 Use `--session NAME` to select a different Rex session. If no session matches, the worker opens in the first tab of a new session.
 If several labels match exactly, launch stops without choosing one. Herdr keeps workers in the coordination workspace.
-For example: “Drive the documentation task in this working copy. Use a visible Pi worker. Local commits only. Stop for my review.”
+For example: “Drive the documentation task in this working copy. Use a visible worker. Local commits only. Stop for my review.”
 Do not use this wording to expand a track request silently. Explicitly approve its change to drive first.
 
-The manager renders a worker brief and opens the visible worker tab.
+The manager coordinates work and checks worker evidence. It does not do the project work, even for Jeeves itself.
+It uses `jeeves worker launch` for source inspection, scripts, builds, tests, documentation, demos, and other production tasks.
+It renders a worker brief and opens the visible worker tab.
 The brief names the coordinator, task, working directory, acceptance checks, and rules.
 A worker must not start nested agents or drive other terminals.
 Only one editing worker uses a working copy at a time.

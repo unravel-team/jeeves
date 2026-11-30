@@ -1238,7 +1238,7 @@ These time checks are cooperative between filesystem calls. They do not interrup
 
 ## Session learning
 
-Session learning opens one visible Pi review of configured session records.
+Session learning opens one visible worker to review configured session records.
 The worker proposes lasting facts, follows an installed rem skill and reports to
 its coordinator. The coordinator reviews the result and closes the run Bead.
 The check never runs rem, writes memory, changes policy or closes a run automatically.
@@ -1289,7 +1289,7 @@ For jj, the check snapshots `jj status` before requiring an empty, non-merge wor
 and no conflicts in its ancestors. For Git, it requires a clean worktree with committed HEAD and no unfinished merge, rebase or cherry-pick.
 The worker makes no tracked edits or commits.
 
-After separate approval for a visible Pi run, enable the reviewed job and use:
+After separate approval for a visible worker run, enable the reviewed job and use:
 
 ```sh
 jeeves --home /absolute/example-home session-learning check

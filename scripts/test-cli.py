@@ -1492,8 +1492,15 @@ print(json.dumps({"name": os.environ["JEEVES_WORKER_NAME"],
 
         data["active"] = []
         self.seed(**data)
-        self.assertEqual([event()], self.watch(2))
-        self.assertEqual([], self.watch(1))
+        self.assertEqual([], self.watch(2))
+        # The same work can return after a quiet empty snapshot, even across restart.
+        for source, bucket, row in [("active", "active", other), ("ready", "ready", task),
+                                    ("inbox", "inbox", task), ("tracked", "revisit", tracked)]:
+            with self.subTest(bucket=bucket):
+                self.seed(**{source: [row]})
+                self.assertEqual([event(**{bucket: [row]})], self.watch(2))
+                self.seed()
+                self.assertEqual([], self.watch(1))
 
     def test_watch_errors_preserve_last_tasks_and_lock(self):
         self.config["terminal"] = {"backend": "rex"}

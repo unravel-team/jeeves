@@ -437,9 +437,9 @@ The response also contains open inbox requests and tracked items whose deferred 
 An inbox record grants no execution authority.
 
 The watcher writes a heartbeat and appends JSON lines to `state_dir/events.jsonl`.
-If an item appears, disappears, moves between ready, active and due revisit, or changes title, the watcher writes a `tasks` event.
+When at least one list contains work, a change to ready, active, inbox or due revisit writes a `tasks` event.
 It ignores row order and edits that affect only fields the event does not show.
-The first empty list stays quiet. A change from work to an empty list emits once.
+When all four lists are empty, the watcher saves their fingerprint without adding an event. If the same work returns, it emits a new event.
 Each manager's heartbeat preserves the last comparison across watcher restarts.
 The first check without a saved comparison reports any existing work.
 The watchdog still checks for stalled active work.
@@ -972,6 +972,8 @@ state_dir/deputies/*/projects.json. Each deputy watcher includes only its assign
 commits its own report edits before the stabilization interval ends to avoid
 self-notifications. A commit after that interval can still produce a notification.
 Reading jj diff can snapshot the temporary working copy, as any jj diff does.
+The main watcher includes `projects/INDEX.md`. A change to that file alone can be an operator reply. The watcher suppresses known `jeeves note` writes by content, not by filename.
+
 The watcher holds a process lock. A second watcher fails instead of duplicating
 notifications. --checks N bounds the loop, and zero means unbounded.
 

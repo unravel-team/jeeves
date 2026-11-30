@@ -53,6 +53,7 @@ for line in lines:
             env = dict(os.environ, HOME=tmp, PATH="", JEEVES_HOME="/nonexistent", JEEVES_HOST="")
             result = subprocess.run([str(binary), "--version"], cwd=tmp, env=env, capture_output=True, check=True)
             assert result.stdout == f"jeeves {version}\n".encode() and result.stderr == b""
+            subprocess.run(["python3", ROOT / "scripts/test-update-notice.py", binary], check=True)
             guide = subprocess.check_output([str(binary), "skill", "show", "instance-guide"], cwd=tmp, env=env)
             assert b"Run Jeeves with a selected home" in guide
 print("release archive, checksum, architecture and embedded metadata contracts passed")

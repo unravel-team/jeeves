@@ -15,7 +15,7 @@ pub fn skill(r: *Runtime, name: []const u8, instance: ?Instance) ![]const u8 {
     inline for (names) |n| if (std.mem.eql(u8, name, n)) {
         source = @embedFile("assets/" ++ n ++ ".md");
     };
-    if (source == null) return r.fail("unknown skill {s}", .{try std.json.Stringify.valueAlloc(r.a, name, .{})});
+    if (source == null) return r.usage("unknown skill {s}", .{try std.json.Stringify.valueAlloc(r.a, name, .{})});
     var data: std.StringHashMap([]const u8) = .init(r.a);
     const keys = [_][]const u8{ "Operator", "Context", "Command", "Repositories", "SessionLabel", "ManagerTab" };
     const vals = [_][]const u8{ "the operator", "Select a Jeeves home explicitly with --home PATH, or JEEVES_HOME, or a cwd marker. Never infer it from this skill's installation directory.", "jeeves --home HOME", "the configured repositories.root tree", "the coordination group label", "the manager tab label" };
@@ -72,9 +72,9 @@ pub fn run(r: *Runtime, command: []const u8, args: []const []const u8, home: ?[]
         if (std.meta.stringToEnum(@import("skill_install.zig").Action, args[0])) |action|
             return @import("skill_install.zig").run(r, action, args[1..], out);
     }
-    if (args.len != 2 or !std.mem.eql(u8, args[0], "show")) return r.fail("usage: {s} show NAME", .{command});
+    if (args.len != 2 or !std.mem.eql(u8, args[0], "show")) return r.usage("usage: {s} show NAME", .{command});
     const i: ?Instance = if (home != null or !is_skill) try @import("instance.zig").resolve(r, home) else null;
     if (is_skill) return out.writeAll(try skill(r, args[1], i));
-    if (!std.mem.eql(u8, args[1], "worker-brief")) return r.fail("unknown prompt {s}", .{try std.json.Stringify.valueAlloc(r.a, args[1], .{})});
+    if (!std.mem.eql(u8, args[1], "worker-brief")) return r.usage("unknown prompt {s}", .{try std.json.Stringify.valueAlloc(r.a, args[1], .{})});
     try out.writeAll(try workerBrief(i.?));
 }

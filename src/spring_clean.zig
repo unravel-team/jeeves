@@ -200,17 +200,21 @@ pub fn duration(text: []const u8) !f64 {
     if (sign > 0 and total == limit) return error.InvalidDuration;
     return sign * @as(f64, @floatFromInt(total)) / 1e9;
 }
-pub fn run(i: Instance, o: Options) !V {
-    const names = [_][]const u8{ "processes", "mcp_servers", "skills", "credentials", "other" };
+const sections_supported = [_][]const u8{ "processes", "mcp_servers", "skills", "credentials", "other" };
+
+pub fn validate(r: *@import("runtime.zig").Runtime, o: Options) !void {
     if (o.section.len > 0) {
         var valid = false;
-        for (names) |n| {
+        for (sections_supported) |n| {
             if (std.mem.eql(u8, n, o.section)) valid = true;
         }
-        if (!valid) return i.r.fail("unknown spring-clean section", .{});
+        if (!valid) return r.usage("unknown spring-clean section", .{});
     }
-    if (o.since <= 0) return i.r.fail("since must be a positive duration", .{});
-    if (o.credential_budget <= 0) return i.r.fail("credential-budget must be a positive duration", .{});
+    if (o.since <= 0) return r.usage("since must be a positive duration", .{});
+    if (o.credential_budget <= 0) return r.usage("credential-budget must be a positive duration", .{});
+}
+
+pub fn run(i: Instance, o: Options) !V {
     const tree = try vcs.repositoryTree(i);
     const home = i.r.env.get("HOME") orelse return i.r.fail("HOME is required", .{});
     const now = std.Io.Timestamp.now(i.r.io, .real).nanoseconds;
@@ -219,7 +223,7 @@ pub fn run(i: Instance, o: Options) !V {
     var sections: V = .{ .object = .empty };
     var summaries: V = .{ .object = .empty };
     var s = Scan.init(i, home, tree, "", since, &errors, 30);
-    for (names) |name| {
+    for (sections_supported) |name| {
         if (std.mem.eql(u8, name, "credentials") or (o.section.len > 0 and !std.mem.eql(u8, o.section, name))) continue;
         s.section = name;
         s.deadline = clock(i) + 30000000000;

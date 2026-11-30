@@ -67,7 +67,7 @@ const help =
     \\  jeeves-spring-clean      Read-only system, MCP, skill, and credential audit JSON.
     \\  jeeves-session-learning  Inactivity-gated session learning check and private extractor.
     \\
-    \\JEEVES_HOST declares remote operation for all commands except help/version/skill.
+    \\JEEVES_HOST declares remote operation for all commands except help/version/skill/update.
     \\Set JEEVES_REMOTE_BIN and JEEVES_HOME to absolute remote-host paths.
     \\JEEVES_REMOTE_SHELL selects sh (default) or fish quoting. JEEVES_SSH defaults to ssh.
     \\Bare intake edits locally before remote filing. Remote new uses the remote terminal backend.
@@ -84,15 +84,12 @@ fn writeJSON(out: *std.Io.Writer, value: anytype) !void {
 
 fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
     if (cli.helpCommand(args)) |command| return out.writeAll(if (command == .help) help else @import("usage.zig").forCommand(command));
-    if (try @import("remote.zig").route(r, args)) return;
+    if (try @import("remote.zig").route(r, args, out)) return;
     var options = try cli.parse(r, args);
     switch (options.command) {
         .help => return out.writeAll(help),
         .version => return out.writeAll("jeeves " ++ version ++ "\n"),
-        .update => {
-            if (options.rest.len == 1 and std.mem.eql(u8, options.rest[0], "--help")) return out.writeAll(@import("usage.zig").forCommand(.update));
-            return @import("update.zig").run(r, options.rest, out);
-        },
+        .update => return @import("update.zig").run(r, options.rest, out),
         .init => return @import("initialize.zig").run(r, options.initialize, out),
         .doctor => return @import("doctor.zig").run(r, options.home, options.rest, out),
         .skill, .prompt => return @import("skills.zig").run(r, @tagName(options.command), options.rest, options.home, out),
@@ -108,12 +105,12 @@ fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
         .housekeeping => try writeJSON(out, try @import("inventory.zig").run(i)),
         .@"local-changes" => {
             const rows = try @import("local_changes.zig").run(i);
-            if (options.json) try writeJSON(out, rows) else try @import("local_changes.zig").table(i, rows, options.commits, out);
+            if (options.json) try writeJSON(out, .{ .status = "ok", .repositories = rows }) else try @import("local_changes.zig").table(i, rows, options.commits, out);
         },
         .tasks => {
             if (options.json) {
                 const result = try tasks.query(i);
-                try std.json.Stringify.value(result, .{ .emit_null_optional_fields = false }, out);
+                try std.json.Stringify.value(.{ .status = "ok", .ready = result.ready, .active = result.active, .inbox = result.inbox, .revisit = result.revisit }, .{ .emit_null_optional_fields = false }, out);
                 try out.writeByte('\n');
             } else try out.writeAll(try @import("views.zig").tasksTable(i, options.width));
         },
@@ -128,14 +125,14 @@ fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
         .start => try writeJSON(out, try @import("start.zig").start(i, options.open_app)),
         .status => {
             const result = try @import("start.zig").status(i);
-            if (options.json) try writeJSON(out, result) else try out.writeAll(try @import("views.zig").statusTable(i, result, options.width));
+            if (options.json) try writeJSON(out, .{ .status = "ok", .heartbeat = result.heartbeat, .manager = result.manager, .note = result.note, .recorded_manager = result.recorded_manager, .terminal = result.terminal, .terminal_reason = result.terminal_reason }) else try out.writeAll(try @import("views.zig").statusTable(i, result, options.width));
         },
         .intercom => try @import("assets.zig").intercom(i, options.rest, out),
         .worker => switch (options.worker_action) {
             .launch => try writeJSON(out, try workers.launch(i, options.worker_launch)),
             .list => {
                 const items = try workers.list(i);
-                if (options.json) try writeJSON(out, items) else try out.writeAll(try workers.listTable(i, items, options.width));
+                if (options.json) try writeJSON(out, .{ .status = "ok", .workers = items }) else try out.writeAll(try workers.listTable(i, items, options.width));
             },
             .stop => try writeJSON(out, try workers.stop(i, options.name, options.keep_tab)),
         },
@@ -156,7 +153,7 @@ fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
         },
         .stop => try writeJSON(out, try @import("stop.zig").run(i)),
         .restart => {
-            if ((options.finish_pid == 0) != (options.finish_start.len == 0)) return r.fail("internal restart requires both PID and birth evidence", .{});
+            if ((options.finish_pid == 0) != (options.finish_start.len == 0)) return r.usage("internal restart requires both PID and birth evidence", .{});
             try writeJSON(out, try @import("restart.zig").run(i, options.finish_pid, options.finish_start));
         },
         .help, .version, .update, .doctor, .init, .skill, .prompt, .intake, .new => unreachable,

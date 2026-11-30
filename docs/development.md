@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Unravel.tech, Vedang Manerikar -->
 # Develop Jeeves
 
 Use macOS, Zig 0.17.0 or later, Make, Bash, Python 3, and complete repository history.
@@ -9,6 +11,18 @@ For example, `0.17.0-dev.123+abc` satisfies a `0.17.0` minimum, but `0.16.0-dev.
 Use jj for version control, or Git for a Git-only checkout.
 The executable and Zig integration runner use only the Zig standard library.
 Read [AGENTS.md](../AGENTS.md) before changing the implementation.
+
+## CLI output
+
+Run `jeeves version` or `jeeves --version` to read the local version. Help and version do not contact a remote host.
+If an option value starts with a dash, attach it to the option with `=`. For example, use `--title=--draft`.
+A single `-` can still select standard input where the command supports it.
+
+Commands with `--json` write one object to standard output. The first field is `status`.
+On success, its value is `ok`. Read worker lists from `workers` and local changes from `repositories`.
+Tasks and manager status keep their named fields.
+On failure, the second field is `message`. The status is `usage_error` for invalid arguments (exit 2) or `runtime_error` for execution failures (exit 1).
+Text mode sends diagnostics to standard error. If a pipe reader closes standard output, the command exits successfully.
 
 ## Build and run
 

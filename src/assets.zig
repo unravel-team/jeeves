@@ -9,15 +9,15 @@ const eql = std.mem.eql;
 
 pub fn intercom(original: Instance, args: []const []const u8, out: *std.Io.Writer) !void {
     const r = original.r;
-    if (args.len == 0) return r.fail("usage: jeeves intercom <listen|list|send|ask|reply>", .{});
+    if (args.len == 0) return r.usage("usage: jeeves intercom <listen|list|send|ask|reply>", .{});
     const scope = try @import("worker_intercom.zig").resolve(original);
     const i = scope.instance;
     const sub = args[0];
     if (eql(u8, sub, "list") or eql(u8, sub, "send") or eql(u8, sub, "ask") or eql(u8, sub, "reply")) {
         return nativeClient(i, sub, args[1..], out);
     }
-    if (!eql(u8, sub, "listen")) return r.fail("usage: jeeves intercom <listen|list|send|ask|reply>", .{});
-    if (args.len != 1) return r.fail("unexpected argument: {s}", .{args[1]});
+    if (!eql(u8, sub, "listen")) return r.usage("usage: jeeves intercom <listen|list|send|ask|reply>", .{});
+    if (args.len != 1) return r.usage("unexpected argument: {s}", .{args[1]});
     try @import("detection.zig").validateIntercom(i);
     const listener = try state.lock(r, try i.state("intercom/listen.lock"), false);
     defer listener.close(r.io);
@@ -71,23 +71,23 @@ fn nativeClient(i: Instance, sub: []const u8, rest: []const []const u8, out: *st
     var n: usize = 0;
     while (n < rest.len) : (n += 1) {
         const arg = rest[n];
-        if (!std.mem.startsWith(u8, arg, "--")) return r.fail("unexpected argument: {s}", .{arg});
+        if (!std.mem.startsWith(u8, arg, "--")) return r.usage("unexpected argument: {s}", .{arg});
         const flag = arg[2..];
         const eq = std.mem.indexOfScalar(u8, flag, '=');
         const key = if (eq) |at| flag[0..at] else flag;
         var val: ?[]const u8 = if (eq) |at| flag[at + 1 ..] else null;
         if (eql(u8, key, "no-wake")) {
-            if (!eql(u8, sub, "send") and !eql(u8, sub, "ask")) return r.fail("unexpected flag: no-wake", .{});
+            if (!eql(u8, sub, "send") and !eql(u8, sub, "ask")) return r.usage("unexpected flag: no-wake", .{});
             no_wake = true;
             continue;
         }
         const allowed = (eql(u8, key, "to") and (eql(u8, sub, "send") or eql(u8, sub, "ask"))) or
             (eql(u8, key, "id") and eql(u8, sub, "reply")) or
             (eql(u8, key, "text") and !eql(u8, sub, "list"));
-        if (!allowed) return r.fail("unexpected flag: {s}", .{key});
+        if (!allowed) return r.usage("unexpected flag: {s}", .{key});
         if (val == null) {
             n += 1;
-            if (n >= rest.len or @import("cli.zig").flagShaped(rest[n])) return r.fail("--{s} needs a value", .{key});
+            if (n >= rest.len or @import("cli.zig").flagShaped(rest[n])) return r.usage("--{s} needs a value", .{key});
             val = rest[n];
         }
         if (eql(u8, key, "to")) to = val else if (eql(u8, key, "id")) id = val else text_val = val;
@@ -96,15 +96,15 @@ fn nativeClient(i: Instance, sub: []const u8, rest: []const []const u8, out: *st
     if (eql(u8, sub, "list")) {
         payload = "{\"op\":\"list\"}\n";
     } else if (eql(u8, sub, "reply")) {
-        const msg_id = id orelse return r.fail("--id is required", .{});
-        const raw_text = text_val orelse return r.fail("--text is required (use - to read stdin)", .{});
-        if (raw_text.len == 0) return r.fail("--text is required (use - to read stdin)", .{});
+        const msg_id = id orelse return r.usage("--id is required", .{});
+        const raw_text = text_val orelse return r.usage("--text is required (use - to read stdin)", .{});
+        if (raw_text.len == 0) return r.usage("--text is required (use - to read stdin)", .{});
         const body_text = if (eql(u8, raw_text, "-")) try readStdinText(r) else raw_text;
         payload = try std.fmt.allocPrint(r.a, "{s}\n", .{try std.json.Stringify.valueAlloc(r.a, .{ .op = "reply", .id = msg_id, .text = body_text }, .{})});
     } else {
-        const recipient = to orelse return r.fail("--to is required", .{});
-        const raw_text = text_val orelse return r.fail("--text is required (use - to read stdin)", .{});
-        if (raw_text.len == 0) return r.fail("--text is required (use - to read stdin)", .{});
+        const recipient = to orelse return r.usage("--to is required", .{});
+        const raw_text = text_val orelse return r.usage("--text is required (use - to read stdin)", .{});
+        if (raw_text.len == 0) return r.usage("--text is required (use - to read stdin)", .{});
         const body_text = if (eql(u8, raw_text, "-")) try readStdinText(r) else raw_text;
         const Req = struct { op: []const u8 = "send", to: []const u8, text: []const u8, expectsReply: ?bool = null, noWake: ?bool = null };
         const req: Req = .{
@@ -118,7 +118,6 @@ fn nativeClient(i: Instance, sub: []const u8, rest: []const []const u8, out: *st
     const control = try i.state("intercom/control.sock");
     _ = std.Io.Dir.cwd().statFile(r.io, control, .{}) catch |err| switch (err) {
         error.FileNotFound => {
-            r.exit_code = 1;
             return r.fail("the Jeeves intercom listener is not running; start `jeeves intercom listen` first", .{});
         },
         else => return r.failPath("stat", control, err),
@@ -126,7 +125,6 @@ fn nativeClient(i: Instance, sub: []const u8, rest: []const []const u8, out: *st
     const address = std.Io.net.UnixAddress.init(control) catch return r.fail("intercom socket path exceeds Unix domain socket limit: {s}", .{control});
     const stream = address.connect(r.io) catch |err| switch (err) {
         error.FileNotFound, error.ConnectionRefused => {
-            r.exit_code = 1;
             return r.fail("the Jeeves intercom listener is not running; start `jeeves intercom listen` first", .{});
         },
         else => return r.failPath("connect", control, err),
@@ -148,7 +146,6 @@ fn nativeClient(i: Instance, sub: []const u8, rest: []const []const u8, out: *st
     try out.flush();
     const ok = parsed == .object and parsed.object.get("ok") != null and parsed.object.get("ok").? == .bool and parsed.object.get("ok").?.bool;
     if (!ok) {
-        r.exit_code = 1;
         const msg = if (parsed == .object) if (parsed.object.get("error")) |e| if (e == .string) e.string else "intercom request failed" else "intercom request failed" else "intercom request failed";
         return r.fail("{s}", .{msg});
     }

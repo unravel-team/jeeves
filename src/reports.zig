@@ -30,10 +30,10 @@ fn trimSpace(text: []const u8) []const u8 {
 
 pub fn validFolder(r: *Runtime, folder: []const u8) !void {
     if (folder.len > 0 and (std.ascii.isLower(folder[0]) or std.ascii.isDigit(folder[0]))) {
-        for (folder) |c| if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '.' and c != '-') return r.fail("project folder must use lowercase letters, digits, '.' or '-': {s}", .{try std.json.Stringify.valueAlloc(r.a, folder, .{})});
+        for (folder) |c| if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '.' and c != '-') return r.usage("project folder must use lowercase letters, digits, '.' or '-': {s}", .{try std.json.Stringify.valueAlloc(r.a, folder, .{})});
         return;
     }
-    return r.fail("project folder must use lowercase letters, digits, '.' or '-': {s}", .{try std.json.Stringify.valueAlloc(r.a, folder, .{})});
+    return r.usage("project folder must use lowercase letters, digits, '.' or '-': {s}", .{try std.json.Stringify.valueAlloc(r.a, folder, .{})});
 }
 pub fn reportPath(i: Instance, parts: []const []const u8) ![]const u8 {
     var path = i.root;
@@ -226,8 +226,8 @@ pub fn note(i: Instance, folder: []const u8, text: []const u8, opts: NoteOptions
     const r = i.r;
     try validFolder(r, folder);
     const body = trimSpace(stripDate(trimSpace(text)));
-    if (body.len == 0) return r.fail("entry text is empty", .{});
-    for ([_][]const u8{ opts.title, opts.whats_new }) |s| if (std.mem.indexOfAny(u8, s, "\n\r|") != null) return r.fail("title and whats-new must be single-line table text without '|'", .{});
+    if (body.len == 0) return r.usage("entry text is empty", .{});
+    for ([_][]const u8{ opts.title, opts.whats_new }) |s| if (std.mem.indexOfAny(u8, s, "\n\r|") != null) return r.usage("title and whats-new must be single-line table text without '|'", .{});
     const held = try state.lock(r, try r.path(&.{ i.base_state, "reports.lock" }), true);
     defer held.close(r.io);
     const index_path = try reportPath(i, &.{"INDEX.md"});

@@ -72,12 +72,12 @@ pub fn validName(r: *Runtime, name: []const u8) !void {
     if (name.len >= 1 and name.len <= 48 and (std.ascii.isLower(name[0]) or std.ascii.isDigit(name[0]))) {
         for (name) |c| {
             if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '-' and c != '_') {
-                return r.fail("invalid worker name: use 1-48 lowercase letters, digits, hyphens, or underscores, starting with a letter or digit", .{});
+                return r.usage("invalid worker name: use 1-48 lowercase letters, digits, hyphens, or underscores, starting with a letter or digit", .{});
             }
         }
         return;
     }
-    return r.fail("invalid worker name: use 1-48 lowercase letters, digits, hyphens, or underscores, starting with a letter or digit", .{});
+    return r.usage("invalid worker name: use 1-48 lowercase letters, digits, hyphens, or underscores, starting with a letter or digit", .{});
 }
 
 fn runsDir(i: Instance) ![]const u8 {
@@ -140,16 +140,16 @@ test "derive project session label from the working directory" {
 }
 
 fn validateLabel(r: *Runtime, flag: []const u8, label: []const u8) !void {
-    if (std.mem.trim(u8, label, " ").len == 0 or label[0] == '-') return r.fail("{s} needs a nonblank label that does not start with '-'", .{flag});
-    for (label) |c| if (std.ascii.isControl(c)) return r.fail("{s} cannot contain control characters", .{flag});
+    if (std.mem.trim(u8, label, " ").len == 0 or label[0] == '-') return r.usage("{s} needs a nonblank label that does not start with '-'", .{flag});
+    for (label) |c| if (std.ascii.isControl(c)) return r.usage("{s} cannot contain control characters", .{flag});
 }
 
 pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     const r = i.r;
     try validName(r, opts.name);
-    if (std.mem.trim(u8, opts.task, " \t\r\n").len == 0) return r.fail("--task is required", .{});
-    if (opts.cwd.len == 0) return r.fail("--cwd is required", .{});
-    if (opts.brief.len == 0) return r.fail("--brief is required", .{});
+    if (std.mem.trim(u8, opts.task, " \t\r\n").len == 0) return r.usage("--task is required", .{});
+    if (opts.cwd.len == 0) return r.usage("--cwd is required", .{});
+    if (opts.brief.len == 0) return r.usage("--brief is required", .{});
     const title = opts.title orelse opts.name;
     try validateLabel(r, "--title", title);
     if (eql(u8, title, i.main_manager_tab) or eql(u8, title, "Jeeves watchdog") or std.mem.startsWith(u8, title, i.config.rex.deputy_tab_prefix)) {

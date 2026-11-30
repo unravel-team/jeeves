@@ -351,10 +351,10 @@ pub fn run(r: *Runtime, options: Options) !Counts {
 }
 fn scan(r: *Runtime, options: Options, digests: bool) !Counts {
     var o = options;
-    const since = timestamp(o.since) catch return r.fail("since must be an RFC3339 timestamp", .{});
-    const until = timestamp(o.until) catch return r.fail("until must be after since", .{});
-    if (until <= since) return r.fail("until must be after since", .{});
-    if ((digests and o.out.len == 0) or (o.pi_root.len == 0 and o.claude_root.len == 0 and o.agy_root.len == 0) or o.max_message_chars <= 0) return r.fail("out, explicit source roots and positive max-message-chars are required", .{});
+    const since = timestamp(o.since) catch return r.usage("since must be an RFC3339 timestamp", .{});
+    const until = timestamp(o.until) catch return r.usage("until must be after since", .{});
+    if (until <= since) return r.usage("until must be after since", .{});
+    if ((digests and o.out.len == 0) or (o.pi_root.len == 0 and o.claude_root.len == 0 and o.agy_root.len == 0) or o.max_message_chars <= 0) return r.usage("out, explicit source roots and positive max-message-chars are required", .{});
     const held = if (digests) held: {
         o.out = try absolute(r, o.out);
         try privateDir(r, o.out);

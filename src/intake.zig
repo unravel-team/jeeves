@@ -44,7 +44,7 @@ fn exists(r: *Runtime, path: []const u8) bool {
     return true;
 }
 pub fn project(r: *Runtime, req: Request, context: Context) !Project {
-    if (req.no_project and req.project.len != 0) return r.fail("--project and --no-project are mutually exclusive", .{});
+    if (req.no_project and req.project.len != 0) return r.usage("--project and --no-project are mutually exclusive", .{});
     if (req.no_project) return .{};
     const cwd = try std.process.currentPathAlloc(r.io, r.a);
     if (req.project.len != 0) return .{ .path = try instance.canonicalFuture(r, try instance.resolvePath(r, cwd, req.project)) };
@@ -114,8 +114,8 @@ fn requestedAt(r: *Runtime) ![]const u8 {
 }
 pub fn file(i: Instance, req: Request, context: Context) !std.json.Value {
     const r = i.r;
-    if (@as(u3, @intFromBool(req.track)) + @intFromBool(req.drive) + @intFromBool(req.drop) != 1) return r.fail("choose exactly one of --track, --drive or --drop", .{});
-    if (trim(req.title).len == 0 or trim(req.brief).len == 0) return r.fail("a title and a non-empty brief are required", .{});
+    if (@as(u3, @intFromBool(req.track)) + @intFromBool(req.drive) + @intFromBool(req.drop) != 1) return r.usage("choose exactly one of --track, --drive or --drop", .{});
+    if (trim(req.title).len == 0 or trim(req.brief).len == 0) return r.usage("a title and a non-empty brief are required", .{});
     if (i.config.operator.name.len == 0) return r.fail("operator.name is required", .{});
     const p = try project(r, req, context);
     const mode: []const u8 = if (req.drop) "drop" else if (req.track) "track" else "drive";
@@ -175,14 +175,14 @@ pub fn parse(r: *Runtime, command: []const u8, args: []const []const u8) !Parsed
     while (n < args.len) : (n += 1) {
         const raw = args[n];
         if (std.mem.eql(u8, raw, "--") and n + 1 == args.len) break;
-        if (!std.mem.startsWith(u8, raw, "-")) return r.fail("unexpected arguments", .{});
+        if (!std.mem.startsWith(u8, raw, "-")) return r.usage("unexpected arguments", .{});
         const flag = std.mem.trimStart(u8, raw, "-");
         const eq = std.mem.indexOfScalar(u8, flag, '=');
         const key = if (eq) |at| flag[0..at] else flag;
         var value: ?[]const u8 = if (eq) |at| flag[at + 1 ..] else null;
         if (std.mem.eql(u8, key, "help") or std.mem.eql(u8, key, "h")) {
             r.prelude = @import("usage.zig").forCommand(cmd);
-            return r.fail("help requested", .{});
+            return r.usage("help requested", .{});
         }
         const string = std.mem.eql(u8, key, "project") or (!intake and std.mem.eql(u8, key, "caller-home-relative")) or (intake and (std.mem.eql(u8, key, "title") or std.mem.eql(u8, key, "brief") or std.mem.eql(u8, key, "words")));
         const boolean = std.mem.eql(u8, key, "no-project") or (intake and (std.mem.eql(u8, key, "track") or std.mem.eql(u8, key, "drive") or std.mem.eql(u8, key, "drop") or std.mem.eql(u8, key, "request-stdin")));
@@ -203,9 +203,9 @@ pub fn parse(r: *Runtime, command: []const u8, args: []const []const u8) !Parsed
         } else if (intake and std.mem.eql(u8, key, "brief")) {
             p.request.brief = value.?;
             p.editor = false;
-        } else if (intake and std.mem.eql(u8, key, "words")) p.request.words = value.? else return r.fail("unknown flag --{s}", .{key});
+        } else if (intake and std.mem.eql(u8, key, "words")) p.request.words = value.? else return r.usage("unknown flag --{s}", .{key});
     }
-    if (p.received and args.len != 1) return r.fail("--request-stdin cannot be combined with request flags", .{});
+    if (p.received and args.len != 1) return r.usage("--request-stdin cannot be combined with request flags", .{});
     return p;
 }
 fn collectInput(r: *Runtime, p: *Parsed) !void {
@@ -224,7 +224,7 @@ fn collectInput(r: *Runtime, p: *Parsed) !void {
 pub fn run(r: *Runtime, command: []const u8, args: []const []const u8, home: ?[]const u8, out: *std.Io.Writer) !void {
     var p = try parse(r, command, args);
     try collectInput(r, &p);
-    if (p.request.no_project and p.request.project.len != 0) return r.fail("--project and --no-project are mutually exclusive", .{});
+    if (p.request.no_project and p.request.project.len != 0) return r.usage("--project and --no-project are mutually exclusive", .{});
     const remote = (if (r.env.get("JEEVES_HOST")) |host| host.len else @as(usize, 0)) != 0;
     const destination = if (remote) try @import("remote.zig").destination(r, home) else null;
     const i: ?Instance = if (!remote) try instance.resolve(r, home) else null;

@@ -37,8 +37,6 @@ pub const Runtime = struct {
     a: std.mem.Allocator,
     io: std.Io,
     env: *const std.process.Environ.Map,
-    exit_code: u8 = 2,
-    child_exit_code: u8 = 2,
     diagnostic: ?[]const u8 = null,
     prelude: ?[]const u8 = null,
 
@@ -51,6 +49,10 @@ pub const Runtime = struct {
         const text = r.diagnostic orelse @import("errors.zig").reason(err);
         r.diagnostic = null;
         return text;
+    }
+    pub fn usage(r: *Runtime, comptime format: []const u8, args: anytype) error{ Usage, OutOfMemory } {
+        r.diagnostic = try std.fmt.allocPrint(r.a, format, args);
+        return error.Usage;
     }
     pub fn fail(r: *Runtime, comptime format: []const u8, args: anytype) error{ Reported, OutOfMemory } {
         r.diagnostic = try std.fmt.allocPrint(r.a, format, args);

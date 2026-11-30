@@ -399,7 +399,7 @@ A matching live manager without a live watcher reports `existing-unmanaged-claud
 The `running` phase also requires a live watcher PID with matching backend, local server, session, tab and pane identifiers.
 `status` shows the selected backend and reason, then a bordered table for live manager, recorded manager and watcher heartbeat.
 `status --json` includes `terminal` and `terminal_reason` alongside those records.
-`status --json` returns the original JSON, with live evidence in `manager` and prior receipts in `recorded_manager`.
+`status --json` returns a status object with live evidence in `manager` and prior receipts in `recorded_manager`.
 If a program reads the output, use `--json`. A receipt alone does not prove that the manager runs.
 The manager instructions start the watcher and intercom listener as background jobs, with Monitors for events and report edits.
 The manager then runs `tasks`, reads each active Bead, and inspects its recorded worker's process and a short screen capture.
@@ -433,7 +433,7 @@ Remote mode forwards the reader's local width through the internal `--width` arg
 If those column widths cannot fit, each section stacks field names above values in one column.
 If an ID, owner or project cannot fit even there, the view requests a wider terminal or `--json`.
 Both views require at least 11 columns.
-`tasks --json` returns the original JSON fields: `ready`, `active`, `inbox` and `revisit`.
+`tasks --json` returns a status object with these task fields: `ready`, `active`, `inbox` and `revisit`.
 If a program reads the output, use `--json`. This flag also passes through remote mode unchanged.
 Ready work must have `jeeves:ready`, no assignee, and no blocking dependency.
 In JSON and watcher queries, each manager sees ready, active and tracked work owned by its epic labels.
@@ -1063,7 +1063,7 @@ This can snapshot files and change jj metadata. All other jj inventory reads use
 The command never closes tabs, kills sessions, forgets workspaces, or deletes files.
 A failed read is not evidence that cleanup is safe. The installed skill requires operator approval before any cleanup.
 
-Run `jeeves local-changes` for a Markdown table, --commits for individual rows, or --json for raw rows.
+Run `jeeves local-changes` for a Markdown table, --commits for individual rows, or --json for an object with `status` and `repositories`.
 Discovery reads Project lines in open exported Beads and Repository lines in projects/*/progress.md.
 It maps sibling workspace paths to existing root directories and always includes the selected Jeeves home.
 The exported ledger is .beads/issues.jsonl. Inventory does not flush it.

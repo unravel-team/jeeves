@@ -139,14 +139,15 @@ pub fn run(r: *Runtime, action: Action, args: []const []const u8, out: *std.Io.W
         if (eq(u8, arg, "--help") or eq(u8, arg, "-h")) return @import("cli.zig").flagError(r, .skill, "help requested", .{});
         if (eq(u8, arg, "--project") and !project) project = true else if (eq(u8, arg, "--target") and i + 1 < args.len and target == null) {
             i += 1;
+            if (@import("cli.zig").flagShaped(args[i])) return @import("cli.zig").flagError(r, .skill, "flag --target requires a value", .{});
             target = args[i];
         } else if (std.mem.startsWith(u8, arg, "--target=") and target == null) target = arg[9..] else return @import("cli.zig").flagError(r, .skill, "unexpected argument: {s}", .{arg});
     }
     if (target) |t| {
-        if (project or t.len == 0) return r.fail("specify one skill destination", .{});
+        if (project or t.len == 0) return r.usage("specify one skill destination", .{});
         const absolute = try @import("instance.zig").resolvePath(r, try std.process.currentPathAlloc(r.io, r.a), t);
         // Treat the existing parent as the caller-selected root, not a managed directory.
-        var base = std.fs.path.dirname(absolute) orelse return r.fail("invalid target", .{});
+        var base = std.fs.path.dirname(absolute) orelse return r.usage("invalid target", .{});
         while (try kind(r, base) == null) base = std.fs.path.dirname(base) orelse return error.FileNotFound;
         return location(r, action, base, std.mem.trimStart(u8, absolute[base.len..], "/"), false, false, out);
     }

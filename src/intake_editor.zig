@@ -141,7 +141,7 @@ fn editorWords(r: *Runtime, value: []const u8) ![][]const u8 {
     return words.items;
 }
 pub fn collect(r: *Runtime, req: Request, prefill: []const u8) !Draft {
-    if (@as(u3, @intFromBool(req.track)) + @intFromBool(req.drive) + @intFromBool(req.drop) > 1) return r.fail("choose exactly one of --track, --drive or --drop", .{});
+    if (@as(u3, @intFromBool(req.track)) + @intFromBool(req.drive) + @intFromBool(req.drop) > 1) return r.usage("choose exactly one of --track, --drive or --drop", .{});
     var editor = r.env.get("VISUAL") orelse "";
     if (intake.trim(editor).len == 0) editor = r.env.get("EDITOR") orelse "";
     if (intake.trim(editor).len == 0) return r.fail("set VISUAL or EDITOR to fill an intake request", .{});

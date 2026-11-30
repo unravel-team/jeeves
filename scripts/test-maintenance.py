@@ -83,7 +83,7 @@ def local_changes_jj(root):
         for repo in (tagged, abandoned, active)))
 
     def report():
-        return {row["repo"]: row for row in json.loads(run(home, binary, "--home", str(home), "local-changes", "--json"))}
+        return {row["repo"]: row for row in json.loads(run(home, binary, "--home", str(home), "local-changes", "--json"))["repositories"]}
 
     rows = report()
     observed = {}
@@ -126,9 +126,12 @@ with tempfile.TemporaryDirectory(prefix="maintenance-") as temp:
         elif args and args[0] == "session-learning":
             exe, args = learning_binary, args[1:]
         p = subprocess.run([exe, *args], env=env, capture_output=True, text=True, timeout=10)
-        assert p.returncode == (2 if error else 0), p
+        assert p.returncode == (1 if error else 0), p
         if error:
-            assert error in p.stderr and p.stdout == "", p
+            if "--json" in args:
+                assert error in json.loads(p.stdout)["message"] and p.stderr == "", p
+            else:
+                assert error in p.stderr and p.stdout == "", p
         return p.stdout
 
     def save(path):
@@ -138,7 +141,7 @@ with tempfile.TemporaryDirectory(prefix="maintenance-") as temp:
     run("housekeeping", error="dedicated repository tree")
     run("local-changes", "--json", error="dedicated repository tree")
     save(tree)
-    rows = json.loads(run("local-changes", "--json"))
+    rows = json.loads(run("local-changes", "--json"))["repositories"]
     assert len(rows) == 1 and rows[0]["repo"] == str(home) and rows[0]["commits"] == [] and "not a jj or Git repository" in rows[0]["error"], rows
     # Reports may be references, but an escaped report is not authority to read.
     outside = root / "outside-report"

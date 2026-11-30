@@ -75,10 +75,10 @@ pub const Options = struct {
     keep_tab: bool = false,
 };
 
-pub fn flagError(r: *Runtime, command: Command, comptime format: []const u8, args: anytype) error{ Reported, OutOfMemory } {
+pub fn flagError(r: *Runtime, command: Command, comptime format: []const u8, args: anytype) error{ Usage, OutOfMemory } {
     const message = try std.fmt.allocPrint(r.a, format, args);
     r.prelude = @import("usage.zig").forCommand(command);
-    return r.fail("{s}", .{message});
+    return r.usage("{s}", .{message});
 }
 
 pub fn parseBool(r: *Runtime, command: Command, key: []const u8, value: ?[]const u8) !bool {
@@ -103,6 +103,16 @@ fn needValue(r: *Runtime, command: Command, args: []const []const u8, n: *usize,
     return args[n.*];
 }
 
+pub fn wantsJson(args: []const []const u8) bool {
+    var enabled = false;
+    for (args) |arg| {
+        if (eql(u8, arg, "--")) break;
+        if (eql(u8, arg, "--json") or eql(u8, arg, "--json=true") or eql(u8, arg, "--json=1")) enabled = true;
+        if (eql(u8, arg, "--json=false") or eql(u8, arg, "--json=0")) enabled = false;
+    }
+    return enabled;
+}
+
 pub fn flagShaped(arg: []const u8) bool {
     return arg.len > 1 and arg[0] == '-';
 }
@@ -124,7 +134,7 @@ fn parseInit(r: *Runtime, original: Options, args: []const []const u8) !Options 
         const f = splitFlag(raw);
         if (isHelp(f.key)) {
             r.prelude = @import("usage.zig").forCommand(.init);
-            return r.fail("help requested", .{});
+            return r.usage("help requested", .{});
         }
         if (eql(u8, f.key, "source-root")) {
             o.initialize.source_root = try needValue(r, .init, args, &n, f.key, f.value);
@@ -134,9 +144,9 @@ fn parseInit(r: *Runtime, original: Options, args: []const []const u8) !Options 
             o.initialize.login = try parseBool(r, .init, f.key, f.value);
         } else return flagError(r, .init, "unknown flag --{s}", .{f.key});
     }
-    if (o.home) |home| if (std.mem.trim(u8, home, " \t\r\n").len == 0) return r.fail("Jeeves home selection is empty", .{});
+    if (o.home) |home| if (std.mem.trim(u8, home, " \t\r\n").len == 0) return r.usage("Jeeves home selection is empty", .{});
     if (args.len - n > 1 or (o.home != null and n != args.len) or (o.initialize.yes and !o.initialize.login)) {
-        return r.fail("usage: jeeves init [--source-root PATH] [--start-at-login [--yes]] [PATH]; use PATH or --home, not both", .{});
+        return r.usage("usage: jeeves init [--source-root PATH] [--start-at-login [--yes]] [PATH]; use PATH or --home, not both", .{});
     }
     o.initialize.path = if (n < args.len) args[n] else o.home orelse "";
     return o;
@@ -144,7 +154,7 @@ fn parseInit(r: *Runtime, original: Options, args: []const []const u8) !Options 
 
 fn parseDeputy(r: *Runtime, original: Options, args: []const []const u8) !Options {
     var o = original;
-    if (args.len == 0) return r.fail("{s} requires a deputy name", .{@tagName(o.command)});
+    if (args.len == 0) return r.usage("{s} requires a deputy name", .{@tagName(o.command)});
     o.name = args[0];
     var epics: std.array_list.Managed([]const u8) = .init(r.a);
     var projects_: std.array_list.Managed([]const u8) = .init(r.a);
@@ -152,18 +162,18 @@ fn parseDeputy(r: *Runtime, original: Options, args: []const []const u8) !Option
     while (n < args.len) : (n += 1) {
         if (eql(u8, args[n], "--projects")) {
             n += 1;
-            if (n == args.len or flagShaped(args[n])) return r.fail("--projects requires a folder", .{});
+            if (n == args.len or flagShaped(args[n])) return r.usage("--projects requires a folder", .{});
             try projects_.append(args[n]);
         } else if (std.mem.startsWith(u8, args[n], "--projects=")) {
             try projects_.append(args[n][11..]);
         } else if (std.mem.startsWith(u8, args[n], "-")) {
-            return r.fail("unexpected option {s}", .{args[n]});
+            return r.usage("unexpected option {s}", .{args[n]});
         } else {
             try epics.append(args[n]);
         }
     }
     if (o.command == .release and (epics.items.len > 0 or projects_.items.len > 0)) {
-        return r.fail("release requires only a name", .{});
+        return r.usage("release requires only a name", .{});
     }
     o.epics = epics.items;
     o.projects = projects_.items;
@@ -175,7 +185,7 @@ fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Option
     if (args.len == 0) return flagError(r, .worker, "worker requires a subcommand: launch, list, or stop", .{});
     if (eql(u8, args[0], "--help") or eql(u8, args[0], "-h")) {
         r.prelude = @import("usage.zig").forCommand(.worker);
-        return r.fail("help requested", .{});
+        return r.usage("help requested", .{});
     }
     o.worker_action = std.meta.stringToEnum(WorkerAction, args[0]) orelse return flagError(r, .worker, "unknown worker subcommand: {s}", .{args[0]});
     const rest = args[1..];
@@ -195,7 +205,7 @@ fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Option
         const f = splitFlag(raw);
         if (isHelp(f.key)) {
             r.prelude = @import("usage.zig").forCommand(.worker);
-            return r.fail("help requested", .{});
+            return r.usage("help requested", .{});
         }
         switch (o.worker_action) {
             .launch => {
@@ -223,7 +233,7 @@ fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Option
                 } else if (eql(u8, f.key, "width")) {
                     const v = try needValue(r, .worker, rest, &n, f.key, f.value);
                     const parsed = std.fmt.parseInt(i64, v, 0) catch return flagError(r, .worker, "invalid integer for --width: {s}", .{v});
-                    if (parsed < 0) return r.fail("width must not be negative", .{});
+                    if (parsed < 0) return r.usage("width must not be negative", .{});
                     o.width = @intCast(parsed);
                 } else return flagError(r, .worker, "unknown flag --{s}", .{f.key});
             },
@@ -256,22 +266,23 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
     var args = args_;
     if (args.len == 0) return o;
     if (eql(u8, args[0], "--home")) {
-        if (args.len < 3 or flagShaped(args[1])) return r.fail("--home requires a path and command", .{});
+        if (args.len < 3 or flagShaped(args[1])) return r.usage("--home requires a path and command", .{});
         o.home = args[1];
         args = args[2..];
     } else if (std.mem.startsWith(u8, args[0], "--home=")) {
         o.home = args[0][7..];
         args = args[1..];
     }
-    if (args.len == 0) return r.fail("a command is required", .{});
+    if (o.home) |home| if (std.mem.trim(u8, home, " \t\n\r").len == 0) return r.usage("Jeeves home selection is empty", .{});
+    if (args.len == 0) return r.usage("a command is required", .{});
     if (args.len == 1 and (eql(u8, args[0], "--help") or eql(u8, args[0], "-h"))) return o;
     if (args.len == 1 and (eql(u8, args[0], "--version") or eql(u8, args[0], "version"))) {
         o.command = .version;
         return o;
     }
-    o.command = std.meta.stringToEnum(Command, args[0]) orelse return r.fail("unexpected arguments; use --help", .{});
+    o.command = std.meta.stringToEnum(Command, args[0]) orelse return r.usage("unexpected arguments; use --help", .{});
     if (o.command == .help and args.len == 1) return o;
-    if (o.command == .help or o.command == .version) return r.fail("unexpected arguments; use --help", .{});
+    if (o.command == .help or o.command == .version) return r.usage("unexpected arguments; use --help", .{});
 
     const cmd_args = args[1..];
     switch (o.command) {
@@ -298,14 +309,14 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
             if (o.command == .unread and o.project.len == 0 and tail.len == 1) {
                 o.project = tail[0];
             } else if (tail.len > 0) {
-                return r.fail("unexpected arguments; use --help", .{});
+                return r.usage("unexpected arguments; use --help", .{});
             }
             break;
         }
         const f = splitFlag(raw);
         if (isHelp(f.key)) {
             r.prelude = @import("usage.zig").forCommand(o.command);
-            return r.fail("help requested", .{});
+            return r.usage("help requested", .{});
         }
         switch (o.command) {
             .tasks, .status => {
@@ -314,7 +325,7 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
                 } else if (eql(u8, f.key, "width")) {
                     const v = try needValue(r, o.command, rest, &n, f.key, f.value);
                     const parsed = std.fmt.parseInt(i64, v, 0) catch return flagError(r, o.command, "invalid integer for --width: {s}", .{v});
-                    if (parsed < 0) return r.fail("width must not be negative", .{});
+                    if (parsed < 0) return r.usage("width must not be negative", .{});
                     o.width = @intCast(parsed);
                 } else return flagError(r, o.command, "unknown flag --{s}", .{f.key});
             },
@@ -340,19 +351,19 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
                 } else if (eql(u8, f.key, "poll")) {
                     const v = try needValue(r, o.command, rest, &n, f.key, f.value);
                     o.poll = std.fmt.parseFloat(f64, v) catch return flagError(r, o.command, "invalid number for --poll: {s}", .{v});
-                    if (!validSeconds(o.poll)) return r.fail("interval and poll must be finite non-negative seconds; checks must not be negative", .{});
+                    if (!validSeconds(o.poll)) return r.usage("interval and poll must be finite non-negative seconds; checks must not be negative", .{});
                 } else return flagError(r, o.command, "unknown flag --{s}", .{f.key});
             },
             .watch => {
                 if (eql(u8, f.key, "checks")) {
                     const v = try needValue(r, o.command, rest, &n, f.key, f.value);
                     const parsed = std.fmt.parseInt(i64, v, 0) catch return flagError(r, o.command, "invalid integer for --checks: {s}", .{v});
-                    if (parsed < 0) return r.fail("interval and poll must be finite non-negative seconds; checks must not be negative", .{});
+                    if (parsed < 0) return r.usage("interval and poll must be finite non-negative seconds; checks must not be negative", .{});
                     o.checks = @intCast(parsed);
                 } else if (eql(u8, f.key, "interval") or eql(u8, f.key, "watchdog-interval")) {
                     const v = try needValue(r, o.command, rest, &n, f.key, f.value);
                     const parsed = std.fmt.parseFloat(f64, v) catch return flagError(r, o.command, "invalid number for --{s}: {s}", .{ f.key, v });
-                    if (!validSeconds(parsed)) return r.fail("interval and poll must be finite non-negative seconds; checks must not be negative", .{});
+                    if (!validSeconds(parsed)) return r.usage("interval and poll must be finite non-negative seconds; checks must not be negative", .{});
                     if (eql(u8, f.key, "interval")) o.interval = parsed else o.watchdog_interval = parsed;
                 } else return flagError(r, o.command, "unknown flag --{s}", .{f.key});
             },
@@ -360,12 +371,12 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
                 if (eql(u8, f.key, "checks")) {
                     const v = try needValue(r, o.command, rest, &n, f.key, f.value);
                     const parsed = std.fmt.parseInt(i64, v, 0) catch return flagError(r, o.command, "invalid integer for --checks: {s}", .{v});
-                    if (parsed < 0) return r.fail("poll must be finite non-negative seconds; checks must not be negative", .{});
+                    if (parsed < 0) return r.usage("poll must be finite non-negative seconds; checks must not be negative", .{});
                     o.checks = @intCast(parsed);
                 } else if (eql(u8, f.key, "poll")) {
                     const v = try needValue(r, o.command, rest, &n, f.key, f.value);
                     o.projects_poll = std.fmt.parseFloat(f64, v) catch return flagError(r, o.command, "invalid number for --poll: {s}", .{v});
-                    if (!validSeconds(o.projects_poll)) return r.fail("poll must be finite non-negative seconds; checks must not be negative", .{});
+                    if (!validSeconds(o.projects_poll)) return r.usage("poll must be finite non-negative seconds; checks must not be negative", .{});
                 } else return flagError(r, o.command, "unknown flag --{s}", .{f.key});
             },
             .note => {
@@ -388,8 +399,8 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
                 if (eql(u8, f.key, "finish-pid")) {
                     const v = try needValue(r, o.command, rest, &n, f.key, f.value);
                     const parsed = std.fmt.parseInt(i64, v, 0) catch return flagError(r, o.command, "invalid integer for --finish-pid: {s}", .{v});
-                    o.finish_pid = std.math.cast(i32, parsed) orelse return r.fail("finish-pid out of range", .{});
-                    if (o.finish_pid < 0) return r.fail("finish-pid must not be negative", .{});
+                    o.finish_pid = std.math.cast(i32, parsed) orelse return r.usage("finish-pid out of range", .{});
+                    if (o.finish_pid < 0) return r.usage("finish-pid must not be negative", .{});
                 } else if (eql(u8, f.key, "finish-start")) {
                     o.finish_start = try needValue(r, o.command, rest, &n, f.key, f.value);
                 } else return flagError(r, o.command, "unknown flag --{s}", .{f.key});
@@ -400,10 +411,10 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
             else => unreachable,
         }
     }
-    if (o.command == .events and o.follow and o.wait) return r.fail("--follow and --wait are mutually exclusive", .{});
-    if (o.command == .note and o.project.len == 0) return r.fail("note requires a project folder", .{});
+    if (o.command == .events and o.follow and o.wait) return r.usage("--follow and --wait are mutually exclusive", .{});
+    if (o.command == .note and o.project.len == 0) return r.usage("note requires a project folder", .{});
     if ((o.command == .tasks or o.command == .status) and !o.json and o.width != 0 and o.width < 11) {
-        return r.fail("table needs at least 11 terminal columns; widen the terminal or use --json", .{});
+        return r.usage("table needs at least 11 terminal columns; widen the terminal or use --json", .{});
     }
     return o;
 }

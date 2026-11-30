@@ -21,20 +21,30 @@ fn runCancelable(comptime run: anytype, r: *Runtime, args: []const []const u8, o
 pub fn main(init: std.process.Init, comptime name: []const u8, comptime run: anytype) void {
     @import("signals.zig").install();
     var r: Runtime = .{ .a = init.arena.allocator(), .io = init.io, .env = init.environ_map };
-    const args = init.minimal.args.toSlice(r.a) catch std.process.exit(2);
+    const args = init.minimal.args.toSlice(r.a) catch std.process.exit(1);
     var buffer: [4096]u8 = undefined;
     var stdout = std.Io.File.Writer.initStreaming(.stdout(), init.io, &buffer);
     runCancelable(run, &r, args[1..], &stdout.interface) catch |err| {
         if (stdout.err) |cause| if (cause == error.BrokenPipe) return;
+        const code: u8 = if (err == error.Usage) 2 else 1;
+        const message = r.diagnostic orelse @import("errors.zig").reason(err);
+        if (@import("cli.zig").wantsJson(args[1..])) {
+            std.json.Stringify.value(.{ .status = if (code == 2) "usage_error" else "runtime_error", .message = message }, .{}, &stdout.interface) catch return outputFailure(&stdout);
+            stdout.interface.writeByte('\n') catch return outputFailure(&stdout);
+            stdout.interface.flush() catch return outputFailure(&stdout);
+            std.process.exit(code);
+        }
         var err_buffer: [1024]u8 = undefined;
         var stderr = std.Io.File.Writer.initStreaming(.stderr(), init.io, &err_buffer);
         if (r.prelude) |prelude| stderr.interface.writeAll(prelude) catch {};
-        stderr.interface.print(name ++ ": {s}\n", .{r.diagnostic orelse @import("errors.zig").reason(err)}) catch {};
+        stderr.interface.print(name ++ ": {s}\n", .{message}) catch {};
         stderr.interface.flush() catch {};
-        std.process.exit(if (err == error.ChildExited) r.child_exit_code else r.exit_code);
+        std.process.exit(code);
     };
-    stdout.interface.flush() catch {
-        if (stdout.err) |cause| if (cause == error.BrokenPipe) return;
-        std.process.exit(1);
-    };
+    stdout.interface.flush() catch return outputFailure(&stdout);
+}
+
+fn outputFailure(stdout: *std.Io.File.Writer) void {
+    if (stdout.err) |cause| if (cause == error.BrokenPipe) return;
+    std.process.exit(1);
 }

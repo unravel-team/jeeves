@@ -16,9 +16,8 @@ pub fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
             check = true;
         } else if (!check and target == null and release.isTag(arg)) {
             target = arg;
-        } else return r.fail("usage: jeeves update [--check | vMAJOR.MINOR.PATCH] [--json]", .{});
+        } else return r.usage("usage: jeeves update [--check | vMAJOR.MINOR.PATCH] [--json]", .{});
     }
-    r.exit_code = 1;
     var env = try release.childEnvironment(r.a, r.env);
     if (!check and target == null and !release.isVersion(version)) return r.fail("Unknown installed version. Give an exact release tag.", .{});
     const tag = target orelse release.latest(r.a, r.io, &env, 30) catch return r.fail("Cannot find the latest release. For private access, run gh auth login.", .{});

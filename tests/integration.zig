@@ -354,7 +354,7 @@ fn skillInstall(h: *Harness) !void {
     try contains(try h.read("output/skills/tell-jeeves/SKILL.md"), "jeeves skill show tell-jeeves");
     _ = try h.run(&.{ "skill", "setup", "--target", target }, "", 0);
     try Dir.cwd().writeFile(h.io, .{ .sub_path = try h.path("output/skills/tell-jeeves/SKILL.md"), .data = "operator edit\n" });
-    _ = try h.run(&.{ "skill", "setup", "--target", target }, "", 2);
+    _ = try h.run(&.{ "skill", "setup", "--target", target }, "", 1);
     try equal("operator edit\n", try h.read("output/skills/tell-jeeves/SKILL.md"));
 }
 fn remote(h: *Harness) !void {
@@ -363,11 +363,11 @@ fn remote(h: *Harness) !void {
     try h.env.put("JEEVES_HOME", "/synthetic/home with spaces");
     try h.env.put("JEEVES_SSH", try h.path("tools/ssh"));
     const before = try h.effects();
-    const r = try h.run(&.{ "tasks", "--json" }, "", 23);
-    try contains(r.stderr, "no local fallback");
+    const r = try h.run(&.{ "tasks", "--json" }, "", 1);
+    try contains(r.stdout, "no local fallback");
     try equal(before, try h.effects());
     try h.env.put("JEEVES_REMOTE_BIN", "relative-not-allowed");
-    try contains((try h.run(&.{"tasks"}, "", 2)).stderr, "absolute");
+    try contains((try h.run(&.{"tasks"}, "", 1)).stderr, "absolute");
 }
 fn intake(h: *Harness) !void {
     try h.write("br-response", "{\"id\":\"synthetic.1\"}\n");
@@ -394,7 +394,7 @@ fn intakeDrop(h: *Harness) !void {
 }
 fn intercomRefusal(h: *Harness) !void {
     const before = try h.effects();
-    try contains((try h.run(&.{ "intercom", "listen" }, "", 2)).stderr, "installed pi-intercom client/tsx contract missing");
+    try contains((try h.run(&.{ "intercom", "listen" }, "", 1)).stderr, "installed pi-intercom client/tsx contract missing");
     // Native Zig client checks control.sock without needing Node/pi-intercom files.
     try contains((try h.run(&.{ "intercom", "list" }, "", 1)).stderr, "listener is not running");
     _ = try h.run(&.{ "intercom", "send" }, "", 2);
@@ -407,21 +407,21 @@ fn ownershipRefusals(h: *Harness) !void {
     try h.env.put("JEEVES_DEPUTY", "alpha");
     for ([_][]const []const u8{ &.{ "deputy", "beta", "epic.1" }, &.{ "release", "beta" }, &.{"restart"}, &.{"stop"}, &.{"watchdog"}, &.{"start"} }) |args| {
         const before = try h.effects();
-        try contains((try h.run(args, "", 2)).stderr, "main manager");
+        try contains((try h.run(args, "", 1)).stderr, "main manager");
         try equal(before, try h.effects());
     }
 }
 fn restartRefusal(h: *Harness) !void {
-    try contains((try h.run(&.{"restart"}, "", 2)).stderr, "handoff.md");
+    try contains((try h.run(&.{"restart"}, "", 1)).stderr, "handoff.md");
     try h.write("home/projects/jeeves/handoff.md", "uncommitted handoff\n");
-    try contains((try h.run(&.{"restart"}, "", 2)).stderr, "commit");
+    try contains((try h.run(&.{"restart"}, "", 1)).stderr, "commit");
     _ = try h.run(&.{ "restart", "--finish-pid", "42" }, "", 2);
 }
 fn herdrRefusal(h: *Harness) !void {
     try h.config("herdr");
     try h.write("state/startup.lock", "");
     const before = try h.effects();
-    const r = try h.run(&.{"start"}, "", 2);
+    const r = try h.run(&.{"start"}, "", 1);
     try contains(r.stderr, "Herdr");
     // No caller pane means no server bootstrap, terminal scope or manager receipt.
     try equal(before, try h.effects());
@@ -436,7 +436,7 @@ fn inventories(h: *Harness) !void {
     try h.write("home/.beads/issues.jsonl", "");
     const local = try h.run(&.{ "local-changes", "--json" }, "", 0);
     const value = try json(h.a, local.stdout);
-    if (value.array.items.len != 1) return error.LocalInventory;
+    if (value.object.get("repositories").?.array.items.len != 1) return error.LocalInventory;
     try contains(local.stdout, "not a jj or Git repository");
     try contains((try h.run(&.{"local-changes"}, "", 0)).stdout, "| Repository |");
     const before = try h.effects();
@@ -459,7 +459,7 @@ fn learningRefusal(h: *Harness) !void {
     try dir.setPermissions(h.io, .fromMode(0o700));
     try h.write("state/session-learning/job.lock", "");
     const before = try h.effects();
-    try contains((try h.run(&.{ "session-learning", "check" }, "", 2)).stderr, "session-learning.json");
+    try contains((try h.run(&.{ "session-learning", "check" }, "", 1)).stderr, "session-learning.json");
     try equal(before, try h.effects());
 }
 fn initHome(h: *Harness) !void {
@@ -473,7 +473,7 @@ fn initHome(h: *Harness) !void {
     try equal(try std.fmt.allocPrint(h.a, "jeeves-{s}", .{hex[0..16]}), config_.object.get("identity").?.object.get("session_id").?.string);
     try contains(try h.read("output/new-home/projects/INDEX.md"), "| Project |");
     const before = try h.effects();
-    _ = try h.run(&.{ "init", target }, "", 2);
+    _ = try h.run(&.{ "init", target }, "", 1);
     try equal(before, try h.effects());
 }
 fn doctor(h: *Harness) !void {
@@ -524,9 +524,9 @@ fn beadsProbe(h: *Harness, response: []const u8) !void {
                 _ = try json(h.a, r.stdout);
                 try equal("", r.stderr);
             },
-            2 => {
-                try equal("", r.stdout);
-                try contains(r.stderr, "jeeves:");
+            1 => {
+                try equal("", r.stderr);
+                try equal("runtime_error", (try json(h.a, r.stdout)).object.get("status").?.string);
             },
             else => return error.BeadsProbeExit,
         },
@@ -592,25 +592,25 @@ fn managerLifecycle(h: *Harness) !void {
     try equal("running", status.object.get("manager").?.object.get("phase").?.string);
     const owned = try h.read("state/terminal.json");
     try h.write("rex-mode", "other-server");
-    try contains((try h.run(&.{ "status", "--json" }, "", 2)).stderr, "pinned ownership");
+    try contains((try h.run(&.{ "status", "--json" }, "", 1)).stdout, "pinned ownership");
     try equal(owned, try h.read("state/terminal.json"));
     try h.config("herdr");
-    try contains((try h.run(&.{"start"}, "", 2)).stderr, "conflicts");
+    try contains((try h.run(&.{"start"}, "", 1)).stderr, "conflicts");
 }
 fn rexAmbiguity(h: *Harness) !void {
     try h.write("rex-mode", "duplicate-sessions");
-    try contains((try h.run(&.{"start"}, "", 2)).stderr, "multiple");
+    try contains((try h.run(&.{"start"}, "", 1)).stderr, "multiple");
     const files = try h.effects();
     if (std.mem.indexOf(u8, files, "manager.json") != null) return error.AmbiguousLaunchReceipt;
     try h.write("rex-mode", "remote");
-    try contains((try h.run(&.{"start"}, "", 2)).stderr, "local");
+    try contains((try h.run(&.{"start"}, "", 1)).stderr, "local");
 }
 fn uncertainLaunch(h: *Harness) !void {
     try installedPackage(h);
     try h.write("rex-mode", "fail-after-create");
     const failure = try h.invoke(&.{"start"}, "");
     switch (failure.term) {
-        .exited => |c| if (c != 2 and c != 9) return error.UncertainLaunchExit,
+        .exited => |c| if (c != 1) return error.UncertainLaunchExit,
         else => return error.UncertainLaunchExit,
     }
     try contains(failure.stderr, "synthetic failure after terminal creation");
@@ -626,15 +626,15 @@ fn closedLaunch(h: *Harness) !void {
     // The pane exists without a manager: the launch can still appear, so the brake holds.
     try h.write("rex-mode", "idle-shell");
     const before = try h.effects();
-    const refusal = (try h.run(&.{"start"}, "", 2)).stderr;
+    const refusal = (try h.run(&.{"start"}, "", 1)).stderr;
     try contains(refusal, "recent launch is not visible yet; inspect the terminal before retrying. Startup blocks a duplicate launch for 300 seconds (startup.grace_seconds)");
     try contains(refusal, " seconds remain");
     try equal(before, try h.effects());
     try h.write("rex-mode", "moved-tab");
-    try contains((try h.run(&.{"start"}, "", 2)).stderr, "recent launch is not visible yet");
+    try contains((try h.run(&.{"start"}, "", 1)).stderr, "recent launch is not visible yet");
     try equal(before, try h.effects());
     try h.write("rex-mode", "other-session-error");
-    try contains((try h.run(&.{"start"}, "", 9)).stderr, "synthetic failure inspecting the second session");
+    try contains((try h.run(&.{"start"}, "", 1)).stderr, "synthetic failure inspecting the second session");
     try equal(before, try h.effects());
     try h.write("rex-mode", "idle-shell");
     // The operator closed the tab: the recorded pane is gone, so start proceeds at once.
@@ -648,11 +648,11 @@ fn closedLaunch(h: *Harness) !void {
 
     try h.write("output/rex-state.json", "{\"exists\":false,\"next\":4,\"windows\":[],\"observed_intents\":3}");
     try h.write("rex-mode", "fail-before-create");
-    try contains((try h.run(&.{"start"}, "", 9)).stderr, "synthetic failure before terminal creation");
+    try contains((try h.run(&.{"start"}, "", 1)).stderr, "synthetic failure before terminal creation");
     const intent = try h.read("state/manager.json");
     try contains(intent, "\"phase\": \"launching\"");
     try h.write("rex-mode", "");
-    const pending = (try h.run(&.{"start"}, "", 2)).stderr;
+    const pending = (try h.run(&.{"start"}, "", 1)).stderr;
     try contains(pending, "a launch intent has no confirmed pane");
     try contains(pending, "jeeves stop");
     try contains(pending, " seconds remain");
@@ -688,14 +688,14 @@ fn stopManager(h: *Harness) !void {
     try h.write("rex-foreground-pid", try std.fmt.allocPrint(h.a, "{d}", .{pid}));
     try h.env.put("REX_BLOCK", "block:1");
     const before = try h.effects();
-    try contains((try h.run(&.{"stop"}, "", 2)).stderr, "inside the manager pane");
+    try contains((try h.run(&.{"stop"}, "", 1)).stderr, "inside the manager pane");
     try equal(before, try h.effects());
     try std.posix.kill(pid, @fromBackingInt(@intCast(0)));
     try h.env.put("REX_BLOCK", "block:elsewhere");
     const original_tab = try h.read("output/rex-state.json");
     const extra_pane = try std.mem.replaceOwned(u8, h.a, original_tab, "{\"block_id\":\"block:1\"}", "{\"block_id\":\"block:1\"},{\"block_id\":\"block:extra\"}");
     try h.write("output/rex-state.json", extra_pane);
-    try contains((try h.run(&.{"stop"}, "", 2)).stderr, "manager tab contains other panes");
+    try contains((try h.run(&.{"stop"}, "", 1)).stderr, "manager tab contains other panes");
     try equal(receipt_bytes, try h.read("state/manager.json"));
     try equal(extra_pane, try h.read("output/rex-state.json"));
     try std.posix.kill(pid, @fromBackingInt(@intCast(0)));
@@ -732,7 +732,7 @@ fn stopManager(h: *Harness) !void {
     // A directory at the lock path makes open fail, not flock contend.
     try Dir.cwd().deleteFile(h.io, lock_path);
     try Dir.cwd().createDir(h.io, lock_path, .default_dir);
-    const lock_error = try h.run(&.{"stop"}, "", 2);
+    const lock_error = try h.run(&.{"stop"}, "", 1);
     try contains(lock_error.stderr, "watch.lock: is a directory");
     try equal(stale, try h.read("state/manager.json"));
     try Dir.cwd().deleteDir(h.io, lock_path);
@@ -799,7 +799,7 @@ fn deputyLifecycle(h: *Harness) !void {
     const rows = (try json(h.a, try h.read("output/ledger.json"))).array.items;
     try equal("jeeves-alpha", rows[1].object.get("assignee").?.string);
     try contains(try h.read("state/deputies/alpha/projects.json"), "alpha");
-    try contains((try h.run(&.{ "release", "alpha" }, "", 2)).stderr, "Close the deputy tab");
+    try contains((try h.run(&.{ "release", "alpha" }, "", 1)).stderr, "Close the deputy tab");
     try closeDeputyFixture(h);
     const released = try h.run(&.{ "release", "alpha" }, "", 0);
     try contains(released.stdout, "epic.1");
@@ -864,7 +864,7 @@ fn watchdogActive(h: *Harness) !void {
     tampered.object.getPtr("block_id").?.* = .{ .string = "wrong-pane" };
     try h.write("state/watchdog.json", try std.json.Stringify.valueAlloc(h.a, tampered, .{}));
     const before = try h.effects();
-    try contains((try h.run(&.{"watchdog"}, "", 2)).stderr, "unowned or altered");
+    try contains((try h.run(&.{"watchdog"}, "", 1)).stderr, "unowned or altered");
     try equal(before, try h.effects());
 }
 fn springSections(h: *Harness) !void {
@@ -898,9 +898,9 @@ fn herdrStatus(h: *Harness) !void {
     try equal("pane:manager", result.object.get("manager").?.object.get("block_id").?.string);
     try equal(before, try h.effects());
     try h.write("herdr-mode", "wrong-id");
-    try contains((try h.run(&.{ "status", "--json" }, "", 2)).stderr, "invalid or failed Herdr");
+    try contains((try h.run(&.{ "status", "--json" }, "", 1)).stdout, "invalid or failed Herdr");
     try h.write("herdr-mode", "moved-pane");
-    try contains((try h.run(&.{ "status", "--json" }, "", 2)).stderr, "Herdr");
+    try contains((try h.run(&.{ "status", "--json" }, "", 1)).stdout, "Herdr");
     try equal(before, try h.effects());
 }
 fn intercomWiring(h: *Harness) !void {
@@ -908,7 +908,7 @@ fn intercomWiring(h: *Harness) !void {
     try equal("synthetic bridge output\n", (try h.run(&.{ "intercom", "listen" }, "", 0)).stdout);
     const lock = try Dir.cwd().createFile(h.io, try h.path("state/intercom/listen.lock"), .{ .lock = .exclusive, .lock_nonblocking = true });
     defer lock.close(h.io);
-    const blocked = try h.run(&.{ "intercom", "listen" }, "", 2);
+    const blocked = try h.run(&.{ "intercom", "listen" }, "", 1);
     try contains(blocked.stderr, "another process holds");
     const context = try json(h.a, try h.read("output/node-context.json"));
     try equal("synthetic-manager", context.object.get("session_id").?.string);
@@ -1283,7 +1283,7 @@ fn agentsWatchdogRefused(h: *Harness) !void {
         try c.object.put(h.a, "agents", try json(h.a, case.agents));
         try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, c, .{}));
         const before = try h.effects();
-        try contains((try h.run(&.{"start"}, "", 2)).stderr, case.message);
+        try contains((try h.run(&.{"start"}, "", 1)).stderr, case.message);
         try equal(before, try h.effects());
         var calls = try Dir.cwd().openDir(h.io, try h.path("calls"), .{ .iterate = true });
         defer calls.close(h.io);
@@ -1302,7 +1302,7 @@ fn agentsDeputyRefused(h: *Harness) !void {
         try c.object.put(h.a, "agents", try json(h.a, case.agents));
         try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, c, .{}));
         const before = try h.effects();
-        try contains((try h.run(&.{"start"}, "", 2)).stderr, case.message);
+        try contains((try h.run(&.{"start"}, "", 1)).stderr, case.message);
         try equal(before, try h.effects());
         var calls = try Dir.cwd().openDir(h.io, try h.path("calls"), .{ .iterate = true });
         defer calls.close(h.io);
@@ -1317,7 +1317,7 @@ fn agentsRefused(h: *Harness) !void {
         try c.object.put(h.a, "agents", try json(h.a, try std.json.Stringify.valueAlloc(h.a, .{ .manager = .{ .program = manager }, .worker = .{ .program = worker } }, .{})));
         try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, c, .{}));
         const before = try h.effects();
-        try contains((try h.run(&.{"start"}, "", 2)).stderr, message);
+        try contains((try h.run(&.{"start"}, "", 1)).stderr, message);
         try equal(before, try h.effects());
         var calls = try Dir.cwd().openDir(h.io, try h.path("calls"), .{ .iterate = true });
         defer calls.close(h.io);
@@ -1341,7 +1341,7 @@ fn agentsInvalidThinking(h: *Harness) !void {
         try c.object.put(h.a, "agents", .{ .object = agents });
         try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, c, .{}));
         const before = try h.effects();
-        try contains((try h.run(&.{"start"}, "", 2)).stderr, case.message);
+        try contains((try h.run(&.{"start"}, "", 1)).stderr, case.message);
         try equal(before, try h.effects());
         var calls = try Dir.cwd().openDir(h.io, try h.path("calls"), .{ .iterate = true });
         defer calls.close(h.io);
@@ -1389,7 +1389,7 @@ fn learningGuards(h: *Harness) !void {
     // Removing the busy Bead is activity, so observe it before advancing time.
     try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
     try h.env.put("FIXTURE_NOW", "1800014400");
-    for (0..2) |_| try contains((try h.run(&.{ "session-learning", "check" }, "", 2)).stderr, "global policy changed");
+    for (0..2) |_| try contains((try h.run(&.{ "session-learning", "check" }, "", 1)).stderr, "global policy changed");
     const events_ = try h.read("state/events.jsonl");
     if (std.mem.count(u8, events_, "session-learning") != 1) return error.LearningFailureDeduplication;
     const files = try h.effects();
@@ -1426,7 +1426,7 @@ fn learningIdle(h: *Harness) !void {
     const oversized = try h.a.alloc(u8, 65537);
     @memset(oversized, 'x');
     try h.write("state/intercom/inbox.jsonl", oversized);
-    _ = try h.run(&.{ "session-learning", "check" }, "", 2);
+    _ = try h.run(&.{ "session-learning", "check" }, "", 1);
     try h.write("state/intercom/inbox.jsonl", "new progress\n");
     try h.env.put("FIXTURE_NOW", "1800200000");
     try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
@@ -1619,7 +1619,7 @@ fn initPrerequisites(h: *Harness) !void {
     try Dir.cwd().deleteFile(h.io, try h.path("tools/br"));
     const before = try h.effects();
     const target = try h.path("output/refused-home");
-    try contains((try h.run(&.{ "init", target }, "", 2)).stderr, "required tool");
+    try contains((try h.run(&.{ "init", target }, "", 1)).stderr, "required tool");
     try equal(before, try h.effects());
 }
 fn extractPrivateReview(h: *Harness) !void {
@@ -1652,7 +1652,7 @@ fn extractPrivateReview(h: *Harness) !void {
     const before = try h.effects();
     const lock = try Dir.cwd().openFile(h.io, try h.path("output/review/extract.lock"), .{ .lock = .exclusive, .lock_nonblocking = true });
     defer lock.close(h.io);
-    _ = try h.run(&.{ "session-learning", "extract", "--since", "2026-11-16T00:00:00Z", "--until", "2026-11-17T00:00:00Z", "--pi-root", try h.path("sessions"), "--out", try h.path("output/review") }, "", 2);
+    _ = try h.run(&.{ "session-learning", "extract", "--since", "2026-11-16T00:00:00Z", "--until", "2026-11-17T00:00:00Z", "--pi-root", try h.path("sessions"), "--out", try h.path("output/review") }, "", 1);
     try equal(before, try h.effects());
 }
 fn extractSymlinkRoots(h: *Harness) !void {
@@ -1685,7 +1685,7 @@ fn remoteQuoting(h: *Harness) !void {
     const before = try h.effects();
     for ([_][]const u8{ "fish", "sh" }) |shell| {
         try h.env.put("JEEVES_REMOTE_SHELL", shell);
-        const r = try h.run(&.{ "new", "topic with ' \" ; $(synthetic)", "--no-project" }, "", 23);
+        const r = try h.run(&.{ "new", "topic with ' \" ; $(synthetic)", "--no-project" }, "", 1);
         try contains(r.stderr, "no local fallback");
     }
     try equal(before, try h.effects());
@@ -1717,7 +1717,7 @@ fn workerLifecycle(h: *Harness) !void {
         "--cwd",     try h.path("output/repo-a"),
         "--brief",   try h.path("output/brief.md"),
         "--session", "Review",
-    }, "", 2);
+    }, "", 1);
     try contains(conflict.stderr, "already has an editing worker worker-a");
     // A read-only worker on the same cwd is permitted.
     const ro = try json(h.a, (try h.run(&.{
@@ -1735,8 +1735,8 @@ fn workerLifecycle(h: *Harness) !void {
     const transport = try json(h.a, try h.read("output/rex-state.json"));
     try equal("Review storage tests", transport.object.get("windows").?.array.items[2].object.get("label").?.string);
     const listed = try json(h.a, (try h.run(&.{ "worker", "list", "--json" }, "", 0)).stdout);
-    if (listed.array.items.len != 2) return error.WorkerListCount;
-    try equal("running", listed.array.items[0].object.get("live").?.string);
+    if (listed.object.get("workers").?.array.items.len != 2) return error.WorkerListCount;
+    try equal("running", listed.object.get("workers").?.array.items[0].object.get("live").?.string);
     try contains((try h.run(&.{ "worker", "list" }, "", 0)).stdout, "worker-a");
     // Stopping removes receipt and frees cwd for another editing worker.
     try h.write("rex-mode", "idle-shell");
@@ -1762,7 +1762,7 @@ fn workerLifecycle(h: *Harness) !void {
     try equal(group.object.get("session_id").?.string, relaunched.object.get("session_id").?.string);
 
     try h.write("rex-mode", "duplicate-sessions");
-    const ambiguous = try h.run(&.{ "worker", "launch", "--name", "another", "--task", "task.4", "--cwd", try h.path("output/repo-a"), "--brief", try h.path("output/brief.md"), "--session", "Jeeves", "--read-only" }, "", 2);
+    const ambiguous = try h.run(&.{ "worker", "launch", "--name", "another", "--task", "task.4", "--cwd", try h.path("output/repo-a"), "--brief", try h.path("output/brief.md"), "--session", "Jeeves", "--read-only" }, "", 1);
     try contains(ambiguous.stderr, "multiple sessions named 'Jeeves'");
     if (try windowCount(h) != 3) return error.AmbiguousWorkerCreated;
 }

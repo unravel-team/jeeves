@@ -118,7 +118,7 @@ fn package(r: *Runtime, name: []const u8, root: []const u8, files: []const []con
     return check;
 }
 pub fn run(r: *Runtime, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer) !void {
-    if (args.len != 0) return r.fail("usage: jeeves [--home PATH] doctor", .{});
+    if (args.len != 0) return r.usage("usage: jeeves [--home PATH] doctor", .{});
     var missing = false;
     const selected = selectedHome(r, home) catch null;
     var check: Check = .{ .name = "home configuration", .fix = home_fix };
@@ -187,7 +187,6 @@ pub fn run(r: *Runtime, home: ?[]const u8, args: []const []const u8, out: *std.I
     for (try @import("doctor_permissions.zig").checks(r, selected)) |permission| try emit(r, out, permission, &missing);
     try out.flush();
     if (missing) {
-        r.exit_code = 1;
         return r.fail("required prerequisites are missing or unusable", .{});
     }
 }

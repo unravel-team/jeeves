@@ -15,7 +15,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 version = subprocess.check_output([str(ROOT / "scripts/release.sh"), "build-version"], cwd=ROOT, text=True).strip()
 lines = (ROOT / "dist/SHA256SUMS").read_text().splitlines()
-expected = {f"jeeves_{version}_darwin_{arch}.tar.gz": cpu for arch, cpu in (("arm64", 0x0100000C), ("amd64", 0x01000007))}
+expected = {f"jeeves_{version}_darwin_arm64.tar.gz": 0x0100000C}
 assert len(lines) == len(expected), "one checksum per platform required"
 seen = set()
 for line in lines:
@@ -45,8 +45,7 @@ for line in lines:
         assert tar.extractfile(license).read() == (ROOT / "LICENSE").read_bytes(), "wrong license bytes"
         data = tar.extractfile(binary).read()
     assert struct.unpack("<II", data[:8]) == (0xFEEDFACF, expected[name]), "wrong Mach-O architecture"
-    native = 0x0100000C if platform.machine() == "arm64" else 0x01000007
-    if platform.system() == "Darwin" and expected[name] == native:
+    if platform.system() == "Darwin" and platform.machine() == "arm64":
         with tempfile.TemporaryDirectory(prefix="release-", dir=ROOT / ".agents/plans/tmp") as tmp:
             binary = Path(tmp) / "jeeves"
             binary.write_bytes(data)

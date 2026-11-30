@@ -114,7 +114,7 @@ Tests use a temporary HOME and fake launchctl. They never load a host service.
 
 ## Prerequisites and configuration
 
-Jeeves supports macOS only, on Apple Silicon or Intel, for both local managers and remote clients.
+Jeeves supports Apple Silicon macOS only, for both local managers and remote clients.
 Use Rex or Herdr, Claude Code, Beads, Node, and the installed pi-intercom package.
 The release installer refuses Linux and other systems before GitHub login or downloads.
 Use the existing login environment and permission policies.

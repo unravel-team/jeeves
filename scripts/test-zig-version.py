@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory(prefix="zig-version-") as tmp:
     # Include direct commands, aggregate targets, and scripts that invoke Zig.
     targets = ("doctor", "init", "check-zig", "check-format", "check-lint", "check",
                "format", "test-integration", "test-unit", "test",
-               "test-all", "build", "install", "check-cross",
+               "test-all", "build", "install",
                "ci", "dev", "release")
     for version in ("0.16.0", "0.16.99-dev.123+abc", "not-a-version"):
         fake(version)

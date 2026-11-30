@@ -27,25 +27,24 @@ def main():
             shutil.copytree(ROOT / name, stage / name)
         env = dict(os.environ, ZIG_LOCAL_CACHE_DIR=str(stage / "cache"),
                    ZIG_GLOBAL_CACHE_DIR=str(stage / "global-cache"))
-        for arch, target in (("arm64", "aarch64-macos"), ("amd64", "x86_64-macos")):
-            prefix = stage / arch
-            subprocess.run(["zig", "build", "-Dtarget=" + target, "-Doptimize=ReleaseSafe", "-Dstrip=true", "-Dversion=" + version, "--prefix", str(prefix)], cwd=stage, env=env, check=True)
-            archive = dist / f"jeeves_{version}_darwin_{arch}.tar.gz"
-            with tarfile.open(archive, "w:gz") as tar:
-                for path, name, mode in (
-                    (prefix / "bin/jeeves", "jeeves", 0o755),
-                    (prefix / "bin/jeeves-spring-clean", "jeeves-spring-clean", 0o755),
-                    (prefix / "bin/jeeves-session-learning", "jeeves-session-learning", 0o755),
-                    (ROOT / "LICENSE", "LICENSE", 0o644),
-                    (ROOT / "NOTICE", "NOTICE", 0o644),
-                ):
-                    info = tar.gettarinfo(str(path), arcname=name)
-                    info.mode, info.uid, info.gid, info.uname, info.gname = mode, 0, 0, "", ""
-                    with path.open("rb") as source:
-                        tar.addfile(info, source)
-            sums.append(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
+        prefix = stage / "arm64"
+        subprocess.run(["zig", "build", "-Dtarget=aarch64-macos", "-Doptimize=ReleaseSafe", "-Dstrip=true", "-Dversion=" + version, "--prefix", str(prefix)], cwd=stage, env=env, check=True)
+        archive = dist / f"jeeves_{version}_darwin_arm64.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            for path, name, mode in (
+                (prefix / "bin/jeeves", "jeeves", 0o755),
+                (prefix / "bin/jeeves-spring-clean", "jeeves-spring-clean", 0o755),
+                (prefix / "bin/jeeves-session-learning", "jeeves-session-learning", 0o755),
+                (ROOT / "LICENSE", "LICENSE", 0o644),
+                (ROOT / "NOTICE", "NOTICE", 0o644),
+            ):
+                info = tar.gettarinfo(str(path), arcname=name)
+                info.mode, info.uid, info.gid, info.uname, info.gname = mode, 0, 0, "", ""
+                with path.open("rb") as source:
+                    tar.addfile(info, source)
+        sums.append(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
     (dist / "SHA256SUMS").write_text("".join(sums))
-    print(f"Local release {version}: two macOS archives and dist/SHA256SUMS (not published)")
+    print(f"Local release {version}: one Apple Silicon macOS archive and dist/SHA256SUMS (not published)")
 
 
 if __name__ == "__main__":

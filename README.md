@@ -12,7 +12,7 @@ When sessions need review, it starts one visible worker. Reports stay in ignored
 ## Start here
 
 Read [the onboarding guide](docs/onboarding.md) for requirements, installation, your first manager, requests, review, reports, deputies, and a second Mac.
-Jeeves runs only on macOS, on Apple Silicon or Intel. It uses Rex or Herdr as the terminal host.
+Jeeves runs only on Apple Silicon macOS. It uses Rex or Herdr as the terminal host.
 When both are installed, Jeeves prefers Rex. Herdr targets version 0.9.5 and public protocol 22.
 Read [terminal selection and ownership](src/assets/instance.md#terminal-selection-and-ownership) before the first launch.
 

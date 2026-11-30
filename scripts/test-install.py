@@ -63,21 +63,19 @@ class ReleaseInstaller(unittest.TestCase):
             base = Path(directory)
             assets = base / "assets"
             assets.mkdir()
-            sums = []
-            for arch in ("arm64", "amd64"):
-                name = f"jeeves_0.4.123_darwin_{arch}.tar.gz"
-                with tarfile.open(assets / name, "w:gz") as archive:
-                    for command, path in BINARIES.items():
-                        archive.add(path, arcname=command)
-                    for doc in ("LICENSE", "NOTICE"):
-                        archive.add(ROOT / doc, arcname=doc)
-                sums.append(f"{hashlib.sha256((assets / name).read_bytes()).hexdigest()}  {name}\n")
-            (assets / "SHA256SUMS").write_text("".join(sums))
+            name = "jeeves_0.4.123_darwin_arm64.tar.gz"
+            with tarfile.open(assets / name, "w:gz") as archive:
+                for command, path in BINARIES.items():
+                    archive.add(path, arcname=command)
+                for doc in ("LICENSE", "NOTICE"):
+                    archive.add(ROOT / doc, arcname=doc)
+            (assets / "SHA256SUMS").write_text(f"{hashlib.sha256((assets / name).read_bytes()).hexdigest()}  {name}\n")
             cases = [
                 dict(name="mac-arm-shasum", arch="arm64", hash_tool="shasum"),
                 dict(name="fresh-install", arch="arm64", fresh=True),
-                dict(name="mac-intel-pinned", tag=TAG),
-                dict(name="mac-intel-on-path", on_path=True),
+                dict(name="mac-intel-refused", arch="x86_64", message="Intel macOS and Linux"),
+                dict(name="mac-arm-pinned", tag=TAG),
+                dict(name="mac-arm-on-path", on_path=True),
                 dict(name="bad-hash", fault="bad-hash", message="SHA-256 mismatch"),
                 dict(name="missing-checksum", fault="missing-checksum", message="Missing or duplicate checksum"),
                 dict(name="duplicate-checksum", fault="duplicate-checksum", message="Missing or duplicate checksum"),
@@ -85,10 +83,10 @@ class ReleaseInstaller(unittest.TestCase):
                 dict(name="missing-curl", fault="missing-curl", message="curl is required"),
                 dict(name="no-release", fault="no-release", message="Cannot find the latest release"),
                 dict(name="download-failed", fault="download-failed", message="Cannot download"),
-                dict(name="linux-arm-no-gh", system="Linux", arch="aarch64", fault="missing-curl", message="Jeeves supports macOS only"),
-                dict(name="linux-amd64-logged-out", system="Linux", arch="amd64", fault="logged-out", message="Jeeves supports macOS only"),
-                dict(name="unsupported-os", system="FreeBSD", message="Jeeves supports macOS only"),
-                dict(name="unsupported-arch", arch="riscv64", message="Supported architectures"),
+                dict(name="linux-arm-no-gh", system="Linux", arch="aarch64", fault="missing-curl", message="Intel macOS and Linux"),
+                dict(name="linux-amd64-logged-out", system="Linux", arch="amd64", fault="logged-out", message="Intel macOS and Linux"),
+                dict(name="unsupported-os", system="FreeBSD", message="Intel macOS and Linux"),
+                dict(name="unsupported-arch", arch="riscv64", message="Intel macOS and Linux"),
                 dict(name="tag-traversal", tag="v0.4.123/../../other", message="three numeric parts"),
                 dict(name="tag-missing-part", tag="v0.4", message="Expected a release tag"),
                 dict(name="tag-empty-part", tag="v0..123", message="Expected a release tag"),
@@ -122,7 +120,7 @@ class ReleaseInstaller(unittest.TestCase):
             installed.parent.mkdir(parents=True)
             installed.write_bytes(original)
             installed.chmod(0o755)
-        system, arch = case.get("system", "Darwin"), case.get("arch", "x86_64")
+        system, arch = case.get("system", "Darwin"), case.get("arch", "arm64")
         env = dict(HOME=str(home), TMPDIR=str(home), PATH=str(tools), TEST_OS=system,
                    TEST_ARCH=arch, TEST_ASSETS=str(assets), TEST_FAULT=case.get("fault", ""),
                    TEST_LOG=str(home / "transport.log"))
@@ -141,7 +139,7 @@ class ReleaseInstaller(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, output)
             self.assertIn(case["message"], output)
             self.assertEqual(installed.read_bytes(), original, "failed admission replaced the executable")
-            if system != "Darwin":
+            if system != "Darwin" or arch not in ("arm64", "aarch64"):
                 self.assertFalse((home / "transport.log").exists(), "unsupported platform contacted GitHub")
         else:
             self.assertEqual(result.returncode, 0, output)
@@ -150,8 +148,7 @@ class ReleaseInstaller(unittest.TestCase):
             self.assertEqual(installed.read_bytes(), data)
             self.assertEqual(installed.stat().st_mode & 0o777, 0o755)
             log = (home / "transport.log").read_text()
-            platform_arch = "arm64" if arch in ("arm64", "aarch64") else "amd64"
-            self.assertIn(f"jeeves_0.4.123_darwin_{platform_arch}.tar.gz", log)
+            self.assertIn("jeeves_0.4.123_darwin_arm64.tar.gz", log)
             self.assertEqual("/releases/latest" in log, "tag" not in case)
             # Native bytes under fake platform reports do not prove foreign execution.
             guide = subprocess.run([str(installed), "skill", "show", "instance-guide"],

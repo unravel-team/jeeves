@@ -10,14 +10,9 @@ fail() {
 }
 
 [ "$#" -le 1 ] || fail 'usage: install.sh [vMAJOR.MINOR.PATCH]'
-case $(uname -s) in
-    Darwin) os=darwin ;;
-    *) fail 'Jeeves supports macOS only (Apple Silicon or Intel). Linux and other systems are not supported.' ;;
-esac
-case $(uname -m) in
-    arm64|aarch64) arch=arm64 ;;
-    x86_64|amd64) arch=amd64 ;;
-    *) fail 'Supported architectures: arm64 and amd64 (x86_64).' ;;
+case "$(uname -s):$(uname -m)" in
+    Darwin:arm64|Darwin:aarch64) ;;
+    *) fail 'Jeeves requires Apple Silicon macOS. Intel macOS and Linux are not supported.' ;;
 esac
 
 command -v curl >/dev/null 2>&1 || fail 'curl is required for HTTPS downloads.'
@@ -38,7 +33,7 @@ case $version in
     *[!0-9.]*|*..*|*.) fail 'Release tags must contain v followed by three numeric parts.' ;;
 esac
 [ "$(printf '%s' "$version" | awk -F. '{print NF}')" -eq 3 ] || fail 'Release tags must contain v followed by three numeric parts.'
-asset=jeeves_${version}_${os}_${arch}.tar.gz
+asset=jeeves_${version}_darwin_arm64.tar.gz
 
 [ -n "${HOME:-}" ] || fail 'HOME is not set.'
 if command -v sha256sum >/dev/null 2>&1; then

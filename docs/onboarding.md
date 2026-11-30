@@ -52,7 +52,7 @@ Do not put credentials in its tracked files.
 
 ## 2. Prepare the Mac
 
-Both the manager host and a remote client require macOS, on Apple Silicon or Intel.
+Both the manager host and a remote client require Apple Silicon macOS.
 Use an existing login environment with the required commands on PATH.
 Jeeves does not install dependencies, configure authentication, or replace PATH for agent launches.
 

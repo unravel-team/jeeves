@@ -77,10 +77,6 @@ install: build ## Build with gates, then install jeeves binaries to BINDIR (defa
 uninstall: ## Remove installed jeeves executables without building
 	@rm -f -- "$(BINDIR)/jeeves" "$(BINDIR)/jeeves-spring-clean" "$(BINDIR)/jeeves-session-learning"
 
-.PHONY: check-cross
-check-cross: check-zig ## Compile an Intel macOS Zig artifact into local scratch without running it
-	@zig build -Dtarget=x86_64-macos -Doptimize=ReleaseSafe --prefix .agents/plans/zig-x86_64
-
 .PHONY: ci
 ci: check test ## Run all checks and tests; no third-party dependencies to audit
 
@@ -110,7 +106,7 @@ minor: ## Bump minor in VERSION without committing
 	@$(VERSION_SCRIPT) minor
 
 .PHONY: release
-release: check-zig check test ## Build two local macOS archives and SHA256SUMS; never tag or publish
+release: check-zig check test ## Build one local Apple Silicon macOS archive and SHA256SUMS; never tag or publish
 	@mkdir -p .agents/plans/tmp
 	@./scripts/package-release.py
 	@./scripts/test-release.py

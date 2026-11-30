@@ -64,7 +64,6 @@ The installed executable has no clock flag or environment override.
 The learning tests use fake session files, Beads and terminal hosts. They do not read personal sessions or write memory.
 Read [the inactivity contract](../src/assets/instance.md#session-learning) for signals, exclusions and approval requirements.
 
-`make check-cross` compiles an Intel macOS artifact into ignored scratch without running it.
 Compilation alone does not prove execution on another architecture.
 
 ## Version and release behavior
@@ -78,7 +77,7 @@ A direct `zig build` reports `jeeves 1.0.0-unknown` unless you supply `-Dversion
 Make refuses release builds from shallow history or archives. It never substitutes a partial count.
 
 `make major` and `make minor` change only `VERSION` without committing.
-`make release` repeats check and test, then writes two macOS archives and `SHA256SUMS` in `dist/`.
+`make release` repeats check and test, then writes one Apple Silicon macOS archive and `SHA256SUMS` in `dist/`.
 It does not tag, push, publish, install, or deploy.
 Read [the release procedure](release.md) before any separately approved publication.
 

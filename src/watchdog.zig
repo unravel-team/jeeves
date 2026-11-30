@@ -38,10 +38,9 @@ pub fn dispatch(i: Instance) !Run {
             name = try std.mem.concat(r.a, u8, &.{ i.main_name, "-", deputy });
             inbox = try r.path(&.{ i.base_state, "deputies", deputy, "intercom/inbox.jsonl" });
         }
-        var parked = false;
-        for (task.labels orelse &.{}) |label| if (std.mem.eql(u8, label, "jeeves:needs-you")) {
-            parked = true;
-        };
+        const parked = for (task.labels orelse &.{}) |label| {
+            if (std.mem.eql(u8, label, "jeeves:needs-review") or std.mem.eql(u8, label, "jeeves:needs-you")) break true;
+        } else false;
         if (name.len > 0 and !parked) try selected.append(.{ .id = task.id, .title = task.title, .assignee = task.assignee, .coordinator = name, .inbox = inbox });
     }
     if (selected.items.len == 0) return .{};

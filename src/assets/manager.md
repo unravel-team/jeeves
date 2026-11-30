@@ -229,7 +229,7 @@ ambiguous launch. Restart does not change permissions or task authority.
 ## Watchdog
 
 Only the main watcher schedules a read-only watchdog check, after its first interval.
-It checks active coordinator-owned work, excluding jeeves:needs-you tasks.
+It checks active coordinator-owned work, excluding tasks marked jeeves:needs-review or jeeves:needs-you.
 Stalls and drift are reported to the task's owning coordinator, not its worker.
 No supervised active work means no watchdog model call. Watchdog errors do not
 stop ordinary task checks. The watchdog cannot approve new work or permissions.

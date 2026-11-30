@@ -687,7 +687,8 @@ After every due attempt, the clock advances. Idle results and errors also advanc
 Deputy watchers do not dispatch watchdogs.
 
 The watchdog selects active tasks assigned to the main actor or its named deputies.
-It excludes tasks labeled `jeeves:needs-you` and tasks assigned to unrelated actors.
+It excludes tasks labeled `jeeves:needs-review` or `jeeves:needs-you` and tasks assigned to unrelated actors.
+An in-progress task without those labels remains eligible even if its worker has stopped responding.
 An empty selection makes no model call.
 Active dispatch requires the selected worker executable and the existing coordination terminal group.
 `jeeves watchdog` requests an immediate approved check without changing the periodic clock.

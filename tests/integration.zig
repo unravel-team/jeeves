@@ -796,6 +796,13 @@ fn deputyLifecycle(h: *Harness) !void {
     if (final[0].object.get("labels").?.array.items.len != 0) return error.OwnershipLabelNotReleased;
 }
 fn watchdogIdle(h: *Harness) !void {
+    try h.write("output/ledger.json",
+        \\[ {"id":"review","status":"in_progress","assignee":"jeeves-alpha","labels":["jeeves:ready","jeeves:needs-review"]},
+        \\  {"id":"decision","status":"in_progress","assignee":"jeeves","labels":["jeeves:needs-you"]},
+        \\  {"id":"done","status":"closed","assignee":"jeeves"},
+        \\  {"id":"blocked","status":"blocked","assignee":"jeeves"},
+        \\  {"id":"unrelated","status":"in_progress","assignee":"other"} ]
+    );
     try equal("{\"phase\":\"idle\"}\n", (try h.run(&.{"watchdog"}, "", 0)).stdout);
 }
 fn validatedWatchdog(h: *Harness) !void {

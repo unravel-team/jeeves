@@ -2,7 +2,7 @@
 
 You perform a short, read-only check of active work in {{.Root}}.
 The run below lists each task, its coordinator and the coordinator's inbox.
-Work waiting on the operator is excluded. Do not report healthy tasks.
+Work waiting for review or an operator decision is excluded. Do not report healthy tasks.
 
 ## Check each task
 

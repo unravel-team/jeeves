@@ -1,8 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 .{
     .name = .jeeves_zig,
     .fingerprint = 0x6fa2a17b79ce31cb,
     .version = "0.1.0", // Development package metadata; VERSION owns release major.minor.
     .minimum_zig_version = "0.17.0",
     .dependencies = .{},
-    .paths = .{ "build.zig", "build.zig.zon", "VERSION", "src", "Makefile", "scripts", "README.md", "LICENSE", "NOTICE", "AGENTS.md", ".gitignore" },
+    .paths = .{ "build.zig", "build.zig.zon", "VERSION", "src", "Makefile", "cliff.toml", "install.sh", "scripts", "README.md", "LICENSE", "NOTICE", "AGENTS.md", ".gitignore" },
 }

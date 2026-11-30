@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 # EXAMPLE ONLY. Review docs/permissions.md before adapting and installing into
 # <jeeves-home>/.agents/hooks.json or ~/.gemini/config/hooks.json.
 # Jeeves never installs operator permission policy automatically.

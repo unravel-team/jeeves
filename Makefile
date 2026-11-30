@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 SHELL := /bin/bash
 .SHELLFLAGS := -Eeu -o pipefail -c
 .DEFAULT_GOAL := help
@@ -112,3 +114,7 @@ release: check-zig check test ## Build one local Apple Silicon macOS archive and
 	@mkdir -p .agents/plans/tmp
 	@./scripts/package-release.py
 	@./scripts/test-release.py
+
+.PHONY: release-notes
+release-notes: ## Print Markdown notes since the last release tag
+	@tag=$$($(VERSION_SCRIPT) build-version); git-cliff --config cliff.toml --unreleased --tag "v$$tag"

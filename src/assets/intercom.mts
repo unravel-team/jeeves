@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 /** Embedded bridge. Only listen talks to the installed pi-intercom broker client.
  * Jeeves owns instance resolution, asset extraction, the exclusive listener lock,
  * and native Zig control-socket clients (list/send/ask/reply).

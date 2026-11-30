@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+[changelog]
+body = """
+## {{ version }}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group }}
+{% for commit in commits -%}
+- {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{% if commit.breaking %}**Breaking:** {% endif %}{{ commit.message | upper_first }}
+{% if commit.breaking_description %}  {{ commit.breaking_description }}
+{% endif -%}
+{% endfor %}
+{%- endfor %}
+"""
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+topo_order_commits = true
+tag_pattern = '^v[0-9]+\.[0-9]+\.[0-9]+$'
+commit_parsers = [
+    { message = '^feat[(:!]', group = "Features" },
+    { message = '^fix[(:!]', group = "Fixes" },
+    { message = ".*", skip = true },
+]

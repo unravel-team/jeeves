@@ -82,12 +82,12 @@ Compilation alone does not prove execution on another architecture.
 
 ## Version and release behavior
 
-`VERSION` stores `1.0`. Make adds the full Git HEAD commit count as its patch number.
+`VERSION` stores the release major and minor numbers. Make adds the full Git HEAD commit count as its patch number.
 In a colocated jj repository, HEAD excludes the current working change.
 In a non-colocated jj workspace, the version script resolves the Git store and committed `@-` revision.
-A history with 12 commits produces `jeeves 1.0.12`.
+With `VERSION` set to `1.1`, a history with 12 commits produces `jeeves 1.1.12`.
 The installed executable never queries version control.
-A direct `zig build` reports `jeeves 1.0.0-unknown` unless you supply `-Dversion`.
+For the same `VERSION`, a direct `zig build` reports `jeeves 1.1.0-unknown` unless you supply `-Dversion`.
 Make refuses release builds from shallow history or archives. It never substitutes a partial count.
 
 `make major` and `make minor` change only `VERSION` without committing.

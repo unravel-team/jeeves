@@ -510,6 +510,9 @@ class CLI(unittest.TestCase):
                 command(b, 'send', '--to', 'main', '--text', 'done')
                 self.assertEqual('done', event(listeners[0])['text'])
                 records = [json.loads(s) for s in self.run_cli('events', '--wait', env=manager).splitlines()]
+                for row in records:
+                    self.assertGreater(row['enqueued_at'], 0)
+                    self.assertGreaterEqual(row['age_ms'], 0)
                 self.assertEqual(['done'], [v['text'] for v in records if v.get('event') == 'message'])
                 listeners[3].terminate()
                 listeners[3].wait(timeout=5)
@@ -1025,7 +1028,10 @@ class CLI(unittest.TestCase):
         self.assertEqual(b"", self.parity("projects-watch", "--poll", "0", "--checks", "1"))
         env = dict(self.env, JEEVES_DEPUTY="alpha")
         result = self.run_cli("projects-watch", "--poll", "0", "--checks", "2", env=env)
-        self.assertEqual([{"event": "projects-edit", "changed": ["R projects/alpha/renamed reply.md"]}], [json.loads(line) for line in result.splitlines()])
+        row, = map(json.loads, result.splitlines())
+        self.assertGreater(row.pop("enqueued_at"), 0)
+        self.assertEqual(row.pop("age_ms"), 0)
+        self.assertEqual({"event": "projects-edit", "changed": ["R projects/alpha/renamed reply.md"]}, row)
         if GO:
             reference = self.run_cli("projects-watch", "--poll", "0", "--checks", "2", env=env, binary=GO)
             self.assertEqual([json.loads(line) for line in result.splitlines()], [json.loads(line) for line in reference.splitlines()])
@@ -1076,6 +1082,15 @@ class CLI(unittest.TestCase):
                 f.write(b'{"larger":1}\n')
             self.assertEqual(b'{"larger":1}\n', self.run_cli("events", binary=GO))
             self.assertEqual(b"", self.run_cli("events"))
+
+    def test_wait_reports_queue_age_without_changing_the_spool(self):
+        line = json.dumps(dict(event="tasks", enqueued_at=time.time() - 60)) + "\n"
+        path = self.state / "events.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(line)
+        row = json.loads(self.run_cli("events", "--wait"))
+        self.assertGreaterEqual(row["age_ms"], 59000)
+        self.assertEqual(path.read_text(), line)
 
     def test_events_lock_invalid_cursor_and_failed_output_replay(self):
         (self.state / "events.jsonl").write_bytes(b'{}\n')
@@ -1416,7 +1431,10 @@ print(json.dumps({"name": os.environ["JEEVES_WORKER_NAME"],
 
     def watch(self, n, env=None):
         self.assertEqual({"checks": n}, json.loads(self.run_cli("watch", "--checks", str(n), "--interval", "0", env=env)))
-        return [json.loads(line) for line in self.run_cli("events", env=env).splitlines()]
+        rows = [json.loads(line) for line in self.run_cli("events", env=env).splitlines()]
+        for row in rows:
+            self.assertGreater(row.pop('enqueued_at'), 0)
+        return rows
 
     def test_watch_emits_only_reported_task_changes(self):
         self.config["terminal"] = {"backend": "rex"}

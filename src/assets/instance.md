@@ -455,7 +455,7 @@ Without `--checks`, the watcher continues until stopped.
 `--interval` overrides the configured interval in seconds.
 `events --follow --poll 1` follows both task events and `intercom/inbox.jsonl`.
 Only one event consumer can hold each manager's event lock.
-Partial lines wait for their terminating newline.
+Partial lines wait for their terminating newline. Task watcher and intercom inbox records carry `enqueued_at` (Unix seconds). For these records, `--wait` and `--follow` add `age_ms` at read time. This wall-clock estimate excludes time after the CLI emits the event and clamps negative ages to zero. Project edits go directly to the reader, so their queue age is zero. Records without an enqueue time pass through unchanged.
 Byte offsets in `events-cursor.json` survive restarts.
 If a stream shrinks below its saved offset, reading starts at zero.
 Replacement by a file of equal or greater size does not reset the offset.

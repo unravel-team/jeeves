@@ -105,15 +105,15 @@ pub fn run(i: Instance, interval: f64, checks: usize, watchdog_every: f64) !usiz
             h.tasks_fingerprint = try event.fingerprint(&poll_runtime);
             // A first empty poll is quiet, but removing the last work is a change.
             const changed = if (previous != null) !std.meta.eql(previous, h.tasks_fingerprint) else t.ready.len > 0 or t.active.len > 0 or t.inbox.len > 0 or t.revisit.len > 0;
-            if (changed) try state.appendJSON(&poll_runtime, events_path, event);
+            if (changed) try state.appendJSON(&poll_runtime, events_path, .{ .enqueued_at = r.now(), .event = event.event, .ready = event.ready, .active = event.active, .inbox = event.inbox, .revisit = event.revisit });
         } else |err| {
             h.@"error" = poll_runtime.takeDiagnostic(err);
-            try state.appendJSON(&poll_runtime, events_path, .{ .event = "task-check-error", .@"error" = h.@"error".? });
+            try state.appendJSON(&poll_runtime, events_path, .{ .enqueued_at = r.now(), .event = "task-check-error", .@"error" = h.@"error".? });
         }
         try state.atomicJSON(&poll_runtime, heartbeat_path, h);
         previous = h.tasks_fingerprint;
         if (result) |_| {
-            maybeWatchdog(current, watchdog_every) catch |err| try state.appendJSON(&poll_runtime, events_path, .{ .event = "watchdog-error", .@"error" = poll_runtime.takeDiagnostic(err) });
+            maybeWatchdog(current, watchdog_every) catch |err| try state.appendJSON(&poll_runtime, events_path, .{ .enqueued_at = r.now(), .event = "watchdog-error", .@"error" = poll_runtime.takeDiagnostic(err) });
         } else |_| {}
     }
     return count;

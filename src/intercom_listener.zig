@@ -81,7 +81,7 @@ pub fn listen(scope: Scope, out: *std.Io.Writer) !void {
         if (!reg.ok or reg.token.len == 0) return r.fail("broker refused registration: {s}", .{reg.@"error"});
         try state.atomicBytes(r, token, reg.token);
         defer std.Io.Dir.cwd().deleteFile(r.io, token) catch {};
-        try emit(i, out, path, .{ .at = try @import("session_learning.zig").formatTime(&local, @intFromFloat(r.now())), .event = "connected", .name = i.config.identity.name, .session_id = i.config.identity.session_id });
+        try emit(i, out, path, .{ .enqueued_at = r.now(), .at = try @import("session_learning.zig").formatTime(&local, @intFromFloat(r.now())), .event = "connected", .name = i.config.identity.name, .session_id = i.config.identity.session_id });
         while (true) {
             var frame = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
             defer frame.deinit();
@@ -94,9 +94,12 @@ pub fn listen(scope: Scope, out: *std.Io.Writer) !void {
                 else => return err,
             };
             const v = try std.json.parseFromSlice(std.json.Value, frame.allocator(), bytes, .{});
-            try emit(i, out, path, v.value);
+            var event = v.value;
+            if (event != .object) return error.InvalidBrokerFrame;
+            try event.object.put(frame.allocator(), "enqueued_at", .{ .float = r.now() });
+            try emit(i, out, path, event);
         }
-        try emit(i, out, path, .{ .at = try @import("session_learning.zig").formatTime(&local, @intFromFloat(r.now())), .event = "disconnected", .@"error" = "broker connection closed" });
+        try emit(i, out, path, .{ .enqueued_at = r.now(), .at = try @import("session_learning.zig").formatTime(&local, @intFromFloat(r.now())), .event = "disconnected", .@"error" = "broker connection closed" });
         try std.Io.sleep(r.io, .fromMilliseconds(250), .awake);
     }
 }

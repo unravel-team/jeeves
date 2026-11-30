@@ -257,7 +257,7 @@ pub const Watcher = struct {
             (persisted.fingerprint.len == 64 and std.mem.eql(u8, persisted.fingerprint, &fp_hex));
         var emitted = false;
         if (changed.len > 0 and !already_seen) {
-            try emit(out, .{ .changed = changed, .event = "projects-edit" });
+            try emit(out, .{ .enqueued_at = i.r.now(), .age_ms = 0, .changed = changed, .event = "projects-edit" });
             writeSeen(i, .{ .fingerprint = &fp_hex, .self_stamp = persisted.self_stamp });
             emitted = true;
         }
@@ -289,7 +289,7 @@ pub fn run(i: Instance, out: *std.Io.Writer, poll: f64, checks: usize) !void {
         current.r = &scoped;
         check(current, out, poll, &cache, &last, &seen) catch |err| {
             if (err == error.Canceled or err == error.WriteFailed) return err;
-            try emit(out, .{ .@"error" = scoped.takeDiagnostic(err), .event = "projects-watch-error" });
+            try emit(out, .{ .enqueued_at = r.now(), .age_ms = 0, .@"error" = scoped.takeDiagnostic(err), .event = "projects-watch-error" });
         };
     }
 }
@@ -316,7 +316,7 @@ fn check(i: Instance, out: *std.Io.Writer, poll: f64, cache: *StatCache, last: *
     const already_seen = (seen.* != null and std.mem.eql(u8, &seen.*.?, &fp_hex)) or
         (persisted.fingerprint.len == 64 and std.mem.eql(u8, persisted.fingerprint, &fp_hex));
     if (changed.len > 0 and !already_seen) {
-        try emit(out, .{ .changed = changed, .event = "projects-edit" });
+        try emit(out, .{ .enqueued_at = i.r.now(), .age_ms = 0, .changed = changed, .event = "projects-edit" });
         writeSeen(i, .{ .fingerprint = &fp_hex, .self_stamp = persisted.self_stamp });
     }
     last.* = current;

@@ -67,6 +67,28 @@ fn saveCursors(r: *Runtime, checkpoint: []const u8, cursors: std.StringHashMap(C
     try state.atomicJSON(r, checkpoint, std.json.Value{ .object = root });
 }
 
+fn deliver(r: *Runtime, out: *std.Io.Writer, mode: Mode, bytes: []const u8) !void {
+    if (mode == .once or std.mem.indexOf(u8, bytes, "\"enqueued_at\"") == null) return out.writeAll(bytes);
+    const parsed = std.json.parseFromSlice(std.json.Value, std.heap.smp_allocator, bytes, .{}) catch |err| switch (err) {
+        error.OutOfMemory => return err,
+        else => return out.writeAll(bytes),
+    };
+    defer parsed.deinit();
+    var event = parsed.value;
+    if (event != .object) return out.writeAll(bytes);
+    const stamp = event.object.get("enqueued_at") orelse return out.writeAll(bytes);
+    const at: f64 = switch (stamp) {
+        .float => stamp.float,
+        .integer => @floatFromInt(stamp.integer),
+        else => return out.writeAll(bytes),
+    };
+    const age = @max(0, (r.now() - at) * 1000);
+    if (!std.math.isFinite(age)) return out.writeAll(bytes);
+    try event.object.put(parsed.arena.allocator(), "age_ms", .{ .float = @floor(age) });
+    try std.json.Stringify.value(event, .{}, out);
+    try out.writeByte('\n');
+}
+
 fn drain(i: Instance, out: *std.Io.Writer, mode: Mode, poll: f64, worker: bool, include_projects: bool) !void {
     const r = i.r;
     const held = try state.lock(r, try i.state("events.lock"), false);
@@ -105,7 +127,7 @@ fn drain(i: Instance, out: *std.Io.Writer, mode: Mode, poll: f64, worker: bool, 
                 var begin: usize = 0;
                 for (buffer[0..n], 0..) |c, at| if (c == '\n') {
                     try line.appendSlice(buffer[begin .. at + 1]);
-                    try out.writeAll(line.items);
+                    try deliver(r, out, mode, line.items);
                     offset += line.items.len;
                     advanced = true;
                     emitted = true;
@@ -131,7 +153,7 @@ fn drain(i: Instance, out: *std.Io.Writer, mode: Mode, poll: f64, worker: bool, 
             current.r = &scoped;
             const proj_emitted = proj_watcher.pollStep(current, out) catch |err| blk: {
                 if (err == error.Canceled or err == error.WriteFailed) return err;
-                try std.json.Stringify.value(.{ .@"error" = scoped.takeDiagnostic(err), .event = "projects-watch-error" }, .{}, out);
+                try std.json.Stringify.value(.{ .enqueued_at = r.now(), .age_ms = 0, .@"error" = scoped.takeDiagnostic(err), .event = "projects-watch-error" }, .{}, out);
                 try out.writeByte('\n');
                 try out.flush();
                 break :blk true;

@@ -97,34 +97,6 @@ fn run(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
     try out.writeByte('\n');
 }
 
-fn runCancelable(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
-    const Race = union(enum) { work: anyerror!void, signal: anyerror!void };
-    var buffer: [2]Race = undefined;
-    var select = std.Io.Select(Race).init(r.io, &buffer);
-    defer select.cancelDiscard();
-    try select.concurrent(.signal, @import("signals.zig").wait, .{r.io});
-    select.async(.work, run, .{ r, args, out });
-    const first = try select.await();
-    select.cancelDiscard();
-    switch (first) {
-        .work => |result| try result,
-        .signal => return r.fail("context canceled", .{}),
-    }
-}
-
 pub fn main(init: std.process.Init) void {
-    @import("signals.zig").install();
-    var r: Runtime = .{ .a = init.arena.allocator(), .io = init.io, .env = init.environ_map };
-    const args = init.minimal.args.toSlice(r.a) catch std.process.exit(2);
-    var buffer: [4096]u8 = undefined;
-    var stdout = std.Io.File.Writer.initStreaming(.stdout(), init.io, &buffer);
-    runCancelable(&r, args[1..], &stdout.interface) catch |err| {
-        var err_buffer: [1024]u8 = undefined;
-        var stderr = std.Io.File.Writer.initStreaming(.stderr(), init.io, &err_buffer);
-        if (r.prelude) |prelude| stderr.interface.writeAll(prelude) catch {};
-        stderr.interface.print("jeeves-session-learning: {s}\n", .{r.diagnostic orelse @import("errors.zig").reason(err)}) catch {};
-        stderr.interface.flush() catch {};
-        std.process.exit(if (err == error.ChildExited) r.child_exit_code else r.exit_code);
-    };
-    stdout.interface.flush() catch std.process.exit(2);
+    @import("entry.zig").main(init, "jeeves-session-learning", run);
 }

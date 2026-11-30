@@ -109,6 +109,24 @@ class CLI(unittest.TestCase):
             self.assertEqual(self.run_cli(*args, binary=GO), actual)
         return actual
 
+    def test_redirected_streams_and_closed_stdout(self):
+        for binary in (BINARY, SPRING_BINARY, LEARNING_BINARY):
+            with self.subTest(binary=binary):
+                path = self.root / "redirected"
+                with path.open("wb", buffering=0) as stream:
+                    stream.write(b"prefix\n")
+                    expected = b"prefix\n"
+                    for flag in ("--version", "--unknown"):
+                        result = subprocess.run([binary, flag], capture_output=True, env=self.env, timeout=10)
+                        expected += result.stdout + result.stderr
+                        subprocess.run([binary, flag], stdout=stream, stderr=stream, env=self.env, timeout=10)
+                self.assertEqual(expected, path.read_bytes())
+                reader, writer = os.pipe()
+                os.close(reader)
+                with os.fdopen(writer, "wb") as pipe:
+                    result = subprocess.run([binary, "--help"], stdout=pipe, stderr=subprocess.PIPE, env=self.env, timeout=10)
+                self.assertEqual((0, b""), (result.returncode, result.stderr))
+
     def test_remote_failure_preserves_child_stderr_in_redirected_file(self):
         ssh = self.root / "fake-ssh"
         ssh.write_text("#!/bin/sh\nprintf 'synthetic transport failure\\n' >&2\nexit 23\n")

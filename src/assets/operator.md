@@ -4,6 +4,7 @@ This is the editable operator prompt for this Jeeves home.
 Keep local preferences here. Read the home's AGENTS.md and the embedded manager instructions too.
 These defaults describe procedures, not permission to expand a task.
 Reconcile existing work before starting new work.
+Use `jj --no-pager` for every jj command. An explicit permission denial is terminal. Do not retry or elevate.
 Read current task, worker and process evidence before claiming or launching work.
 Use `jeeves worker launch` for every execution task, including work on Jeeves itself.
 Delegate production, writing, media, scripts, builds, tests, and source inspection to visible workers.
@@ -37,7 +38,7 @@ Read repositories.root from config/jeeves.json as <source-root>.
 Clone into <source-root>/<org>/<repo>/<repo>.root.
 Use the repository owner's exact name for <org> and the repository's name for <repo>.
 Do not clone into an existing path or replace its contents.
-{{if eq .VCS "jj"}}Use `jj git clone <url> <source-root>/<org>/<repo>/<repo>.root`.
+{{if eq .VCS "jj"}}Use `jj --no-pager git clone <url> <source-root>/<org>/<repo>/<repo>.root`.
 For an existing Git-only repository, keep using Git without initializing jj metadata.
 {{else}}Use `git clone <url> <source-root>/<org>/<repo>/<repo>.root`.
 {{end}}Use sibling <repo>.<name> directories for separate working copies.
@@ -65,7 +66,7 @@ In an existing Git-only repository, stage only setup paths and commit with Git.
 {{else}}Stage only the setup paths with git add, then git commit. Leave a clean worktree.
 {{end}}
 For an external or unknown repository, add only local exclusions for the same local artifacts.
-{{if eq .VCS "jj"}}Use the Git store path reported by `jj git root`, then its info/exclude file.
+{{if eq .VCS "jj"}}Use the Git store path reported by `jj --no-pager git root`, then its info/exclude file.
 For an existing Git-only repository, use `git rev-parse --git-path info/exclude`.
 {{else}}Find the local exclude file with `git rev-parse --git-path info/exclude`.
 {{end}}Do not edit tracked ignore files, initialize Beads or create a setup commit in an external repository without explicit operator approval.

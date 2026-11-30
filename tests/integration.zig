@@ -1845,6 +1845,7 @@ fn agyManagerAndDeputy(h: *Harness) !void {
     const manager_rules = try h.read("state/agy/manager/AGENTS.md");
     try contains(manager_rules, "Antigravity CLI (agy)");
     try contains(manager_rules, "events --wait");
+    for ([_][]const u8{ "jj --no-pager", "claim, launch intent and brief write in one turn", "Never replay a successful mutation", "in its own tool batch", "do not retry or elevate" }) |rule| try contains(manager_rules, rule);
     try contains(manager_rules, "IsDaemon: true");
     try contains(manager_rules, "invoke_subagent");
     if (std.mem.indexOf(u8, manager_rules, "Start a single Monitor on") != null) return error.ClaudePromptLeakedToAgy;

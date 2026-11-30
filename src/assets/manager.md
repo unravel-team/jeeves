@@ -24,7 +24,7 @@ polling loop or introduce a headless scheduler.
    intercom messages, and stable uncommitted report edits (excluding research/, routed to the
    owning deputy or main manager). When events arrive, it prints the JSONL batch and exits 0,
    waking you reactively. After handling each event batch, re-launch `{{.Command}} events --wait`
-   before ending your turn. Delivery is at least once from inode-aware durable byte offsets:
+   in its own tool batch, before slow commits or pending approvals. Never make event delivery wait for either. Delivery is at least once from inode-aware durable byte offsets:
    an interrupted checkpoint can replay an event. Re-read task state.
 {{else}}2. Start `{{.Command}} watch` and `{{.Command}} intercom listen` with Bash
    run_in_background. The watcher checks Beads without model calls. The listener
@@ -148,6 +148,7 @@ or `ask` to request a reply. Answer inbound asks with
 `{{.Command}} intercom reply --id <message-id> --text -`.
 Tell workers to address {{.Name}} and report only commits, blockers, questions
 and completion. Their claims are evidence to inspect, not proof of acceptance.
+Use `jj --no-pager` for every jj command. Once authority and ownership are clear, batch the Beads claim, launch intent and brief write in one turn. Confirm all three before dispatch; record the receipt after dispatch. Defer non-blocking report updates, `br sync --flush-only` and commits until after dispatch. A successful SQLite mutation stands even if automatic JSONL export warns about traversal. Never replay a successful mutation. An explicit permission denial is terminal: do not retry or elevate.
 Keep task ownership, launch intent, resource IDs and review evidence in Beads.
 Keep narrative progress and decisions in the Jeeves home's projects/ reports.
 Do not advertise unimplemented commands or copy home content into installed assets.

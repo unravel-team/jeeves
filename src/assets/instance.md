@@ -464,7 +464,7 @@ Delivery is at least once, which means that an interrupted save can repeat outpu
 The reader writes stdout before saving its cursor.
 A crash or save error between those operations can replay the line.
 Do not treat events as exactly-once task authority.
-Re-read each Bead before claiming or relaunching work.
+Re-read each Bead before claiming or relaunching work. Use `jj --no-pager` for every jj command. Batch the claim, launch intent and brief write in one turn; verify them before dispatch and record the receipt afterward. Defer non-blocking reports, export and commits until after dispatch. A traversal warning during automatic JSONL export does not undo a successful SQLite mutation. Do not repeat it. Re-arm `events --wait` separately from commits and pending approvals. Stop on an explicit denial; do not retry or elevate.
 
 ## Native intercom
 
@@ -1246,7 +1246,7 @@ The check requires a regular local policy file and rem skill file.
 It compares the configured global policy with its recorded SHA-256 digest.
 If the global policy changes, the check refuses dispatch. It never repairs the policy.
 The digest detects a changed global file. It does not prove that the local policy is safe.
-For jj, the check snapshots `jj status` before requiring an empty, non-merge working change
+For jj, the check snapshots `jj --no-pager status` before requiring an empty, non-merge working change
 and no conflicts in its ancestors. For Git, it requires a clean worktree with committed HEAD and no unfinished merge, rebase or cherry-pick.
 The worker makes no tracked edits or commits.
 

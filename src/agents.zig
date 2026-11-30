@@ -121,10 +121,8 @@ pub fn resolve(r: *Runtime, c: *Config) !void {
         if (c.agents.watchdog.model == null) c.agents.watchdog.model = c.agents.worker.model;
         if (c.agents.watchdog.thinking == null) c.agents.watchdog.thinking = c.agents.worker.thinking;
     }
-    if (eql(u8, c.agents.manager.program, "pi")) return r.fail("agents.manager.program=pi is unsupported: manager instructions require background jobs and event wakeups (claude or agy)", .{});
-    if (!eql(u8, c.agents.manager.program, "claude") and !eql(u8, c.agents.manager.program, "agy")) return r.fail("unsupported agents.manager.program {s}: supported managers are claude and agy", .{try std.json.Stringify.valueAlloc(r.a, c.agents.manager.program, .{})});
-    if (eql(u8, c.agents.deputy.program, "pi")) return r.fail("agents.deputy.program=pi is unsupported: deputy instructions require background jobs and event wakeups (claude or agy)", .{});
-    if (!eql(u8, c.agents.deputy.program, "claude") and !eql(u8, c.agents.deputy.program, "agy")) return r.fail("unsupported agents.deputy.program {s}: supported deputies are claude and agy", .{try std.json.Stringify.valueAlloc(r.a, c.agents.deputy.program, .{})});
+    if (!eql(u8, c.agents.manager.program, "pi") and !eql(u8, c.agents.manager.program, "claude") and !eql(u8, c.agents.manager.program, "agy")) return r.fail("unsupported agents.manager.program {s}: supported managers are pi, claude and agy", .{try std.json.Stringify.valueAlloc(r.a, c.agents.manager.program, .{})});
+    if (!eql(u8, c.agents.deputy.program, "pi") and !eql(u8, c.agents.deputy.program, "claude") and !eql(u8, c.agents.deputy.program, "agy")) return r.fail("unsupported agents.deputy.program {s}: supported deputies are pi, claude and agy", .{try std.json.Stringify.valueAlloc(r.a, c.agents.deputy.program, .{})});
     if (!eql(u8, c.agents.worker.program, "pi") and !eql(u8, c.agents.worker.program, "claude") and !eql(u8, c.agents.worker.program, "agy")) return r.fail("unsupported agents.worker.program {s}: supported workers are pi, claude and agy", .{try std.json.Stringify.valueAlloc(r.a, c.agents.worker.program, .{})});
     if (!eql(u8, c.agents.watchdog.program, "pi") and !eql(u8, c.agents.watchdog.program, "claude") and !eql(u8, c.agents.watchdog.program, "agy")) return r.fail("unsupported agents.watchdog.program {s}: supported watchdog programs are pi, claude and agy", .{try std.json.Stringify.valueAlloc(r.a, c.agents.watchdog.program, .{})});
     try validThinking(r, "manager", c.agents.manager);
@@ -208,15 +206,39 @@ pub fn agyWorkerInstructions(i: @import("instance.zig").Instance) ![]const u8 {
     });
 }
 
-pub fn workerArgv(i: @import("instance.zig").Instance, agent: Agent, name: []const u8, session_id: []const u8, prompt: []const u8) ![]const []const u8 {
-    return workerArgvWithRules(i, agent, name, session_id, prompt, "");
+const Instance = @import("instance.zig").Instance;
+const export_worker = "export JEEVES_WORKER_NAME=\"$1\" JEEVES_WORKER_SESSION_ID=\"$2\" JEEVES_WORKER_PID=\"$$\"; shift 2; exec \"$@\"";
+
+fn piLaunch(i: Instance, agent: Agent, role: []const u8, name: []const u8, session: []const u8, system: []const u8, prompt: []const u8, preview: bool) ![]const []const u8 {
+    const r = i.r;
+    const ext = @import("skill_install.zig").extension;
+    const path = try @import("skill_install.zig").installedExtension(r) orelse blk: {
+        const file = try r.path(&.{ i.base_state, "pi", "jeeves-pi.ts" });
+        if (!preview) try state.atomicBytes(r, file, ext);
+        break :blk file;
+    };
+    const exe = try std.process.executablePathAlloc(r.io, r.a);
+    const cli = if (std.mem.startsWith(u8, std.fs.path.basename(exe), "jeeves-session-learning")) try r.path(&.{ std.fs.path.dirname(exe).?, "jeeves" }) else exe;
+    const args = try argv(r, i.config, agent, name, session, system, prompt);
+    return std.mem.concat(r.a, []const u8, &.{
+        &.{ "/usr/bin/env", try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_EXTENSION=", path }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_HOME=", i.root }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_BIN=", cli }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_ROLE=", role }), args[0], "--extension", path },
+        args[1..],
+    });
 }
 
-pub fn workerArgvWithRules(i: @import("instance.zig").Instance, agent: Agent, name: []const u8, session_id: []const u8, prompt: []const u8, rules_dir: []const u8) ![]const []const u8 {
+pub fn managerArgv(i: Instance, agent: Agent, name: []const u8, system: []const u8, prompt: []const u8) ![]const []const u8 {
+    if (eql(u8, agent.program, "pi")) return piLaunch(i, agent, if (name.len == 0) "interview" else "manager", name, "", system, prompt, false);
+    return argv(i.r, i.config, agent, name, "", system, prompt);
+}
+
+pub fn workerArgvWithRules(i: Instance, agent: Agent, name: []const u8, session_id: []const u8, prompt: []const u8, rules_dir: []const u8) ![]const []const u8 {
+    return workerArgs(i, agent, name, session_id, prompt, rules_dir, false);
+}
+fn workerArgs(i: Instance, agent: Agent, name: []const u8, session_id: []const u8, prompt: []const u8, rules_dir: []const u8, preview: bool) ![]const []const u8 {
     const r = i.r;
     const c = i.config;
-    if (eql(u8, agent.program, "pi")) return argv(r, c, agent, name, session_id, "", prompt);
-    const wrapper = &[_][]const u8{ "/bin/sh", "-c", "export JEEVES_WORKER_NAME=\"$1\" JEEVES_WORKER_SESSION_ID=\"$2\" JEEVES_WORKER_PID=\"$$\"; shift 2; exec \"$@\"", "jeeves-worker", name, session_id };
+    const wrapper = &[_][]const u8{ "/bin/sh", "-c", export_worker, "jeeves-worker", name, session_id };
+    if (eql(u8, agent.program, "pi")) return std.mem.concat(r.a, []const u8, &.{ wrapper, try piLaunch(i, agent, "worker", name, session_id, "", prompt, preview) });
     if (eql(u8, agent.program, "agy")) {
         var dirs: [2][]const u8 = .{ rules_dir, i.base_state };
         const add_dirs: []const []const u8 = if (rules_dir.len != 0) dirs[0..2] else dirs[1..2];
@@ -249,9 +271,7 @@ pub fn workerArgvWithRules(i: @import("instance.zig").Instance, agent: Agent, na
 
 pub fn workerCommand(i: @import("instance.zig").Instance) ![]const u8 {
     const r = i.r;
-    const prog = i.config.agents.worker.program;
-    const session = if (eql(u8, prog, "claude") or eql(u8, prog, "agy")) "[unique-worker-session-uuid]" else "";
-    const args = try workerArgv(i, i.config.agents.worker, "[unique-worker-name]", session, "[Read the task brief at its absolute path and follow it.]");
+    const args = try workerArgs(i, i.config.agents.worker, "[unique-worker-name]", "[unique-worker-session-uuid]", "[Read the task brief at its absolute path and follow it.]", "", true);
     var quoted: std.array_list.Managed([]const u8) = .init(r.a);
     for (args) |arg| try quoted.append(try @import("template.zig").shellQuote(r, arg));
     return std.mem.join(r.a, " ", quoted.items);

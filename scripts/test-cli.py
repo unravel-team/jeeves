@@ -535,6 +535,96 @@ class CLI(unittest.TestCase):
                 if pidfile.exists():
                     os.kill(int(pidfile.read_text()), signal.SIGTERM)
 
+    @unittest.skipUnless(shutil.which("pi"), "Pi CLI not installed")
+    def test_real_pi_loads_managed_and_explicit_extension(self):
+        self.run_cli("skill", "setup")
+        ext = self.root / ".pi/agent/extensions/jeeves-pi/index.ts"
+        env = dict(HOME=str(self.root), PATH=os.environ["PATH"], JEEVES_PI_HOME=str(self.home),
+                   JEEVES_PI_ROLE="manager", JEEVES_PI_EXTENSION=str(ext), JEEVES_PI_BIN=BINARY)
+        smoke = subprocess.run(["pi", "--offline", "--no-session", "--no-mcp", "-e", str(ext),
+                                "--help"], capture_output=True, env=env, cwd=self.root, timeout=20)
+        self.assertEqual(0, smoke.returncode, smoke.stderr)
+        self.assertIn(b"--extension", smoke.stdout)
+        self.assertNotRegex(smoke.stderr.decode().lower(), r"failed|conflict|duplicate|error:")
+
+    @unittest.skipUnless(shutil.which("node"), "Node not installed")
+    def test_pi_wake_and_correlated_reply_over_native_broker(self):
+        with tempfile.TemporaryDirectory(prefix="jv-", dir="/tmp") as short:
+            state = Path(short)
+            self.config.update(state_dir=short, identity=dict(name="manager", session_id="main"))
+            self.save_config()
+            ext = self.root / "extension.mjs"
+            ext.write_bytes(self.run_cli("skill", "show", "jeeves-pi"))
+            env = dict(self.env, JEEVES_PI_EXTENSION=str(ext), JEEVES_PI_HOME=str(self.home),
+                       JEEVES_PI_ROLE="worker", JEEVES_PI_BIN=BINARY,
+                       JEEVES_WORKER_NAME="pi-review", JEEVES_WORKER_SESSION_ID="review")
+            with subprocess.Popen([BINARY, "intercom", "listen"], env=self.env, stdout=subprocess.PIPE,
+                                  bufsize=0) as manager:
+                try:
+                    self.assertTrue(select.select([manager.stdout], [], [], 8)[0])
+                    self.assertEqual("connected", json.loads(manager.stdout.readline())["event"])
+                    with subprocess.Popen(["node", ROOT / "tests/pi-extension.mjs"], env=env, stdin=subprocess.PIPE,
+                                          stdout=subprocess.PIPE, bufsize=0) as worker:
+                        def read():
+                            self.assertTrue(select.select([worker.stdout], [], [], 8)[0], "missing Pi event")
+                            return json.loads(worker.stdout.readline())
+                        try:
+                            self.assertFalse(read()["triggerTurn"])
+                            receipt = json.loads(self.run_cli("intercom", "ask", "--to", "pi-review", "--text", "ready?"))
+                            wake = read()
+                            self.assertTrue(wake["triggerTurn"])
+                            self.assertIn(receipt["id"], wake["content"])
+                            worker.stdin.write(json.dumps(dict(tool="jeeves_reply", params=dict(id=receipt["id"], text="ready"))).encode() + b"\n")
+                            self.assertTrue(read()["result"]["ok"])
+                            self.assertTrue(select.select([manager.stdout], [], [], 8)[0])
+                            self.assertEqual(receipt["id"], json.loads(manager.stdout.readline())["reply_to"])
+                        finally:
+                            worker.stdin.close()
+                            worker.wait(timeout=8)
+                    sessions = json.loads(self.run_cli("intercom", "list"))["sessions"]
+                    self.assertEqual(["manager"], [peer["name"] for peer in sessions])
+                finally:
+                    manager.terminate()
+                    manager.wait(timeout=8)
+                    pidfile = state / "intercom/broker.pid"
+                    if pidfile.exists():
+                        os.kill(int(pidfile.read_text()), signal.SIGTERM)
+
+    @unittest.skipUnless(shutil.which("node"), "Node not installed")
+    def test_pi_manager_receives_durable_events_and_stops_helpers(self):
+        self.runtime_fixture()
+        with tempfile.TemporaryDirectory(prefix="jv-", dir="/tmp") as short:
+            state = Path(short)
+            self.config.update(state_dir=short)
+            self.save_config()
+            ext = self.root / "extension.mjs"
+            ext.write_bytes(self.run_cli("skill", "show", "jeeves-pi"))
+            kinds = ["tasks", "inbox", "projects-edit"]
+            (state / "events.jsonl").write_text("".join(json.dumps(dict(event=k)) + "\n" for k in kinds))
+            env = dict(self.env, JEEVES_PI_EXTENSION=str(ext), JEEVES_PI_HOME=str(self.home),
+                       JEEVES_PI_ROLE="manager", JEEVES_PI_BIN=BINARY, REX_SESSION="group", REX_BLOCK="pane")
+            with subprocess.Popen(["node", ROOT / "tests/pi-extension.mjs"], env=env, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, bufsize=0) as pi:
+                try:
+                    for kind in kinds:
+                        self.assertTrue(select.select([pi.stdout], [], [], 8)[0], "missing manager event")
+                        wake = json.loads(pi.stdout.readline())
+                        self.assertTrue(wake["triggerTurn"])
+                        self.assertIn(kind, wake["content"])
+                    deadline = time.monotonic() + 5
+                    while not (state / "heartbeat.json").exists() and time.monotonic() < deadline:
+                        time.sleep(.05)
+                    self.assertEqual("pane", json.loads((state / "heartbeat.json").read_text())["block_id"])
+                finally:
+                    pi.stdin.close()
+                    pi.wait(timeout=8)
+                    pidfile = state / "intercom/broker.pid"
+                    if pidfile.exists():
+                        os.kill(int(pidfile.read_text()), signal.SIGTERM)
+                for lock in ("watch.lock", "events.lock", "intercom/listen.lock"):
+                    with (state / lock).open() as file:
+                        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
     def test_doctor_bounds_noisy_and_silent_version_probes(self):
         # Upstream covers prerequisite admission, but not output draining or the
         # doctor's shorter deadline. Exercise real children, without live tools.
@@ -608,6 +698,19 @@ class CLI(unittest.TestCase):
         self.assertFalse(claude.exists())
         self.assertFalse(legacy.exists())
         self.assertEqual("not managed", (unrelated / "SKILL.md").read_text())
+
+    def test_pi_extension_ownership(self):
+        entry = self.root / ".pi/agent/extensions/jeeves-pi/index.ts"
+        self.run_cli("skill", "setup")
+        self.assertEqual(self.run_cli("skill", "show", "jeeves-pi"), entry.read_bytes())
+        self.assertIn(f"installed: {entry.parent}".encode(), self.run_cli("skill", "status"))
+        self.run_cli("skill", "remove")
+        self.assertFalse(entry.parent.exists())
+        self.run_cli("skill", "setup")
+        entry.write_text("// operator-owned\n")
+        for action, code in (("status", 0), ("setup", 1), ("remove", 1)):
+            self.assertIn(f"unmanaged: {entry.parent}".encode(), self.run_cli("skill", action, code=code))
+            self.assertEqual("// operator-owned\n", entry.read_text())
 
     def test_project_skill_links_and_ownership(self):
         project = self.root / "project"
@@ -1139,7 +1242,7 @@ class CLI(unittest.TestCase):
 
     def test_unsupported_agent_selection_has_no_runtime_effects(self):
         self.runtime_fixture()
-        for role, program, message in (("manager", "pi", "background jobs and event wakeups"),
+        for role, program, message in (("deputy", "other", "unsupported agents.deputy.program"),
                                        ("manager", "other", "unsupported agents.manager.program"),
                                        ("worker", "other", "unsupported agents.worker.program")):
             with self.subTest(role=role, program=program):

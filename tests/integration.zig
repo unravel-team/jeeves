@@ -269,6 +269,8 @@ fn fake(init: std.process.Init, args: []const []const u8, name: []const u8) !voi
         output = try @import("fake_rex.zig").run(a, io, root, args);
     } else if (std.mem.eql(u8, name, "herdr")) {
         output = try @import("fake_herdr.zig").run(a, io, root, args);
+    } else if (std.mem.eql(u8, name, "git") and args.len == 3 and std.mem.eql(u8, args[2], "HEAD:projects/jeeves/handoff.md")) {
+        output = Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ root, "committed-handoff" }), a, .limited(65536)) catch "";
     } else if (std.mem.eql(u8, name, "jj")) {
         for (args) |arg| if (std.mem.eql(u8, arg, "@ & empty() ~ merges()")) {
             output = "synthetic-clean-commit\n";
@@ -1159,7 +1161,6 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     const brief = (try h.run(&.{ "prompt", "show", "worker-brief" }, "", 0)).stdout;
     const model_fragment = if (worker_model_value.len == 0) "" else try std.fmt.allocPrint(h.a, " '--model' '{s}'", .{worker_model_value});
     const thinking_fragment = if (worker_thinking_value.len == 0) "" else try std.fmt.allocPrint(h.a, " '{s}' '{s}'", .{ thinkingFlag(worker), worker_thinking_value });
-    const command = try std.fmt.allocPrint(h.a, "'{s}'{s}{s} '--name' '[unique-worker-name]' '[Read the task brief at its absolute path and follow it.]'", .{ try h.path(try std.fmt.allocPrint(h.a, "home/tools/{s}", .{worker})), model_fragment, thinking_fragment });
     for ([_][]const u8{ instructions, brief }) |text| {
         if (std.mem.eql(u8, worker, "claude")) {
             try contains(text, "'[unique-worker-session-uuid]'");
@@ -1168,7 +1169,12 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
             try contains(text, "intercom listen");
             if (worker_model_value.len != 0) try contains(text, model_fragment);
             if (worker_thinking_value.len != 0) try contains(text, thinking_fragment);
-        } else try contains(text, command);
+        } else {
+            try contains(text, "'--extension'");
+            try contains(text, "JEEVES_WORKER_PID");
+            try contains(text, model_fragment);
+            try contains(text, thinking_fragment);
+        }
     }
     _ = try h.run(&.{ "new", "Role interview", "--no-project" }, "", 0);
     const interview_ = try launchArgs(h, "Jeeves intake: Role interview");
@@ -1262,8 +1268,7 @@ fn agentsWatchdogRefused(h: *Harness) !void {
 fn agentsDeputyRefused(h: *Harness) !void {
     const Case = struct { agents: []const u8, message: []const u8 };
     for ([_]Case{
-        .{ .agents = "{\"deputy\":{\"program\":\"pi\"}}", .message = "agents.deputy.program=pi is unsupported: deputy instructions require background jobs and event wakeups (claude or agy)" },
-        .{ .agents = "{\"deputy\":{\"program\":\"other\"}}", .message = "unsupported agents.deputy.program \"other\": supported deputies are claude and agy" },
+        .{ .agents = "{\"deputy\":{\"program\":\"other\"}}", .message = "unsupported agents.deputy.program \"other\": supported deputies are pi, claude and agy" },
         .{ .agents = "{\"deputy\":{\"thinking\":\"minimal\"}}", .message = "unsupported agents.deputy.thinking \"minimal\" for program claude: supported values are low, medium, high, xhigh, max" },
     }) |case| {
         var c = try json(h.a, try h.read("home/config/jeeves.json"));
@@ -1279,7 +1284,7 @@ fn agentsDeputyRefused(h: *Harness) !void {
     }
 }
 fn agentsRefused(h: *Harness) !void {
-    for ([_][]const u8{ "pi", "other", "claude" }, [_][]const u8{ "pi", "pi", "other" }, [_][]const u8{ "agents.manager.program=pi is unsupported: manager instructions require background jobs and event wakeups (claude or agy)", "unsupported agents.manager.program \"other\": supported managers are claude and agy", "unsupported agents.worker.program \"other\": supported workers are pi, claude and agy" }) |manager, worker, message| {
+    for ([_][]const u8{ "other", "claude" }, [_][]const u8{ "pi", "other" }, [_][]const u8{ "unsupported agents.manager.program \"other\": supported managers are pi, claude and agy", "unsupported agents.worker.program \"other\": supported workers are pi, claude and agy" }) |manager, worker, message| {
         // Config edits are fixture inputs, never terminal effects.
         var c = try json(h.a, try h.read("home/config/jeeves.json"));
         try c.object.put(h.a, "agents", try json(h.a, try std.json.Stringify.valueAlloc(h.a, .{ .manager = .{ .program = manager }, .worker = .{ .program = worker } }, .{})));
@@ -1767,6 +1772,51 @@ fn expectAgyAuto(args: []const Value) !void {
     for (args) |arg| if (std.mem.eql(u8, arg.string, "--dangerously-skip-permissions")) return error.AgyPermissionsBypassed;
 }
 
+fn piManagerAndDeputy(h: *Harness) !void {
+    var cfg = try json(h.a, try h.read("home/config/jeeves.json"));
+    try cfg.object.put(h.a, "agents", try json(h.a, "{\"manager\":{\"program\":\"pi\"}}"));
+    try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, cfg, .{}));
+    _ = try h.run(&.{"start"}, "", 0);
+    const manager = try launchArgs(h, "Jeeves agent");
+    const file = argValue(manager, "--extension") orelse return error.MissingExtension;
+    try equal((try h.run(&.{ "skill", "show", "jeeves-pi" }, "", 0)).stdout, try Dir.cwd().readFileAlloc(h.io, file, h.a, .limited(65536)));
+    try contains(argValue(manager, "--append-system-prompt") orelse return error.MissingManagerInstructions, "jeeves_list");
+    _ = try h.run(&.{ "new", "Pi topic", "--no-project" }, "", 0);
+    const intake_args = try launchArgs(h, "Jeeves intake: Pi topic");
+    try equal(file, argValue(intake_args, "--extension") orelse return error.MissingExtension);
+    if (argValue(intake_args, "--append-system-prompt") != null) return error.InterviewManagerAuthority;
+    try h.write("output/ledger.json", "[{\"id\":\"epic\",\"issue_type\":\"epic\"}]");
+    _ = try h.run(&.{ "deputy", "alpha", "epic" }, "", 0);
+    const deputy = try launchArgs(h, "Jeeves deputy: alpha");
+    try equal(file, argValue(deputy, "--extension") orelse return error.MissingExtension);
+    try contains(argValue(deputy, "--append-system-prompt") orelse return error.MissingManagerInstructions, "handoff-alpha.md");
+    try closeDeputyFixture(h);
+    _ = try h.run(&.{ "release", "alpha" }, "", 0);
+
+    const standin = try h.path("standin/pi");
+    try Dir.cwd().createDirPath(h.io, std.fs.path.dirname(standin).?);
+    try Dir.cwd().symLink(h.io, "/bin/sleep", standin, .{});
+    const pid = try stopStandin(h, standin);
+    defer std.posix.kill(pid, .KILL) catch {};
+    try h.write("rex-mode", "pi");
+    try h.write("rex-foreground-pid", try std.fmt.allocPrint(h.a, "{d}", .{pid}));
+    try contains((try h.run(&.{ "status", "--json" }, "", 0)).stdout, "existing-unmanaged-pi");
+    try h.write("home/projects/jeeves/handoff.md", "handoff\n");
+    try h.write("committed-handoff", "handoff\n");
+    // The harness normally kills a command's entire group on return. Here the
+    // restart helper intentionally outlives the command and records its result.
+    const launch = try std.process.run(h.a, h.io, .{ .argv = &.{ h.binary, "restart" }, .environ_map = &h.env, .cwd = .{ .path = try h.path("home") } });
+    try contains(launch.stdout, "helper_pid");
+    for (0..100) |_| {
+        if (std.mem.indexOf(u8, try h.read("state/restart.json"), "replaced") != null) break;
+        try std.Io.sleep(h.io, .fromMilliseconds(100), .awake);
+    } else return error.RestartDidNotReplaceManager;
+    const replacement = try stopStandin(h, standin);
+    defer std.posix.kill(replacement, .KILL) catch {};
+    try h.write("rex-foreground-pid", try std.fmt.allocPrint(h.a, "{d}", .{replacement}));
+    try contains((try h.run(&.{"stop"}, "", 0)).stdout, "\"phase\":\"stopped\"");
+}
+
 fn agyManagerAndDeputy(h: *Harness) !void {
     var cfg = try json(h.a, try h.read("home/config/jeeves.json"));
     try cfg.object.put(h.a, "agents", try json(h.a, "{\"manager\":{\"program\":\"agy\"},\"worker\":{\"program\":\"agy\"}}"));
@@ -1962,6 +2012,7 @@ fn agyExtractAndSpringClean(h: *Harness) !void {
 }
 
 const scenarios = [_]Scenario{
+    .{ .name = "pi-manager-and-deputy", .run = piManagerAndDeputy },
     .{ .name = "agy-manager-and-deputy", .run = agyManagerAndDeputy },
     .{ .name = "agy-events-wait", .run = agyEventsWait },
     .{ .name = "agy-intake-provenance", .run = agyIntakeProvenance },

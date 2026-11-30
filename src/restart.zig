@@ -36,12 +36,11 @@ pub fn target(i: Instance, candidate: start.Receipt, expected: i32, stamp: []con
             if (eql(u8, b.block_id, receipt.block_id) and eql(u8, w.label, i.config.rex.manager_tab)) matched = true;
         };
     };
-    const manager_exe = @import("agents.zig").executable(i.config, i.config.agents.manager.program);
-    if (!matched or p.pid <= 1 or !start.managerAlive(i, p.pid) or !eql(u8, p.cwd, i.root) or !eql(u8, std.fs.path.basename(p.argv0), std.fs.path.basename(manager_exe)) or (expected != 0 and expected != p.pid) or (receipt.pid != 0 and receipt.pid != p.pid)) return r.fail("recorded manager is not live or matching; inspect before restarting", .{});
+    if (!matched or p.pid <= 1 or !start.managerAlive(i, p.pid) or !eql(u8, p.cwd, i.root) or !try start.managerProgramMatches(i, p.argv0, p.pid, receipt.session_id, receipt.window_id, receipt.block_id) or (expected != 0 and expected != p.pid) or (receipt.pid != 0 and receipt.pid != p.pid)) return r.fail("recorded manager is not live or matching; inspect before restarting", .{});
     if (count != 1) return r.fail("manager tab contains other panes; refusing unrelated work", .{});
     const pid = try std.fmt.allocPrint(r.a, "{d}", .{p.pid});
     const comm = try i.command("/bin/ps", &.{ "-p", pid, "-o", "comm=" });
-    if (!eql(u8, std.fs.path.basename(std.mem.trim(u8, comm, " \t\r\n")), std.fs.path.basename(manager_exe))) return r.fail("OS process does not match configured manager; refusing signal", .{});
+    if (!try start.managerProgramMatches(i, std.mem.trim(u8, comm, " \t\r\n"), p.pid, receipt.session_id, receipt.window_id, receipt.block_id)) return r.fail("OS process does not match configured manager; refusing signal", .{});
     const birth = std.mem.trim(u8, try i.command("/bin/ps", &.{ "-p", pid, "-o", "lstart=" }), " \t\r\n");
     if (birth.len == 0 or (stamp.len != 0 and !eql(u8, birth, stamp))) return r.fail("manager PID was replaced; refusing signal", .{});
     receipt.pid = p.pid;

@@ -154,7 +154,7 @@ pub fn interview(i: Instance, req: Request, context: Context) !std.json.Value {
     if (live.sid.len == 0) return r.fail("no configured terminal session; run start before opening an interview", .{});
     const label = try std.fmt.allocPrint(r.a, "{s} intake{s}{s}", .{ i.config.identity.name, if (req.topic.len != 0) ": " else "", req.topic });
     if (std.mem.eql(u8, label, i.config.rex.manager_tab)) return r.fail("interview label conflicts with rex.manager_tab", .{});
-    const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), try @import("agents.zig").argv(r, i.config, i.config.agents.manager, "", "", "", prompt) });
+    const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), try @import("agents.zig").managerArgv(i, i.config.agents.manager, "", "", prompt) });
     return (try (try @import("terminal_host.zig").mutation(i)).launch(.{ .group = live.sid, .label = label, .cwd = i.root, .argv = payload })).raw;
 }
 pub fn stdin(r: *Runtime) ![]const u8 {

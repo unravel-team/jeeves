@@ -41,8 +41,10 @@ pub fn run(a: std.mem.Allocator, io: std.Io, root: []const u8, args: []const []c
         return std.json.Stringify.valueAlloc(a, .{ .session_id = args[4], .label = if (moved) "Other work" else "Jeeves", .windows = windows.items }, .{});
     } else if (std.mem.eql(u8, command, "block")) {
         if (std.mem.eql(u8, mode, "no-foreground")) return "{\"foreground\":null}";
-        const program = if (std.mem.eql(u8, mode, "idle-shell") or std.mem.eql(u8, args[7], "block:extra")) "sh" else if (std.mem.eql(u8, mode, "other-work")) "make" else if (std.mem.eql(u8, mode, "agy")) "agy" else "claude";
-        return std.json.Stringify.valueAlloc(a, .{ .foreground = .{ .pid = if (try read(a, io, root, "rex-foreground-pid")) |text| try std.fmt.parseInt(std.c.pid_t, std.mem.trim(u8, text, " \n"), 10) else std.c.getppid(), .argv0 = program, .cwd = try std.fs.path.join(a, &.{ root, "home" }) } }, .{});
+        const pid = if (try read(a, io, root, "rex-foreground-pid")) |text| try std.fmt.parseInt(std.c.pid_t, std.mem.trim(u8, text, " \n"), 10) else std.c.getppid();
+        const live_pi = if (std.posix.kill(pid, @fromBackingInt(0))) |_| true else |_| false;
+        const program = if (std.mem.eql(u8, mode, "pi")) (if (live_pi) "pi" else "sh") else if (std.mem.eql(u8, mode, "idle-shell") or std.mem.eql(u8, args[7], "block:extra")) "sh" else if (std.mem.eql(u8, mode, "other-work")) "make" else if (std.mem.eql(u8, mode, "agy")) "agy" else "claude";
+        return std.json.Stringify.valueAlloc(a, .{ .foreground = .{ .pid = pid, .argv0 = program, .cwd = try std.fs.path.join(a, &.{ root, "home" }) } }, .{});
     } else if (std.mem.eql(u8, command, "new") or (std.mem.eql(u8, command, "window") and args.len > 3 and std.mem.eql(u8, args[3], "new"))) {
         if (std.mem.eql(u8, mode, "fail-before-create")) try fail(io, "synthetic failure before terminal creation\n");
         const is_group = std.mem.eql(u8, command, "new");

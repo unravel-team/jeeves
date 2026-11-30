@@ -5,9 +5,10 @@ const Runtime = @import("runtime.zig").Runtime;
 const skills = @import("skills.zig");
 const Dir = std.Io.Dir;
 const eq = std.mem.eql;
+pub const extension = @embedFile("assets/jeeves-pi.ts");
 const marker = ".jeeves-skill-setup";
 pub const Action = enum { setup, status, remove };
-const State = enum { missing, installed, unmanaged };
+const State = enum { missing, installed, outdated, unmanaged };
 
 fn kind(r: *Runtime, path: []const u8) !?std.Io.File.Kind {
     const stat = Dir.cwd().statFile(r.io, path, .{ .follow_symlinks = false }) catch |err| switch (err) {
@@ -44,12 +45,14 @@ fn loader(r: *Runtime, name: []const u8) ![]const u8 {
 }
 const Place = struct {
     path: []const u8,
+    filename: []const u8,
     guide: []const u8,
     proof: []const u8,
     name: []const u8,
     fn init(r: *Runtime, root: []const u8, name: []const u8) !Place {
         const path = try r.path(&.{ root, name });
-        return .{ .path = path, .guide = try r.path(&.{ path, "SKILL.md" }), .proof = try r.path(&.{ path, marker }), .name = name };
+        const filename = if (eq(u8, name, "jeeves-pi")) "index.ts" else "SKILL.md";
+        return .{ .path = path, .filename = filename, .guide = try r.path(&.{ path, filename }), .proof = try r.path(&.{ path, marker }), .name = name };
     }
     fn inspect(p: Place, r: *Runtime, link: ?[]const u8) !State {
         const k = try kind(r, p.path) orelse return .missing;
@@ -65,7 +68,7 @@ const Place = struct {
         var iter = dir.iterate();
         var count: usize = 0;
         while (try iter.next(r.io)) |entry| {
-            if (entry.kind != .file or !(eq(u8, entry.name, "SKILL.md") or eq(u8, entry.name, marker))) return .unmanaged;
+            if (entry.kind != .file or !(eq(u8, entry.name, p.filename) or eq(u8, entry.name, marker))) return .unmanaged;
             count += 1;
         }
         if (count != 2) return .unmanaged;
@@ -73,14 +76,28 @@ const Place = struct {
             error.StreamTooLong => return .unmanaged,
             else => return err,
         };
-        const bytes = dir.readFileAlloc(r.io, "SKILL.md", r.a, .limited(64 * 1024)) catch |err| switch (err) {
+        const bytes = dir.readFileAlloc(r.io, p.filename, r.a, .limited(64 * 1024)) catch |err| switch (err) {
             error.StreamTooLong => return .unmanaged,
             else => return err,
         };
-        return if (eq(u8, proof, try receipt(r, p.name, bytes))) .installed else .unmanaged;
+        if (!eq(u8, proof, try receipt(r, p.name, bytes))) return .unmanaged;
+        if (eq(u8, p.name, "jeeves-pi") and !eq(u8, bytes, extension)) return .outdated;
+        return .installed;
     }
 };
-fn location(r: *Runtime, action: Action, base: []const u8, rel: []const u8, legacy: bool, links: bool, out: *std.Io.Writer) !void {
+/// Only choose an installed extension if it is still the bundled version.
+pub fn installedExtension(r: *Runtime) !?[]const u8 {
+    var root = r.env.get("HOME") orelse return null;
+    if (!std.fs.path.isAbsolute(root)) return null;
+    for ([_][]const u8{ ".pi", "agent", "extensions" }) |part| {
+        root = try r.path(&.{ root, part });
+        if (try kind(r, root) != .directory) return null;
+    }
+    const p = try Place.init(r, root, "jeeves-pi");
+    if (try p.inspect(r, null) != .installed) return null;
+    return p.guide;
+}
+fn location(r: *Runtime, action: Action, base: []const u8, rel: []const u8, legacy: bool, links: bool, ext: bool, out: *std.Io.Writer) !void {
     var root = base;
     var parts = std.mem.tokenizeScalar(u8, rel, '/');
     while (parts.next()) |part| {
@@ -93,7 +110,8 @@ fn location(r: *Runtime, action: Action, base: []const u8, rel: []const u8, lega
             }
         } else if (action == .setup and !legacy) try mkdir(r, root, out);
     }
-    for (skills.names) |name| {
+    const names: []const []const u8 = if (ext) &.{"jeeves-pi"} else &skills.names;
+    for (names) |name| {
         const p = try Place.init(r, root, name);
         const link = if (links) try std.fmt.allocPrint(r.a, "../../.agents/skills/{s}", .{name}) else null;
         var state = try p.inspect(r, link);
@@ -107,7 +125,11 @@ fn location(r: *Runtime, action: Action, base: []const u8, rel: []const u8, lega
             if (!legacy and action != .status and state == .unmanaged) return r.fail("unmanaged skill: {s}", .{p.path});
             continue;
         }
-        if (action == .remove or legacy) {
+        if (state == .outdated and action == .setup) {
+            try @import("state.zig").atomicBytes(r, p.guide, extension);
+            try @import("state.zig").atomicBytes(r, p.proof, try receipt(r, p.name, extension));
+            try report(out, "updated", p.path);
+        } else if (action == .remove or legacy) {
             if (state == .missing) continue;
             if (links) {
                 try unlink(r, p.path, out);
@@ -122,7 +144,7 @@ fn location(r: *Runtime, action: Action, base: []const u8, rel: []const u8, lega
                 try Dir.cwd().symLink(r.io, dest, p.path, .{ .is_directory = true });
                 try report(out, "created", p.path);
             } else {
-                const bytes = try loader(r, name);
+                const bytes = if (ext) extension else try loader(r, name);
                 try mkdir(r, p.path, out);
                 try write(r, p.guide, bytes, out);
                 try write(r, p.proof, try receipt(r, name, bytes), out);
@@ -149,12 +171,15 @@ pub fn run(r: *Runtime, action: Action, args: []const []const u8, out: *std.Io.W
         // Treat the existing parent as the caller-selected root, not a managed directory.
         var base = std.fs.path.dirname(absolute) orelse return r.usage("invalid target", .{});
         while (try kind(r, base) == null) base = std.fs.path.dirname(base) orelse return error.FileNotFound;
-        return location(r, action, base, std.mem.trimStart(u8, absolute[base.len..], "/"), false, false, out);
+        return location(r, action, base, std.mem.trimStart(u8, absolute[base.len..], "/"), false, false, false, out);
     }
     const base = if (project) try std.process.currentPathAlloc(r.io, r.a) else r.env.get("HOME") orelse return r.fail("HOME is required for user skills", .{});
     if (!std.fs.path.isAbsolute(base)) return r.fail("skill root must be absolute", .{});
-    if (project and action == .remove) try location(r, action, base, ".claude/skills", false, true, out);
-    try location(r, action, base, ".agents/skills", false, false, out);
-    if (!(project and action == .remove)) try location(r, action, base, ".claude/skills", false, project, out);
-    if (!project) try location(r, action, base, ".pi/agent/skills", true, false, out);
+    if (project and action == .remove) try location(r, action, base, ".claude/skills", false, true, false, out);
+    try location(r, action, base, ".agents/skills", false, false, false, out);
+    if (!(project and action == .remove)) try location(r, action, base, ".claude/skills", false, project, false, out);
+    if (!project) {
+        try location(r, action, base, ".pi/agent/skills", true, false, false, out);
+        try location(r, action, base, ".pi/agent/extensions", false, false, true, out);
+    }
 }

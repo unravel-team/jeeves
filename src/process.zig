@@ -19,7 +19,7 @@ pub fn inheritedKey(key: []const u8) bool {
     for (antigravity_session_keys) |ag_key| {
         if (std.mem.eql(u8, key, ag_key)) return true;
     }
-    return std.mem.startsWith(u8, key, "PI_INTERCOM_") or
+    return std.mem.startsWith(u8, key, "PI_INTERCOM_") or std.mem.startsWith(u8, key, "JEEVES_PI_") or
         std.mem.eql(u8, key, "PI_SESSION_ID") or std.mem.eql(u8, key, "PI_SESSION_FILE") or
         std.mem.eql(u8, key, "PI_PARENT_SESSION_ID") or std.mem.eql(u8, key, "CLAUDECODE") or
         std.mem.eql(u8, key, "JEEVES_DEPUTY") or @import("worker_intercom.zig").isKey(key);
@@ -92,7 +92,7 @@ pub fn lookPath(r: *Runtime, tool: []const u8) ![]const u8 {
 }
 pub fn terminalEnv(r: *Runtime) ![][]const u8 {
     var keys: std.array_list.Managed([]const u8) = .init(r.a);
-    try keys.appendSlice(&.{ "PI_SESSION_ID", "PI_SESSION_FILE", "PI_PARENT_SESSION_ID", "CLAUDECODE", "JEEVES_DEPUTY", "JEEVES_WORKER_NAME", "JEEVES_WORKER_SESSION_ID", "JEEVES_WORKER_PID" });
+    try keys.appendSlice(&.{ "JEEVES_PI_EXTENSION", "JEEVES_PI_BIN", "JEEVES_PI_ROLE", "JEEVES_PI_HOME", "PI_SESSION_ID", "PI_SESSION_FILE", "PI_PARENT_SESSION_ID", "CLAUDECODE", "JEEVES_DEPUTY", "JEEVES_WORKER_NAME", "JEEVES_WORKER_SESSION_ID", "JEEVES_WORKER_PID" });
     try keys.appendSlice(&antigravity_session_keys);
     for (r.env.keys()) |key| if (std.mem.startsWith(u8, key, "PI_INTERCOM_")) {
         try keys.append(key);

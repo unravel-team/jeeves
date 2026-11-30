@@ -66,6 +66,7 @@ pub fn hash(bytes: []const u8) [64]u8 {
 }
 pub fn run(r: *Runtime, command: []const u8, args: []const []const u8, home: ?[]const u8, out: *std.Io.Writer) !void {
     const is_skill = std.mem.eql(u8, command, "skill");
+    if (is_skill and args.len == 2 and std.mem.eql(u8, args[0], "show") and std.mem.eql(u8, args[1], "jeeves-pi")) return out.writeAll(@import("skill_install.zig").extension);
     if (is_skill and args.len == 2 and std.mem.eql(u8, args[0], "show") and std.mem.eql(u8, args[1], "instance-guide")) return out.writeAll(@embedFile("assets/instance.md"));
     if (is_skill and args.len == 1 and (std.mem.eql(u8, args[0], "--help") or std.mem.eql(u8, args[0], "-h"))) return out.writeAll(@import("usage.zig").forCommand(.skill));
     if (is_skill and args.len > 0) {

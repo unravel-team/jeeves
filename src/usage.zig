@@ -27,7 +27,7 @@ pub fn forCommand(command: Command) []const u8 {
         .unread => "Usage: jeeves [--home PATH] unread [PROJECT] [--decisions] [--needs-you]\n",
         .housekeeping => "Usage: jeeves [--home PATH] housekeeping\n",
         .@"local-changes" => "Usage: jeeves [--home PATH] local-changes [--json] [--commits]\n",
-        .skill => "Usage: jeeves skill show NAME | {setup|status|remove} [--project | --target PATH]\n",
+        .skill => "Usage: jeeves skill show NAME (including jeeves-pi) | {setup|status|remove} [--project | --target PATH]\n",
         .prompt => "Usage: jeeves [--home PATH] prompt show worker-brief\n",
         .help => "Usage: jeeves help\n",
         .version => "Usage: jeeves version\n",

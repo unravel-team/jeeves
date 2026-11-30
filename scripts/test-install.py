@@ -28,6 +28,7 @@ TAG = "v0.4.123"
 FAKE_CURL = r'''#!/bin/sh
 set -eu
 printf '%s\n' "$*" >> "$TEST_LOG"
+[ "$TEST_FAULT" != private ] || exit 22
 while [ "$1" != -o ]; do shift; done
 dest=$2
 shift 2
@@ -73,6 +74,7 @@ class ReleaseInstaller(unittest.TestCase):
             cases = [
                 dict(name="mac-arm-shasum", arch="arm64", hash_tool="shasum"),
                 dict(name="fresh-install", arch="arm64", fresh=True),
+                dict(name="private-release", fault="private", fresh=True),
                 dict(name="mac-intel-refused", arch="x86_64", message="Intel macOS and Linux"),
                 dict(name="mac-arm-pinned", tag=TAG),
                 dict(name="mac-arm-on-path", on_path=True),
@@ -80,7 +82,7 @@ class ReleaseInstaller(unittest.TestCase):
                 dict(name="missing-checksum", fault="missing-checksum", message="Missing or duplicate checksum"),
                 dict(name="duplicate-checksum", fault="duplicate-checksum", message="Missing or duplicate checksum"),
                 dict(name="invalid-checksum", fault="invalid-checksum", message="Invalid SHA-256 checksum"),
-                dict(name="missing-curl", fault="missing-curl", message="curl is required"),
+                dict(name="missing-curl", fault="missing-curl", message="gh auth login"),
                 dict(name="no-release", fault="no-release", message="Cannot find the latest release"),
                 dict(name="download-failed", fault="download-failed", message="Cannot download"),
                 dict(name="linux-arm-no-gh", system="Linux", arch="aarch64", fault="missing-curl", message="Intel macOS and Linux"),
@@ -113,6 +115,19 @@ class ReleaseInstaller(unittest.TestCase):
         (tools / hash_tool).symlink_to(tool)
         if case.get("fault") != "missing-curl":
             executable(tools / "curl", FAKE_CURL)
+        if case.get("fault") == "private":
+            executable(tools / "gh", '''#!/bin/sh
+set -eu
+printf '%s\\n' "$*" >> "$TEST_LOG"
+case "$*" in
+    'api repos/unravel-team/jeeves/releases/latest --jq .tag_name') echo v0.4.123 ;;
+    'api repos/unravel-team/jeeves/releases/tags/v0.4.123 --jq .assets[] | select(.name == "jeeves_0.4.123_darwin_arm64.tar.gz") | .id') echo 17 ;;
+    'api repos/unravel-team/jeeves/releases/tags/v0.4.123 --jq .assets[] | select(.name == "SHA256SUMS") | .id') echo 18 ;;
+    'api -H Accept: application/octet-stream repos/unravel-team/jeeves/releases/assets/17') cp "$TEST_ASSETS/jeeves_0.4.123_darwin_arm64.tar.gz" /dev/stdout ;;
+    'api -H Accept: application/octet-stream repos/unravel-team/jeeves/releases/assets/18') cp "$TEST_ASSETS/SHA256SUMS" /dev/stdout ;;
+    *) exit 1 ;;
+esac
+''')
         executable(tools / "uname", '#!/bin/sh\ncase $1 in -s) printf "%s\\n" "$TEST_OS" ;; -m) printf "%s\\n" "$TEST_ARCH" ;; *) exit 1 ;; esac\n')
         installed = home / ".local/bin/jeeves"
         original = b"original executable\n"

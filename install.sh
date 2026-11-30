@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Unravel.tech, Vedang Manerikar
-# Public GitHub release installer. No sudo or user configuration.
+# GitHub release installer. No sudo or user configuration.
 set -eu
 
 fail() {
@@ -15,14 +15,24 @@ case "$(uname -s):$(uname -m)" in
     *) fail 'Jeeves requires Apple Silicon macOS. Intel macOS and Linux are not supported.' ;;
 esac
 
-command -v curl >/dev/null 2>&1 || fail 'curl is required for HTTPS downloads.'
+export GH_PROMPT_DISABLED=1 GH_HOST=github.com
+public_get() {
+    curl --disable --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 180 -fsSL "$@" 2>/dev/null
+}
+access='For a private repository, run gh auth login and check that your account has read access.'
 repo=${JEEVES_REPO:-unravel-team/jeeves}
 base=https://github.com/$repo/releases
-if [ "$#" -eq 1 ]; then
-    tag=$1
+case $repo in -*|*..*|*[!A-Za-z0-9_./-]*|*/*/*|/*|*/) fail 'Expected JEEVES_REPO=owner/repository.' ;; */*) ;; *) fail 'Expected JEEVES_REPO=owner/repository.' ;; esac
+api="repos/$repo/releases"
+mode=${1:-}
+if [ -n "$mode" ] && [ "$mode" != --latest ]; then
+    tag=$mode
 else
-    latest=$(curl --proto '=https' --proto-redir '=https' -fsSL -o /dev/null -w '%{url_effective}' "$base/latest") || fail 'Cannot find the latest release.'
-    case $latest in "$base/tag/"*) tag=${latest##*/} ;; *) fail 'Cannot find the latest release tag.' ;; esac
+    latest=$(public_get -o /dev/null -w '%{url_effective}' "$base/latest") || latest=
+    case $latest in
+        "$base/tag/"*) tag=${latest##*/} ;;
+        *) tag=$(gh api "$api/latest" --jq .tag_name 2>/dev/null) || fail "Cannot find the latest release. $access" ;;
+    esac
 fi
 case $tag in
     v[0-9]*.[0-9]*.[0-9]*) ;;
@@ -33,6 +43,7 @@ case $version in
     *[!0-9.]*|*..*|*.) fail 'Release tags must contain v followed by three numeric parts.' ;;
 esac
 [ "$(printf '%s' "$version" | awk -F. '{print NF}')" -eq 3 ] || fail 'Release tags must contain v followed by three numeric parts.'
+if [ "$mode" = --latest ]; then printf '%s\n' "$tag"; exit 0; fi
 asset=jeeves_${version}_darwin_arm64.tar.gz
 
 [ -n "${HOME:-}" ] || fail 'HOME is not set.'
@@ -53,7 +64,11 @@ trap cleanup 0
 trap 'exit 1' HUP INT TERM
 
 for file in "$asset" SHA256SUMS; do
-    curl --proto '=https' --proto-redir '=https' -fsSL -o "$work/$file" "$base/download/$tag/$file" || fail "Cannot download $file for $tag."
+    if ! public_get -o "$work/$file" "$base/download/$tag/$file"; then
+        id=$(gh api "$api/tags/$tag" --jq ".assets[] | select(.name == \"$file\") | .id" 2>/dev/null) || fail "Cannot download $file. $access"
+        case $id in ''|*[!0-9]*) fail "No unique asset ID for $file." ;; esac
+        gh api -H 'Accept: application/octet-stream' "$api/assets/$id" > "$work/$file" || fail "Cannot download $file. $access"
+    fi
 done
 expected=$(awk -v asset="$asset" '$2 == asset {print $1; count++} END {if (count != 1) exit 1}' "$work/SHA256SUMS") || fail "Missing or duplicate checksum for $asset."
 [ "${#expected}" -eq 64 ] || fail 'Invalid SHA-256 checksum.'
@@ -67,10 +82,11 @@ actual=${actual%% *}
 [ "$actual" = "$expected" ] || fail "SHA-256 mismatch for $asset. Nothing was installed."
 
 commands='jeeves jeeves-spring-clean jeeves-session-learning'
-bindir=$HOME/.local/bin
+bindir=${BINDIR:-$HOME/.local/bin}
 mkdir -p "$bindir"
 staged=$(mktemp -d "$bindir/.jeeves.XXXXXXXX")
 for name in $commands; do
+    [ ! -d "$bindir/$name" ] || fail "Destination is a directory: $bindir/$name"
     tar -xOzf "$work/$asset" "$name" > "$staged/$name" || fail "Cannot extract $name."
     [ -s "$staged/$name" ] || fail "Missing executable: $name."
     chmod 0755 "$staged/$name"
@@ -78,7 +94,7 @@ done
 for name in $commands; do
     mv -f "$staged/$name" "$bindir/$name"
 done
-printf 'Installed %s in %s\n' "$tag" "$bindir"
+printf 'Installed %s in %s\nTo install the bundled agent guides, run: jeeves skill setup\n' "$tag" "$bindir"
 case :${PATH:-}: in
     *:"$bindir":*) ;;
     *) printf 'Warning: %s is not on PATH. Add it to your shell PATH before using jeeves.\n' "$bindir" >&2 ;;

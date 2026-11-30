@@ -57,6 +57,8 @@ Your Jeeves home holds your ledger, reports, rules, and configuration. None belo
 
 ## License
 
+See [NOTICE](NOTICE) for the terms that cover the Unicode ranges derived from Go.
+
 The project is licensed under the [GNU General Public License](LICENSE), version 3 or (at your option) any later version.
 SPDX-License-Identifier: `GPL-3.0-or-later`.
 

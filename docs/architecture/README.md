@@ -110,6 +110,8 @@ these documents.
 3. Regenerate deliberately, render, inspect the PNGs, and build both pages.
    The inliner checks paths and resources, not whether prose is true.
 4. Run `make format`, `make check`, and `make test`, in that order.
+The optional browser renderer loads React, React DOM, Excalidraw, and its font assets from a CDN. The renderer uses those assets to produce the diagram PNGs. Jeeves does not include the browser libraries in its release archives.
+
 Normal quality gates do not render diagrams or fetch diagram dependencies.
 No documentation command installs Jeeves, starts a manager, publishes a release,
 or updates a live home. Commit documentation in small `docs(architecture)`

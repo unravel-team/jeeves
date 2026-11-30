@@ -25,7 +25,7 @@ for line in lines:
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest
     with tarfile.open(archive, "r:gz") as tar:
         members = tar.getmembers()
-        assert {member.name for member in members} == {"jeeves", "jeeves-spring-clean", "jeeves-session-learning", "LICENSE"}
+        assert {member.name for member in members} == {"jeeves", "jeeves-spring-clean", "jeeves-session-learning", "LICENSE", "NOTICE"}
         binary, license = tar.getmember("jeeves"), tar.getmember("LICENSE")
         assert binary.isfile() and binary.mode == 0o755
         for helper_name in ("jeeves-spring-clean", "jeeves-session-learning"):

@@ -4,8 +4,7 @@ const std = @import("std");
 const Runtime = @import("runtime.zig").Runtime;
 const Instance = @import("instance.zig").Instance;
 const template = @import("template.zig");
-const state = @import("state.zig");
-const names = [_][]const u8{ "tell-jeeves", "housekeeping", "local-changes", "spring-clean" };
+pub const names = [_][]const u8{ "tell-jeeves", "housekeeping", "local-changes", "spring-clean" };
 
 const vcs = @import("vcs.zig");
 pub fn toolCommand(i: Instance) ![]const u8 {
@@ -65,66 +64,13 @@ pub fn hash(bytes: []const u8) [64]u8 {
     std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
     return std.fmt.bytesToHex(digest, .lower);
 }
-fn setupOne(r: *Runtime, target: []const u8, owner: []const u8, name: []const u8, content: []const u8) !void {
-    const asset = try r.path(&.{ owner, &hash(content), name });
-    const link = try r.path(&.{ target, name });
-    const st = std.Io.Dir.cwd().statFile(r.io, link, .{ .follow_symlinks = false }) catch |err| switch (err) {
-        error.FileNotFound => null,
-        else => return err,
-    };
-    if (st) |s| {
-        if (s.kind != .sym_link) return r.fail("unrelated skill destination: {s}", .{link});
-        var buffer: [std.fs.max_path_bytes]u8 = undefined;
-        const len = std.Io.Dir.cwd().readLink(r.io, link, &buffer) catch |err| return r.failPath("readlink", link, err);
-        const old = try r.path(&.{ target, buffer[0..len] });
-        const parent = std.fs.path.dirname(old) orelse "";
-        if (!std.mem.eql(u8, std.fs.path.dirname(parent) orelse "", owner) or !std.mem.eql(u8, std.fs.path.basename(old), name)) return r.fail("unrelated skill link: {s}", .{link});
-        const prior = (try r.read(try r.path(&.{ old, "SKILL.md" }))) orelse return r.fail("cannot verify managed skill: {s}", .{old});
-        if (!std.mem.eql(u8, std.fs.path.basename(parent), &hash(prior))) return r.fail("managed skill was modified: {s}", .{old});
-    }
-    const path = try r.path(&.{ asset, "SKILL.md" });
-    if (try r.read(path)) |prior| {
-        if (!std.mem.eql(u8, prior, content)) return r.fail("managed skill was modified: {s}", .{path});
-    } else try state.atomicBytes(r, path, content);
-    try state.privateDir(r, target);
-    std.Io.Dir.cwd().symLinkAtomic(r.io, asset, link, .{ .is_directory = true }) catch |err| return r.failPath("symlink", link, err);
-}
 pub fn run(r: *Runtime, command: []const u8, args: []const []const u8, home: ?[]const u8, out: *std.Io.Writer) !void {
     const is_skill = std.mem.eql(u8, command, "skill");
     if (is_skill and args.len == 2 and std.mem.eql(u8, args[0], "show") and std.mem.eql(u8, args[1], "instance-guide")) return out.writeAll(@embedFile("assets/instance.md"));
-    if (is_skill and args.len > 0 and std.mem.eql(u8, args[0], "setup")) {
-        var target: []const u8 = "";
-        var n: usize = 1;
-        while (n < args.len) : (n += 1) {
-            const raw = args[n];
-            if (std.mem.eql(u8, raw, "--") and n + 1 == args.len) break;
-            if (!std.mem.startsWith(u8, raw, "-")) return r.fail("unexpected arguments", .{});
-            const flag = std.mem.trimStart(u8, raw, "-");
-            const eq = std.mem.indexOfScalar(u8, flag, '=');
-            const key = if (eq) |at| flag[0..at] else flag;
-            if (std.mem.eql(u8, key, "help") or std.mem.eql(u8, key, "h")) {
-                r.prelude = @import("usage.zig").forCommand(.skill);
-                return r.fail("help requested", .{});
-            }
-            if (!std.mem.eql(u8, key, "target")) return @import("cli.zig").flagError(r, .skill, "unknown flag --{s}", .{key});
-            target = if (eq) |at| flag[at + 1 ..] else value: {
-                n += 1;
-                if (n == args.len) return @import("cli.zig").flagError(r, .skill, "flag --target requires a value", .{});
-                break :value args[n];
-            };
-        }
-        if (target.len == 0) return r.fail("--target PATH is required", .{});
-        target = try @import("instance.zig").resolvePath(r, try std.process.currentPathAlloc(r.io, r.a), target);
-        const owner = try std.mem.concat(r.a, u8, &.{ target, ".jeeves-assets" });
-        const held = try state.lock(r, try r.path(&.{ owner, "setup.lock" }), true);
-        defer held.close(r.io);
-        var links: std.json.ObjectMap = .{};
-        for (names) |name| {
-            try setupOne(r, target, owner, name, try skill(r, name, null));
-            try links.put(r.a, name, .{ .string = try r.path(&.{ target, name }) });
-        }
-        try std.json.Stringify.value(.{ .skills = std.json.Value{ .object = links }, .target = target }, .{}, out);
-        return out.writeByte('\n');
+    if (is_skill and args.len == 1 and (std.mem.eql(u8, args[0], "--help") or std.mem.eql(u8, args[0], "-h"))) return out.writeAll(@import("usage.zig").forCommand(.skill));
+    if (is_skill and args.len > 0) {
+        if (std.meta.stringToEnum(@import("skill_install.zig").Action, args[0])) |action|
+            return @import("skill_install.zig").run(r, action, args[1..], out);
     }
     if (args.len != 2 or !std.mem.eql(u8, args[0], "show")) return r.fail("usage: {s} show NAME", .{command});
     const i: ?Instance = if (home != null or !is_skill) try @import("instance.zig").resolve(r, home) else null;

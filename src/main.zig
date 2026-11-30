@@ -39,7 +39,7 @@ const help =
     \\  worker       launch | list | stop; manage visible workers with receipts and cwd locks.
     \\  housekeeping Inventory terminal tabs and configured jj workspaces or Git worktrees (no cleanup).
     \\  local-changes Report tracked local-only commits; --json or --commits.
-    \\  skill        show NAME | setup --target PATH (instance-neutral links).
+    \\  skill        show NAME | setup | status | remove (local agent skills).
     \\  prompt       show worker-brief (rendered for the selected instance).
     \\  intake       File an inbox request, never launch work.
     \\               --track | --drive | --drop --title TEXT --brief TEXT|- [--words TEXT]

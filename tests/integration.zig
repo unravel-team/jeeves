@@ -351,8 +351,7 @@ fn skills(h: *Harness) !void {
 fn skillInstall(h: *Harness) !void {
     const target = try h.path("output/skills");
     _ = try h.run(&.{ "skill", "setup", "--target", target }, "", 0);
-    const guide = try h.run(&.{ "skill", "show", "tell-jeeves" }, "", 0);
-    try equal(guide.stdout, try h.read("output/skills/tell-jeeves/SKILL.md"));
+    try contains(try h.read("output/skills/tell-jeeves/SKILL.md"), "jeeves skill show tell-jeeves");
     _ = try h.run(&.{ "skill", "setup", "--target", target }, "", 0);
     try Dir.cwd().writeFile(h.io, .{ .sub_path = try h.path("output/skills/tell-jeeves/SKILL.md"), .data = "operator edit\n" });
     _ = try h.run(&.{ "skill", "setup", "--target", target }, "", 2);

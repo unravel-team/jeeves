@@ -461,12 +461,74 @@ class CLI(unittest.TestCase):
         self.run_cli("skill", "setup", "--target", str(target))
         path = target / "tell-jeeves" / "SKILL.md"
         shown = self.run_cli("skill", "show", "tell-jeeves")
-        self.assertEqual(shown, path.read_bytes())
+        self.assertIn(b"jeeves skill show tell-jeeves", path.read_bytes())
+        self.assertLess(path.stat().st_size, len(shown))
         self.assertIn(b"--home HOME", shown)
         self.run_cli("skill", "setup", "--target", str(target))
         path.write_text("operator edit")
         self.run_cli("skill", "setup", "--target", str(target), code=2)
         self.assertEqual("operator edit", path.read_text())
+
+    def test_user_skill_lifecycle_and_legacy_cleanup(self):
+        env = dict(self.env, PATH="", JEEVES_HOME=str(self.root / "no-instance"))
+        def skill(*args, **kwargs):
+            return self.run_cli("skill", *args, env=env, **kwargs).decode()
+
+        for command in ("setup", "status", "remove", "show"):
+            self.assertIn(command, skill("--help"))
+        shared = self.root / ".agents/skills/tell-jeeves"
+        claude = self.root / ".claude/skills/tell-jeeves"
+        legacy = self.root / ".pi/agent/skills/tell-jeeves"
+        self.assertIn(f"missing: {shared}", skill("status"))
+        self.assertFalse(shared.parent.parent.exists())
+        installed = skill("setup")
+        for directory in (shared, claude):
+            self.assertFalse(directory.is_symlink())
+            self.assertIn(str(directory / "SKILL.md"), installed)
+        self.assertFalse((shared / "SKILL.md").samefile(claude / "SKILL.md"))
+        self.assertIn(f"installed: {claude}", skill("status"))
+        self.assertEqual("", skill("setup"))
+        legacy.parent.mkdir(parents=True)
+        shared.rename(legacy)
+        unrelated = legacy.parent / "spring-clean"
+        unrelated.mkdir()
+        (unrelated / "SKILL.md").write_text("not managed")
+        self.assertIn(f"legacy installed: {legacy}", skill("status"))
+        result = skill("setup")
+        self.assertIn(f"removed: {legacy}", result)
+        self.assertIn(f"legacy unmanaged: {unrelated}", result)
+        self.assertFalse(legacy.exists())
+        shared.rename(legacy)
+        self.assertIn(f"removed: {legacy}", skill("remove"))
+        self.assertFalse(claude.exists())
+        self.assertFalse(legacy.exists())
+        self.assertEqual("not managed", (unrelated / "SKILL.md").read_text())
+
+    def test_project_skill_links_and_ownership(self):
+        project = self.root / "project"
+        project.mkdir()
+        def skill(action, **kwargs):
+            return self.run_cli("skill", action, "--project", cwd=project, **kwargs)
+
+        skill("setup")
+        directory = project / ".agents/skills/tell-jeeves"
+        link = project / ".claude/skills/tell-jeeves"
+        self.assertFalse(link.readlink().is_absolute())
+        self.assertEqual(directory, link.resolve())
+        self.assertIn(str(link).encode(), skill("remove"))
+        self.assertFalse(link.is_symlink())
+        self.assertFalse(directory.exists())
+        skill("setup")
+        (directory / "notes").write_text("mine")
+        self.assertIn(f"unmanaged: {directory}".encode(), skill("status"))
+        skill("remove", code=2)
+        self.assertEqual("mine", (directory / "notes").read_text())
+        (directory / "notes").unlink()
+        link.unlink()
+        link.symlink_to(self.root)
+        skill("setup", code=2)
+        skill("remove", code=2)
+        self.assertEqual(self.root, link.readlink())
 
     def test_drop_files_inbox_label_words_project_and_event_only(self):
         self.config["operator"] = {"name": "Synthetic Operator"}

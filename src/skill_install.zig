@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+const std = @import("std");
+const Runtime = @import("runtime.zig").Runtime;
+const skills = @import("skills.zig");
+const Dir = std.Io.Dir;
+const eq = std.mem.eql;
+const marker = ".jeeves-skill-setup";
+pub const Action = enum { setup, status, remove };
+const State = enum { missing, installed, unmanaged };
+
+fn kind(r: *Runtime, path: []const u8) !?std.Io.File.Kind {
+    const stat = Dir.cwd().statFile(r.io, path, .{ .follow_symlinks = false }) catch |err| switch (err) {
+        error.FileNotFound => return null,
+        else => return r.failPath("inspect", path, err),
+    };
+    return stat.kind;
+}
+fn report(out: *std.Io.Writer, label: []const u8, path: []const u8) !void {
+    try out.print("{s}: {s}\n", .{ label, path });
+    try out.flush();
+}
+fn mkdir(r: *Runtime, path: []const u8, out: *std.Io.Writer) !void {
+    try Dir.cwd().createDir(r.io, path, .default_dir);
+    try report(out, "created", path);
+}
+fn write(r: *Runtime, path: []const u8, bytes: []const u8, out: *std.Io.Writer) !void {
+    const f = try Dir.cwd().createFile(r.io, path, .{ .exclusive = true });
+    defer f.close(r.io);
+    try f.writeStreamingAll(r.io, bytes);
+    try report(out, "created", path);
+}
+fn unlink(r: *Runtime, path: []const u8, out: *std.Io.Writer) !void {
+    try Dir.cwd().deleteFile(r.io, path);
+    try report(out, "removed", path);
+}
+fn receipt(r: *Runtime, name: []const u8, bytes: []const u8) ![]const u8 {
+    return std.fmt.allocPrint(r.a, "Installed by jeeves skill setup: {s}\nSHA256 {s}\n", .{ name, skills.hash(bytes) });
+}
+fn loader(r: *Runtime, name: []const u8) ![]const u8 {
+    const full = try skills.skill(r, name, null);
+    const end = std.mem.indexOf(u8, full, "\n---\n") orelse unreachable;
+    return std.fmt.allocPrint(r.a, "{s}\n<!-- Managed by jeeves skill setup -->\nRun `jeeves skill show {s}` and follow the printed guide.\n", .{ full[0 .. end + 5], name });
+}
+const Place = struct {
+    path: []const u8,
+    guide: []const u8,
+    proof: []const u8,
+    name: []const u8,
+    fn init(r: *Runtime, root: []const u8, name: []const u8) !Place {
+        const path = try r.path(&.{ root, name });
+        return .{ .path = path, .guide = try r.path(&.{ path, "SKILL.md" }), .proof = try r.path(&.{ path, marker }), .name = name };
+    }
+    fn inspect(p: Place, r: *Runtime, link: ?[]const u8) !State {
+        const k = try kind(r, p.path) orelse return .missing;
+        if (link) |dest| {
+            if (k != .sym_link) return .unmanaged;
+            var buf: [Dir.max_path_bytes]u8 = undefined;
+            const n = try Dir.cwd().readLink(r.io, p.path, &buf);
+            return if (eq(u8, dest, buf[0..n])) .installed else .unmanaged;
+        }
+        if (k != .directory) return .unmanaged;
+        var dir = try Dir.cwd().openDir(r.io, p.path, .{ .iterate = true, .follow_symlinks = false });
+        defer dir.close(r.io);
+        var iter = dir.iterate();
+        var count: usize = 0;
+        while (try iter.next(r.io)) |entry| {
+            if (entry.kind != .file or !(eq(u8, entry.name, "SKILL.md") or eq(u8, entry.name, marker))) return .unmanaged;
+            count += 1;
+        }
+        if (count != 2) return .unmanaged;
+        const proof = dir.readFileAlloc(r.io, marker, r.a, .limited(256)) catch |err| switch (err) {
+            error.StreamTooLong => return .unmanaged,
+            else => return err,
+        };
+        const bytes = dir.readFileAlloc(r.io, "SKILL.md", r.a, .limited(64 * 1024)) catch |err| switch (err) {
+            error.StreamTooLong => return .unmanaged,
+            else => return err,
+        };
+        return if (eq(u8, proof, try receipt(r, p.name, bytes))) .installed else .unmanaged;
+    }
+};
+fn location(r: *Runtime, action: Action, base: []const u8, rel: []const u8, legacy: bool, links: bool, out: *std.Io.Writer) !void {
+    var root = base;
+    var parts = std.mem.tokenizeScalar(u8, rel, '/');
+    while (parts.next()) |part| {
+        root = try r.path(&.{ root, part });
+        if (try kind(r, root)) |k| {
+            if (k != .directory) {
+                try report(out, if (legacy) "legacy unmanaged" else "unmanaged", root);
+                if (legacy or action == .status) return;
+                return r.fail("unmanaged skill ancestor: {s}", .{root});
+            }
+        } else if (action == .setup and !legacy) try mkdir(r, root, out);
+    }
+    for (skills.names) |name| {
+        const p = try Place.init(r, root, name);
+        const link = if (links) try std.fmt.allocPrint(r.a, "../../.agents/skills/{s}", .{name}) else null;
+        var state = try p.inspect(r, link);
+        if (links and state == .installed) {
+            const canonical = try Place.init(r, try r.path(&.{ base, ".agents/skills" }), name);
+            if (try kind(r, try r.path(&.{ base, ".agents" })) != .directory or try kind(r, try r.path(&.{ base, ".agents/skills" })) != .directory or try canonical.inspect(r, null) != .installed) state = .unmanaged;
+        }
+        if (action == .status or state == .unmanaged) {
+            const label = if (legacy) try std.fmt.allocPrint(r.a, "legacy {s}", .{@tagName(state)}) else @tagName(state);
+            try report(out, label, p.path);
+            if (!legacy and action != .status and state == .unmanaged) return r.fail("unmanaged skill: {s}", .{p.path});
+            continue;
+        }
+        if (action == .remove or legacy) {
+            if (state == .missing) continue;
+            if (links) {
+                try unlink(r, p.path, out);
+                continue;
+            }
+            try unlink(r, p.guide, out);
+            try unlink(r, p.proof, out);
+            try Dir.cwd().deleteDir(r.io, p.path);
+            try report(out, "removed", p.path);
+        } else if (state == .missing) {
+            if (link) |dest| {
+                try Dir.cwd().symLink(r.io, dest, p.path, .{ .is_directory = true });
+                try report(out, "created", p.path);
+            } else {
+                const bytes = try loader(r, name);
+                try mkdir(r, p.path, out);
+                try write(r, p.guide, bytes, out);
+                try write(r, p.proof, try receipt(r, name, bytes), out);
+            }
+        }
+    }
+}
+pub fn run(r: *Runtime, action: Action, args: []const []const u8, out: *std.Io.Writer) !void {
+    var project = false;
+    var target: ?[]const u8 = null;
+    var i: usize = 0;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
+        if (eq(u8, arg, "--help") or eq(u8, arg, "-h")) return @import("cli.zig").flagError(r, .skill, "help requested", .{});
+        if (eq(u8, arg, "--project") and !project) project = true else if (eq(u8, arg, "--target") and i + 1 < args.len and target == null) {
+            i += 1;
+            target = args[i];
+        } else if (std.mem.startsWith(u8, arg, "--target=") and target == null) target = arg[9..] else return @import("cli.zig").flagError(r, .skill, "unexpected argument: {s}", .{arg});
+    }
+    if (target) |t| {
+        if (project or t.len == 0) return r.fail("specify one skill destination", .{});
+        const absolute = try @import("instance.zig").resolvePath(r, try std.process.currentPathAlloc(r.io, r.a), t);
+        // Treat the existing parent as the caller-selected root, not a managed directory.
+        var base = std.fs.path.dirname(absolute) orelse return r.fail("invalid target", .{});
+        while (try kind(r, base) == null) base = std.fs.path.dirname(base) orelse return error.FileNotFound;
+        return location(r, action, base, std.mem.trimStart(u8, absolute[base.len..], "/"), false, false, out);
+    }
+    const base = if (project) try std.process.currentPathAlloc(r.io, r.a) else r.env.get("HOME") orelse return r.fail("HOME is required for user skills", .{});
+    if (!std.fs.path.isAbsolute(base)) return r.fail("skill root must be absolute", .{});
+    if (project and action == .remove) try location(r, action, base, ".claude/skills", false, true, out);
+    try location(r, action, base, ".agents/skills", false, false, out);
+    if (!(project and action == .remove)) try location(r, action, base, ".claude/skills", false, project, out);
+    if (!project) try location(r, action, base, ".pi/agent/skills", true, false, out);
+}

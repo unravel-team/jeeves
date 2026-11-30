@@ -1676,6 +1676,12 @@ fn workerLifecycle(h: *Harness) !void {
     }, "", 0)).stdout);
     try equal("launched", launched.object.get("phase").?.string);
     try equal("worker-a", launched.object.get("name").?.string);
+    const saved = try json(h.a, try h.read("state/workers/runs/worker-a.json"));
+    for ([_][]const u8{ "command_started_at", "dispatch_started_at", "dispatch_finished_at", "command_finished_at", "receipt_published_at", "dispatch_elapsed_ms", "elapsed_ms" }) |field| {
+        const observed = launched.object.get(field) orelse return error.MissingLaunchTiming;
+        if (observed == .null or !std.meta.eql(observed, saved.object.get(field).?)) return error.InvalidLaunchTiming;
+    }
+    if (launched.object.get("dispatch_elapsed_ms").?.integer > launched.object.get("elapsed_ms").?.integer) return error.InvalidDispatchDuration;
     const project_id = launched.object.get("session_id").?.string;
     if (std.mem.eql(u8, project_id, "session:1")) return error.WorkerInManagerSession;
     try equal("worker-a", launched.object.get("title").?.string);

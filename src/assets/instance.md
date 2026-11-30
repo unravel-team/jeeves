@@ -326,6 +326,8 @@ A missing marker or an error after creation retains known IDs in `terminal-pendi
 and `terminal-launches/<token>/launch.json`.
 It sends no more input and blocks further launches until operator inspection resolves the record.
 This brake does not expire with the normal startup grace period.
+Worker launch receipts and intercom command responses report Unix seconds for correlation and monotonic milliseconds for durations. `command_started_at` marks CLI entry, after any external approval. Launch `dispatch_started_at`, `dispatch_finished_at` and `dispatch_elapsed_ms` span the terminal adapter call. For intercom these fields span socket connect through broker response, not recipient action. `command_finished_at` and `elapsed_ms` mark result preparation, immediately before the final receipt or output write. `receipt_published_at` timestamps the final receipt as it goes to the atomic writer. These are not measurements of the approval interval, final filesystem flush, process exit or model readiness.
+
 A marker proves launcher execution, not a ready model or completed work.
 Live Herdr acceptance remains a separate approved disposable-session test.
 The fake transport and test-owned PTY tests do not prove Herdr timing or focus behavior.

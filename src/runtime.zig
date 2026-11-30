@@ -32,6 +32,19 @@ pub const DiagnosticGuard = struct {
     }
 };
 
+pub const Timer = struct {
+    started_at: f64,
+    tick: std.Io.Timestamp,
+
+    pub fn start(io: std.Io) Timer {
+        return .{ .started_at = @as(f64, @floatFromInt(std.Io.Timestamp.now(io, .real).nanoseconds)) / 1e9, .tick = .now(io, .boot) };
+    }
+
+    pub fn elapsed(t: Timer, io: std.Io) i64 {
+        return t.tick.durationTo(.now(io, .boot)).toMilliseconds();
+    }
+};
+
 /// One command owns an arena. Domain results and diagnostics live until exit.
 pub const Runtime = struct {
     a: std.mem.Allocator,
@@ -39,6 +52,8 @@ pub const Runtime = struct {
     env: *const std.process.Environ.Map,
     diagnostic: ?[]const u8 = null,
     prelude: ?[]const u8 = null,
+    command_timer: ?Timer = null,
+    report_timing: bool = false,
 
     pub fn guardDiagnostic(r: *Runtime) DiagnosticGuard {
         const saved = r.diagnostic;

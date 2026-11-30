@@ -39,6 +39,8 @@ fn readStdinText(r: *Runtime) ![]const u8 {
 
 fn nativeClient(i: Instance, sub: []const u8, rest: []const []const u8, out: *std.Io.Writer) !void {
     const r = i.r;
+    const command = r.command_timer.?;
+    r.report_timing = true;
     var to: ?[]const u8 = null;
     var id: ?[]const u8 = null;
     var text_val: ?[]const u8 = null;
@@ -85,15 +87,26 @@ fn nativeClient(i: Instance, sub: []const u8, rest: []const []const u8, out: *st
     }
     req.token = (try r.read(try i.state("intercom/session.token"))) orelse return r.fail("the Jeeves intercom listener is not running; start `jeeves intercom listen` first", .{});
     const addr = try wire.address(i);
+    const dispatch = @import("runtime.zig").Timer.start(r.io);
     const stream = addr.connect(r.io) catch return r.fail("the Jeeves intercom listener is not running; start `jeeves intercom listen` first", .{});
     defer stream.close(r.io);
     try wire.write(stream, r.io, try wire.json(r.a, req));
     var rb: [4096]u8 = undefined;
     var reader = stream.reader(r.io, &rb);
     const trimmed = try wire.firstLine(&reader.interface, r.a, r.io);
-    const parsed = r.json(std.json.Value, trimmed) catch return r.fail("invalid listener response: {s}", .{trimmed[0..@min(200, trimmed.len)]});
+    const dispatch_ms = dispatch.elapsed(r.io);
+    const dispatch_end = r.now();
+    var parsed = r.json(std.json.Value, trimmed) catch return r.fail("invalid listener response: {s}", .{trimmed[0..@min(200, trimmed.len)]});
     if (!(parsed == .object and parsed.object.contains("error") and @import("cli.zig").wantsJson(rest))) {
-        try out.writeAll(trimmed);
+        if (parsed == .object) {
+            try parsed.object.put(r.a, "command_started_at", .{ .float = command.started_at });
+            try parsed.object.put(r.a, "dispatch_started_at", .{ .float = dispatch.started_at });
+            try parsed.object.put(r.a, "dispatch_finished_at", .{ .float = dispatch_end });
+            try parsed.object.put(r.a, "dispatch_elapsed_ms", .{ .integer = dispatch_ms });
+            try parsed.object.put(r.a, "command_finished_at", .{ .float = r.now() });
+            try parsed.object.put(r.a, "elapsed_ms", .{ .integer = command.elapsed(r.io) });
+            try std.json.Stringify.value(parsed, .{}, out);
+        } else try out.writeAll(trimmed);
         try out.writeByte('\n');
         try out.flush();
     }

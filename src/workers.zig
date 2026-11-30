@@ -38,6 +38,13 @@ pub const Receipt = struct {
     window_id: []const u8 = "",
     block_id: []const u8 = "",
     started_at: f64 = 0,
+    command_started_at: ?f64 = null,
+    command_finished_at: ?f64 = null,
+    elapsed_ms: ?i64 = null,
+    dispatch_started_at: ?f64 = null,
+    dispatch_finished_at: ?f64 = null,
+    dispatch_elapsed_ms: ?i64 = null,
+    receipt_published_at: ?f64 = null,
     note: []const u8 = "",
 };
 
@@ -146,6 +153,8 @@ fn validateLabel(r: *Runtime, flag: []const u8, label: []const u8) !void {
 
 pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     const r = i.r;
+    const command = r.command_timer.?;
+    r.report_timing = true;
     try validName(r, opts.name);
     if (std.mem.trim(u8, opts.task, " \t\r\n").len == 0) return r.usage("--task is required", .{});
     if (opts.cwd.len == 0) return r.usage("--cwd is required", .{});
@@ -214,6 +223,7 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         .agent_session_id = agent_session_id,
         .terminal = terminal.owned,
         .session_id = sid,
+        .command_started_at = command.started_at,
         .started_at = r.now(),
         .note = "Launch intent; no terminal creation has been confirmed.",
     };
@@ -228,7 +238,11 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         try @import("process.zig").terminalEnv(r),
         try agents.workerArgvWithRules(i, i.config.agents.worker, opts.name, agent_session_id, prompt, rules_dir),
     });
+    const dispatch = @import("runtime.zig").Timer.start(r.io);
+    receipt.dispatch_started_at = dispatch.started_at;
     var created = try terminal.launch(.{ .group = sid, .group_label = label, .label = title, .cwd = cwd, .argv = payload });
+    receipt.dispatch_elapsed_ms = dispatch.elapsed(r.io);
+    receipt.dispatch_finished_at = r.now();
     if (sid.len == 0) {
         if (created.session_id.len == 0 or created.initial_windows.len != 1) return r.fail("ambiguous new worker session; inspect before retrying", .{});
         receipt.session_id = created.session_id;
@@ -245,6 +259,9 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     receipt.window_id = created.window_id;
     receipt.block_id = created.block_ids[0];
     receipt.note = "Terminal host confirmed worker dispatch; inspect worker output and commits before accepting work.";
+    receipt.receipt_published_at = r.now();
+    receipt.command_finished_at = receipt.receipt_published_at;
+    receipt.elapsed_ms = command.elapsed(r.io);
     try state.atomicJSON(r, path, receipt);
     return receipt;
 }

@@ -19,8 +19,12 @@ fn runCancelable(comptime run: anytype, r: *Runtime, args: []const []const u8, o
 }
 
 pub fn main(init: std.process.Init, comptime name: []const u8, comptime run: anytype) void {
+    timedMain(init, name, run, null);
+}
+
+pub fn timedMain(init: std.process.Init, comptime name: []const u8, comptime run: anytype, timer: ?@import("runtime.zig").Timer) void {
     @import("signals.zig").install();
-    var r: Runtime = .{ .a = init.arena.allocator(), .io = init.io, .env = init.environ_map };
+    var r: Runtime = .{ .a = init.arena.allocator(), .io = init.io, .env = init.environ_map, .command_timer = timer };
     const args = init.minimal.args.toSlice(r.a) catch std.process.exit(1);
     var buffer: [4096]u8 = undefined;
     var stdout = std.Io.File.Writer.initStreaming(.stdout(), init.io, &buffer);
@@ -29,7 +33,7 @@ pub fn main(init: std.process.Init, comptime name: []const u8, comptime run: any
         const code: u8 = if (err == error.Usage) 2 else 1;
         const message = r.diagnostic orelse @import("errors.zig").reason(err);
         if (@import("cli.zig").wantsJson(args[1..])) {
-            std.json.Stringify.value(.{ .status = if (code == 2) "usage_error" else "runtime_error", .message = message }, .{}, &stdout.interface) catch return outputFailure(&stdout);
+            std.json.Stringify.value(.{ .status = if (code == 2) "usage_error" else "runtime_error", .message = message, .command_started_at = if (r.report_timing) timer.?.started_at else null, .command_finished_at = if (r.report_timing) r.now() else null, .elapsed_ms = if (r.report_timing) timer.?.elapsed(r.io) else null }, .{ .emit_null_optional_fields = false }, &stdout.interface) catch return outputFailure(&stdout);
             stdout.interface.writeByte('\n') catch return outputFailure(&stdout);
             stdout.interface.flush() catch return outputFailure(&stdout);
             std.process.exit(code);

@@ -161,9 +161,10 @@ fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
 }
 
 pub fn main(init: std.process.Init) void {
+    const timer = @import("runtime.zig").Timer.start(init.io);
     const args = init.minimal.args.toSlice(init.arena.allocator()) catch std.process.exit(1);
     const notice = @import("update_notice.zig");
     if (args.len == 2 and std.mem.eql(u8, args[1], notice.worker_arg)) return notice.worker(init, version);
     if (notice.eligible(args[1..])) notice.print(init, version);
-    @import("entry.zig").main(init, "jeeves", run);
+    @import("entry.zig").timedMain(init, "jeeves", run, timer);
 }

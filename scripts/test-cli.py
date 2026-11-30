@@ -468,7 +468,13 @@ class CLI(unittest.TestCase):
             a, b = worker('worker-a'), worker('worker-b')
             listeners = []
             def command(env, *args, **kw):
-                return json.loads(self.run_cli('intercom', *args, env=env, **kw))
+                row = json.loads(self.run_cli('intercom', *args, env=env, **kw))
+                self.assertGreater(row['command_started_at'], 0)
+                self.assertGreaterEqual(row['command_finished_at'], row['command_started_at'])
+                if row.get('ok'):
+                    self.assertGreaterEqual(row['elapsed_ms'], row['dispatch_elapsed_ms'])
+                    self.assertGreaterEqual(row['dispatch_finished_at'], row['dispatch_started_at'])
+                return row
             def event(proc):
                 self.assertTrue(select.select([proc.stdout], [], [], 8)[0], 'listener did not emit an event')
                 line = proc.stdout.readline()

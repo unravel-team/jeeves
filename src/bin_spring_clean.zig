@@ -25,6 +25,7 @@ const help =
 ;
 
 fn run(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
+    if (argv.len == 1 and eql(u8, argv[0], "version")) return out.writeAll("jeeves-spring-clean " ++ version ++ "\n");
     var home: ?[]const u8 = null;
     var o: spring_clean.Options = .{};
     var n: usize = 0;
@@ -44,7 +45,7 @@ fn run(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
         if (eql(u8, key, "home") or eql(u8, key, "section") or eql(u8, key, "since") or eql(u8, key, "credential-budget")) {
             if (val == null) {
                 n += 1;
-                if (n >= argv.len) return r.fail("flag --{s} requires a value", .{key});
+                if (n >= argv.len or @import("cli.zig").flagShaped(argv[n])) return r.fail("flag --{s} requires a value", .{key});
                 val = argv[n];
             }
             if (eql(u8, key, "home")) {

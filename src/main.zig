@@ -23,24 +23,37 @@ const help =
     \\  --version    Print the local build version.
     \\  --home       Select the Jeeves home (then JEEVES_HOME, then local cwd marker).
     \\
-    \\Commands:
+    \\Help and setup:
+    \\  help        Show this help.
+    \\  version        Print the local build version.
     \\  update       Check or install a release: [--check | vMAJOR.MINOR.PATCH] [--json].
     \\  doctor       Read-only prerequisite checks; works without a Jeeves home.
     \\  init         Create a new home: [--source-root PATH] [PATH].
     \\               --start-at-login offers a LaunchAgent; --yes confirms without prompting.
+    \\  skill        show NAME | setup | status | remove (local agent skills).
+    \\  prompt       show worker-brief (rendered for the selected instance).
+    \\
+    \\Manager and workers:
     \\  start        Create or reuse one interactive terminal-hosted manager.
+    \\  stop         Terminate the main manager, close its tab and clear its receipt.
+    \\  restart      Replace the verified main manager after a committed handoff.
+    \\  worker       launch | list | stop; manage visible workers with receipts and cwd locks.
+    \\  deputy       NAME EPIC... [--projects FOLDER]; transfer ownership to a new tab.
+    \\  release      NAME; recover ownership after its deputy tab is closed.
+    \\  watchdog     Open one read-only worker check for supervised active work.
+    \\  intercom     listen | list | send | ask | reply (native control socket client; Node listener).
+    \\
+    \\Monitoring:
     \\  status       Readable live terminal, manager and watcher evidence; --json for raw output.
     \\  tasks        Readable ready, active, inbox and due tracked work; --json for raw output.
     \\  watch        Check Beads and append durable wake-up events.
     \\               --interval SECONDS --checks N (0 means unbounded)
     \\  events       Print complete task, intercom, and (in --follow/--wait mode) report-edit events.
     \\               --follow | --wait --poll SECONDS --no-projects
-    \\  intercom     listen | list | send | ask | reply (native control socket client; Node listener).
-    \\  worker       launch | list | stop; manage visible workers with receipts and cwd locks.
     \\  housekeeping Inventory terminal tabs and configured jj workspaces or Git worktrees (no cleanup).
     \\  local-changes Report tracked local-only commits; --json or --commits.
-    \\  skill        show NAME | setup | status | remove (local agent skills).
-    \\  prompt       show worker-brief (rendered for the selected instance).
+    \\
+    \\Requests and reports:
     \\  intake       File an inbox request, never launch work.
     \\               --track | --drive | --drop --title TEXT --brief TEXT|- [--words TEXT]
     \\               [--project PATH | --no-project]
@@ -49,11 +62,6 @@ const help =
     \\  projects     List project unread, decision and needs-you counts.
     \\  unread       [PROJECT] [--decisions] [--needs-you]; print unread entries.
     \\  projects-watch  Watch stable uncommitted report edits (--poll SECONDS --checks N).
-    \\  deputy       NAME EPIC... [--projects FOLDER]; transfer ownership to a new tab.
-    \\  release      NAME; recover ownership after its deputy tab is closed.
-    \\  restart      Replace the verified main manager after a committed handoff.
-    \\  stop         Terminate the main manager, close its tab and clear its receipt.
-    \\  watchdog     Open one read-only worker check for supervised active work.
     \\
     \\Standalone maintenance binaries:
     \\  jeeves-spring-clean      Read-only system, MCP, skill, and credential audit JSON.
@@ -75,6 +83,7 @@ fn writeJSON(out: *std.Io.Writer, value: anytype) !void {
 }
 
 fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
+    if (cli.helpCommand(args)) |command| return out.writeAll(if (command == .help) help else @import("usage.zig").forCommand(command));
     if (try @import("remote.zig").route(r, args)) return;
     var options = try cli.parse(r, args);
     switch (options.command) {

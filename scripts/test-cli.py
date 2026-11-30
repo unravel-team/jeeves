@@ -594,7 +594,7 @@ class CLI(unittest.TestCase):
                 self.assertFalse((self.state / "events.jsonl").exists())
         result = subprocess.run([BINARY, "intake", "--help"], env=self.env, capture_output=True, timeout=15)
         for flag in (b"-track", b"-drive", b"-drop"):
-            self.assertIn(flag, result.stderr)
+            self.assertIn(flag, result.stdout)
 
     def test_remote_drop_passes_structured_mode_and_receiver_files_it(self):
         ssh = self.root / "fake-ssh"
@@ -738,13 +738,14 @@ class CLI(unittest.TestCase):
 
     def test_command_help_needs_no_home(self):
         self.parity("--help")
-        for command in ("tasks", "status", "start", "watch", "events", "intake", "new", "skill setup", "note", "unread", "projects", "projects-watch", "restart", "watchdog", "init", "worker"):
+        for command in ("tasks", "status", "start", "watch", "events", "intake", "new", "skill setup", "note", "unread", "projects", "projects-watch", "restart", "watchdog", "init", "worker", "worker stop", "intercom list", "deputy", "release", "doctor", "stop", "housekeeping", "local-changes", "prompt show", "version", "help"):
             args = ["--home", str(self.root / "missing"), *command.split(), "--help"]
-            result = subprocess.run([BINARY, *args], env=self.env, capture_output=True, timeout=5)
-            self.assertEqual(2, result.returncode)
-            self.assertEqual(b"", result.stdout)
-            self.assertIn(b"Usage: jeeves", result.stderr)
-            self.assertTrue(result.stderr.endswith(b"jeeves: help requested\n"))
+            result = subprocess.run([BINARY, *args], env=dict(self.env, JEEVES_HOST="offline.invalid"), capture_output=True, timeout=5)
+            self.assertEqual((0, b""), (result.returncode, result.stderr))
+            self.assertIn(b"Usage: jeeves", result.stdout)
+        for binary in (BINARY, SPRING_BINARY, LEARNING_BINARY):
+            env = dict(self.env, JEEVES_HOST="offline.invalid")
+            self.assertEqual(self.run_cli("--version", binary=binary, env=env), self.run_cli("version", binary=binary, env=env))
         for args in (("tasks", "--unknown"), ("tasks", "--json=wrong"), ("tasks", "--width", "wrong"), ("events", "--poll"), ("watch", "--checks", "999999999999999999999999"), ("intake", "--unknown"), ("intake", "--drive=wrong"), ("intake", "--title"), ("new", "--project"), ("skill", "setup", "--unknown"), ("note", "--unknown"), ("note", "alpha", "--title"), ("unread", "--decisions=wrong"), ("projects-watch", "--poll", "wrong"), ("projects-watch", "--checks", "999999999999999999999999"), ("restart", "--finish-pid", "-1"), ("worker", "unknown")):
             result = subprocess.run([BINARY, *args], env=self.env, capture_output=True, timeout=5)
             self.assertEqual(2, result.returncode)

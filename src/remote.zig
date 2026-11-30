@@ -104,7 +104,7 @@ pub fn route(r: *Runtime, original: []const []const u8) !bool {
     var args = original;
     var home: ?[]const u8 = null;
     if (std.mem.eql(u8, args[0], "--home")) {
-        if (args.len < 3) return r.fail("--home requires a path and command", .{});
+        if (args.len < 3 or @import("cli.zig").flagShaped(args[1])) return r.fail("--home requires a path and command", .{});
         home = args[1];
         args = args[2..];
     } else if (std.mem.startsWith(u8, args[0], "--home=")) {
@@ -112,7 +112,7 @@ pub fn route(r: *Runtime, original: []const []const u8) !bool {
         args = args[1..];
     }
     if (args.len == 0) return r.fail("a command is required", .{});
-    if (args.len == 1 and (std.mem.eql(u8, args[0], "--help") or std.mem.eql(u8, args[0], "-h") or std.mem.eql(u8, args[0], "--version"))) return false;
+    if (args.len == 1 and (std.mem.eql(u8, args[0], "--help") or std.mem.eql(u8, args[0], "-h") or std.mem.eql(u8, args[0], "--version") or std.mem.eql(u8, args[0], "version") or std.mem.eql(u8, args[0], "help"))) return false;
     if (std.mem.eql(u8, args[0], "update")) return false;
     if (std.mem.eql(u8, args[0], "skill")) {
         if (home != null) return r.fail("skill commands are local only; clear JEEVES_HOST before rendering a local --home", .{});

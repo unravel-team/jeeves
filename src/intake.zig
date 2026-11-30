@@ -194,7 +194,7 @@ pub fn parse(r: *Runtime, command: []const u8, args: []const []const u8) !Parsed
         if (!string) return @import("cli.zig").flagError(r, cmd, "unknown flag --{s}", .{key});
         if (value == null) {
             n += 1;
-            if (n == args.len) return @import("cli.zig").flagError(r, cmd, "flag --{s} requires a value", .{key});
+            if (n == args.len or @import("cli.zig").flagShaped(args[n])) return @import("cli.zig").flagError(r, cmd, "flag --{s} requires a value", .{key});
             value = args[n];
         }
         if (std.mem.eql(u8, key, "project")) p.request.project = value.? else if (!intake and std.mem.eql(u8, key, "caller-home-relative")) p.context.caller_cwd = value.? else if (intake and std.mem.eql(u8, key, "title")) {

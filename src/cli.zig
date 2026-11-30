@@ -99,8 +99,12 @@ fn splitFlag(raw: []const u8) struct { key: []const u8, value: ?[]const u8 } {
 fn needValue(r: *Runtime, command: Command, args: []const []const u8, n: *usize, key: []const u8, value: ?[]const u8) ![]const u8 {
     if (value) |v| return v;
     n.* += 1;
-    if (n.* >= args.len) return flagError(r, command, "flag --{s} requires a value", .{key});
+    if (n.* >= args.len or flagShaped(args[n.*])) return flagError(r, command, "flag --{s} requires a value", .{key});
     return args[n.*];
+}
+
+pub fn flagShaped(arg: []const u8) bool {
+    return arg.len > 1 and arg[0] == '-';
 }
 
 fn isHelp(key: []const u8) bool {
@@ -148,7 +152,7 @@ fn parseDeputy(r: *Runtime, original: Options, args: []const []const u8) !Option
     while (n < args.len) : (n += 1) {
         if (eql(u8, args[n], "--projects")) {
             n += 1;
-            if (n == args.len) return r.fail("--projects requires a folder", .{});
+            if (n == args.len or flagShaped(args[n])) return r.fail("--projects requires a folder", .{});
             try projects_.append(args[n]);
         } else if (std.mem.startsWith(u8, args[n], "--projects=")) {
             try projects_.append(args[n][11..]);
@@ -233,12 +237,26 @@ fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Option
     return o;
 }
 
+/// Recognize a local help request without interpreting arbitrary option values or text after --.
+pub fn helpCommand(argv: []const []const u8) ?Command {
+    var args = argv;
+    if (args.len > 2 and eql(u8, args[0], "--home") and !flagShaped(args[1])) args = args[2..] else if (args.len > 0 and std.mem.startsWith(u8, args[0], "--home=")) args = args[1..];
+    if (args.len < 2 or !(eql(u8, args[args.len - 1], "--help") or eql(u8, args[args.len - 1], "-h"))) return null;
+    const cmd = std.meta.stringToEnum(Command, args[0]) orelse return null;
+    if (args.len == 2) return cmd;
+    if (args.len == 3 and !flagShaped(args[1])) switch (cmd) {
+        .worker, .intercom, .skill, .prompt => return cmd,
+        else => {},
+    };
+    return null;
+}
+
 pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
     var o: Options = .{};
     var args = args_;
     if (args.len == 0) return o;
     if (eql(u8, args[0], "--home")) {
-        if (args.len < 3) return r.fail("--home requires a path and command", .{});
+        if (args.len < 3 or flagShaped(args[1])) return r.fail("--home requires a path and command", .{});
         o.home = args[1];
         args = args[2..];
     } else if (std.mem.startsWith(u8, args[0], "--home=")) {
@@ -247,11 +265,12 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
     }
     if (args.len == 0) return r.fail("a command is required", .{});
     if (args.len == 1 and (eql(u8, args[0], "--help") or eql(u8, args[0], "-h"))) return o;
-    if (args.len == 1 and eql(u8, args[0], "--version")) {
+    if (args.len == 1 and (eql(u8, args[0], "--version") or eql(u8, args[0], "version"))) {
         o.command = .version;
         return o;
     }
     o.command = std.meta.stringToEnum(Command, args[0]) orelse return r.fail("unexpected arguments; use --help", .{});
+    if (o.command == .help and args.len == 1) return o;
     if (o.command == .help or o.command == .version) return r.fail("unexpected arguments; use --help", .{});
 
     const cmd_args = args[1..];

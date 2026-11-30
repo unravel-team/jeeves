@@ -87,7 +87,7 @@ fn nativeClient(i: Instance, sub: []const u8, rest: []const []const u8, out: *st
         if (!allowed) return r.fail("unexpected flag: {s}", .{key});
         if (val == null) {
             n += 1;
-            if (n >= rest.len) return r.fail("--{s} needs a value", .{key});
+            if (n >= rest.len or @import("cli.zig").flagShaped(rest[n])) return r.fail("--{s} needs a value", .{key});
             val = rest[n];
         }
         if (eql(u8, key, "to")) to = val else if (eql(u8, key, "id")) id = val else text_val = val;

@@ -36,7 +36,7 @@ fn run(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
     var home: ?[]const u8 = null;
     if (args.len == 0) return out.writeAll(help);
     if (eql(u8, args[0], "--home")) {
-        if (args.len < 3) return r.fail("--home requires a path and command", .{});
+        if (args.len < 3 or @import("cli.zig").flagShaped(args[1])) return r.fail("--home requires a path and command", .{});
         home = args[1];
         args = args[2..];
     } else if (std.mem.startsWith(u8, args[0], "--home=")) {
@@ -45,8 +45,9 @@ fn run(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
     }
     if (args.len == 0) return r.fail("session-learning requires check or extract", .{});
     if (args.len == 1 and (eql(u8, args[0], "--help") or eql(u8, args[0], "-h"))) return out.writeAll(help);
-    if (args.len == 1 and eql(u8, args[0], "--version")) return out.writeAll("jeeves-session-learning " ++ version ++ "\n");
+    if (args.len == 1 and (eql(u8, args[0], "--version") or eql(u8, args[0], "version"))) return out.writeAll("jeeves-session-learning " ++ version ++ "\n");
     if (eql(u8, args[0], "check")) {
+        if (args.len == 2 and (eql(u8, args[1], "--help") or eql(u8, args[1], "-h"))) return out.writeAll(help);
         if (args.len != 1) return r.fail("check takes no arguments", .{});
         const i = try instance.resolve(r, home);
         try std.json.Stringify.value(try session_learning.run(i), .{}, out);
@@ -69,7 +70,7 @@ fn run(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
         if (eql(u8, key, "help") or eql(u8, key, "h")) return out.writeAll(help);
         const value = if (at) |p| flag[p + 1 ..] else blk: {
             n += 1;
-            if (n >= args.len) return r.fail("flag --{s} requires a value", .{key});
+            if (n >= args.len or @import("cli.zig").flagShaped(args[n])) return r.fail("flag --{s} requires a value", .{key});
             break :blk args[n];
         };
         if (eql(u8, key, "exclude-cwd")) {

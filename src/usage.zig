@@ -29,6 +29,7 @@ pub fn forCommand(command: Command) []const u8 {
         .@"local-changes" => "Usage: jeeves [--home PATH] local-changes [--json] [--commits]\n",
         .skill => "Usage: jeeves skill show NAME | {setup|status|remove} [--project | --target PATH]\n",
         .prompt => "Usage: jeeves [--home PATH] prompt show worker-brief\n",
-        .help, .version => "",
+        .help => "Usage: jeeves help\n",
+        .version => "Usage: jeeves version\n",
     };
 }

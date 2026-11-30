@@ -1,0 +1,1167 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+"""Public process and storage contracts on synthetic homes; optional Go oracle."""
+import fcntl
+import hashlib
+import shlex
+import datetime
+import shutil
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import termios
+import struct
+import select
+import time
+import unittest
+
+BINARY = str(Path(sys.argv.pop(1)).resolve())
+GO = str(Path(sys.argv.pop(1)).resolve()) if len(sys.argv) > 1 else None
+ROOT = Path(__file__).resolve().parents[1]
+FAKE_BR = '''#!/usr/bin/env python3
+import json, os, pathlib, sys, time
+home = pathlib.Path.cwd()
+assert (home / "fixture.json").is_file(), "wrong child cwd"
+assert not any(k.startswith("PI_INTERCOM_") or k in ("PI_SESSION_ID", "PI_SESSION_FILE", "PI_PARENT_SESSION_ID", "CLAUDECODE", "JEEVES_DEPUTY") for k in os.environ), "identity leaked"
+args = sys.argv[1:]
+data = json.loads((home / "fixture.json").read_text())
+if data.get("sleep"):
+    (home / "child.pid").write_text(str(os.getpid()))
+    if data.get("close_pipes"):
+        os.close(1); os.close(2)
+    time.sleep(data["sleep"])
+if data.get("fail"): print("synthetic child error", file=sys.stderr); sys.exit(7)
+if data.get("malformed"): print("not JSON"); sys.exit()
+if "raw_response" in data: print(data["raw_response"]); sys.exit()
+if args[0] == "create":
+    (home / "created.json").write_text(json.dumps(args))
+    print(json.dumps({"id": "fixture.1"})); sys.exit()
+if args[0] == "show":
+    print(json.dumps([data.get("details", {}).get(args[1], {"id": args[1]})])); sys.exit()
+if args[0] == "ready": key = "ready"
+elif "epic" in args: key = "epics"
+elif "jeeves:inbox" in args: key = "inbox"
+elif "jeeves:track" in args: key = "tracked"
+elif "--limit" in args: key = "all_active"
+else: key = "active"
+value = data.get(key, data.get("active", []) if key == "all_active" else [])
+print(json.dumps({"issues": value} if key == "inbox" else value))
+'''
+
+
+def issue(id, **extra):
+    return dict(id=id, issue_type="task", assignee="", title="Synthetic task", **extra)
+
+
+class CLI(unittest.TestCase):
+    def setUp(self):
+        scratch = ROOT / ".agents/plans"
+        scratch.mkdir(parents=True, exist_ok=True)
+        self.temp = tempfile.TemporaryDirectory(prefix="cli-", dir=scratch)
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.home = self.root / "home with spaces"
+        (self.home / "config").mkdir(parents=True)
+        self.state = self.root / "state"
+        self.state.mkdir()
+        tools = self.root / "tools"
+        tools.mkdir()
+        br = tools / "br"
+        br.write_text(FAKE_BR)
+        br.chmod(0o755)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("JEEVES_", "REX_"))}
+        self.env.update(PATH=str(tools) + os.pathsep + self.env["PATH"],
+                        JEEVES_HOME=str(self.home), HOME=str(self.root), TMPDIR=str(self.root),
+                        PI_SESSION_ID="synthetic", PI_INTERCOM_TEST="synthetic", CLAUDECODE="synthetic")
+        self.config = {"state_dir": str(self.state)}
+        self.save_config()
+        self.seed()
+
+    def save_config(self):
+        (self.home / "config/jeeves.json").write_text(json.dumps(self.config))
+
+    def seed(self, **data):
+        (self.home / "fixture.json").write_text(json.dumps(data))
+
+    def run_cli(self, *args, code=0, binary=BINARY, env=None, **kwargs):
+        result = subprocess.run([binary, *args], env=env or self.env,
+                                capture_output=True, timeout=15, **kwargs)
+        self.assertEqual(code, result.returncode, result.stderr.decode(errors="replace"))
+        return result.stdout
+
+    def parity(self, *args):
+        actual = self.run_cli(*args)
+        if GO:
+            self.assertEqual(self.run_cli(*args, binary=GO), actual)
+        return actual
+
+    def test_remote_failure_preserves_child_stderr_in_redirected_file(self):
+        ssh = self.root / "fake-ssh"
+        ssh.write_text("#!/bin/sh\nprintf 'synthetic transport failure\\n' >&2\nexit 23\n")
+        ssh.chmod(0o755)
+        env = dict(self.env, JEEVES_HOST="synthetic.invalid", JEEVES_REMOTE_BIN="/synthetic/jeeves", JEEVES_HOME="/synthetic/home with spaces", JEEVES_SSH=str(ssh))
+        expected = b"synthetic transport failure\njeeves: remote command failed: exit status 23; no local fallback; inspect remote effects and ledger before retrying; do not blindly duplicate a filing\n"
+        for binary in ([GO, BINARY] if GO else [BINARY]):
+            with self.subTest(binary=binary):
+                path = self.root / "redirected-stderr"
+                with path.open("wb") as stderr:
+                    result = subprocess.run([binary, "tasks", "--json"], env=env, stdout=subprocess.PIPE, stderr=stderr, timeout=10)
+                self.assertEqual(23, result.returncode)
+                self.assertEqual(b"", result.stdout)
+                self.assertEqual(expected, path.read_bytes())
+                with path.open("wb") as stdout:
+                    stdout.write(b"existing output\n")
+                    stdout.flush()
+                    result = subprocess.run([binary, "--help"], env=self.env, stdout=stdout, stderr=subprocess.PIPE, timeout=10)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertTrue(path.read_bytes().startswith(b"existing output\nUsage: jeeves"))
+
+    def test_extract_redaction_boundaries_and_unicode_blank_messages(self):
+        source = self.root / "sessions"
+        source.mkdir()
+        cases = [
+            ("a.keyboard then b.key", "[sensitive line omitted]"),
+            ("Bearer\fopaque", "[sensitive line omitted]"),
+            ("Bearer\ropaque", "[sensitive line omitted]"),
+            ("Bearer\vopaque", "Bearer\vopaque"),
+            ("accountnozzle routingnotice", "accountnozzle routingnotice"),
+            ("accountno_ routingno_", "accountno_ routingno_"),
+            ("accountno!", "[sensitive line omitted]"),
+            ("a.key_", "a.key_"),
+            ("\u0085\u00a0\u1680\u2000\u2028\u2029\u202f\u205f\u3000", None),
+            ("a" * 48 + "-", "[opaque value omitted]-"),
+            ("+" + "a" * 48, "+[opaque value omitted]"),
+            ("ghp_" + "Ab7Q" * 4 + "-", "[TOKEN]-"),
+            ("prefix-" + "ghp_" + "Ab7Q" * 12, "prefix-[TOKEN]"),
+            ("1://alice:opaque@host", "1://alice:opaque@host"),
+            ("https://alice:@host", "https://alice:@host"),
+            ("https://alice:opaque value@host", "https://alice:opaque value@host"),
+            ("https://alice\v:opaque@host", "[sensitive line omitted]"),
+            ("-----BEGIN invalid-----\n-----BEGIN RSA PRIVATE KEY-----\nbody\n-----END RSA PRIVATE KEY-----", "-----BEGIN invalid-----\n[PRIVATE KEY REMOVED]"),
+            ("a " * 40000, "a " * 4000 + "\n[TRUNCATED]"),
+        ]
+        record = lambda value: dict(timestamp="2026-01-01T01:00:00Z", message=dict(role="user", content=value))
+        (source / "synthetic.jsonl").write_text("".join(json.dumps(record(value)) + "\n" for value, _ in cases))
+        args = ("session-learning", "extract", "--since", "2026-01-01T00:00:00Z", "--until", "2026-01-02T00:00:00Z", "--pi-root", str(source))
+        for binary in ([GO, BINARY] if GO else [BINARY]):
+            with self.subTest(binary=binary):
+                out = self.root / ("go-extract" if binary == GO else "zig-extract")
+                self.run_cli(*args, "--out", str(out), binary=binary)
+                inventory = json.loads((out / "inventory.json").read_text())
+                digest = json.loads(Path(inventory["files"][0]["digest"]).read_text())
+                self.assertEqual([(n + 1, expected) for n, (_, expected) in enumerate(cases) if expected is not None], [(m["line"], m["text"]) for m in digest["messages"]])
+
+    @unittest.skipUnless(hasattr(os, "wait4"), "requires child memory accounting")
+    def test_extract_streams_unselected_records_with_bounded_memory(self):
+        source = self.root / "large-sessions"
+        source.mkdir()
+        record = json.dumps(dict(timestamp="2025-01-01T00:00:00Z", unused="x" * 1000)) + "\n"
+        with (source / "unselected.jsonl").open("w") as f:
+            for _ in range(32768):
+                f.write(record)
+        for binary in ([GO, BINARY] if GO else [BINARY]):
+            with self.subTest(binary=binary):
+                out = self.root / ("go-stream" if binary == GO else "zig-stream")
+                with subprocess.Popen([binary, "session-learning", "extract", "--since", "2026-01-01T00:00:00Z", "--until", "2026-01-02T00:00:00Z", "--pi-root", str(source), "--out", str(out)], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                    _, status, usage = os.wait4(child.pid, 0)
+                    child.returncode = os.waitstatus_to_exitcode(status)
+                    stdout, stderr = child.communicate()
+                    self.assertEqual(0, child.returncode, stderr)
+                peak = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+                self.assertLess(peak, 64 * 1024 * 1024, "unselected transcript retained in memory")
+                self.assertEqual([], json.loads((out / "inventory.json").read_text())["files"])
+
+    def test_transcript_budget_starts_four_workers_and_merges_in_priority_order(self):
+        tree = self.root / "repositories"
+        tree.mkdir()
+        self.config["repositories"] = {"root": str(tree)}
+        self.save_config()
+        source = self.root / ".pi/agent/sessions"
+        source.mkdir(parents=True)
+        token = "ghp_" + "Ab7Q" * 6
+        paths = []
+        for n in range(8):
+            path = source / f"source-{n}.jsonl"
+            path.write_text(json.dumps(dict(text=token + " ordinary prose " * 200000)) + "\n")
+            os.utime(path, (1800000000 + n, 1800000000 + n))
+            paths.append(path)
+        for binary in ([GO, BINARY] if GO else [BINARY]):
+            with self.subTest(binary=binary):
+                data = json.loads(self.run_cli("spring-clean", "--section", "credentials", "--credential-budget", "200ms", binary=binary))
+                summary = data["summaries"]["credentials"]
+                self.assertEqual(8, summary["files_total"])
+                self.assertGreaterEqual(summary["files_attempted"], 4, "budget scan serialized behind its first source")
+        # Small records make the merge contract independent of machine speed.
+        for path in paths:
+            path.write_text(token + "\n")
+            n = paths.index(path)
+            os.utime(path, (1800000000 + n, 1800000000 + n))
+        actual = json.loads(self.run_cli("spring-clean", "--section", "credentials"))
+        self.assertEqual(8, actual["sections"]["credentials"][0]["count"])
+        self.assertEqual([str(p) for p in reversed(paths[3:])], [loc["file"] for loc in actual["sections"]["credentials"][0]["locations"]])
+        if GO:
+            expected = json.loads(self.run_cli("spring-clean", "--section", "credentials", binary=GO))
+            self.assertEqual(expected["sections"], actual["sections"])
+            self.assertEqual(expected["summaries"], actual["summaries"])
+
+    def test_credential_pattern_whitespace_and_precedence(self):
+        import hashlib
+        (self.root / "repositories").mkdir()
+        self.config["repositories"] = {"root": str(self.root / "repositories")}
+        self.save_config()
+        source = self.root / ".pi/agent/sessions/boundaries.jsonl"
+        source.parent.mkdir(parents=True)
+        value = "Ab7QCd8REf9SGh0T"
+        github = "ghp_" + "Ab7Q" * 6
+        cases = [
+            ("https://alice:" + value + "@host", "url_password", value),
+            ("1https://alice:" + value + "@host", "url_password", value),
+            ("_https://alice:" + value + "@host", "url_password", value),
+            ("https://alice:\f" + value + "@host", None, None),
+            ("https://alice:\v" + value + "@host", "url_password", "\v" + value),
+            ("API_KEY=" + value + "\fIj1UKl2V", "named_secret", value),
+            ("https://alice:" + github + "@host", "github_token", github),
+            ("AKIA" + "A7Q9" * 4 + "_", None, None),
+            ("glpat-" + "Ab7Q" * 5 + "-", "gitlab_token", "glpat-" + "Ab7Q" * 5),
+            ("xoxb-" + "Ab7Q" * 4 + "-", "slack_token", "xoxb-" + "Ab7Q" * 4),
+            ("sk-ant-" + "Ab7Q" * 4 + "-", "api_key", "sk-ant-" + "Ab7Q" * 4),
+            ("sk-" + "Ab7Q" * 4 + "-sk-" + "Cd8R" * 4, "api_key", "sk-" + "Ab7Q" * 4 + "-sk-" + "Cd8R" * 4),
+        ]
+        private = "-----BEGIN RSA PRIVATE KEY-----\n-----BEGIN EC PRIVATE KEY-----\nbody\n-----END EC PRIVATE KEY-----"
+        cases.extend([
+            (json.dumps({"1_API_KEY": value}), None, None),
+            (json.dumps({"foo.bar_key": value}), None, None),
+            (json.dumps({"API_KEY": "Abcdefghijklmno12"}), "named_secret", "Abcdefghijklmno12"),
+            (json.dumps({"API_KEY": "ab12__cd34_ef56_gh78"}), "named_secret", "ab12__cd34_ef56_gh78"),
+            (json.dumps({"text": private}), "private_key", private),
+            (json.dumps({"text": "-----BEGIN RSA PRIVATE KEY-----\nbody\n-----END invalid----- PRIVATE KEY-----"}), None, None),
+        ])
+        for text, kind, match in cases:
+            source.write_text(text + "\n")
+            for binary in ([GO, BINARY] if GO else [BINARY]):
+                with self.subTest(text=text, binary=binary):
+                    rows = json.loads(self.run_cli("spring-clean", "--section", "credentials", binary=binary))["sections"]["credentials"]
+                    expected = [] if kind is None else [(kind, hashlib.sha256(match.encode()).hexdigest()[:16])]
+                    self.assertEqual(expected, [(r["type"], r["fingerprint"]) for r in rows])
+
+    def test_credential_jwt_trailing_punctuation_fingerprint(self):
+        import hashlib
+        self.config["repositories"] = {"root": str(self.root / "repositories")}
+        (self.root / "repositories").mkdir()
+        self.save_config()
+        token = "eyJAb7QCd8R.Ef9SGh0T.Ij1UKl2V"
+        source = self.root / ".pi/agent/sessions/jwt.jsonl"
+        source.parent.mkdir(parents=True)
+        source.write_text(token + "-\n")
+        for binary in ([GO, BINARY] if GO else [BINARY]):
+            with self.subTest(binary=binary):
+                data = json.loads(self.run_cli("spring-clean", "--section", "credentials", binary=binary))
+                rows = data["sections"]["credentials"]
+                self.assertEqual([("jwt", hashlib.sha256(token.encode()).hexdigest()[:16])], [(r["type"], r["fingerprint"]) for r in rows])
+
+    def test_duration_truncates_each_component_to_nanoseconds(self):
+        self.config["repositories"] = {"root": str(self.root / "repositories")}
+        (self.root / "repositories").mkdir()
+        self.save_config()
+        for value in ("0.1ns", "0.9ns0.9ns", "0.0000000001s", "-0.1ns"):
+            with self.subTest(value=value):
+                args = ("spring-clean", "--section", "credentials", "--since", value)
+                result = subprocess.run([BINARY, *args], env=self.env, capture_output=True, timeout=10)
+                self.assertEqual((2, b"", b"jeeves: since must be a positive duration\n"), (result.returncode, result.stdout, result.stderr))
+                if GO:
+                    expected = subprocess.run([GO, *args], env=self.env, capture_output=True, timeout=10)
+                    self.assertEqual((expected.returncode, expected.stdout, expected.stderr), (result.returncode, result.stdout, result.stderr))
+
+    def test_beads_empty_response_diagnostics(self):
+        for response in ("{}", '{"issues":null}', "null", '"not an array"', "[1]"):
+            self.seed(raw_response=response)
+            with self.subTest(response=response):
+                for binary in ([GO, BINARY] if GO else [BINARY]):
+                    result = subprocess.run([binary, "tasks", "--json"], env=self.env, capture_output=True, timeout=10)
+                    self.assertEqual((2, b"", b"jeeves: unexpected Beads ready/list response\n"), (result.returncode, result.stdout, result.stderr))
+
+    def test_beads_json_fields_are_case_insensitive(self):
+        self.seed(ready=[{"ID": "case-ready", "TITLE": "Mixed fields", "ISSUE_TYPE": "task", "ASSIGNEE": "", "LaBeLs": ["fixture"], "id": "last-id"}], inbox=[{"ID": "case-inbox", "TITLE": "Inbox fields"}])
+        rows = json.loads(self.parity("tasks", "--json"))
+        self.assertEqual("last-id", rows["ready"][0]["id"])
+        self.assertEqual("Mixed fields", rows["ready"][0]["title"])
+        self.assertEqual("case-inbox", rows["inbox"][0]["id"])
+
+    def test_filesystem_errors_keep_operation_path_and_reason(self):
+        missing = self.root / "missing home"
+        self.config["repositories"] = {"root": str(self.root / "src")}
+        self.save_config()
+        unconfigured = self.root / "unconfigured"
+        unconfigured.mkdir()
+        not_directory = self.root / "not a directory"
+        not_directory.write_text("regular file")
+        cases = [
+            (("--home", str(unconfigured), "tasks"), f"invalid Jeeves home config: stat {unconfigured / 'config/jeeves.json'}: no such file or directory"),
+            (("--home", str(not_directory), "tasks"), f"invalid Jeeves home config: stat {not_directory / 'config/jeeves.json'}: not a directory"),
+            (("--home", str(missing), "tasks"), f"invalid Jeeves home: lstat {missing}: no such file or directory"),
+            (("local-changes",), f"lstat {self.root / 'src'}: no such file or directory"),
+            (("spring-clean",), f"lstat {self.root / 'src'}: no such file or directory"),
+            (("session-learning", "check"), f"open {self.home / 'config/session-learning.json'}: no such file or directory"),
+        ]
+        for args, message in cases:
+            for binary in filter(None, (BINARY, GO)):
+                with self.subTest(args=args, binary=binary):
+                    result = subprocess.run([binary, *args], env=self.env, capture_output=True, timeout=15)
+                    self.assertEqual(2, result.returncode)
+                    self.assertEqual(b"", result.stdout)
+                    self.assertEqual(f"jeeves: {message}\n".encode(), result.stderr)
+        for tool in (str(self.root / "missing tool"), "synthetic-unavailable-tool"):
+            self.config["tools"] = {"br": tool}
+            self.save_config()
+            detail = f"fork/exec {tool}: no such file or directory" if "/" in tool else f'exec: "{tool}": executable file not found in $PATH'
+            for binary in filter(None, (BINARY, GO)):
+                with self.subTest(tool=tool, binary=binary):
+                    result = subprocess.run([binary, "tasks"], env=self.env, capture_output=True, timeout=15)
+                    self.assertEqual(2, result.returncode)
+                    self.assertEqual(b"", result.stdout)
+                    self.assertEqual(f"jeeves: {tool}: {detail}; inspect before retrying\n".encode(), result.stderr)
+
+    def housekeeping_fixture(self):
+        tree = self.root / "src"
+        repo = tree / "org/project/project.root"
+        workspace = repo.parent / "project.work"
+        (repo / ".jj").mkdir(parents=True)
+        workspace.mkdir()
+        (workspace / ".jj").mkdir()
+        jj = self.root / "tools/jj"
+        jj.write_text(f'#!{sys.executable}\nimport json, sys\na = sys.argv\n'
+                      f'if "workspace" in a: print("default\\t{repo}\\nwork\\t{workspace}")\n'
+                      'elif "status" in a: print("The working copy has no changes")\n'
+                      'elif "log" in a: print("qxukvztullkl ")\n'
+                      'elif "file" in a: pass\n'
+                      'else: raise AssertionError(a)\n')
+        jj.chmod(0o700)
+        rex_state = self.root / "rex-state.json"
+        rex_state.write_text('{"sessions": {}}')
+        self.env["JEEVES_TEST_REX"] = str(rex_state)
+        self.config.update(repositories={"root": str(tree)}, terminal={"backend": "rex"},
+                           tools={"jj": str(jj), "rex": str(ROOT / "scripts/fixtures/rex.py")})
+        self.save_config()
+        (self.home / ".beads").mkdir()
+        (self.home / ".beads/issues.jsonl").write_text(json.dumps(issue("plain", status="open", description=str(workspace))) + "\n")
+        return workspace
+
+    def test_housekeeping_preserves_empty_commit_description_space(self):
+        self.housekeeping_fixture()
+        for binary in filter(None, (BINARY, GO)):
+            result = json.loads(self.run_cli("housekeeping", binary=binary))
+            self.assertEqual(["qxukvztullkl "], result["workspaces"][0]["unlanded_commits"])
+
+    def test_housekeeping_absent_labels_are_null(self):
+        self.housekeeping_fixture()
+        for binary in filter(None, (BINARY, GO)):
+            result = json.loads(self.run_cli("housekeeping", binary=binary))
+            self.assertIsNone(result["workspaces"][0]["open_beads"][0]["labels"])
+        ledger = self.home / ".beads/issues.jsonl"
+        row = json.loads(ledger.read_text())
+        row["labels"] = []
+        ledger.write_text(json.dumps(row) + "\n")
+        self.assertEqual([], json.loads(self.run_cli("housekeeping"))["workspaces"][0]["open_beads"][0]["labels"])
+
+    def test_json_key_order_matches_go_maps_and_structs(self):
+        self.config["operator"] = {"name": "Fixture"}
+        self.save_config()
+        for binary in filter(None, (BINARY, GO)):
+            with self.subTest(output="intake", binary=binary):
+                result = json.loads(self.run_cli("intake", "--track", "--title", "Later", "--brief", "Outcome: save only.", binary=binary))
+                self.assertEqual(["id", "mode", "note", "project"], list(result))
+        # init must remain offline: these local tools satisfy only its real
+        # prerequisite/history/ledger calls, never an installer or login hook.
+        tool = self.root / "tools/offline-init"
+        tool.write_text(f'#!{sys.executable}\nimport sys\nif sys.argv[1:3] == ["config", "get"]: raise SystemExit(1)\n')
+        tool.chmod(0o700)
+        for name in ("jj", "git", "br", "gh"):
+            shutil.copyfile(tool, self.root / "tools" / name)
+            (self.root / "tools" / name).chmod(0o700)
+        env = dict(self.env, PATH=str(self.root / "tools"), JEEVES_HOME="")
+        for n, binary in enumerate(filter(None, (BINARY, GO))):
+            with self.subTest(output="init config", binary=binary):
+                home = self.root / f"initialized-{n}"
+                self.run_cli("init", "--source-root", str(self.root / "src"), str(home), env=env, binary=binary)
+                config = json.loads((home / "config/jeeves.json").read_text())
+                self.assertEqual(["identity", "log_dir", "operator", "repositories", "state_dir"], list(config))
+                self.assertEqual(["name", "actor", "session_id"], list(config["identity"]))
+        self.housekeeping_fixture()
+        for binary in filter(None, (BINARY, GO)):
+            with self.subTest(output="nested maps and structs", binary=binary):
+                report = json.loads(self.run_cli("housekeeping", binary=binary))
+                self.assertEqual(["tabs", "workspaces", "errors"], list(report))
+                row = report["workspaces"][0]
+                self.assertEqual(sorted(row), list(row))
+                self.assertEqual(["id", "status", "labels", "assignee", "title"], list(row["open_beads"][0]))
+                status = json.loads(self.run_cli("status", "--json", binary=binary))
+                self.assertEqual(sorted(status), list(status))
+
+    def test_spring_clean_sorts_keys_after_redaction_for_every_section(self):
+        tree = self.root / "repositories"
+        tree.mkdir()
+        self.config["repositories"] = {"root": str(tree)}
+        self.save_config()
+        env = dict(self.env, PATH="/nonexistent")
+
+        def ordered(value, path="$"):
+            if isinstance(value, dict):
+                with self.subTest(path=path):
+                    self.assertEqual(sorted(value), list(value))
+                for key, child in value.items():
+                    ordered(child, f"{path}.{key}")
+            elif isinstance(value, list):
+                for n, child in enumerate(value):
+                    ordered(child, f"{path}[{n}]")
+
+        # Protect the reported empty-home case before adding nested item records.
+        for binary in filter(None, (BINARY, GO)):
+            with self.subTest(home="empty", binary=binary):
+                ordered(json.loads(self.run_cli("spring-clean", "--section", "skills", env=env, binary=binary)))
+        fixtures = {
+            ".agents/skills/demo/SKILL.md": "# Synthetic skill\\n",
+            ".claude.json": json.dumps({"mcpServers": {"demo": {"command": "/synthetic/missing-tool"}}}),
+            ".pi/agent/sessions/demo.jsonl": json.dumps({"timestamp": "2026-11-15T00:00:00Z", "message": {"role": "user", "content": "synthetic ghp_" + "Ab7Q" * 6}}) + "\\n",
+            "Library/LaunchAgents/demo.plist": f"<plist><dict><key>Label</key><string>synthetic.demo</string><key>Program</key><string>{self.root}/missing-program</string></dict></plist>",
+            ".npm/cache/demo": "synthetic cache",
+        }
+        for relative, body in fixtures.items():
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        for section in ("skills", "mcp_servers", "credentials", "processes", "other", None):
+            for binary in filter(None, (BINARY, GO)):
+                with self.subTest(section=section, binary=binary):
+                    args = ("--section", section) if section else ()
+                    report = json.loads(self.run_cli("spring-clean", *args, env=env, binary=binary))
+                    ordered(report)
+                    expected = (section,) if section else ("skills", "mcp_servers", "credentials", "processes", "other")
+                    for name in expected:
+                        self.assertTrue(report["sections"][name], f"fixture did not exercise {name} item records")
+
+    def test_doctor_bounds_noisy_and_silent_version_probes(self):
+        # Upstream covers prerequisite admission, but not output draining or the
+        # doctor's shorter deadline. Exercise real children, without live tools.
+        quiet = self.root / "quiet-version"
+        quiet.write_text(f'#!{sys.executable}\nprint("v22.0.0")\n')
+        quiet.chmod(0o700)
+        node = self.root / "node-version"
+        dscl = self.root / "dscl"
+        dscl.write_text(f'#!{sys.executable}\nraise SystemExit(1)\n')
+        dscl.chmod(0o700)
+        self.config["tools"] = {name: str(quiet) for name in ("rex", "pi", "claude", "br", "jj", "git", "node")}
+        self.config["tools"]["node"] = str(node)
+        self.save_config()
+        env = dict(self.env, PATH=str(self.root), SHELL="/bin/sh")
+        for mode in ("noisy", "silent"):
+            with self.subTest(mode=mode):
+                body = 'import os\nos.write(1, b"v22.0.0\\n" + b"x" * (2 * 1024 * 1024))\nos.write(2, b"y" * (2 * 1024 * 1024))\n' if mode == "noisy" else 'import time\ntime.sleep(60)\n'
+                node.write_text(f'#!{sys.executable}\n' + body)
+                node.chmod(0o700)
+                started = time.monotonic()
+                output = self.run_cli("doctor", code=1, env=env)
+                self.assertLess(time.monotonic() - started, 6)
+                self.assertIn(b"ok Node: v22.0.0" if mode == "noisy" else b"missing Node: version probe failed:", output)
+                self.assertLess(len(output), 12000)
+                self.assertEqual([], list(self.state.iterdir()), "doctor created runtime state")
+
+    def test_installed_skills_are_neutral_and_preserve_edits(self):
+        # Default, offline ownership proof; compare-go also runs the upstream
+        # installed-guide suite with real Beads and explicit instance rendering.
+        target = self.root / "skills"
+        self.run_cli("skill", "setup", "--target", str(target))
+        path = target / "tell-jeeves" / "SKILL.md"
+        shown = self.run_cli("skill", "show", "tell-jeeves")
+        self.assertEqual(shown, path.read_bytes())
+        self.assertIn(b"--home HOME", shown)
+        self.run_cli("skill", "setup", "--target", str(target))
+        path.write_text("operator edit")
+        self.run_cli("skill", "setup", "--target", str(target), code=2)
+        self.assertEqual("operator edit", path.read_text())
+
+    def test_drop_files_inbox_label_words_project_and_event_only(self):
+        self.config["operator"] = {"name": "Synthetic Operator"}
+        self.save_config()
+        result = json.loads(self.run_cli("intake", "--drop", "--title", "Drop synthetic",
+                                         "--brief", "-", "--words", "stop tracking synthetic",
+                                         "--project", str(self.root), input=b"Retain the repository.\n"))
+        self.assertEqual("drop", result["mode"])
+        self.assertEqual(str(self.root), result["project"])
+        created = json.loads((self.home / "created.json").read_text())
+        self.assertEqual("jeeves:inbox,jeeves:drop", created[created.index("--labels") + 1])
+        description = created[created.index("--description") + 1]
+        self.assertIn("Retain the repository.\n", description)
+        self.assertIn("Mode: drop\n", description)
+        self.assertIn("Synthetic Operator's words: stop tracking synthetic", description)
+        self.assertNotIn("Local work within the stated scope", description)
+        self.assertEqual({"events.jsonl"}, {p.name for p in self.state.iterdir()})
+        self.assertEqual({"event": "inbox", "id": "fixture.1", "mode": "drop", "title": "Drop synthetic"},
+                         json.loads(self.run_cli("events")))
+
+    def test_drop_validation_refuses_without_filing(self):
+        self.config["operator"] = {"name": "Synthetic Operator"}
+        self.save_config()
+        base = ("intake", "--title", "Drop synthetic", "--brief", "Stop tracking only.")
+        mode_error = b"choose exactly one of --track, --drive or --drop"
+        cases = [
+            (base, mode_error),
+            (base + ("--drop=false",), mode_error),
+            (base + ("--drop", "--track"), mode_error),
+            (base + ("--drop", "--drive"), mode_error),
+            (base + ("--drop", "--drive", "--track"), mode_error),
+            (("intake", "--drop", "--track"), mode_error),
+            (base + ("--drop=wrong",), b"invalid boolean value"),
+            (base + ("--drop", "--project", str(self.root), "--no-project"), b"mutually exclusive"),
+            (("intake", "--drop", "--title", "", "--brief", "Stop"), b"a title and a non-empty brief"),
+            (("intake", "--drop", "--title", "Drop", "--brief", "\u2003"), b"a title and a non-empty brief"),
+        ]
+        for args, error in cases:
+            with self.subTest(args=args):
+                result = subprocess.run([BINARY, *args], env=self.env, capture_output=True, timeout=15)
+                self.assertEqual(2, result.returncode)
+                self.assertEqual(b"", result.stdout)
+                self.assertIn(error, result.stderr)
+                self.assertFalse((self.home / "created.json").exists())
+                self.assertFalse((self.state / "events.jsonl").exists())
+        result = subprocess.run([BINARY, "intake", "--help"], env=self.env, capture_output=True, timeout=15)
+        for flag in (b"-track", b"-drive", b"-drop"):
+            self.assertIn(flag, result.stderr)
+
+    def test_remote_drop_passes_structured_mode_and_receiver_files_it(self):
+        ssh = self.root / "fake-ssh"
+        envelope = self.root / "envelope.json"
+        ssh.write_text('#!/usr/bin/env python3\nimport pathlib, sys\n'
+                       f'pathlib.Path({str(envelope)!r}).write_bytes(sys.stdin.buffer.read())\n')
+        ssh.chmod(0o700)
+        env = dict(self.env, JEEVES_HOST="synthetic.invalid", JEEVES_REMOTE_BIN="/synthetic/jeeves",
+                   JEEVES_HOME="/synthetic/home", JEEVES_SSH=str(ssh))
+        self.run_cli("intake", "--drop", "--title", "Drop remote", "--brief", "-",
+                     "--words", "drop remote", "--no-project", input=b"Stop tracking remote.", env=env)
+        request = json.loads(envelope.read_bytes())["request"]
+        self.assertTrue(request["Drop"])
+        self.assertFalse(request["Track"] or request["Drive"])
+        self.assertEqual("Stop tracking remote.", request["Brief"])
+        self.assertFalse((self.home / "created.json").exists())
+        self.config["operator"] = {"name": "Synthetic Operator"}
+        self.save_config()
+        result = json.loads(self.run_cli("intake", "--request-stdin", input=envelope.read_bytes()))
+        self.assertEqual("drop", result["mode"])
+        self.assertIsNone(result["project"])
+        created = json.loads((self.home / "created.json").read_text())
+        self.assertEqual("jeeves:inbox,jeeves:drop", created[created.index("--labels") + 1])
+        self.assertEqual("drop", json.loads(self.run_cli("events"))["mode"])
+
+    def test_editor_files_only_inbox_and_cleans_successful_draft(self):
+        self.config["operator"] = {"name": "Synthetic Operator"}
+        self.save_config()
+        editor = self.root / "editor"
+        record = self.root / "draft-path"
+        editor.write_text('#!/usr/bin/env python3\nimport pathlib, sys\n'
+                          'assert "mode: " + sys.argv[3] + "\\n" in pathlib.Path(sys.argv[4]).read_text()\n'
+                          'pathlib.Path(sys.argv[4]).write_text(sys.argv[1])\n'
+                          'pathlib.Path(sys.argv[2]).write_text(sys.argv[4])\n')
+        editor.chmod(0o700)
+        for prefill, mode, authority in (("drive", "drop", "Stop tracking the matching initiative"),
+                                         ("drop", "track", "None. Record and keep this")):
+            with self.subTest(prefill=prefill, mode=mode):
+                body = f'mode: {mode}\ntitle: \u2003Later\u00a0\nproject:\nbrief: \u3000Outcome: save only.\n'
+                # Unicode whitespace and quoted multiline argv are not shell scripts.
+                env = dict(self.env, VISUAL=f"'{editor}'\u2003'{body}' '{record}' '{prefill}'")
+                # Editing must replace every prefilled mode, including drop.
+                result = json.loads(self.run_cli("intake", "--" + prefill, env=env))
+                self.assertEqual("fixture.1", result["id"])
+                self.assertIsNone(result["project"])
+                self.assertFalse(Path(record.read_text()).exists())
+                created = json.loads((self.home / "created.json").read_text())
+                self.assertEqual("jeeves:inbox,jeeves:" + mode, created[created.index("--labels") + 1])
+                description = created[created.index("--description") + 1]
+                self.assertIn("Outcome: save only.", description)
+                self.assertIn(authority, description)
+                event = json.loads(self.run_cli("events"))
+                self.assertEqual({"event": "inbox", "id": "fixture.1", "mode": mode, "title": "Later"}, event)
+
+    def test_home_selection_config_and_environment(self):
+        self.seed(ready=[issue("demo.1")])
+        expected = json.loads(self.run_cli("tasks", "--json"))
+        bad = dict(self.env, JEEVES_HOME="/invalid")
+        self.assertEqual(expected, json.loads(self.run_cli("--home=" + str(self.home), "tasks", "--json", env=bad)))
+        discover = dict(self.env)
+        del discover["JEEVES_HOME"]
+        self.assertEqual(expected, json.loads(self.run_cli("tasks", "--json", env=discover, cwd=self.home / "config")))
+        for state in [".", "not-created", str(self.home / "another")]:
+            self.config["state_dir"] = state
+            self.save_config()
+            self.run_cli("tasks", "--json", code=2)
+        for value in [None, [], {"state_dir": str(self.state), "remote": {}}, {"state_dir": str(self.state), "watch": {"interval_seconds": -1}}]:
+            (self.home / "config/jeeves.json").write_text(json.dumps(value))
+            self.run_cli("tasks", "--json", code=2)
+        self.config["state_dir"] = "../state"
+        self.config.update(identity=None, tools={"br": None})
+        self.save_config()
+        self.assertEqual(expected, json.loads(self.run_cli("tasks", "--json")))
+        if GO:
+            self.assertEqual(expected, json.loads(self.run_cli("tasks", "--json", binary=GO)))
+        self.assertEqual([], list(self.state.iterdir()), "read-only query created state")
+
+    def test_tasks_json_scoping_and_due_dates(self):
+        ready = issue("demo.1", labels=["jeeves:ready"])
+        inbox = issue("demo.2")
+        due = issue("demo.3", defer_until="2000-01-01T01:30:00.123456789+01:30")
+        active = dict(issue("demo.4"), assignee="jeeves")
+        owned = issue("owned.1")
+        nested = issue("owned.2.1")
+        self.seed(ready=[ready, owned, nested], active=[active], inbox=[inbox], tracked=[due,
+                  issue("future", defer_until="2999-01-01T00:00:00Z"), issue("undated")],
+                  epics=[issue("owned", labels=["jeeves:deputy:other"]), issue("owned.2", labels=["jeeves:deputy:inner"])])
+        expected = dict(ready=[ready], active=[active], inbox=[inbox], revisit=[due])
+        actual = self.run_cli("tasks", "--json")
+        self.assertEqual(expected, json.loads(actual))
+        if GO:
+            self.assertEqual(json.loads(self.run_cli("tasks", "--json", binary=GO)), json.loads(actual))
+        deputy = dict(self.env, JEEVES_DEPUTY="inner")
+        actual = self.run_cli("tasks", "--json", env=deputy)
+        self.assertEqual(dict(ready=[nested], active=[], inbox=[], revisit=[]), json.loads(actual))
+        if GO:
+            self.assertEqual(json.loads(self.run_cli("tasks", "--json", binary=GO, env=deputy)), json.loads(actual))
+
+    def test_human_tasks(self):
+        empty = b"\nReady\n  (none)\n\nActive\n  (none)\n\nInbox\n  (none)\n\nRevisit\n  (none)\n"
+        self.assertEqual(empty, self.parity("tasks"))
+        self.seed(ready=[dict(issue("demo.1", labels=["long-label-for-wrap", "second"]), title="hello\n\u001bworld 界👩‍💻 é")],
+                  all_active=[dict(issue("owned.1"), assignee="different")],
+                  epics=[issue("owned", labels=["jeeves:deputy:other"])],
+                  details={"demo.1": {"id": "demo.1", "parent": "epic"}, "epic": {"id": "epic", "issue_type": "epic", "description": "Project: /src/org/project/project.root"},
+                           "owned.1": {"id": "owned.1", "description": "Project: /some/other-project"}})
+        for width in (100, 40, 200, 32, 11):
+            if width == 11:
+                self.run_cli("tasks", "--width", str(width), code=2)
+                continue
+            output = self.parity("tasks", "--width", str(width))
+            self.assertIn(b"other", output)
+            self.assertNotIn(b"\x1b", output)
+        master, slave = os.openpty()
+        try:
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 40, 0, 0))
+            process = subprocess.Popen([BINARY, "tasks"], env=self.env, stdout=slave, stderr=subprocess.PIPE)
+            self.addCleanup(lambda: process.poll() is None and process.kill())
+            os.close(slave)
+            slave = None
+            output = b""
+            while True:
+                readable, _, _ = select.select([master], [], [], 15)
+                self.assertTrue(readable, "terminal output stalled")
+                try:
+                    chunk = os.read(master, 65536)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                output += chunk
+            self.assertEqual(0, process.wait(timeout=5), process.stderr.read())
+            process.stderr.close()
+            self.assertEqual(self.run_cli("tasks", "--width", "40").replace(b"\n", b"\r\n"), output)
+        finally:
+            os.close(master)
+            if slave is not None:
+                os.close(slave)
+        scoped = json.loads(self.run_cli("tasks", "--json"))
+        self.assertEqual([], scoped["active"], "human inventory leaked into dispatch JSON")
+
+    def test_command_help_needs_no_home(self):
+        # The full merged vocabulary is a public byte contract, not a source inventory.
+        self.parity("--help")
+        for command in ("tasks", "status", "start", "watch", "events", "intake", "new", "skill setup", "note", "unread", "projects", "projects-watch", "restart", "watchdog", "init"):
+            args = ["--home", str(self.root / "missing"), *command.split(), "--help"]
+            result = subprocess.run([BINARY, *args], env=self.env, capture_output=True, timeout=5)
+            self.assertEqual(2, result.returncode)
+            self.assertEqual(b"", result.stdout)
+            self.assertIn(("Usage of " + command + ":").encode(), result.stderr)
+            self.assertTrue(result.stderr.endswith(b"jeeves: flag: help requested\n"))
+            if GO:
+                baseline = subprocess.run([GO, *args], env=self.env, capture_output=True, timeout=5)
+                self.assertEqual(baseline.stderr, result.stderr)
+        for args in (("tasks", "--unknown"), ("tasks", "--json=wrong"), ("tasks", "--width", "wrong"), ("events", "--poll"), ("watch", "--checks", "999999999999999999999999"), ("intake", "--unknown"), ("intake", "--drive=wrong"), ("intake", "--title"), ("new", "--project"), ("skill", "setup", "--unknown"), ("note", "--unknown"), ("note", "alpha", "--title"), ("unread", "--decisions=wrong"), ("projects-watch", "--poll", "wrong"), ("projects-watch", "--checks", "999999999999999999999999"), ("restart", "--finish-pid", "-1")):
+            result = subprocess.run([BINARY, *args], env=self.env, capture_output=True, timeout=5)
+            self.assertEqual(2, result.returncode)
+            if GO:
+                baseline = subprocess.run([GO, *args], env=self.env, capture_output=True, timeout=5)
+                self.assertEqual(baseline.stderr, result.stderr)
+        self.assertEqual(self.run_cli("tasks", "--json"), self.run_cli("tasks", "--json", "--"))
+
+    def test_report_files_index_and_symlink_boundaries(self):
+        baseline = None
+        for binary in ([BINARY, GO] if GO else [BINARY]):
+            reports = self.home / "projects"
+            reports.mkdir()
+            index = reports / "INDEX.md"
+            index.write_text("# Projects\n\n| Project | Unread | What's new |\n|---|---|---|\n")
+            self.assertEqual(b"Nothing unread.\n", self.run_cli("unread", binary=binary))
+            self.run_cli("note", "alpha", "--title", "Alpha 界", "--whats-new", "Question", input="\u00a0NEEDS YOU: choose.\n\u2003Keep detail.\u3000".encode(), binary=binary)
+            self.run_cli("note", "alpha", "--decision", "--whats-new", "Decision", input=b"- **2001-01-01** Use the small option.", binary=binary)
+            today = datetime.datetime.now().strftime("%Y-%m-%d")
+            progress = (reports / "alpha/progress.md").read_text()
+            self.assertIn(f"- **{today}** NEEDS YOU: choose.\n  Keep detail.", progress)
+            self.assertIn("Decision; Question", index.read_text())
+            self.assertIn("[decisions](alpha/decisions.md) (1)", index.read_text())
+            unread = self.run_cli("unread", "alpha", "--needs-you", "--decisions", binary=binary)
+            self.assertIn(b"choose", unread)
+            self.assertNotIn(b"small option", unread)
+            snapshot = {str(p.relative_to(reports)): p.read_bytes() for p in reports.rglob("*.md")}
+            outputs = (unread, self.run_cli("projects", binary=binary), self.run_cli("unread", "--decisions", binary=binary))
+            if baseline is not None:
+                self.assertEqual(baseline, (snapshot, outputs))
+            baseline = snapshot, outputs
+            for args, text in [(("alpha",), b"- **2001-01-01** "), (("../escape",), b"entry"), (("alpha", "--title", "bad|title"), b"entry")]:
+                self.assertEqual(b"", self.run_cli("note", *args, input=text, code=2, binary=binary))
+                self.assertEqual(snapshot, {str(p.relative_to(reports)): p.read_bytes() for p in reports.rglob("*.md")})
+            # Ancestor symlinks must be refused even when the target is inside the home.
+            outside = self.home / "other-reports"
+            reports.rename(outside)
+            reports.symlink_to(outside, target_is_directory=True)
+            try:
+                for args in [("note", "alpha"), ("projects",), ("unread",)]:
+                    result = subprocess.run([binary, *args], env=self.env, input=b"must not save", capture_output=True, timeout=5)
+                    self.assertEqual(2, result.returncode)
+                    self.assertIn(b"symlink", result.stderr)
+                self.assertEqual(snapshot, {str(p.relative_to(outside)): p.read_bytes() for p in outside.rglob("*.md")})
+            finally:
+                reports.unlink()
+                shutil.rmtree(outside)
+
+    def test_projects_watch_git_rename_spaces_and_deputy_scope(self):
+        reports = self.home / "projects"
+        (reports / "alpha").mkdir(parents=True)
+        path = reports / "alpha/reply with spaces.md"
+        path.write_text("original")
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args], cwd=self.home, env=self.env, capture_output=True, check=True).stdout
+        git("init")
+        git("add", "projects")
+        git("commit", "-m", "test: committed reports")
+        git("mv", "projects/alpha/reply with spaces.md", "projects/alpha/renamed reply.md")
+        (reports / "alpha/research").mkdir()
+        (reports / "alpha/research/ignored.md").write_text("not a reply")
+        (self.state / "deputies/alpha").mkdir(parents=True)
+        (self.state / "deputies/alpha/projects.json").write_text(json.dumps({"projects": ["alpha"]}))
+        self.assertEqual(b"", self.parity("projects-watch", "--poll", "0", "--checks", "1"))
+        env = dict(self.env, JEEVES_DEPUTY="alpha")
+        result = self.run_cli("projects-watch", "--poll", "0", "--checks", "2", env=env)
+        self.assertEqual([{"event": "projects-edit", "changed": ["R projects/alpha/renamed reply.md"]}], [json.loads(line) for line in result.splitlines()])
+        if GO:
+            reference = self.run_cli("projects-watch", "--poll", "0", "--checks", "2", env=env, binary=GO)
+            self.assertEqual([json.loads(line) for line in result.splitlines()], [json.loads(line) for line in reference.splitlines()])
+
+    def test_errors_never_print_partial_results(self):
+        for fixture in [dict(fail=True), dict(malformed=True),
+                        dict(tracked=[issue("bad", defer_until="2026-02-30T00:00:00Z")]),
+                        dict(epics=[issue("epic", labels=["jeeves:deputy:other", "jeeves:deputy:conflict"])])]:
+            self.seed(**fixture)
+            code = 7 if fixture.get("fail") else 2
+            self.assertEqual(b"", self.run_cli("tasks", "--json", code=code))
+            if GO and fixture.get("fail"):
+                self.assertEqual(b"", self.run_cli("tasks", "--json", code=code, binary=GO))
+        self.assertEqual(b"", self.run_cli("--home", "", "tasks", code=2))
+        self.run_cli("tasks", code=2, env=dict(self.env, JEEVES_DEPUTY="INVALID"))
+        for args in [("--unknown",), ("tasks", "extra"), ("--home",), ("events", "extra"), ("--version", "extra"), ("tasks", "--width", "-1"), ("events", "--poll", "NaN")]:
+            self.assertEqual(b"", self.run_cli(*args, code=2))
+
+    def test_events_restart_partial_completion_two_streams_and_shrink(self):
+        stream = self.state / "events.jsonl"
+        stream.write_bytes(b'{"event":"one"}\n{"event":')
+        (self.state / "intercom").mkdir()
+        (self.state / "intercom/inbox.jsonl").write_bytes(b'{"event":"message"}\n')
+        self.assertEqual(b'{"event":"one"}\n{"event":"message"}\n', self.run_cli("events"))
+        self.assertEqual(b"", self.run_cli("events"))
+        with stream.open("ab") as f:
+            f.write(b'"two"}\n')
+        self.assertEqual(b'{"event":"two"}\n', self.run_cli("events"))
+        cursor = self.state / "events-cursor.json"
+        self.assertEqual(len(stream.read_bytes()), json.loads(cursor.read_text())[str(stream)])
+        self.assertEqual(0o600, cursor.stat().st_mode & 0o777)
+        stream.write_bytes(b'{}\n')
+        self.assertEqual(b'{}\n', self.run_cli("events"))
+        large = b'x' * (4 * 1024 * 1024 + 1) + b'\n'
+        with stream.open("ab") as f:
+            f.write(large)
+        self.assertEqual(large, self.run_cli("events"))
+        if GO:
+            self.assertEqual(b"", self.run_cli("events", binary=GO))
+            with stream.open("ab") as f:
+                f.write(b'{"larger":1}\n')
+            self.assertEqual(b'{"larger":1}\n', self.run_cli("events", binary=GO))
+            self.assertEqual(b"", self.run_cli("events"))
+
+    def test_events_lock_invalid_cursor_and_failed_output_replay(self):
+        (self.state / "events.jsonl").write_bytes(b'{}\n')
+        with (self.state / "events.lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            for binary in ([GO, BINARY] if GO else [BINARY]):
+                result = subprocess.run([binary, "events"], env=self.env, capture_output=True, timeout=10)
+                self.assertEqual((2, b"", f"jeeves: another process holds {self.state / 'events.lock'}: resource temporarily unavailable\n".encode()), (result.returncode, result.stdout, result.stderr))
+        cursor = self.state / "events-cursor.json"
+        cursor.write_text(json.dumps({str(self.state / "events.jsonl"): -1}))
+        self.assertEqual(b"", self.run_cli("events", code=2))
+        cursor.write_text(json.dumps({"unused": "invalid"}))
+        self.assertEqual(b"", self.run_cli("events", code=2))
+        cursor.write_text(json.dumps({"unused": None, str(self.state / "events.jsonl"): None}))
+        self.assertEqual(b'{}\n', self.run_cli("events"))
+        if GO:
+            self.assertEqual(b"", self.run_cli("events", binary=GO))
+        cursor.unlink()
+        read_fd, write_fd = os.pipe()
+        os.close(read_fd)
+        try:
+            result = subprocess.run([BINARY, "events"], env=self.env,
+                                    stdout=write_fd, stderr=subprocess.PIPE, timeout=15)
+        finally:
+            os.close(write_fd)
+        self.assertNotEqual(0, result.returncode)
+        self.assertFalse(cursor.exists(), "failed output advanced checkpoint")
+        self.assertEqual(b'{}\n', self.run_cli("events"))
+
+    def test_events_follow_checkpoints_only_complete_lines(self):
+        stream = self.state / "events.jsonl"
+        stream.write_bytes(b'{"partial":')
+        p = subprocess.Popen([BINARY, "events", "--follow", "--poll", "0.01"], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        time.sleep(0.1)
+        self.assertFalse((self.state / "events-cursor.json").exists())
+        with stream.open("ab") as f:
+            f.write(b'1}\n')
+        cursor = self.state / "events-cursor.json"
+        deadline = time.monotonic() + 5
+        while not cursor.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(cursor.exists())
+        self.assertEqual(len(stream.read_bytes()), json.loads(cursor.read_text())[str(stream)])
+        self.assertEqual(b'{"partial":1}\n', p.stdout.readline())
+        checkpoint = cursor.read_bytes()
+        cursor.unlink()
+        cursor.mkdir()
+        with stream.open("ab") as f:
+            f.write(b'{"second":2}\n')
+        out, err = p.communicate(timeout=5)
+        self.assertEqual(2, p.returncode, err)
+        self.assertEqual(b'{"second":2}\n', out)
+        cursor.rmdir()
+        cursor.write_bytes(checkpoint)
+        self.assertEqual(b'{"second":2}\n', self.run_cli("events"))
+
+    def runtime_fixture(self):
+        self.rex_state = self.root / "rex.json"
+        self.rex_state.write_text(json.dumps(dict(sessions={}, processes={}, calls=[])))
+        package = self.root / "node_modules/pi-intercom"
+        for name in ("broker/client.ts", "broker/spawn.ts", "config.ts", "../tsx/dist/loader.mjs"):
+            p = package / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("// synthetic installed contract\n")
+        self.config.update(log_dir="logs", operator=dict(name="Morgan"),
+                           identity=dict(name="Synthetic Manager", actor="test-coordinator", session_id="synthetic-unused"),
+                           rex=dict(session_label="Test coordination", manager_tab="Test manager"),
+                           tools=dict(rex=str(ROOT / "scripts/fixtures/rex.py"), claude="claude"),
+                           intercom=dict(package_dir=str(package)))
+        self.save_config()
+        self.env.update(JEEVES_TEST_REX=str(self.rex_state), JEEVES_TEST_RECEIPT=str(self.state / "manager.json"))
+
+    def test_start_reuses_live_evidence_and_requires_matching_heartbeat(self):
+        self.runtime_fixture()
+        first = json.loads(self.run_cli("start"))
+        self.assertEqual("launched", first["phase"])
+        transport = json.loads(self.rex_state.read_text())
+        self.assertEqual("launching", transport["intent_at_creation"]["phase"])
+        self.assertEqual(0o600, (self.state / "manager.json").stat().st_mode & 0o777)
+        self.assertEqual("existing-unmanaged-claude", json.loads(self.run_cli("start"))["phase"])
+        for change, running in (({}, True), ({"terminal": {"backend": "rex", "server": "unix:///other.sock"}}, False), ({"block_id": "wrong"}, False), ({"session_id": "wrong"}, False), ({"enabled": False}, False), ({"pid": 2147483647}, False)):
+            h = dict(terminal=first["terminal"], pid=os.getpid(), session_id=first["session_id"], block_id=first["block_id"], enabled=True)
+            h.update(change)
+            (self.state / "heartbeat.json").write_text(json.dumps(h))
+            result = json.loads(self.run_cli("status", "--json"))
+            self.assertEqual("running" if running else "existing-unmanaged-claude", result["manager"]["phase"])
+            if GO:
+                baseline = json.loads(self.run_cli("status", "--json", binary=GO))
+                self.assertEqual(baseline, result)
+            self.parity("status", "--width", "40")
+        calls = json.loads(self.rex_state.read_text())["calls"]
+        self.assertEqual(1, sum(c[0] == "new" for c in calls), "reuse launched a duplicate")
+        self.run_cli("start", code=2, env=dict(self.env, JEEVES_DEPUTY="other"))
+
+    def test_terminal_ownership_refuses_server_or_backend_switch(self):
+        # Public selection/receipt contract: changing availability or configuration
+        # must not reinterpret existing pane IDs or launch on another server.
+        self.runtime_fixture()
+        first = json.loads(self.run_cli("start"))
+        owned = {"backend": "rex", "server": "unix:///synthetic.sock"}
+        self.assertEqual(owned, first["terminal"])
+        self.assertEqual(owned, json.loads((self.state / "terminal.json").read_text()))
+        status = json.loads(self.run_cli("status", "--json"))
+        self.assertEqual("pinned ownership", status["terminal_reason"])
+        transport = json.loads(self.rex_state.read_text())
+        transport["endpoint"] = "unix:///different.sock"
+        self.rex_state.write_text(json.dumps(transport))
+        for terminal in ({}, {"backend": "herdr"}, {"backend": "unknown"}):
+            self.config["terminal"] = terminal
+            self.save_config()
+            self.run_cli("status", "--json", code=2)
+        self.assertEqual(owned, json.loads((self.state / "terminal.json").read_text()))
+        calls = json.loads(self.rex_state.read_text())["calls"]
+        self.assertEqual(1, sum(c[0] == "new" for c in calls))
+
+    def test_herdr_bootstrap_refuses_before_host_effects(self):
+        # Herdr has no outside-pane bootstrap. Never exercise --open-app on a
+        # pre-port binary: that would reach the real absolute application opener.
+        # The Rex fixture records any accidental fallback, independently of errors.
+        self.runtime_fixture()
+        self.config["terminal"] = {"backend": "herdr"}
+        self.save_config()
+        env = {k: v for k, v in self.env.items() if not k.startswith("HERDR_")}
+        self.run_cli("start", code=2, env=env)
+        self.assertEqual([], json.loads(self.rex_state.read_text())["calls"])
+        self.assertFalse((self.state / "terminal.json").exists())
+        self.assertFalse((self.state / "manager.json").exists())
+        self.assertFalse((self.state / "terminal-pending.json").exists())
+
+    def test_terminal_session_ambiguity_quotes_the_label(self):
+        self.runtime_fixture()
+        transport = json.loads(self.rex_state.read_text())
+        transport["sessions"] = {key: dict(label="Test coordination", windows=[]) for key in ("one", "two")}
+        self.rex_state.write_text(json.dumps(transport))
+        for binary in ([GO, BINARY] if GO else [BINARY]):
+            result = subprocess.run([binary, "status", "--json"], env=self.env, capture_output=True, timeout=10)
+            self.assertEqual((2, b"", b'jeeves: multiple Rex sessions named "Test coordination"; ask the operator which to use\n'), (result.returncode, result.stdout, result.stderr))
+
+    def test_start_recovery_ambiguity_and_identity_refusals(self):
+        self.runtime_fixture()
+        transport = json.loads(self.rex_state.read_text())
+        transport["fail_after_create"] = True
+        self.rex_state.write_text(json.dumps(transport))
+        result = subprocess.run([BINARY, "start"], env=self.env, capture_output=True, timeout=10)
+        self.assertEqual((1, b"", f"jeeves: {ROOT / 'scripts/fixtures/rex.py'}: exit status 1: simulated transport error after creation\n; inspect before retrying\n".encode()), (result.returncode, result.stdout, result.stderr))
+        self.assertEqual("launching", json.loads((self.state / "manager.json").read_text())["phase"])
+        self.assertEqual("existing-unmanaged-claude", json.loads(self.run_cli("start"))["phase"])
+        transport = json.loads(self.rex_state.read_text())
+        for p in transport["processes"].values():
+            p["foreground"]["argv0"] = "fish"
+        self.rex_state.write_text(json.dumps(transport))
+        receipt = json.loads((self.state / "manager.json").read_text())
+        receipt.update(phase="launched", started_at=time.time())
+        (self.state / "manager.json").write_text(json.dumps(receipt))
+        self.run_cli("start", code=2)
+        receipt["started_at"] = 1
+        (self.state / "manager.json").write_text(json.dumps(receipt))
+        new = json.loads(self.run_cli("start"))
+        self.assertEqual(receipt["session_id"], new["session_id"])
+        self.assertNotEqual(receipt["block_id"], new["block_id"])
+        transport = json.loads(self.rex_state.read_text())
+        transport["processes"][receipt["block_id"]]["foreground"]["argv0"] = "claude"
+        self.rex_state.write_text(json.dumps(transport))
+        self.run_cli("start", code=2)
+        transport["sessions"]["duplicate"] = dict(label="Test coordination", windows=[])
+        self.rex_state.write_text(json.dumps(transport))
+        self.run_cli("status", "--json", code=2)
+
+    def test_unsupported_agent_selection_has_no_runtime_effects(self):
+        self.runtime_fixture()
+        for role, program, message in (("manager", "pi", "background jobs and Monitor"),
+                                       ("manager", "other", "unsupported agents.manager.program"),
+                                       ("worker", "other", "unsupported agents.worker.program")):
+            with self.subTest(role=role, program=program):
+                self.config["agents"] = {role: {"program": program}}
+                self.save_config()
+                for binary in ([GO, BINARY] if GO else [BINARY]):
+                    result = subprocess.run([binary, "start"], env=self.env, capture_output=True, timeout=10)
+                    self.assertEqual(2, result.returncode)
+                    self.assertIn(message, result.stderr.decode())
+                    self.assertEqual(b"", result.stdout)
+                self.assertEqual([], json.loads(self.rex_state.read_text())["calls"])
+                self.assertEqual([], list(self.state.iterdir()))
+
+    def test_start_preserves_payload_arguments_and_environment(self):
+        self.runtime_fixture()
+        self.config["agents"] = {"manager": {"model": "manager model 'quoted'"},
+                                 "worker": {"program": "claude", "model": "worker/model"}}
+        probe = self.root / "claude probe"
+        probe.write_text('''#!/usr/bin/env python3
+import os, sys
+assert not any(k.startswith("PI_INTERCOM_") or k in ("PI_SESSION_ID", "PI_SESSION_FILE", "PI_PARENT_SESSION_ID", "CLAUDECODE", "JEEVES_DEPUTY") for k in os.environ)
+assert os.environ["PATH"] == os.environ["EXPECTED_PATH"]
+assert "--name" in sys.argv and "--append-system-prompt" in sys.argv
+assert sys.argv[sys.argv.index("--model") + 1] == "manager model 'quoted'"
+assert sys.argv[sys.argv.index("--effort") + 1] == "medium"
+assert not any(x in sys.argv for x in ("--permission-mode", "--print", "--continue", "--resume"))
+prompt = sys.argv[sys.argv.index("--append-system-prompt") + 1]
+assert "Morgan" in prompt and "intercom listen" in prompt and "{{" not in prompt
+print("preserved")
+''')
+        probe.chmod(0o755)
+        self.config["tools"]["claude"] = str(probe)
+        self.save_config()
+        transport = json.loads(self.rex_state.read_text())
+        transport["execute_payload"] = True
+        self.rex_state.write_text(json.dumps(transport))
+        self.env["EXPECTED_PATH"] = self.env["PATH"]
+        self.env["PI_INTERCOM_PARENT"] = "parent"
+        self.run_cli("start")
+        self.assertEqual("preserved\n", json.loads(self.rex_state.read_text())["payload_output"])
+
+    def test_worker_launch_command_execs_with_own_identity(self):
+        self.runtime_fixture()
+        probe = self.root / "worker probe"
+        probe.write_text('''#!/usr/bin/env python3
+import json, os, sys
+print(json.dumps({"name": os.environ["JEEVES_WORKER_NAME"],
+                  "session": os.environ["JEEVES_WORKER_SESSION_ID"],
+                  "owner": int(os.environ["JEEVES_WORKER_PID"]), "pid": os.getpid(),
+                  "args": sys.argv[1:]}))
+''')
+        probe.chmod(0o755)
+        self.config["tools"]["claude"] = str(probe)
+        self.config["agents"] = {"worker": {"program": "claude", "model": "worker model 'quoted'"}}
+        self.save_config()
+        brief = self.run_cli("prompt", "show", "worker-brief").decode()
+        command = brief.split("The coordinator launches it with:\n`", 1)[1].split("`\n", 1)[0]
+        argv = shlex.split(command)
+        argv = [a.replace("[unique-worker-name]", "Worker 'A'").replace("[unique-worker-session-uuid]", "fresh-session") for a in argv]
+        result = subprocess.run(argv, env=self.env, capture_output=True, check=True, timeout=5)
+        actual = json.loads(result.stdout)
+        self.assertEqual("Worker 'A'", actual["name"])
+        self.assertEqual("fresh-session", actual["session"])
+        self.assertEqual(actual["pid"], actual["owner"])
+        args = actual["args"]
+        self.assertEqual("worker model 'quoted'", args[args.index("--model") + 1])
+        self.assertEqual("medium", args[args.index("--effort") + 1])
+        self.assertEqual("fresh-session", args[args.index("--session-id") + 1])
+        self.assertIn("/usr/bin/env -u JEEVES_HOST", args[args.index("--append-system-prompt") + 1])
+
+    def test_worker_context_refuses_partial_and_remote_before_effects(self):
+        for key in ("JEEVES_WORKER_NAME", "JEEVES_WORKER_SESSION_ID", "JEEVES_WORKER_PID"):
+            for command in (("events",), ("intercom", "list")):
+                for remote in (False, True):
+                    with self.subTest(key=key, command=command, remote=remote):
+                        env = dict(self.env, **{key: "partial"})
+                        if remote:
+                            env["JEEVES_HOST"] = "must-not-connect"
+                        out = subprocess.run([BINARY, *command], env=env, capture_output=True, timeout=5)
+                        self.assertEqual(2, out.returncode)
+                        self.assertIn(b"must run on the owner host" if remote else b"worker intercom requires", out.stderr)
+                        self.assertEqual([], list(self.state.iterdir()))
+
+    def test_worker_events_isolate_cursor_and_exit_with_owner(self):
+        owner = subprocess.Popen(["/bin/sleep", "60"])
+        def stop_owner():
+            if owner.poll() is None:
+                owner.kill()
+            owner.wait(timeout=5)
+        self.addCleanup(stop_owner)
+        session = "synthetic worker session"
+        key = hashlib.sha256((str(self.home) + "\0" + session).encode()).hexdigest()[:16]
+        worker = self.state / "workers" / key
+        (worker / "intercom").mkdir(parents=True)
+        (worker / "intercom/inbox.jsonl").write_bytes(b'{"worker":1}\n')
+        (worker / "events.jsonl").write_bytes(b'{"not-worker-inbox":1}\n')
+        (self.state / "events.jsonl").write_bytes(b'{"manager":1}\n')
+        env = dict(self.env, JEEVES_WORKER_NAME="Synthetic Worker", JEEVES_WORKER_SESSION_ID=session,
+                   JEEVES_WORKER_PID=str(owner.pid))
+        self.assertEqual(b'{"worker":1}\n', self.run_cli("events", env=env))
+        self.assertEqual(b"", self.run_cli("events", env=env))
+        self.assertFalse((self.state / "events-cursor.json").exists())
+        monitor = subprocess.Popen([BINARY, "events", "--follow", "--poll", "60"], env=env,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        def stop_monitor():
+            if monitor.poll() is None:
+                monitor.kill()
+            monitor.communicate(timeout=5)
+        self.addCleanup(stop_monitor)
+        deadline = time.monotonic() + 5
+        with (worker / "events.lock").open("r") as lock:
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                except BlockingIOError:
+                    break
+                self.assertLess(time.monotonic(), deadline, "worker monitor did not acquire event lock")
+                time.sleep(0.01)
+        owner.terminate()
+        owner.wait(timeout=5)
+        _, err = monitor.communicate(timeout=5)
+        self.assertEqual(0, monitor.returncode, err)
+        self.assertEqual(b'{"manager":1}\n', self.run_cli("events"))
+
+    def test_watch_fingerprints_errors_and_lock(self):
+        def watch(n):
+            self.assertEqual({"checks": n}, json.loads(self.run_cli("watch", "--checks", str(n), "--interval", "0")))
+        def events():
+            path = self.state / "events.jsonl"
+            return [json.loads(line) for line in path.read_text().split("\n") if line] if path.exists() else []
+        watch(2)
+        self.assertEqual([], events())
+        task = issue("ready<&\u2028", updated_at="2000-01-01T00:00:00Z")
+        self.seed(ready=[task])
+        watch(3)
+        self.assertEqual(1, len(events()))
+        self.seed(active=[task])
+        watch(2)
+        self.assertEqual(3, len(events()))
+        task["labels"] = ["jeeves:needs-you"]
+        self.seed(active=[task])
+        watch(3)
+        self.assertEqual(4, len(events()))
+        task["updated_at"] = "2000-01-02T00:00:00Z"
+        self.seed(active=[task])
+        watch(2)
+        self.assertEqual(5, len(events()))
+        if GO:
+            before = json.loads((self.state / "heartbeat.json").read_text())
+            self.run_cli("watch", "--checks", "1", "--interval", "0", binary=GO)
+            after = json.loads((self.state / "heartbeat.json").read_text())
+            for key in ("ready_fingerprint", "waiting_fingerprint", "revisit_fingerprint"):
+                self.assertEqual(before[key], after[key])
+            self.assertEqual(5, len(events()), "Go repeated a Zig-acknowledged change")
+        self.seed(fail=True)
+        watch(2)
+        self.assertEqual(7, len(events()))
+        self.assertEqual("task-check-error", events()[-1]["event"])
+        h = json.loads((self.state / "heartbeat.json").read_text())
+        self.assertIn("synthetic child error", h["error"])
+        self.assertEqual(0o600, (self.state / "heartbeat.json").stat().st_mode & 0o777)
+        with (self.state / "watch.lock").open("r") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.run_cli("watch", "--checks", "1", code=2)
+
+    def test_cancellation_reaps_child_and_releases_lock(self):
+        self.seed(sleep=60)
+        p = subprocess.Popen([BINARY, "watch", "--checks", "1"], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(lambda: p.poll() is None and p.kill())
+        pidfile = self.home / "child.pid"
+        deadline = time.monotonic() + 5
+        while not pidfile.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(pidfile.exists())
+        pid = int(pidfile.read_text())
+        p.terminate()
+        _, err = p.communicate(timeout=5)
+        self.assertEqual(2, p.returncode, err)
+        self.assertIn(b"context canceled", err)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        self.seed()
+        self.run_cli("watch", "--checks", "1")
+
+    def test_child_deadline_includes_wait_after_closed_pipes(self):
+        self.seed(sleep=60, close_pipes=True)
+        begin = time.monotonic()
+        result = subprocess.run([BINARY, "tasks", "--json"], env=self.env, capture_output=True, timeout=35)
+        self.assertEqual(2, result.returncode)
+        self.assertIn(b"deadline exceeded", result.stderr)
+        self.assertLess(time.monotonic() - begin, 34)
+        pid = int((self.home / "child.pid").read_text())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

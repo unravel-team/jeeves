@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+const std = @import("std");
+const Instance = @import("instance.zig").Instance;
+const state = @import("state.zig");
+const process = @import("process.zig");
+const eql = std.mem.eql;
+pub const Ownership = struct {
+    backend: []const u8 = "",
+    server: []const u8 = "",
+    pub fn same(a: Ownership, b: Ownership) bool {
+        return eql(u8, a.backend, b.backend) and eql(u8, a.server, b.server);
+    }
+    pub fn display(t: Ownership, i: Instance) ![]const u8 {
+        return if (t.server.len == 0) t.backend else std.fmt.allocPrint(i.r.a, "{s} (server {s})", .{ t.backend, t.server });
+    }
+};
+pub const Selection = struct { terminal: Ownership, reason: []const u8 };
+pub const Pane = struct { block_id: []const u8 = "" };
+pub const Layer = struct { blocks: []Pane = &.{} };
+pub const Window = struct { window_id: []const u8 = "", label: []const u8 = "", layers: []Layer = &.{} };
+pub const Session = struct { session_id: []const u8 = "", label: []const u8 = "", windows: []Window = &.{} };
+pub const Location = struct { terminal: Ownership = .{}, group: []const u8 = "", tab: []const u8 = "", pane: []const u8 = "" };
+pub const Process = struct { name: []const u8 = "", pid: i32 = 0, argv0: []const u8 = "", cwd: []const u8 = "" };
+pub const Snapshot = struct { location: Location = .{}, foreground: Process = .{}, raw: std.json.Value = .null, is_pane_shell: ?bool = null };
+pub const Launch = struct { group: []const u8 = "", group_label: []const u8 = "", label: []const u8, cwd: []const u8, argv: []const []const u8 };
+pub const Created = struct { session_id: []const u8 = "", window_id: []const u8 = "", block_ids: [][]const u8 = &.{}, initial_windows: []struct { block_ids: [][]const u8 = &.{} } = &.{}, raw: std.json.Value = .null };
+pub fn detect(i: Instance) !Selection {
+    const choice = i.config.terminal.backend;
+    if (choice.len != 0 and !eql(u8, choice, "rex") and !eql(u8, choice, "herdr")) return i.r.fail("terminal.backend must be rex or herdr", .{});
+    if (choice.len != 0) return .{ .terminal = .{ .backend = choice }, .reason = "explicit terminal.backend" };
+    for ([_][]const u8{ i.config.tools.rex, "herdr" }, [_][]const u8{ "rex", "herdr" }, [_][]const u8{ "Rex preferred when installed", "Herdr is the only installed host" }) |tool, backend, reason| {
+        const path = try process.lookPath(i.r, tool);
+        std.Io.Dir.cwd().access(i.r.io, path, .{ .execute = true }) catch continue;
+        return .{ .terminal = .{ .backend = backend }, .reason = reason };
+    }
+    return i.r.fail("install Rex or Herdr on the execution host; neither terminal host is available", .{});
+}
+pub fn selection(i: Instance) !Selection {
+    const pinned: Ownership = if (try i.r.read(try i.r.path(&.{ i.base_state, "terminal.json" }))) |b| try i.r.json(Ownership, b) else .{};
+    const choice = i.config.terminal.backend;
+    if (choice.len != 0 and !eql(u8, choice, "rex") and !eql(u8, choice, "herdr")) return i.r.fail("terminal.backend must be rex or herdr", .{});
+    if (pinned.backend.len != 0) {
+        if (pinned.server.len == 0 or (!eql(u8, pinned.backend, "rex") and !eql(u8, pinned.backend, "herdr"))) return i.r.fail("invalid terminal ownership; inspect terminal.json", .{});
+        if (choice.len != 0 and !eql(u8, choice, pinned.backend)) return i.r.fail("terminal.backend conflicts with owned {s} server; inspect terminal ownership before switching", .{pinned.backend});
+        return .{ .terminal = pinned, .reason = "pinned ownership" };
+    }
+    return detect(i);
+}
+pub fn name(i: Instance) []const u8 {
+    const s = selection(i) catch {
+        i.r.diagnostic = null;
+        return "the selected terminal host";
+    };
+    return if (eql(u8, s.terminal.backend, "herdr")) "Herdr" else "Rex";
+}
+pub fn guide(i: Instance) []const u8 {
+    if (eql(u8, name(i), "Herdr")) return "Use the Herdr skill and the recorded local socket scope, workspace, tab and pane IDs. Read pane process-info and bounded recent-unwrapped output. Resolve caller aliases with pane current --pane <caller-id>. Never use the UI-focused fallback, agent badges as liveness proof, or an unrelated server. Never type, focus, close resources, attach, start or stop a server during read-only inspection.";
+    return "Use the Rex skill for read-only process and bounded screen inspection in the recorded session/block. Never type into a pane, change focus or close resources during inspection.";
+}
+pub fn rex(i: Instance, comptime T: type, autostart: bool, args: []const []const u8) !T {
+    const argv = try std.mem.concat(i.r.a, []const u8, &.{ &.{if (autostart) "--autostart=true" else "--autostart=false"}, args });
+    const tool = try process.lookPath(i.r, i.config.tools.rex);
+    std.Io.Dir.cwd().access(i.r.io, tool, .{ .execute = true }) catch |err| {
+        if (err == error.FileNotFound) return i.r.fail("{s}: executable file not found; inspect before retrying", .{i.config.tools.rex});
+        return err;
+    };
+    const bytes = try i.command(tool, argv);
+    if (T == void) return;
+    return i.r.json(T, bytes) catch |err| return i.r.fail("invalid Rex JSON: {s}", .{@import("errors.zig").reason(err)});
+}
+pub const Host = struct {
+    i: Instance,
+    owned: Ownership,
+    socket: ?[]const u8 = null,
+    pub fn probe(h: Host, allow: bool) ![]const u8 {
+        if (h.socket) |s| return @import("terminal_herdr.zig").probe(h.i, s);
+        return (try rex(h.i, struct { endpoint: []const u8 = "" }, allow, &.{ "whoami", "--json" })).endpoint;
+    }
+    pub fn groups(h: Host) ![]Session {
+        if (h.socket) |s| return @import("terminal_herdr.zig").groups(h.i, s);
+        return (try rex(h.i, struct { sessions: []Session = &.{} }, false, &.{ "ls", "--json" })).sessions;
+    }
+    pub fn snapshot(h: Host, group: []const u8) !Session {
+        if (h.socket) |s| return @import("terminal_herdr.zig").snapshot(h.i, s, group);
+        return rex(h.i, Session, false, &.{ "session", "inspect", group, "--json" });
+    }
+    pub fn current(h: Host) !Location {
+        if (h.socket) |s| return @import("terminal_herdr.zig").current(h.i, s);
+        return .{ .terminal = .{ .backend = "rex", .server = h.owned.server }, .group = h.i.r.env.get("REX_SESSION") orelse "", .pane = h.i.r.env.get("REX_BLOCK") orelse "" };
+    }
+    pub fn foreground(h: Host, group: []const u8, pane: []const u8) !Snapshot {
+        if (h.socket) |s| return @import("terminal_herdr.zig").foreground(h.i, s, group, pane);
+        const raw = try rex(h.i, std.json.Value, false, &.{ "block", "call", "-s", group, "-b", pane, "process" });
+        var p = try h.i.r.json(Snapshot, try std.json.Stringify.valueAlloc(h.i.r.a, raw, .{}));
+        p.raw = raw;
+        return p;
+    }
+    pub fn title(h: Host, group: []const u8, pane: []const u8) ![]const u8 {
+        if (h.socket) |s| return @import("terminal_herdr.zig").title(h.i, s, group, pane);
+        return (try rex(h.i, struct { title: []const u8 = "" }, false, &.{ "block", "call", "-s", group, "-b", pane, "title" })).title;
+    }
+    pub fn launch(h: Host, spec: Launch) !Created {
+        if (h.socket) |s| return @import("terminal_herdr_launch.zig").launch(h.i, s, spec);
+        const prefix: []const []const u8 = if (spec.group.len == 0) &.{ "new", spec.group_label, "-c", spec.cwd, "--window", spec.label, "--keep-open", "--json", "--" } else &.{ "window", "new", "-s", spec.group, spec.label, "-c", spec.cwd, "--focus=false", "--keep-open", "--json", "--" };
+        const raw = try rex(h.i, std.json.Value, false, try std.mem.concat(h.i.r.a, []const u8, &.{ prefix, spec.argv }));
+        var c = try h.i.r.json(Created, try std.json.Stringify.valueAlloc(h.i.r.a, raw, .{}));
+        c.raw = raw;
+        return c;
+    }
+    pub fn createGroup(h: Host, label: []const u8, cwd: []const u8) ![]const u8 {
+        if (h.socket) |s| return @import("terminal_herdr.zig").createGroup(h.i, s, label, cwd);
+        return (try rex(h.i, Session, false, &.{ "new", label, "-c", cwd, "--json" })).session_id;
+    }
+    pub fn closeTab(h: Host, group: []const u8, tab: []const u8, pane: []const u8) !void {
+        if (h.socket) |s| return @import("terminal_herdr.zig").closeTab(h.i, s, group, tab, pane);
+        return rex(h.i, void, false, &.{ "window", "close", "-s", group, tab });
+    }
+};
+pub fn access(i: Instance, mutate: bool, allow_start: bool) !Host {
+    const owned = (try selection(i)).terminal;
+    var h: Host = .{ .i = i, .owned = owned };
+    if (eql(u8, owned.backend, "herdr")) h.socket = try @import("terminal_herdr.zig").resolve(i, owned.server);
+    if (owned.server.len == 0 and !mutate) return h;
+    const server = try h.probe(allow_start);
+    if (!std.mem.startsWith(u8, server, "unix://")) return i.r.fail("terminal operations require a local {s} server", .{owned.backend});
+    if (owned.server.len != 0 and !eql(u8, owned.server, server)) return i.r.fail("terminal server differs from pinned ownership; inspect before retrying", .{});
+    if (mutate) {
+        const held = try state.lock(i.r, try i.r.path(&.{ i.base_state, "terminal.lock" }), true);
+        defer held.close(i.r.io);
+        const current_ = (try selection(i)).terminal;
+        if (!eql(u8, current_.backend, owned.backend) or (current_.server.len != 0 and !eql(u8, current_.server, server))) return i.r.fail("terminal ownership changed; inspect before retrying", .{});
+        h.owned.server = server;
+        try state.atomicJSON(i.r, try i.r.path(&.{ i.base_state, "terminal.json" }), h.owned);
+    }
+    return h;
+}
+/// The pane that the calling process runs in, from the terminal host's environment.
+pub fn callerPane(i: Instance) []const u8 {
+    return i.r.env.get(if (eql(u8, name(i), "Herdr")) "HERDR_PANE_ID" else "REX_BLOCK") orelse "";
+}
+pub fn read(i: Instance) !Host {
+    return access(i, false, false);
+}
+pub fn mutation(i: Instance) !Host {
+    return access(i, true, false);
+}
+pub fn probe(i: Instance, allow: bool) ![]const u8 {
+    const h = try access(i, allow, allow);
+    return if (h.owned.server.len != 0) h.owned.server else h.probe(allow);
+}

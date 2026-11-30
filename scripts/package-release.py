@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+"""Build local, versioned macOS archives. Never install, tag, or publish."""
+from pathlib import Path
+import hashlib
+import os
+import subprocess
+import tarfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def main():
+    version = subprocess.check_output([str(ROOT / "scripts/release.sh"), "build-version"], cwd=ROOT, text=True).strip()
+    dist = ROOT / "dist"
+    dist.mkdir(exist_ok=True)
+    sums = []
+    for arch, target in (("arm64", "aarch64-macos"), ("amd64", "x86_64-macos")):
+        prefix = ROOT / ".agents/plans" / ("release-" + arch)
+        subprocess.run(["zig", "build", "-Dtarget=" + target, "-Doptimize=ReleaseSafe", "-Dversion=" + version, "--prefix", str(prefix)], cwd=ROOT, check=True)
+        binary = prefix / "bin/jeeves"
+        archive = dist / f"jeeves_{version}_darwin_{arch}.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            for path, name, mode in ((binary, "jeeves", 0o755), (ROOT / "LICENSE", "LICENSE", 0o644)):
+                info = tar.gettarinfo(str(path), arcname=name)
+                info.mode, info.uid, info.gid, info.uname, info.gname = mode, 0, 0, "", ""
+                with path.open("rb") as source:
+                    tar.addfile(info, source)
+        sums.append(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
+    (dist / "SHA256SUMS").write_text("".join(sums))
+    print(f"Local release {version}: two macOS archives and dist/SHA256SUMS (not published)")
+
+
+if __name__ == "__main__":
+    os.chdir(ROOT)
+    main()

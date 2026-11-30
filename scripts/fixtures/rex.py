@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+"""Synthetic terminal transport. Never contacts Rex or starts a model."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+path = Path(os.environ["JEEVES_TEST_REX"])
+s = json.loads(path.read_text())
+assert not any(k.startswith("PI_INTERCOM_") or k in ("PI_SESSION_ID", "PI_SESSION_FILE", "PI_PARENT_SESSION_ID", "CLAUDECODE", "JEEVES_DEPUTY") for k in os.environ), "identity leaked to Rex"
+autostart, *args = sys.argv[1:]
+assert autostart in ("--autostart=true", "--autostart=false")
+assert args[0] == "whoami" or autostart == "--autostart=false", "read-only operations must not start a server"
+s.setdefault("calls", []).append(args)
+sessions = s.setdefault("sessions", {})
+processes = s.setdefault("processes", {})
+
+
+def value(flag):
+    return args[args.index(flag) + 1]
+
+
+def create(sid, label):
+    n = len(processes) + 1
+    bid, wid = f"block:{n}", f"window:{n}"
+    cwd = value("-c")
+    sessions[sid]["windows"].append(dict(window_id=wid, label=label, layers=[dict(blocks=[dict(block_id=bid)])]))
+    processes[bid] = dict(foreground=dict(pid=os.getppid(), argv0=s.get("launch_argv0", "claude"), cwd=cwd))
+    if "--append-system-prompt" in args:
+        s["intent_at_creation"] = json.loads(Path(os.environ["JEEVES_TEST_RECEIPT"]).read_text())
+    if s.get("execute_payload"):
+        env = dict(os.environ, PI_SESSION_ID="stale-server", CLAUDECODE="1", PI_INTERCOM_PARENT="stale")
+        result = subprocess.run(args[args.index("--") + 1:], cwd=cwd, env=env, capture_output=True, check=True)
+        s["payload_output"] = result.stdout.decode()
+    return wid, bid
+
+
+command = args[0]
+if command == "whoami":
+    out = dict(endpoint=s.get("endpoint", "unix:///synthetic.sock"))
+elif command == "ls":
+    out = dict(sessions=[dict(session_id=id, label=v["label"]) for id, v in sessions.items()])
+elif command == "session":
+    out = sessions[args[2]]
+elif command == "block":
+    out = processes[value("-b")]
+elif command == "new":
+    sid = f"session:{len(sessions) + 1}"
+    sessions[sid] = dict(label=args[1], windows=[])
+    wid, bid = create(sid, value("--window"))
+    out = dict(session_id=sid, initial_windows=[dict(block_ids=[bid])])
+elif command == "window":
+    wid, bid = create(value("-s"), args[4])
+    out = dict(window_id=wid, block_ids=[bid])
+else:
+    raise AssertionError(args)
+if s.get("fail_after_create") and command in ("new", "window"):
+    s["fail_after_create"] = False
+    path.write_text(json.dumps(s))
+    print("simulated transport error after creation", file=sys.stderr)
+    sys.exit(1)
+if s.get("omit_created_ids") and command in ("new", "window"):
+    out = {}
+path.write_text(json.dumps(s))
+print(json.dumps(out))

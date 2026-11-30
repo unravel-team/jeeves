@@ -1,0 +1,44 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(jeeves status)",
+      "Bash(jeeves tasks)",
+      "Bash(jeeves doctor)",
+      "Bash(br ready)",
+      "Bash(br show *)",
+      "Bash(jj status)",
+      "Bash(jj diff *)",
+      "Bash(jj log *)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(rex version)"
+    ],
+    "ask": [
+      "Bash(jeeves *)",
+      "Bash(br *)",
+      "Bash(jj *)",
+      "Bash(git *)",
+      "Bash(rex *)",
+      "Read(//absolute/reviewed-projects/**)"
+    ],
+    "deny": [
+      "Bash(git push *)",
+      "Bash(jj git push *)",
+      "Bash(npm publish *)",
+      "Bash(pnpm publish *)",
+      "Bash(bun publish *)",
+      "Bash(gh release create *)",
+      "Bash(rm *)",
+      "Bash(sudo *)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/*.pem)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.config/gcloud/**)",
+      "Read(~/.pi/agent/auth.json)",
+      "Read(~/.claude.json)"
+    ]
+  }
+}

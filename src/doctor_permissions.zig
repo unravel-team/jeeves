@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+const std = @import("std");
+const Runtime = @import("runtime.zig").Runtime;
+const Instance = @import("instance.zig").Instance;
+const Check = @import("doctor.zig").Check;
+const fix = "Review and install your own policy; see docs/permissions.md. Jeeves never installs policy.";
+
+fn json(r: *Runtime, path: []const u8) ?std.json.Value {
+    const bytes = (r.read(path) catch return null) orelse return null;
+    const value = r.json(std.json.Value, bytes) catch return null;
+    return if (value == .object) value else null;
+}
+fn field(v: std.json.Value, key: []const u8) std.json.Value {
+    return if (v == .object) v.object.get(key) orelse .null else .null;
+}
+fn string(v: std.json.Value) []const u8 {
+    return if (v == .string) v.string else "";
+}
+fn items(v: std.json.Value) []std.json.Value {
+    return if (v == .array) v.array.items else &.{};
+}
+fn regular(r: *Runtime, path: []const u8) bool {
+    const st = std.Io.Dir.cwd().statFile(r.io, path, .{}) catch return false;
+    return st.kind == .file;
+}
+fn extension(r: *Runtime, path: []const u8) !bool {
+    if (regular(r, path) and (std.mem.endsWith(u8, path, ".ts") or std.mem.endsWith(u8, path, ".js"))) return true;
+    if (json(r, try r.path(&.{ path, "package.json" }))) |manifest| {
+        for (items(field(field(manifest, "pi"), "extensions"))) |entry| if (regular(r, try r.path(&.{ path, string(entry) }))) return true;
+        return false;
+    }
+    return regular(r, try r.path(&.{ path, "index.ts" })) or regular(r, try r.path(&.{ path, "index.js" }));
+}
+fn safety(r: *Runtime, root: []const u8) !?[]const u8 {
+    const settings_path = try r.path(&.{ root, "settings.json" });
+    const settings = json(r, settings_path) orelse missing: {
+        if (regular(r, settings_path)) return null;
+        break :missing std.json.Value{ .object = .{} };
+    };
+    const extensions = items(field(settings, "extensions"));
+    for (extensions) |e| {
+        const path = string(e);
+        if (std.mem.startsWith(u8, path, "!") or std.mem.startsWith(u8, path, "-")) return null;
+    }
+    const dirpath = try r.path(&.{ root, "extensions" });
+    if (std.Io.Dir.cwd().openDir(r.io, dirpath, .{ .iterate = true })) |opened| {
+        var dir = opened;
+        defer dir.close(r.io);
+        var it = dir.iterate();
+        while (try it.next(r.io)) |entry| {
+            if (std.mem.indexOf(u8, entry.name, "damage-control") == null) continue;
+            const path = try r.path(&.{ dirpath, entry.name });
+            if (try extension(r, path)) return path;
+        }
+    } else |_| {}
+    for (extensions) |e| {
+        const path = string(e);
+        if (std.mem.indexOf(u8, path, "damage-control") == null) continue;
+        const resolved = try @import("instance.zig").resolvePath(r, root, path);
+        if (try extension(r, resolved)) return resolved;
+    }
+    for (items(field(settings, "packages"))) |pkg| {
+        const source = if (pkg == .string) pkg.string else source: {
+            if (pkg != .object or pkg.object.contains("extensions")) continue;
+            break :source string(field(pkg, "source"));
+        };
+        const path = if (std.mem.eql(u8, source, "git:github.com/ghoseb/pi-damage-control")) try r.path(&.{ root, "git/github.com/ghoseb/pi-damage-control" }) else if (std.mem.eql(u8, source, "npm:@ghoseb/pi-damage-control") or std.mem.startsWith(u8, source, "npm:@ghoseb/pi-damage-control@")) try r.path(&.{ root, "npm/node_modules/@ghoseb/pi-damage-control" }) else if (std.mem.indexOf(u8, source, "damage-control") != null and !std.mem.startsWith(u8, source, "git:") and !std.mem.startsWith(u8, source, "npm:")) try @import("instance.zig").resolvePath(r, root, source) else continue;
+        if (try extension(r, path)) return path;
+    }
+    return null;
+}
+pub fn checks(r: *Runtime, i: ?Instance) ![]const Check {
+    const home = r.env.get("HOME") orelse "";
+    const agent = try @import("instance.zig").resolvePath(r, home, r.env.get("PI_CODING_AGENT_DIR") orelse ".pi/agent");
+    var worker: Check = .{ .name = "worker safety extension", .optional = true, .fix = fix, .detail = "no recognized Pi damage-control installation found; equivalents need manual review" };
+    const roots = [_][]const u8{ agent, if (i) |selected| try r.path(&.{ selected.root, ".pi" }) else agent };
+    const pi_worker = if (i) |selected| std.mem.eql(u8, selected.config.agents.worker.program, "pi") or std.mem.eql(u8, selected.config.agents.watchdog.program, "pi") else true;
+    for (if (pi_worker) roots[0..] else roots[0..0]) |root| if (try safety(r, root)) |evidence| {
+        worker.ok = true;
+        worker.detail = try std.fmt.allocPrint(r.a, "damage-control files found: {s}; loading and enforcement not verified", .{evidence});
+        break;
+    };
+    var manager: Check = .{ .name = "Claude Code permission rules", .optional = true, .fix = fix, .detail = "no permission rules, modes, or PreToolUse hook keys found in user or selected-home settings" };
+    var paths: std.array_list.Managed([]const u8) = .init(r.a);
+    try paths.append(try r.path(&.{ r.env.get("CLAUDE_CONFIG_DIR") orelse try r.path(&.{ home, ".claude" }), "settings.json" }));
+    if (i) |selected| {
+        try paths.append(try r.path(&.{ selected.root, ".claude/settings.json" }));
+        try paths.append(try r.path(&.{ selected.root, ".claude/settings.local.json" }));
+    }
+    for (paths.items) |path| {
+        const settings = json(r, path) orelse continue;
+        const permissions = field(settings, "permissions");
+        var kind: []const u8 = "";
+        for ([_][]const u8{ "allow", "ask", "deny" }) |name| for (items(field(permissions, name))) |rule| {
+            if (std.mem.trim(u8, string(rule), " \t\r\n").len > 0) kind = "allow/ask/deny rules";
+        };
+        if (kind.len == 0) {
+            if (settings.object.contains("autoMode")) kind = "autoMode key" else if (permissions == .object and permissions.object.contains("defaultMode")) kind = "permissions.defaultMode key" else {
+                const hooks = field(settings, "hooks");
+                if (hooks == .object and hooks.object.contains("PreToolUse")) kind = "PreToolUse hook key";
+            }
+        }
+        if (kind.len > 0) {
+            manager.ok = true;
+            manager.detail = try std.fmt.allocPrint(r.a, "{s} found: {s}; coverage, trust and enforcement not verified", .{ kind, path });
+            break;
+        }
+    }
+    if (i == null) manager.detail = try std.mem.concat(r.a, u8, &.{ manager.detail, "; no valid selected home: project settings not checked" });
+    if (!pi_worker) return r.a.dupe(Check, &.{manager});
+    return r.a.dupe(Check, &.{ worker, manager });
+}

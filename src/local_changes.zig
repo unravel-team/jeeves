@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+const std = @import("std");
+const Instance = @import("instance.zig").Instance;
+const vcs = @import("vcs.zig");
+const inventory = @import("inventory.zig");
+pub const Commit = struct { id: []const u8, date: []const u8, subject: []const u8, bookmarks: [][]const u8 };
+pub const Row = struct { repo: []const u8, @"error": []const u8 = "", remote: bool = false, commits: []Commit = &.{} };
+fn addReferences(i: Instance, tree: []const u8, text: []const u8, roots: *std.StringHashMap(void)) !void {
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        const value = if (std.mem.startsWith(u8, line, "Project:")) line[8..] else if (std.mem.startsWith(u8, line, "Repository:")) line[11..] else continue;
+        const expanded = try std.mem.replaceOwned(u8, i.r.a, value, "~/", try std.mem.concat(i.r.a, u8, &.{ i.r.env.get("HOME") orelse "", "/" }));
+        var rest = expanded;
+        const prefix = try std.mem.concat(i.r.a, u8, &.{ tree, "/" });
+        while (std.mem.indexOf(u8, rest, prefix)) |at| {
+            rest = rest[at + prefix.len ..];
+            var parts = std.mem.tokenizeAny(u8, rest, "/ \t\r\n`");
+            const org = parts.next() orelse continue;
+            if (rest.len <= org.len or rest[org.len] != '/') continue;
+            const name = parts.next() orelse continue;
+            if (std.mem.eql(u8, org, ".") or std.mem.eql(u8, org, "..") or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+            const candidate = try i.r.path(&.{ tree, org, name, try std.mem.concat(i.r.a, u8, &.{ name, ".root" }) });
+            if (try vcs.canonicalDir(i, tree, candidate)) |p| try roots.put(p, {});
+        }
+    }
+}
+pub fn repositories(i: Instance, tree: []const u8, all: []inventory.Issue) ![][]const u8 {
+    var roots = std.StringHashMap(void).init(i.r.a);
+    try roots.put(i.root, {});
+    for (all) |item| if (!std.mem.eql(u8, item.status, "closed")) {
+        try addReferences(i, tree, item.description, &roots);
+    };
+    const projects = try i.r.path(&.{ i.root, "projects" });
+    const entries = vcs.directories(i, projects) catch |err| switch (err) {
+        error.FileNotFound => &.{},
+        else => return err,
+    };
+    for (entries) |name| {
+        const path = try i.r.path(&.{ projects, name, "progress.md" });
+        if (!vcs.exists(i, path)) continue;
+        const resolved = try i.r.realPath(path);
+        if (!vcs.contained(i.root, resolved)) return i.r.fail("report outside instance: {s}", .{path});
+        try addReferences(i, tree, (try i.r.read(path)).?, &roots);
+    }
+    const result = try i.r.a.alloc([]const u8, roots.count());
+    var it = roots.keyIterator();
+    var n: usize = 0;
+    while (it.next()) |key| : (n += 1) result[n] = key.*;
+    std.mem.sort([]const u8, result, {}, vcs.less);
+    return result;
+}
+fn scan(i: Instance, row: *Row) !void {
+    const repo = row.repo;
+    var output: []const u8 = "";
+    if (try vcs.useJJ(i, repo)) {
+        row.remote = std.mem.trim(u8, try vcs.jjRead(i, repo, &.{ "git", "remote", "list" }), " \t\r\n").len > 0;
+        const rev = if (row.remote) "(::visible_heads() ~ ::remote_bookmarks()) ~ empty() ~ root()" else "::visible_heads() ~ empty() ~ root()";
+        output = try vcs.jjRead(i, repo, &.{ "log", "--no-graph", "-r", rev, "-T", "commit_id.short(8) ++ \"\\t\" ++ committer.timestamp().format(\"%Y-%m-%d\") ++ \"\\t\" ++ if(description, description.first_line(), \"(no description)\") ++ \"\\t\" ++ local_bookmarks.map(|b| b.name()).join(\",\") ++ \"\\n\"" });
+    } else if (vcs.exists(i, try i.r.path(&.{ repo, ".git" }))) {
+        row.remote = std.mem.trim(u8, try vcs.gitRead(i, repo, &.{"remote"}), " \t\r\n").len > 0;
+        var args: std.array_list.Managed([]const u8) = .init(i.r.a);
+        try args.appendSlice(&.{ "log", "--format=%h%x09%cs%x09%s%x09%D", "--abbrev=8", "--branches", "HEAD" });
+        const worktrees = try vcs.gitRead(i, repo, &.{ "worktree", "list", "--porcelain" });
+        var it = std.mem.splitScalar(u8, worktrees, '\n');
+        while (it.next()) |line| if (std.mem.startsWith(u8, line, "HEAD ")) {
+            try args.append(line[5..]);
+        };
+        if (row.remote) try args.appendSlice(&.{ "--not", "--remotes" });
+        output = try vcs.gitRead(i, repo, args.items);
+    } else return i.r.fail("not a jj or Git repository", .{});
+    var commits: std.array_list.Managed(Commit) = .init(i.r.a);
+    var lines = std.mem.splitScalar(u8, output, '\n');
+    while (lines.next()) |line| {
+        var parts = std.mem.splitScalar(u8, line, '\t');
+        const id = parts.next() orelse continue;
+        const date = parts.next() orelse continue;
+        const subject = parts.next() orelse continue;
+        const marks = parts.rest();
+        if (std.mem.count(u8, line, "\t") < 3) continue;
+        var names: std.array_list.Managed([]const u8) = .init(i.r.a);
+        var mi = std.mem.splitScalar(u8, marks, ',');
+        while (mi.next()) |m| {
+            var name = std.mem.trim(u8, m, " \t\r\n");
+            if (std.mem.startsWith(u8, name, "HEAD -> ")) name = name[8..];
+            if (name.len > 0 and !std.mem.eql(u8, name, "HEAD") and std.mem.indexOfScalar(u8, name, '/') == null and !std.mem.startsWith(u8, name, "tag:")) try names.append(name);
+        }
+        try commits.append(.{ .id = id, .date = date, .subject = subject, .bookmarks = names.items });
+    }
+    row.commits = commits.items;
+}
+pub fn run(i: Instance) ![]Row {
+    const tree = try vcs.repositoryTree(i);
+    const repos = try repositories(i, tree, try inventory.issues(i));
+    const rows = try i.r.a.alloc(Row, repos.len);
+    for (repos, rows) |repo, *row| {
+        row.* = .{ .repo = repo };
+        scan(i, row) catch |err| {
+            row.@"error" = vcs.errorText(i, err);
+        };
+    }
+    return rows;
+}
+fn cell(i: Instance, text: []const u8) ![]const u8 {
+    const result = try i.r.a.dupe(u8, text);
+    for (result) |*c| switch (c.*) {
+        '|' => c.* = '/',
+        '\n', '\r' => c.* = ' ',
+        else => {},
+    };
+    return result;
+}
+pub fn table(i: Instance, rows: []Row, details: bool, out: *std.Io.Writer) !void {
+    var pending: std.array_list.Managed(Row) = .init(i.r.a);
+    for (rows) |row| if (row.commits.len > 0 or row.@"error".len > 0 or !row.remote) {
+        try pending.append(row);
+    };
+    std.mem.sort(Row, pending.items, {}, struct {
+        fn less(_: void, a: Row, b: Row) bool {
+            return a.commits.len > b.commits.len;
+        }
+    }.less);
+    try out.writeAll("| Repository | Remote | Unpushed | Oldest | Newest | Local bookmarks | Latest commit |\n|---|---|---:|---|---|---|---|\n");
+    for (pending.items) |row| {
+        if (row.@"error".len > 0) {
+            try out.print("| {s} | ? | ? | | | | error: {s} |\n", .{ try cell(i, row.repo), try cell(i, row.@"error") });
+            continue;
+        }
+        std.mem.sort(Commit, row.commits, {}, struct {
+            fn less(_: void, a: Commit, b: Commit) bool {
+                return vcs.less({}, a.date, b.date);
+            }
+        }.less);
+        const cs = row.commits;
+        var marks = std.StringHashMap(void).init(i.r.a);
+        for (cs) |c| for (c.bookmarks) |m| {
+            try marks.put(m, {});
+        };
+        var names: std.array_list.Managed([]const u8) = .init(i.r.a);
+        var keys = marks.keyIterator();
+        while (keys.next()) |key| try names.append(key.*);
+        std.mem.sort([]const u8, names.items, {}, vcs.less);
+        try out.print("| {s} | {s} | {d} | {s} | {s} | {s} | {s} |\n", .{ try cell(i, row.repo), if (row.remote) "yes" else "**none**", cs.len, if (cs.len > 0) cs[0].date else "", if (cs.len > 0) cs[cs.len - 1].date else "", try cell(i, try std.mem.join(i.r.a, ", ", names.items)), if (cs.len > 0) try cell(i, cs[cs.len - 1].subject) else "" });
+        if (details) for (cs) |c| {
+            try out.print("|  | | | {s} | {s} | {s} | {s} |\n", .{ c.date, c.id, try cell(i, try std.mem.join(i.r.a, ",", c.bookmarks)), try cell(i, c.subject) });
+        };
+    }
+    try out.print("\n{d} of {d} tracked repositories have local-only work; {d} are fully pushed.\n", .{ pending.items.len, rows.len, rows.len - pending.items.len });
+}

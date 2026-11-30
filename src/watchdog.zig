@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+const std = @import("std");
+const Instance = @import("instance.zig").Instance;
+const state = @import("state.zig");
+const host = @import("terminal_host.zig");
+const deputies = @import("deputies.zig");
+const template = @import("template.zig");
+const tab = "Jeeves watchdog";
+pub const Task = struct { assignee: []const u8, coordinator: []const u8, id: []const u8, inbox: []const u8, title: []const u8 };
+pub const Run = struct {
+    agent: ?@import("agents.zig").Agent = null,
+    agent_session_id: ?[]const u8 = null,
+    block_id: ?[]const u8 = null,
+    phase: []const u8 = "idle",
+    run: ?[]const u8 = null,
+    session_id: ?[]const u8 = null,
+    started_at: ?f64 = null,
+    tasks: ?[]Task = null,
+    terminal: ?host.Ownership = null,
+    window_id: ?[]const u8 = null,
+};
+pub fn dispatch(i: Instance) !Run {
+    const r = i.r;
+    try deputies.mainOnly(i);
+    const held = try state.lock(r, try i.state("watchdog.lock"), true);
+    defer held.close(r.io);
+    var selected: std.array_list.Managed(Task) = .init(r.a);
+    const prefix = try std.mem.concat(r.a, u8, &.{ i.main_actor, "-" });
+    for (try @import("tasks.zig").br(i, &.{ "list", "--status", "in_progress" })) |task| {
+        var name: []const u8 = "";
+        var inbox = try i.state("intercom/inbox.jsonl");
+        if (std.mem.eql(u8, task.assignee, i.main_actor)) name = i.main_name else if (std.mem.startsWith(u8, task.assignee, prefix)) {
+            const deputy = task.assignee[prefix.len..];
+            @import("instance.zig").validDeputy(r, deputy) catch {
+                r.diagnostic = null;
+                continue;
+            };
+            name = try std.mem.concat(r.a, u8, &.{ i.main_name, "-", deputy });
+            inbox = try r.path(&.{ i.base_state, "deputies", deputy, "intercom/inbox.jsonl" });
+        }
+        var parked = false;
+        for (task.labels orelse &.{}) |label| if (std.mem.eql(u8, label, "jeeves:needs-you")) {
+            parked = true;
+        };
+        if (name.len > 0 and !parked) try selected.append(.{ .id = task.id, .title = task.title, .assignee = task.assignee, .coordinator = name, .inbox = inbox });
+    }
+    if (selected.items.len == 0) return .{};
+    if (@import("agents.zig").executable(i.config, i.config.agents.watchdog.program).len == 0) return r.fail("watchdog executable is required for active work", .{});
+    const s = try deputies.coordinationSession(i);
+    const path = try i.state("watchdog.json");
+    const prior: Run = if (try r.read(path)) |bytes| try r.json(Run, bytes) else .{};
+    var close_id: ?[]const u8 = null;
+    for (s.windows) |w| if (std.mem.eql(u8, w.label, tab)) {
+        var count: usize = 0;
+        var matching = false;
+        for (w.layers) |layer| for (layer.blocks) |block| {
+            count += 1;
+            matching = std.mem.eql(u8, block.block_id, prior.block_id orelse "");
+        };
+        if (prior.terminal == null or !prior.terminal.?.same((try host.selection(i)).terminal) or close_id != null or !std.mem.eql(u8, w.window_id, prior.window_id orelse "") or !std.mem.eql(u8, s.session_id, prior.session_id orelse "") or count != 1 or !matching) return r.fail("unowned or altered watchdog tab; inspect before replacing", .{});
+        close_id = w.window_id;
+    };
+    var random: [6]u8 = undefined;
+    try r.io.randomSecure(&random);
+    const id = try std.fmt.allocPrint(r.a, "{x}", .{&random});
+    var run: Run = .{ .agent = @import("agents.zig").selected(i.config.agents.watchdog), .agent_session_id = try i.config.agents.watchdog.sessionID(r, try std.mem.concat(r.a, u8, &.{ "jeeves-watchdog-", id })), .terminal = (try host.selection(i)).terminal, .phase = "launching", .run = id, .tasks = selected.items, .started_at = r.now(), .session_id = s.session_id };
+    var values: std.StringHashMap([]const u8) = .init(r.a);
+    try values.put("Main", i.main_name);
+    try values.put("Root", i.root);
+    try values.put("Br", try template.shellQuote(r, i.config.tools.br));
+    try values.put("TerminalGuide", host.guide(i));
+    const prompt = try std.fmt.allocPrint(r.a, "{s}\n## This run\n\n```json\n{s}\n```\n", .{ try template.render(r, @embedFile("assets/watchdog.md"), values), try std.json.Stringify.valueAlloc(r.a, run, .{ .whitespace = .indent_2, .emit_null_optional_fields = false }) });
+    if (close_id) |id_| try (try host.mutation(i)).closeTab(s.session_id, id_, prior.block_id orelse "");
+    // Retain launch identity across hourly replacement so its automated output
+    // cannot keep the session-learning inactivity timer alive forever.
+    try state.appendJSON(r, try i.state("watchdog-sessions.jsonl"), .{ .session_id = run.agent_session_id.? });
+    try state.atomicJSON(r, path, run);
+    const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), try @import("agents.zig").workerArgv(i, i.config.agents.watchdog, tab, run.agent_session_id.?, prompt) });
+    const created = try (try host.mutation(i)).launch(.{ .group = s.session_id, .label = tab, .cwd = i.root, .argv = payload });
+    if (created.window_id.len == 0 or created.block_ids.len != 1) return r.fail("ambiguous watchdog launch; inspect before retrying", .{});
+    run.phase = "launched";
+    run.window_id = created.window_id;
+    run.block_id = created.block_ids[0];
+    try state.atomicJSON(r, path, run);
+    return run;
+}

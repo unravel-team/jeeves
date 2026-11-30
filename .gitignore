@@ -1,0 +1,9 @@
+.agents/plans
+.pi/subagents
+.zig-cache/
+zig-out/
+bin/
+dist/
+# Self-contained architecture pages inline the tracked PNGs (over 1 MB each).
+docs/architecture/architecture.html
+docs/architecture/design.html

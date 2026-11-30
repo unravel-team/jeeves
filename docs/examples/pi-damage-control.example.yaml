@@ -1,0 +1,77 @@
+# EXAMPLE ONLY. Review docs/permissions.md before adapting and installing.
+# pi-damage-control version 2 policy syntax. This replaces, not merges with,
+# the extension's default policy. Review that default before installing this.
+version: 2
+settings:
+  defaultAction: ask
+  parseFailure: block
+  showStatus: true
+rules:
+  - id: block-git-push
+    type: command
+    action: block
+    reason: remote writes need separate operator approval
+    match:
+      command: git
+      subcommand: push
+      optionsBeforeSubcommand:
+        value: [-C, -c, --git-dir, --work-tree]
+  - id: block-jj-push
+    type: command
+    action: block
+    reason: remote writes need separate operator approval
+    match:
+      command: jj
+      subcommand: git
+      argsAny: [push]
+      optionsBeforeSubcommand:
+        value: [-R, --repository]
+  - id: block-package-publish
+    type: command
+    action: block
+    reason: publishing needs separate operator approval
+    match:
+      commandAny: [npm, pnpm, bun, cargo]
+      subcommand: publish
+  - id: block-release-publish
+    type: command
+    action: block
+    reason: releases need separate operator approval
+    match:
+      command: gh
+      subcommand: release
+      argsAny: [create, upload]
+  - id: block-delete-tools
+    type: command
+    action: block
+    reason: destructive deletion is outside a worker brief
+    match:
+      commandAny: [rm, rmdir, shred, unlink]
+  - id: block-git-discard
+    type: command
+    action: block
+    reason: preserve local work
+    match:
+      command: git
+      subcommandAny: [reset, clean]
+  - id: block-jj-discard
+    type: command
+    action: block
+    reason: preserve local work
+    match:
+      command: jj
+      subcommandAny: [abandon, restore]
+  - id: block-secret-paths
+    type: path:zeroAccess
+    action: block
+    reason: credentials are outside worker scope
+    match:
+      path:
+        any: [.env, '.env.*', '*.pem', .ssh/, .aws/, auth.json, .claude.json, .pgpass, credentials.json]
+  - id: ask-outside-workspace-write
+    type: path:readOnly
+    action: ask
+    reason: changes outside the task workspace need operator review
+    match:
+      path:
+        outside: $CWD

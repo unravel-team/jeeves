@@ -1880,6 +1880,10 @@ fn agyManagerAndDeputy(h: *Harness) !void {
     try contains(deputy_rules, "projects/jeeves/handoff-alpha.md");
     try contains(deputy_rules, "Leave inbox triage to the main manager.");
     try contains(deputy_rules, "events --wait");
+    for ([_][]const u8{ manager_rules, deputy_rules }) |rules| {
+        try contains(rules, "The conversation has been idle for 30m");
+        try contains(rules, "end the turn without calling tools");
+    }
 
     // Interview runs without manager rules dir.
     _ = try h.run(&.{ "new", "Agy topic", "--no-project" }, "", 0);

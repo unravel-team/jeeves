@@ -404,6 +404,10 @@ Deputies leave inbox triage to the main manager.
 During startup, the manager inspects and restarts any helper that exits.
 A held lock or identity, or repeated helper failure, stops startup with a not-ready report.
 The existing event Monitors provide later notifications. Ending the startup turn does not itself schedule another turn.
+
+Interactive Agy managers and deputies wait for `events --wait` to exit. Agy can also start a model turn after 30 minutes of inactivity with background tasks. That notice is not a Jeeves event. The manager rules tell Agy to end that turn without tools, so it need not spend a second response on a task listing.
+
+Agy 1.5.20 documents no switch or setting to suppress this notice. `hideActiveItems` hides the on-screen list only. Moving the watcher and listener outside Agy would still leave the event waiter inside the conversation. The conversations API can prompt a new conversation but does not document sending a prompt to an existing interactive session. Streamed JSON input requires print mode. Jeeves keeps the interactive session and its event waiter rather than dropping operator replies. See the [Agy CLI reference](https://antigravity.google/docs/cli/reference.md).
 Never sleep inside a tool call to wait for a process. Inspect it on a later event.
 
 ## Task checks and events

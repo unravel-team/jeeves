@@ -26,6 +26,8 @@ polling loop or introduce a headless scheduler.
    waking you reactively. After handling each event batch, re-launch `{{.Command}} events --wait`
    in its own tool batch, before slow commits or pending approvals. Never make event delivery wait for either. Delivery is at least once from inode-aware durable byte offsets:
    an interrupted checkpoint can replay an event. Re-read task state.
+   Agy can send `[Notice] The conversation has been idle for 30m with background tasks or subagents still running`.
+   If that notice is the only input, end the turn without calling tools. Do not call `manage_task` or restart the waiter. Handle an actual event or helper exit separately.
 {{else}}2. Start `{{.Command}} watch` and `{{.Command}} intercom listen` with Bash
    run_in_background. The watcher checks Beads without model calls. The listener
    owns the configured intercom identity {{.Name}} ({{.SessionID}}).

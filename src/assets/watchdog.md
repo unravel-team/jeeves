@@ -20,7 +20,8 @@ If the worker is gone or has an unanswered error or question, report the task as
 If no commit, file, message or Bead changes for more than an hour, also report the task as stalled.
 If recent work does not serve the brief or exceeds its scope, report the task as drifting.
 
-For each stalled or drifting task, send its listed coordinator one pi-intercom
+If this Pi launch has no native listener, leave your findings in this visible session. Do not use a coordinator identity.
+With a native worker listener, for each stalled or drifting task, send its listed coordinator one Jeeves intercom
 message of at most 120 words. Include task ID, verdict, evidence and one suggested
 next action. Do not message workers directly. If every task is healthy, send nothing.
 If permission policy refuses a command, report the command and reason to {{.Main}}.

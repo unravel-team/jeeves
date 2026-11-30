@@ -35,7 +35,7 @@ Read [the module map](../../../docs/layout.md) for the launch and worker-messagi
 Claude workers receive a derived UUID and private intercom instructions.
 Their launch wrapper records the worker name, session ID, and owner PID before execution.
 That evidence controls worker messaging lifetime, not task ownership or approval.
-Pi workers retain their normal pi-intercom extension.
+Pi launches do not register a native intercom identity. If a worker needs live messages, choose Claude or agy.
 
 ## Evidence and limits
 

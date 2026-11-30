@@ -5,7 +5,7 @@ const std = @import("std");
 const A = std.mem.Allocator;
 const Dir = std.Io.Dir;
 const Value = std.json.Value;
-const tools = [_][]const u8{ "br", "rex", "herdr", "pi", "claude", "agy", "jj", "git", "gh", "node", "ssh", "ps", "lsof", "dscl", "launchctl", "open" };
+const tools = [_][]const u8{ "br", "rex", "herdr", "pi", "claude", "agy", "jj", "git", "gh", "ssh", "ps", "lsof", "dscl", "launchctl", "open" };
 
 const Harness = struct {
     a: A,
@@ -61,7 +61,7 @@ const Harness = struct {
         return h;
     }
     fn config(h: *Harness, backend: []const u8) !void {
-        const config_ = .{ .state_dir = try h.path("state"), .log_dir = try h.path("logs"), .repositories = .{ .root = try h.path("repositories") }, .terminal = .{ .backend = backend }, .operator = .{ .name = "Synthetic Operator" }, .identity = .{ .session_id = "synthetic-manager" }, .intercom = .{ .package_dir = try h.path("missing-package") } };
+        const config_ = .{ .state_dir = try h.path("state"), .log_dir = try h.path("logs"), .repositories = .{ .root = try h.path("repositories") }, .terminal = .{ .backend = backend }, .operator = .{ .name = "Synthetic Operator" }, .identity = .{ .session_id = "synthetic-manager" } };
         try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, config_, .{}));
     }
     fn run(h: *Harness, args: []const []const u8, input: []const u8, code: u8) !std.process.RunResult {
@@ -226,7 +226,7 @@ const Harness = struct {
             const argv = call.object.getPtr("args").?.array.items;
             // Read-only probe counts are implementation details, not effects.
             // Keep their raw logs, but compare every mutating protocol request.
-            const mutating = if (std.mem.eql(u8, tool, "rex")) argv.len > 1 and (std.mem.eql(u8, argv[1].string, "new") or (std.mem.eql(u8, argv[1].string, "window") and argv.len > 2 and (std.mem.eql(u8, argv[2].string, "new") or std.mem.eql(u8, argv[2].string, "close")))) else if (std.mem.eql(u8, tool, "br")) argv.len > 0 and (std.mem.eql(u8, argv[0].string, "create") or std.mem.eql(u8, argv[0].string, "update") or std.mem.eql(u8, argv[0].string, "comments")) else std.mem.eql(u8, tool, "ssh") or std.mem.eql(u8, tool, "node");
+            const mutating = if (std.mem.eql(u8, tool, "rex")) argv.len > 1 and (std.mem.eql(u8, argv[1].string, "new") or (std.mem.eql(u8, argv[1].string, "window") and argv.len > 2 and (std.mem.eql(u8, argv[2].string, "new") or std.mem.eql(u8, argv[2].string, "close")))) else if (std.mem.eql(u8, tool, "br")) argv.len > 0 and (std.mem.eql(u8, argv[0].string, "create") or std.mem.eql(u8, argv[0].string, "update") or std.mem.eql(u8, argv[0].string, "comments")) else std.mem.eql(u8, tool, "ssh");
             if (!mutating) continue;
             for (argv) |*arg| arg.string = try h.normalize(arg.string);
             try calls.append(try std.json.Stringify.valueAlloc(h.a, call, .{}));
@@ -269,16 +269,6 @@ fn fake(init: std.process.Init, args: []const []const u8, name: []const u8) !voi
         output = try @import("fake_rex.zig").run(a, io, root, args);
     } else if (std.mem.eql(u8, name, "herdr")) {
         output = try @import("fake_herdr.zig").run(a, io, root, args);
-    } else if (std.mem.eql(u8, name, "node")) {
-        if (args.len > 1 and std.mem.eql(u8, args[1], "--import")) {
-            const context = init.environ_map.get("JEEVES_BRIDGE_CONTEXT") orelse return error.MissingBridgeContext;
-            try Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ root, "output/node-context.json" }), .data = context, .flags = .{ .permissions = .fromMode(0o600) } });
-            var input_buffer: [4096]u8 = undefined;
-            var input_reader = std.Io.File.Reader.init(.stdin(), io, &input_buffer);
-            const input = try input_reader.interface.allocRemaining(a, .limited(1024 * 1024));
-            try Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ root, "output/node-stdin.txt" }), .data = input, .flags = .{ .permissions = .fromMode(0o600) } });
-            output = "synthetic bridge output\n";
-        } else output = "v22.0.0\n";
     } else if (std.mem.eql(u8, name, "jj")) {
         for (args) |arg| if (std.mem.eql(u8, arg, "@ & empty() ~ merges()")) {
             output = "synthetic-clean-commit\n";
@@ -394,8 +384,7 @@ fn intakeDrop(h: *Harness) !void {
 }
 fn intercomRefusal(h: *Harness) !void {
     const before = try h.effects();
-    try contains((try h.run(&.{ "intercom", "listen" }, "", 1)).stderr, "installed pi-intercom client/tsx contract missing");
-    // Native Zig client checks control.sock without needing Node/pi-intercom files.
+
     try contains((try h.run(&.{ "intercom", "list" }, "", 1)).stderr, "listener is not running");
     _ = try h.run(&.{ "intercom", "send" }, "", 2);
     _ = try h.run(&.{ "intercom", "unknown" }, "", 2);
@@ -483,7 +472,6 @@ fn doctor(h: *Harness) !void {
         .exited => |c| if (c != 0 and c != 1) return error.DoctorExit,
         else => return error.DoctorExit,
     }
-    try contains(r.stdout, "Node");
     try contains(r.stdout, "Rex");
     try equal(before, try h.effects());
 }
@@ -568,11 +556,8 @@ fn duration(h: *Harness) !void {
     }
     try equal(before, try h.effects());
 }
-fn installedPackage(h: *Harness) !void {
-    for ([_][]const u8{ "missing-package/broker/client.ts", "missing-package/broker/spawn.ts", "missing-package/config.ts", "tsx/dist/loader.mjs" }) |path_| try h.write(path_, "// Synthetic prerequisite. Never contacts a broker.\n");
-}
+
 fn startManager(h: *Harness) !void {
-    try installedPackage(h);
     const first = try h.run(&.{"start"}, "", 0);
     try contains(first.stdout, "\"phase\":\"launched\"");
     const receipt = try json(h.a, try h.read("state/manager.json"));
@@ -606,7 +591,6 @@ fn rexAmbiguity(h: *Harness) !void {
     try contains((try h.run(&.{"start"}, "", 1)).stderr, "local");
 }
 fn uncertainLaunch(h: *Harness) !void {
-    try installedPackage(h);
     try h.write("rex-mode", "fail-after-create");
     const failure = try h.invoke(&.{"start"}, "");
     switch (failure.term) {
@@ -903,23 +887,7 @@ fn herdrStatus(h: *Harness) !void {
     try contains((try h.run(&.{ "status", "--json" }, "", 1)).stdout, "Herdr");
     try equal(before, try h.effects());
 }
-fn intercomWiring(h: *Harness) !void {
-    try installedPackage(h);
-    try equal("synthetic bridge output\n", (try h.run(&.{ "intercom", "listen" }, "", 0)).stdout);
-    const lock = try Dir.cwd().createFile(h.io, try h.path("state/intercom/listen.lock"), .{ .lock = .exclusive, .lock_nonblocking = true });
-    defer lock.close(h.io);
-    const blocked = try h.run(&.{ "intercom", "listen" }, "", 1);
-    try contains(blocked.stderr, "another process holds");
-    const context = try json(h.a, try h.read("output/node-context.json"));
-    try equal("synthetic-manager", context.object.get("session_id").?.string);
-    try equal(try h.path("home"), context.object.get("root").?.string);
-    try equal(try h.path("state"), context.object.get("state_dir").?.string);
-    try h.env.put("JEEVES_DEPUTY", "alpha");
-    _ = try h.run(&.{ "intercom", "listen" }, "", 0);
-    const deputy = try json(h.a, try h.read("output/node-context.json"));
-    try equal("synthetic-manager-deputy-alpha", deputy.object.get("session_id").?.string);
-    try equal(try h.path("state/deputies/alpha"), deputy.object.get("state_dir").?.string);
-}
+
 fn learningFixture(h: *Harness) !void {
     try h.write("sessions/reviewable.jsonl", "{\"timestamp\":\"2026-11-16T12:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"lasting review evidence\"}}\n");
     try h.write("output/learning-workspace/.jj/marker", "fixture\n");
@@ -1767,69 +1735,6 @@ fn workerLifecycle(h: *Harness) !void {
     if (try windowCount(h) != 3) return error.AmbiguousWorkerCreated;
 }
 
-fn intercomNativeClient(h: *Harness) !void {
-    // Use a short /tmp state_dir so control.sock fits within macOS's 104-byte sun_path limit.
-    const short_state = try std.fmt.allocPrint(h.a, "/tmp/jv-ic-{d}", .{std.c.getpid()});
-    Dir.cwd().deleteTree(h.io, short_state) catch {};
-    defer Dir.cwd().deleteTree(h.io, short_state) catch {};
-    const intercom_dir = try std.fs.path.join(h.a, &.{ short_state, "intercom" });
-    try Dir.cwd().createDirPath(h.io, intercom_dir);
-    var cfg = try json(h.a, try h.read("home/config/jeeves.json"));
-    try cfg.object.put(h.a, "state_dir", .{ .string = short_state });
-    try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, cfg, .{}));
-
-    const sock_path = try std.fs.path.join(h.a, &.{ intercom_dir, "control.sock" });
-    const addr = try std.Io.net.UnixAddress.init(sock_path);
-    var server = try addr.listen(h.io, .{});
-    defer server.deinit(h.io);
-
-    const ServerCtx = struct {
-        io: std.Io,
-        server: *std.Io.net.Server,
-        seen: std.array_list.Managed([]const u8),
-        a: A,
-        fn serve(ctx: *@This()) void {
-            var count: usize = 0;
-            while (count < 4) : (count += 1) {
-                var stream = ctx.server.accept(ctx.io) catch return;
-                defer stream.close(ctx.io);
-                var rb: [4096]u8 = undefined;
-                var reader = stream.reader(ctx.io, &rb);
-                const req = reader.interface.allocRemaining(ctx.a, .limited(65536)) catch return;
-                ctx.seen.append(req) catch return;
-                var wb: [4096]u8 = undefined;
-                var writer = stream.writer(ctx.io, &wb);
-                const reply = if (count == 3)
-                    "{\"ok\":false,\"error\":\"no pending inbound ask with id missing-1\"}\n"
-                else
-                    "{\"ok\":true,\"id\":\"msg-1\",\"delivery\":\"delivered\"}\n";
-                writer.interface.writeAll(reply) catch return;
-                writer.interface.flush() catch return;
-            }
-        }
-    };
-    var ctx: ServerCtx = .{ .io = h.io, .server = &server, .seen = .init(h.a), .a = h.a };
-    var future = try h.io.concurrent(ServerCtx.serve, .{&ctx});
-    defer future.cancel(h.io);
-
-    try contains((try h.run(&.{ "intercom", "list" }, "", 0)).stdout, "\"ok\":true");
-    try contains((try h.run(&.{ "intercom", "send", "--to", "worker-1", "--text", "-" }, "Hello from stdin\n", 0)).stdout, "\"ok\":true");
-    try contains((try h.run(&.{ "intercom", "ask", "--to", "worker-1", "--text", "Need answer" }, "", 0)).stdout, "\"ok\":true");
-    const bad = try h.run(&.{ "intercom", "reply", "--id", "missing-1", "--text", "Late" }, "", 1);
-    try contains(bad.stdout, "\"ok\":false");
-    try contains(bad.stderr, "no pending inbound ask");
-    future.await(h.io);
-    try contains(ctx.seen.items[0], "\"op\":\"list\"");
-    try contains(ctx.seen.items[1], "Hello from stdin");
-    try contains(ctx.seen.items[2], "\"expectsReply\":true");
-    try contains(ctx.seen.items[3], "\"op\":\"reply\"");
-    // Verify node was never spawned by any client command.
-    var calls = try Dir.cwd().openDir(h.io, try h.path("calls"), .{ .iterate = true });
-    defer calls.close(h.io);
-    var it = calls.iterate();
-    if (try it.next(h.io) != null) return error.NativeIntercomSpawnedExternalTool;
-}
-
 fn watchInboxAndInspectFilter(h: *Harness) !void {
     // 1. watch includes inbox in TaskEvent and wakes when inbox changes.
     try h.write("br-response", "[{\"id\":\"req.1\",\"title\":\"New inbox request\"}]\n");
@@ -1863,7 +1768,6 @@ fn expectAgyAuto(args: []const Value) !void {
 }
 
 fn agyManagerAndDeputy(h: *Harness) !void {
-    try installedPackage(h);
     var cfg = try json(h.a, try h.read("home/config/jeeves.json"));
     try cfg.object.put(h.a, "agents", try json(h.a, "{\"manager\":{\"program\":\"agy\"},\"worker\":{\"program\":\"agy\"}}"));
     try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, cfg, .{}));
@@ -2063,7 +1967,7 @@ const scenarios = [_]Scenario{
     .{ .name = "agy-intake-provenance", .run = agyIntakeProvenance },
     .{ .name = "agy-extract-and-spring-clean", .run = agyExtractAndSpringClean },
     .{ .name = "worker-lifecycle", .run = workerLifecycle },
-    .{ .name = "intercom-native-client", .run = intercomNativeClient },
+
     .{ .name = "watch-inbox-and-inspect-filter", .run = watchInboxAndInspectFilter },
     .{ .name = "reports-resilient-and-self-write", .run = reportsResilientAndSelfWrite },
     .{ .name = "agents-default-idle", .run = agentsDefault },
@@ -2087,7 +1991,7 @@ const scenarios = [_]Scenario{
     .{ .name = "extract-symlink-roots", .run = extractSymlinkRoots },
     .{ .name = "remote-shell-quoting", .run = remoteQuoting },
     .{ .name = "herdr-read-only-topology", .run = herdrStatus },
-    .{ .name = "intercom-bridge-wiring", .run = intercomWiring },
+
     .{ .name = "rex-manager-lifecycle", .run = managerLifecycle },
     .{ .name = "rex-ambiguity-and-remote", .run = rexAmbiguity },
     .{ .name = "rex-uncertain-launch", .run = uncertainLaunch },

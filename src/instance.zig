@@ -14,12 +14,11 @@ pub const Config = struct {
     operator: struct { name: []const u8 = "" } = .{},
     identity: struct { name: []const u8 = "Jeeves", actor: []const u8 = "jeeves", session_id: []const u8 = "" } = .{},
     rex: struct { session_label: []const u8 = "Jeeves", manager_tab: []const u8 = "Jeeves agent", deputy_tab_prefix: []const u8 = "Jeeves deputy: ", app: []const u8 = "Rex" } = .{},
-    tools: struct { jj: []const u8 = "", git: []const u8 = "", rex: []const u8 = "", br: []const u8 = "", claude: []const u8 = "", node: []const u8 = "", pi: []const u8 = "", agy: []const u8 = "" } = .{},
+    tools: struct { jj: []const u8 = "", git: []const u8 = "", rex: []const u8 = "", br: []const u8 = "", claude: []const u8 = "", pi: []const u8 = "", agy: []const u8 = "" } = .{},
     watch: struct { interval_seconds: ?f64 = null } = .{},
     watchdog: struct { interval_seconds: ?f64 = null } = .{},
     restart: struct { timeout_seconds: ?f64 = null } = .{},
     startup: struct { grace_seconds: ?f64 = null } = .{},
-    intercom: struct { package_dir: []const u8 = "" } = .{},
 };
 pub const Instance = struct {
     r: *Runtime,
@@ -112,7 +111,6 @@ pub fn resolve(r: *Runtime, selection_: ?[]const u8) !Instance {
     c.state_dir = try canonicalFuture(r, try resolvePath(r, root, c.state_dir));
     if (std.mem.eql(u8, root, c.state_dir) or (std.mem.startsWith(u8, c.state_dir, root) and c.state_dir.len > root.len and c.state_dir[root.len] == '/')) return r.fail("state_dir must be outside the Jeeves home directory", .{});
     if (c.log_dir.len != 0) c.log_dir = try resolvePath(r, root, c.log_dir);
-    if (c.intercom.package_dir.len != 0) c.intercom.package_dir = try resolvePath(r, root, c.intercom.package_dir);
     inline for (@typeInfo(@TypeOf(c.tools)).@"struct".field_names) |field| {
         const tool = &@field(c.tools, field);
         if (tool.len == 0) tool.* = try process.lookPath(r, field);
@@ -127,7 +125,6 @@ pub fn resolve(r: *Runtime, selection_: ?[]const u8) !Instance {
         if (@field(@field(c, section), field).len == 0) @field(@field(c, section), field) = @field(@field(defaults, section), field);
     };
     var i: Instance = .{ .r = r, .root = root, .config = c, .base_state = c.state_dir, .main_actor = c.identity.actor, .main_name = c.identity.name, .main_manager_tab = c.rex.manager_tab };
-    try @import("detection.zig").detectIntercom(&i);
     const deputy = r.env.get("JEEVES_DEPUTY") orelse "";
     if (deputy.len != 0) {
         try validDeputy(r, deputy);

@@ -78,7 +78,7 @@ In review-index.json, record the window and each reviewed or skipped session's
 source path, status and reason. Do not copy transcript text into either report.
 Keep the report directory private (0700) and its files private (0600).
 Keep digests and inventory under out. Keep detailed reports in the ignored
-report_dir, outside tracked project reports. Send the coordinator a short pi-intercom message with window, counts,
+report_dir, outside tracked project reports. If this launch has no native worker identity, leave the report path in the visible session. Otherwise, send the coordinator a short Jeeves intercom message with window, counts,
 report path and questions, not raw transcript or secrets. The coordinator reviews
 the report and spot-checks proposed facts before closing the Bead. A dispatched
 cursor does not mean the review finished.

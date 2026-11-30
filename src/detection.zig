@@ -42,38 +42,6 @@ pub fn loginShell(r: *Runtime) !LoginShell {
     return .{ .path = shell, .source = source };
 }
 
-pub fn validateIntercomFiles(i: Instance) !void {
-    for ([_][]const u8{ "broker/client.ts", "broker/spawn.ts", "config.ts", "../tsx/dist/loader.mjs" }) |name| {
-        const path = try i.r.path(&.{ i.config.intercom.package_dir, name });
-        const st = std.Io.Dir.cwd().statFile(i.r.io, path, .{}) catch return i.r.fail("installed pi-intercom client/tsx contract missing: {s}", .{name});
-        if (st.kind != .file) return i.r.fail("installed pi-intercom client/tsx contract missing: {s}", .{name});
-    }
-}
 pub fn validateIntercom(i: Instance) !void {
-    if (i.config.identity.session_id.len == 0 or i.config.intercom.package_dir.len == 0 or i.config.tools.node.len == 0) return i.r.fail("identity.session_id, intercom.package_dir and tools.node are required for intercom", .{});
-    try validateIntercomFiles(i);
-}
-pub fn detectIntercom(i: *Instance) !void {
-    if (i.config.intercom.package_dir.len != 0) return;
-    const r = i.r;
-    const agent = r.env.get("PI_CODING_AGENT_DIR") orelse try r.path(&.{ r.env.get("HOME") orelse "", ".pi/agent" });
-    var candidates: std.array_list.Managed([]const u8) = .init(r.a);
-    try candidates.append(try r.path(&.{ agent, "npm/node_modules/pi-intercom" }));
-    for ([_][]const u8{ i.config.tools.pi, i.config.tools.node }) |tool| {
-        const resolved = std.Io.Dir.cwd().realPathFileAlloc(r.io, tool, r.a) catch continue;
-        var dir = std.fs.path.dirname(resolved) orelse "/";
-        for (0..5) |_| {
-            try candidates.append(try r.path(&.{ dir, "node_modules/pi-intercom" }));
-            try candidates.append(try r.path(&.{ dir, "lib/node_modules/pi-intercom" }));
-            dir = std.fs.path.dirname(dir) orelse "/";
-        }
-    }
-    const guard = r.guardDiagnostic();
-    defer guard.deinit();
-    for (candidates.items) |candidate| {
-        i.config.intercom.package_dir = candidate;
-        validateIntercomFiles(i.*) catch continue;
-        return;
-    }
-    i.config.intercom.package_dir = candidates.items[0];
+    if (i.config.identity.session_id.len == 0) return i.r.fail("identity.session_id is required for intercom", .{});
 }

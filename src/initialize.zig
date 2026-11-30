@@ -97,8 +97,7 @@ fn create(r: *Runtime, options: Options) !Instance {
         c.operator.name = name;
         break;
     };
-    var i: Instance = .{ .r = r, .root = root, .config = c, .base_state = c.state_dir, .main_actor = c.identity.actor, .main_name = c.identity.name, .main_manager_tab = c.rex.manager_tab };
-    try @import("detection.zig").detectIntercom(&i);
+    const i: Instance = .{ .r = r, .root = root, .config = c, .base_state = c.state_dir, .main_actor = c.identity.actor, .main_name = c.identity.name, .main_manager_tab = c.rex.manager_tab };
     if (vcs.contained(root, c.state_dir)) return r.fail("home must not contain its runtime state directory", .{});
     try state.privateDir(r, std.fs.path.dirname(root).?);
     std.Io.Dir.cwd().createDir(r.io, root, .fromMode(0o700)) catch |err| return r.fail("create new home: {s}", .{try r.pathError("mkdir", root, err)});
@@ -167,11 +166,7 @@ pub fn run(r: *Runtime, options: Options, out: *std.Io.Writer) !void {
     try out.print("Created Jeeves home: {s}\nSource root: {s}\n", .{ i.root, i.config.repositories.root });
     var buffer: [1024]u8 = undefined;
     var stderr = std.Io.File.Writer.initStreaming(.stderr(), r.io, &buffer);
-    for ([_][]const u8{ i.config.tools.rex, i.config.tools.claude, i.config.tools.pi, i.config.tools.node, i.config.tools.git }) |tool| if (!available(r, tool)) try stderr.interface.print("Warning: tool not found: {s}\n", .{tool});
-    @import("detection.zig").validateIntercomFiles(i) catch {
-        r.diagnostic = null;
-        try stderr.interface.writeAll("Warning: installed pi-intercom with adjacent tsx was not detected.\n");
-    };
+    for ([_][]const u8{ i.config.tools.rex, i.config.tools.claude, i.config.tools.pi, i.config.tools.git }) |tool| if (!available(r, tool)) try stderr.interface.print("Warning: tool not found: {s}\n", .{tool});
     try stderr.interface.flush();
     try out.writeAll("Run jeeves doctor from the new home before starting the manager.\n");
     try out.flush();

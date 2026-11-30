@@ -5,6 +5,8 @@
 import fcntl
 import hashlib
 import shlex
+import socket
+import signal
 import datetime
 import shutil
 import json
@@ -448,29 +450,114 @@ class CLI(unittest.TestCase):
                 for name in expected:
                     self.assertTrue(report["sections"][name], f"fixture did not exercise {name} item records")
 
+    def test_native_intercom_routes_live_sessions(self):
+        with tempfile.TemporaryDirectory(prefix='jv-', dir='/tmp') as scratch:
+            state = Path(scratch) / 'state'
+            channel = state / 'intercom'
+            channel.mkdir(parents=True, mode=0o700)
+            self.config.update(state_dir=str(state), identity=dict(name='manager', session_id='main'))
+            self.save_config()
+            # A dead broker leaves a socket inode, not a lock owner.
+            with socket.socket(socket.AF_UNIX) as stale:
+                stale.bind(str(channel / 'broker.sock'))
+            manager = dict(self.env, PATH=str(self.root / 'tools'))
+            deputy = dict(manager, JEEVES_DEPUTY='alpha')
+            def worker(name):
+                return dict(manager, JEEVES_WORKER_NAME=name, JEEVES_WORKER_SESSION_ID=name,
+                            JEEVES_WORKER_PID=str(os.getpid()))
+            a, b = worker('worker-a'), worker('worker-b')
+            listeners = []
+            def command(env, *args, **kw):
+                return json.loads(self.run_cli('intercom', *args, env=env, **kw))
+            def event(proc):
+                self.assertTrue(select.select([proc.stdout], [], [], 8)[0], 'listener did not emit an event')
+                line = proc.stdout.readline()
+                self.assertTrue(line, proc.stderr.read() if proc.poll() is not None else 'listener closed')
+                return json.loads(line)
+            try:
+                for env in (manager, deputy, a, b):
+                    proc = subprocess.Popen([BINARY, 'intercom', 'listen'], env=env, stdout=subprocess.PIPE,
+                                            stderr=subprocess.PIPE, bufsize=0)
+                    listeners.append(proc)
+                    self.assertEqual('connected', event(proc)['event'])
+                self.assertIn(b'another process holds', subprocess.run([BINARY, 'intercom', 'listen'],
+                              env=a, capture_output=True, timeout=5).stderr)
+                self.assertEqual(0o600, (channel / 'broker.sock').stat().st_mode & 0o777)
+                self.assertEqual(0o600, (channel / 'session.token').stat().st_mode & 0o777)
+                def frame(body):
+                    with socket.socket(socket.AF_UNIX) as client:
+                        client.settimeout(8)
+                        client.connect(str(channel / 'broker.sock'))
+                        client.sendall(json.dumps(body).encode() + b'\n')
+                        with client.makefile('rb') as response:
+                            return json.loads(response.readline())
+                self.assertEqual('UnsupportedVersion', frame(dict(v=2, op='list'))['error'])
+                self.assertEqual('ListenerNotRegistered', frame(dict(v=1, op='list', token='main'))['error'])
+                duplicate = dict(v=1, op='register', name='other', session_id='main', pid=os.getpid(), cwd=scratch, kind='worker')
+                self.assertEqual('IdentityHeld', frame(duplicate)['error'])
+                roster = command(manager, 'list', '--json')['sessions']
+                self.assertEqual(['deputy', 'manager', 'worker', 'worker'], sorted(p['kind'] for p in roster))
+                self.assertEqual(['manager'], [p['name'] for p in roster if p['self']])
+                request = command(deputy, 'ask', '--to', 'worker-a', '--text', 'status?')
+                msg = event(listeners[2])
+                self.assertEqual((request['id'], True, 'manager-alpha'), (msg['id'], msg['expects_reply'], msg['from']))
+                self.assertFalse(command(b, 'reply', '--id', request['id'], '--text', 'wrong', code=1)['ok'])
+                command(a, 'reply', '--id', request['id'], '--text', 'ready')
+                self.assertEqual(request['id'], event(listeners[1])['reply_to'])
+                self.assertEqual('runtime_error', command(a, 'reply', '--id', request['id'], '--text', 'again', '--json', code=1)['status'])
+                command(a, 'send', '--to', 'worker-b', '--no-wake', '--text', '-', input=b'worker message\n')
+                self.assertTrue(event(listeners[3])['no_wake'])
+                command(b, 'send', '--to', 'main', '--text', 'done')
+                self.assertEqual('done', event(listeners[0])['text'])
+                records = [json.loads(s) for s in self.run_cli('events', '--wait', env=manager).splitlines()]
+                self.assertEqual(['done'], [v['text'] for v in records if v.get('event') == 'message'])
+                listeners[3].terminate()
+                listeners[3].wait(timeout=5)
+                deadline = time.monotonic() + 5
+                while len(command(manager, 'list')['sessions']) == 4 and time.monotonic() < deadline:
+                    time.sleep(.02)
+                self.assertFalse(command(manager, 'send', '--to', 'worker-b', '--text', 'offline', code=1)['ok'])
+                # A broker crash must not require manual removal of its socket or lock.
+                old_pid = int((channel / 'broker.pid').read_text())
+                os.kill(old_pid, signal.SIGKILL)
+                for proc in listeners[:3]:
+                    self.assertEqual('disconnected', event(proc)['event'])
+                    self.assertEqual('connected', event(proc)['event'])
+                self.assertNotEqual(old_pid, int((channel / 'broker.pid').read_text()))
+                self.assertEqual(3, len(command(manager, 'list')['sessions']))
+            finally:
+                for proc in listeners:
+                    proc.terminate()
+                    proc.wait(timeout=5)
+                    proc.stdout.close()
+                    proc.stderr.close()
+                pidfile = channel / 'broker.pid'
+                if pidfile.exists():
+                    os.kill(int(pidfile.read_text()), signal.SIGTERM)
+
     def test_doctor_bounds_noisy_and_silent_version_probes(self):
         # Upstream covers prerequisite admission, but not output draining or the
         # doctor's shorter deadline. Exercise real children, without live tools.
         quiet = self.root / "quiet-version"
         quiet.write_text(f'#!{sys.executable}\nprint("v22.0.0")\n')
         quiet.chmod(0o700)
-        node = self.root / "node-version"
+        probe = self.root / "probe-version"
         dscl = self.root / "dscl"
         dscl.write_text(f'#!{sys.executable}\nraise SystemExit(1)\n')
         dscl.chmod(0o700)
-        self.config["tools"] = {name: str(quiet) for name in ("rex", "pi", "claude", "br", "jj", "git", "node")}
-        self.config["tools"]["node"] = str(node)
+        self.config["tools"] = {name: str(quiet) for name in ("rex", "pi", "claude", "br", "jj", "git")}
+        self.config["tools"]["br"] = str(probe)
         self.save_config()
         env = dict(self.env, PATH=str(self.root), SHELL="/bin/sh")
         for mode in ("noisy", "silent"):
             with self.subTest(mode=mode):
                 body = 'import os\nos.write(1, b"v22.0.0\\n" + b"x" * (2 * 1024 * 1024))\nos.write(2, b"y" * (2 * 1024 * 1024))\n' if mode == "noisy" else 'import time\ntime.sleep(60)\n'
-                node.write_text(f'#!{sys.executable}\n' + body)
-                node.chmod(0o700)
+                probe.write_text(f'#!{sys.executable}\n' + body)
+                probe.chmod(0o700)
                 started = time.monotonic()
                 output = self.run_cli("doctor", code=1, env=env)
                 self.assertLess(time.monotonic() - started, 6)
-                self.assertIn(b"ok Node: v22.0.0" if mode == "noisy" else b"missing Node: version probe failed:", output)
+                self.assertIn(b"ok br: v22.0.0" if mode == "noisy" else b"missing br: version probe failed:", output)
                 self.assertLess(len(output), 12000)
                 self.assertEqual([], list(self.state.iterdir()), "doctor created runtime state")
 
@@ -946,16 +1033,10 @@ class CLI(unittest.TestCase):
     def runtime_fixture(self):
         self.rex_state = self.root / "rex.json"
         self.rex_state.write_text(json.dumps(dict(sessions={}, processes={}, calls=[])))
-        package = self.root / "node_modules/pi-intercom"
-        for name in ("broker/client.ts", "broker/spawn.ts", "config.ts", "../tsx/dist/loader.mjs"):
-            p = package / name
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text("// synthetic installed contract\n")
         self.config.update(log_dir="logs", operator=dict(name="Morgan"),
                            identity=dict(name="Synthetic Manager", actor="test-coordinator", session_id="synthetic-unused"),
                            rex=dict(session_label="Test coordination", manager_tab="Test manager"),
-                           tools=dict(rex=str(ROOT / "scripts/fixtures/rex.py"), claude="claude"),
-                           intercom=dict(package_dir=str(package)))
+                           tools=dict(rex=str(ROOT / "scripts/fixtures/rex.py"), claude="claude"))
         self.save_config()
         self.env.update(JEEVES_TEST_REX=str(self.rex_state), JEEVES_TEST_RECEIPT=str(self.state / "manager.json"))
 

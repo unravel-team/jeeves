@@ -12,7 +12,7 @@ L6 adds `session-learning check` and `session-learning extract`.
 The Jeeves home is a directory with one operator's ledger, projects, rules, prompts and configuration.
 Runtime recovery state and logs have separate configured paths.
 This guide retains the installed name `instance-guide`. The public selector is `--home` or `JEEVES_HOME`.
-The installed binary contains the manager instructions and the TypeScript bridge.
+The executable contains the manager instructions and the intercom broker.
 It does not need its source directory at runtime.
 
 Existing installations remain unchanged during development.
@@ -50,10 +50,9 @@ Initialization requires `br` and either `jj` or `git` on PATH.
 If jj is installed, Jeeves prefers it. Otherwise, it uses Git. There is no version-control setting.
 Existing Git-only repositories stay Git without creating jj metadata.
 It detects other tool paths without installing anything.
-A missing terminal host, Claude Code, Pi, Node or pi-intercom produces warnings, not a refusal.
+A missing terminal host or agent CLI produces warnings, not a refusal.
 Run `jeeves doctor` from the new home before starting the manager.
-Jeeves detects pi-intercom in Pi's agent package directory or near the resolved Pi and Node executables.
-It also requires the package's adjacent tsx loader for intercom.
+Intercom needs no package installation.
 The operator name comes from `jj user.name`, then `git user.name`, then `$USER`.
 If these names are empty, it uses `Operator`.
 
@@ -64,8 +63,7 @@ Initialization runs `br init`, exports the ledger, and commits the generated bas
 It leaves a fresh empty jj change or a clean Git worktree.
 The generated baseline uses the user's jj identity, then Git identity for missing fields.
 Only missing identity fields use neutral Jeeves values. User configuration stays unchanged.
-Generated configuration omits tools, pi-intercom and optional defaults, with no null placeholders.
-Runtime detects omitted tools on PATH and pi-intercom in known installed locations. Explicit values win.
+Generated configuration omits optional defaults. Jeeves finds omitted tools on PATH. Explicit paths win.
 Prompts contain no personal jobs, permissions or remote destinations.
 `AGENTS.md` directs the manager to read the local prompt.
 The editable prompts/manager.md contains complete default operator procedures:
@@ -118,7 +116,7 @@ Tests use a temporary HOME and fake launchctl. They never load a host service.
 ## Prerequisites and configuration
 
 Jeeves supports Apple Silicon macOS only, for both local managers and remote clients.
-Use Rex or Herdr, Claude Code, Beads, Node, and the installed pi-intercom package.
+Use Rex or Herdr, the selected agents, and Beads.
 The release installer refuses Linux and other systems before GitHub login or downloads.
 Use the existing login environment and permission policies.
 Do not replace PATH or change policies to make startup work.
@@ -152,11 +150,7 @@ Save this configuration as `<home>/config/jeeves.json`:
     "rex": "rex",
     "br": "br",
     "claude": "claude",
-    "node": "node",
     "pi": "pi"
-  },
-  "intercom": {
-    "package_dir": "/absolute/installed/node_modules/pi-intercom"
   },
   "watch": { "interval_seconds": 600 },
   "watchdog": { "interval_seconds": 3600 },
@@ -188,7 +182,7 @@ Instance resolution requires `state_dir` and a regular JSON configuration file.
 Task queries also require `tools.br` and an initialized Beads ledger.
 A new manager launch requires the operator name, log directory, selected terminal host, Claude Code, and intercom configuration.
 Status needs the selected terminal host and Claude Code executable.
-Intercom needs Node, the installed package path, and the stable session identity.
+Intercom needs a stable session identity.
 
 The default identity name is `Jeeves`, and the default actor is `jeeves`.
 The default Rex session label is `Jeeves`, and its manager tab is `Jeeves agent`.
@@ -357,7 +351,7 @@ jeeves tasks
 ```
 
 Place `--home` before the command.
-The selected Jeeves home becomes the working directory for terminal, Beads, and Node subprocesses.
+The selected Jeeves home becomes the working directory for terminal and Beads subprocesses.
 `--help` and `--version` do not load a Jeeves home.
 
 ## Start and inspect a manager
@@ -474,30 +468,9 @@ A crash or save error between those operations can replay the line.
 Do not treat events as exactly-once task authority.
 Re-read each Bead before claiming or relaunching work.
 
-## Intercom package contract
+## Native intercom
 
-The bridge uses pi-intercom's installed client, broker startup code, and sibling tsx loader.
-It does not copy the broker protocol or install packages over the network.
-The tested installation is pi-intercom 0.18.1 with Node v26.13.0 on macOS.
-Compatibility depends on these package files and exports:
-
-- `broker/client.ts`: `IntercomClient` and `IntercomSessionHeldError`.
-- `broker/spawn.ts`: `spawnBrokerIfNeeded`.
-- `config.ts`: `loadConfig`.
-- `../tsx/dist/loader.mjs`: the installed tsx loader for Node `--import`.
-
-The client must support `connect`, `disconnect`, `send`, and `listSessions`.
-It must emit `message` and `disconnected` events with the installed client format.
-The listener makes sure that the required exports and methods exist at runtime.
-A missing package or loader fails without downloading a replacement.
-Other package layouts are not supported in L1.
-
-The binary extracts its embedded bridge into a private directory named by its content hash.
-Node receives the selected Jeeves home, state path, package path, and identity explicitly.
-The extracted source location never selects a Jeeves home.
-Managed assets must match their embedded bytes.
-State directories use mode 0700, and state files and the control socket use mode 0600.
-The operator owns configuration and permissions. These are not sandbox controls.
+The listener starts the broker on demand under the base state directory. For foreground diagnostics, run `jeeves intercom broker`. One kernel lock protects `intercom/broker.sock` and `intercom/broker.pid`. A second broker cannot replace the socket while the first holds the lock. The socket uses versioned JSON lines. See [the wire protocol](../../docs/intercom.md).
 
 Run these commands from the approved Jeeves home environment:
 
@@ -510,18 +483,11 @@ printf '%s\n' 'Use the reviewed API.' | jeeves intercom reply --id MESSAGE_ID --
 ```
 
 Keep `listen` in the manager's background job, not a second interactive manager identity.
-Only the listener talks to the broker.
-Other commands use its local control socket.
-An inbound ask can be answered once by its message ID during the listener's lifetime.
-An unknown reply ID, missing listener, duplicate listener, or held identity fails clearly.
-The stable session identity receives queued mail after reconnection.
-Ordinary disconnections trigger retries with a delay capped at 30 seconds.
-An identity held by another live process is fatal, not a reason to take it over.
+Commands use the current listener’s private token. Listeners receive messages for their own identity only. An ask returns a receipt. Answer by message ID within ten minutes while both listeners remain connected. The broker has no offline mailbox.
 
 ### Claude worker intercom
 
-Pi workers keep their normal pi-intercom extension. Claude workers use the same
-bridge commands as managers, but with a separate identity for each worker session.
+Claude and agy workers use the same commands as managers with separate worker identities. Pi launches do not yet register a native identity.
 The rendered launch command and worker brief supply the startup instructions.
 No new configuration or daemon is required.
 
@@ -561,7 +527,7 @@ Use the same prefix for the commands below:
 /usr/bin/env -u JEEVES_HOST jeeves --home /absolute/example-home intercom reply --id MESSAGE_ID --text 'Use the reviewed interface.'
 ```
 
-Workers can address managers, deputies, Pi peers and Claude peers by name or
+Workers can address other registered listeners by name or
 broker session ID. `ask` prints a delivery receipt. Its answer arrives through
 the event Monitor. `reply` answers one pending inbound ask during that listener's
 lifetime. Messages cannot grant more scope or override operator policy.
@@ -570,8 +536,8 @@ Worker state uses `state_dir/workers/<key>`, outside all manager and deputy stat
 The key is the first 16 hex digits of SHA-256 over the canonical home, a NUL,
 and the launch session ID. The broker identity is `jeeves-worker-<key>`.
 The listener registers the worker's current directory and owner PID with the
-installed client. The directory records where the listener starts, not later Bash directory changes.
-Each worker has its own listener lock, control socket, inbox, event lock and cursor.
+native broker. This directory records where the listener starts, not later changes.
+Each worker has its own listener lock, token, inbox, event lock and cursor.
 Worker `events` reads only that inbox. It never drains task events or changes a
 manager's cursor. Its complete-line and at-least-once rules match manager events.
 
@@ -582,10 +548,7 @@ a one-second interval. The listener disconnects and waits for the event reader's
 lock before removing the worker's private state. Other identities remain active.
 An abrupt helper kill, host crash or failed filesystem cleanup can leave private
 files behind. A new session uses a new UUID and never claims the previous identity.
-No local cleanup command deletes the broker's own queued-mail records.
-The installed broker can transfer queued mail to a new session with the same
-explicit name and directory. Do not reuse an old worker name in that directory.
-Use exact current session IDs for ambiguous peers.
+Use the current name or session ID from the roster.
 
 ## Deputies and ownership
 
@@ -745,8 +708,7 @@ No test runs a live watchdog model or proves the quality of its judgment.
 
 `make test` runs the compiled CLI outside its source directory.
 It uses temporary Jeeves homes, real temporary Beads ledgers, and a Go fixture for Rex.
-A real installed pi-intercom client supplies the synthetic Pi peer and broker.
-The test broker uses a short private directory under the ignored project cache and synthetic identities.
+The intercom test starts the native broker and registers real CLI listeners under synthetic identities.
 Tests never use the personal ledger or broker identity.
 Runtime fixtures remove inherited agent, Jeeves home and Rex identities from subprocess environments.
 They resolve temporary paths before supplying fake Rex cwd evidence.
@@ -1464,14 +1426,14 @@ Keep these choices in the Jeeves home's operator instructions unless an implemen
 | 8. Clone procedure | Init writes jj git clone or git clone instructions into prompts/manager.md, using the configured source-root layout. Review security before running cloned code. There is no private clone helper or clone-command setting. |
 | 9. Repository setup | Use `tools.br` for Beads. The manager must obtain an approved setup procedure before modifying a repository. On a clean owned repository, that procedure can include `br init`, reviewed ignore entries, and a separate setup commit. For external repositories, use local exclusions and no setup commit. Never run setup on dirty work. `tools.bv` is not implemented. If the procedure uses `bv --robot-triage`, require an installed `bv`. |
 | 10. Shell and PATH | Use the selected terminal login environment. Core launches never force fish or replace PATH. A fish-specific operator clone procedure requires fish. |
-| 11. Python entry points | The core and extractor are Go subcommands. Only the intercom bridge requires Node. No Python fallback exists. |
-| 12. Tool locations | Configure `tools.rex`, `br`, `claude`, `pi`, `jj`, `git` and `node` as executable paths or PATH names. Remote transport uses the caller's `JEEVES_SSH`, not home configuration. `tools.trash` is not implemented. Cleanup needs a separately approved operator procedure. |
+| 11. Python entry points | The core and extractor use Zig. No Python fallback exists. |
+| 12. Tool locations | Configure executable paths or PATH names. Remote transport uses the caller's `JEEVES_SSH`, not home configuration. |
 | 13. Apps and network | macOS is required. For Rex, `start --open-app` uses `rex.app` on the execution host. Herdr rejects that flag. If needed, open Tailscale yourself. Use existing SSH routing or an operator-owned wrapper via JEEVES_SSH. No automatic network repair occurs. |
 | 14. Runtime paths | Set separate `state_dir` and `log_dir`. Never reuse another Jeeves home's state. Rendered briefs carry the selected paths. |
 | 15. Timing | Set watch, startup, and watchdog intervals as documented above. `intake.revisit_days` is not implemented. The manager's default Track revisit is two days. Record a different operator-approved date explicitly in Beads. |
 | 16. Monitor support | Require Claude Code background jobs and Monitor. Re-arm expired monitors and resume durable event cursors. Do not add idle model polling. |
 | 17. Inherited identity | Remove inherited Pi/intercom/Claude and deputy identities as documented above. Preserve tools, PATH and permissions. Pass a deputy's own identity intentionally. |
-| 18. Intercom installation | Set `intercom.package_dir`. Require the documented client exports, sibling tsx loader, and Node runtime. Do not copy broker code. |
+| 18. Intercom installation | Included in the Jeeves executable. |
 | 19. Project shortcuts | The `projects` configuration map is not implemented. Use an explicit `Project:` path in the task or `--project`. Never guess a shortcut's destination. |
 | 20. Session provenance | Claude uses `CLAUDE_CODE_SESSION_ID` and the standard `~/.claude/projects` convention. Pi uses `PI_SESSION_ID` and `PI_SESSION_FILE`. Rex uses `REX_SESSION` and `REX_BLOCK`. Herdr records its supplied session, socket, workspace, tab and pane values as untrusted source evidence. `provenance.claude_projects_dir` is not implemented. Missing provenance is not a transcript. |
 | 21. Remote destination | Set `JEEVES_HOST`, `JEEVES_REMOTE_BIN` and `JEEVES_HOME`. Remote executable and home paths are absolute on the remote host. No destination is supplied. |

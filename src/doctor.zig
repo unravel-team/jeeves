@@ -63,21 +63,7 @@ fn version(r: *Runtime, name: []const u8, tool: []const u8, fix: []const u8, opt
         check.detail = try std.mem.concat(r.a, u8, &.{ "version probe returned no version: ", path });
         return check;
     }
-    if (std.mem.eql(u8, name, "Node")) {
-        const digits = if (text[0] == 'v') text[1..] else text;
-        var parts = std.mem.splitScalar(u8, digits, '.');
-        const major = std.fmt.parseInt(u64, parts.next() orelse "", 10) catch 0;
-        const minor = std.fmt.parseInt(u64, parts.next() orelse "", 10) catch 0;
-        const patch = parts.next() orelse "";
-        if (major == 0 or patch.len == 0 or !std.ascii.isDigit(patch[0])) {
-            check.detail = "unrecognized Node version";
-            return check;
-        }
-        if (major < 20 or (major == 20 and minor < 6)) {
-            check.detail = try std.mem.concat(r.a, u8, &.{ "unsupported ", text, "; need Node >=20.6 for --import" });
-            return check;
-        }
-    }
+
     check.ok = true;
     check.detail = try std.fmt.allocPrint(r.a, "{s} ({s})", .{ text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len], path });
     return check;
@@ -86,36 +72,6 @@ fn selectionValue(r: *Runtime, configured: ?[]const u8, builtin: []const u8) ![]
     const value = configured orelse return std.fmt.allocPrint(r.a, "{s} (built-in default)", .{builtin});
     if (value.len == 0) return "agent default (no argument)";
     return std.fmt.allocPrint(r.a, "{s} (configuration)", .{value});
-}
-fn package(r: *Runtime, name: []const u8, root: []const u8, files: []const []const u8) !Check {
-    var check: Check = .{ .name = name, .fix = "Install pi-intercom with its sibling tsx dependency: https://www.npmjs.com/package/pi-intercom" };
-    if (root.len == 0) {
-        check.detail = "package not found in the Pi installation";
-        return check;
-    }
-    for (files) |file| {
-        const path = try r.path(&.{ root, file });
-        const st = std.Io.Dir.cwd().statFile(r.io, path, .{}) catch null;
-        if (st == null or st.?.kind != .file) {
-            check.detail = try std.mem.concat(r.a, u8, &.{ "missing regular file: ", file });
-            return check;
-        }
-        var f = std.Io.Dir.cwd().openFile(r.io, path, .{}) catch {
-            check.detail = try std.mem.concat(r.a, u8, &.{ "unreadable ", file });
-            return check;
-        };
-        f.close(r.io);
-    }
-    const bytes = (try r.read(try r.path(&.{ root, "package.json" }))) orelse "";
-    const manifest = r.json(struct { name: []const u8 = "", version: []const u8 = "" }, bytes) catch null;
-    const want = if (std.mem.eql(u8, name, "tsx loader")) "tsx" else name;
-    if (bytes.len > 65536 or manifest == null or manifest.?.version.len == 0 or !std.mem.eql(u8, manifest.?.name, want)) {
-        check.detail = "invalid package.json name or version";
-        return check;
-    }
-    check.ok = true;
-    check.detail = try std.fmt.allocPrint(r.a, "{s} ({s})", .{ manifest.?.version, root });
-    return check;
 }
 pub fn run(r: *Runtime, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer) !void {
     if (args.len != 0) return r.usage("usage: jeeves [--home PATH] doctor", .{});
@@ -126,7 +82,7 @@ pub fn run(r: *Runtime, home: ?[]const u8, args: []const []const u8, out: *std.I
         var fields: std.array_list.Managed([]const u8) = .init(r.a);
         const c = i.config;
         const ag = @import("agents.zig");
-        inline for (.{ .{ "operator.name", c.operator.name }, .{ "log_dir", c.log_dir }, .{ "identity.session_id", c.identity.session_id }, .{ "tools.br", c.tools.br }, .{ "tools.node", c.tools.node }, .{ "intercom.package_dir", c.intercom.package_dir } }) |f| if (f[1].len == 0) {
+        inline for (.{ .{ "operator.name", c.operator.name }, .{ "log_dir", c.log_dir }, .{ "identity.session_id", c.identity.session_id }, .{ "tools.br", c.tools.br } }) |f| if (f[1].len == 0) {
             try fields.append(f[0]);
         };
         if (ag.usesProgram(c, "claude") and c.tools.claude.len == 0) try fields.append("tools.claude");
@@ -168,7 +124,6 @@ pub fn run(r: *Runtime, home: ?[]const u8, args: []const []const u8, out: *std.I
         .{ .name = "Antigravity (agy)", .path = i.config.tools.agy, .fix = "Install Antigravity CLI (agy): https://antigravity.google/docs/cli/reference.md", .optional = !agents.usesProgram(i.config, "agy") },
         .{ .name = "br", .path = i.config.tools.br, .fix = "Install beads_rust: https://github.com/Dicklesworthstone/beads_rust" },
         .{ .name = "jj", .path = i.config.tools.jj, .fix = "Install jj or Git: https://jj-vcs.github.io/jj/latest/install-and-setup/", .optional = !jj },
-        .{ .name = "Node", .path = i.config.tools.node, .fix = "Install Node.js >=20.6: https://nodejs.org/en/download" },
         .{ .name = "Git", .path = i.config.tools.git, .fix = "Install Git or jj: https://git-scm.com/downloads", .optional = jj },
         .{ .name = "SSH", .path = "ssh", .fix = "Install OpenSSH for remote operation: https://www.openssh.com", .optional = true },
         .{ .name = "rem", .path = "rem", .fix = "Install rem before enabling session learning; see jeeves skill show instance-guide.", .optional = true },
@@ -180,10 +135,6 @@ pub fn run(r: *Runtime, home: ?[]const u8, args: []const []const u8, out: *std.I
         check.detail = try std.fmt.allocPrint(r.a, "{s}; source: {s}", .{ shell.path, shell.source });
     } else |err| check.detail = r.diagnostic orelse @import("errors.zig").reason(err);
     try emit(r, out, check, &missing);
-    try detection.detectIntercom(&i);
-    try emit(r, out, try package(r, "pi-intercom", i.config.intercom.package_dir, &.{ "package.json", "broker/client.ts", "broker/spawn.ts", "config.ts" }), &missing);
-    const loader = if (i.config.intercom.package_dir.len == 0) "" else try r.path(&.{ i.config.intercom.package_dir, "../tsx" });
-    try emit(r, out, try package(r, "tsx loader", loader, &.{ "package.json", "dist/loader.mjs" }), &missing);
     for (try @import("doctor_permissions.zig").checks(r, selected)) |permission| try emit(r, out, permission, &missing);
     try out.flush();
     if (missing) {

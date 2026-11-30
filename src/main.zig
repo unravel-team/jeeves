@@ -41,7 +41,7 @@ const help =
     \\  deputy       NAME EPIC... [--projects FOLDER]; transfer ownership to a new tab.
     \\  release      NAME; recover ownership after its deputy tab is closed.
     \\  watchdog     Open one read-only worker check for supervised active work.
-    \\  intercom     listen | list | send | ask | reply (native control socket client; Node listener).
+    \\  intercom     listen | list | send | ask | reply | broker (native local messaging).
     \\
     \\Monitoring:
     \\  status       Readable live terminal, manager and watcher evidence; --json for raw output.

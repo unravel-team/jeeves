@@ -15,7 +15,7 @@ pub fn forCommand(command: Command) []const u8 {
         .watch => "Usage: jeeves [--home PATH] watch [--interval SECONDS] [--checks N] [--watchdog-interval SECONDS]\n",
         .events => "Usage: jeeves [--home PATH] events [--follow | --wait] [--poll SECONDS] [--no-projects]\n",
         .@"projects-watch" => "Usage: jeeves [--home PATH] projects-watch [--poll SECONDS] [--checks N]\n",
-        .intercom => "Usage: jeeves [--home PATH] intercom <listen|list|send|ask|reply> [--to PEER] [--id MSG_ID] [--text TEXT|-] [--no-wake]\n",
+        .intercom => "Usage: jeeves [--home PATH] intercom <listen|list|send|ask|reply|broker> [--to PEER] [--id MSG_ID] [--text TEXT|-] [--no-wake] [--json]\n",
         .worker => "Usage: jeeves [--home PATH] worker <launch|list|stop> [options]\n  launch --name NAME --task ID --cwd PATH --brief PATH [--session NAME] [--title TEXT] [--read-only] [--prompt TEXT]\n  list [--json] [--width N]\n  stop NAME [--keep-tab]\n",
         .deputy => "Usage: jeeves [--home PATH] deputy NAME EPIC... [--projects FOLDER]...\n",
         .release => "Usage: jeeves [--home PATH] release NAME\n",

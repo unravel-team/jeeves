@@ -78,7 +78,7 @@ It hashes the home path and worker session into a short private directory name.
 Its owner watcher races the listener or event reader through `Io.Select` and joins cancellation before cleanup.
 The listener waits for the event lock before removing worker state. Manager and deputy state remain intact.
 `agents.zig` supplies the Claude `exec` wrapper and local listener instructions for watchdog, learning, and rendered worker commands.
-`remote.zig` refuses worker intercom or events before SSH. Pi workers retain the extension route.
+`remote.zig` refuses worker intercom or events before SSH. Pi workers use the same broker through the bundled `src/assets/jeeves-pi.ts` extension.
 
 L3 implements `reports.zig`, `projects_watch.zig`, `deputies.zig`, `restart.zig`, and `watchdog.zig`.
 `l3.zig` owns L3 argument parsing and dispatch. Its parser has no process or filesystem effects.

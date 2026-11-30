@@ -23,11 +23,9 @@ Doctor reports each agent role, program, executable path, model, and thinking le
 It reports manager, deputy, worker and watchdog roles.
 It marks each model and thinking level as a built-in default or configuration.
 An explicit empty value reports `agent default (no argument)`.
-An omitted deputy selection reports the built-in manager defaults, not the configured main manager values.
-An omitted watchdog selection reports the built-in worker defaults, not the configured worker values.
-Managers require Claude Code. Workers default to Pi and can select Claude Code.
-If both roles select Claude Code, Pi is optional.
-Unknown programs and Pi managers fail the home configuration result.
+Deputies inherit the manager selection. Watchdogs inherit the worker selection.
+Every role supports Claude Code, Antigravity CLI, and Pi. Doctor requires Pi only when a role selects it.
+Unknown programs fail the home configuration result.
 See [agent selection](../src/assets/instance.md#agent-selection) for configuration and limits.
 Doctor reports the backend and selection reason. It uses pinned home ownership, then an explicit `terminal.backend` choice.
 Without either, it prefers an installed Rex. If only Herdr is installed, it selects Herdr.

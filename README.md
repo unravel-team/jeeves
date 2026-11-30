@@ -2,7 +2,7 @@
 
 Jeeves helps you coordinate project work through interactive agents.
 A manager tracks requests in Beads and delegates all approved execution work to workers in visible terminal tabs, including work on Jeeves itself.
-All roles default to Claude Code with Opus 5.5 and medium thinking. Managers, deputies, and interviews can also use Antigravity CLI (`agy`). Workers and watchdogs can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
+All roles default to Claude Code with Opus 5.5 and medium thinking. Every role can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
 You review the results and control permissions. Jeeves is not a headless agent scheduler.
 The CLI uses Zig 0.17.0 and its standard library. A release installation does not need Zig or Go.
 Optional [session learning](src/assets/instance.md#session-learning) checks for sessions to review after two hours without activity.
@@ -77,6 +77,8 @@ along with this program. See [LICENSE](LICENSE). If not, see
 `jeeves skill show NAME` prints a guide without installing files or selecting a home.
 The bundled skills are `tell-jeeves`, `housekeeping`, `local-changes`, and `spring-clean`.
 `jeeves skill setup` installs small loaders in `~/.agents/skills` and `~/.claude/skills`.
+User setup also installs the bundled Pi extension in `~/.pi/agent/extensions/jeeves-pi/`. Run `jeeves skill show jeeves-pi` to inspect its source.
+Jeeves loads the extension on Pi launches even without setup. Setup does not start a listener or broker.
 Each loader tells the agent to run `jeeves skill show NAME` for the full guide.
 Use `jeeves skill status` to inspect the installation and `jeeves skill remove` to remove it.
 Add `--project` to manage skills in the current directory, or `--target PATH` for one custom skills directory.

@@ -34,4 +34,12 @@ A successful send or reply returns `ok`, `id`, and `delivery: "delivered"`. This
 
 `ask` sends with `expectsReply: true`. Only the recipient can reply to that ID, once, within ten minutes. Closing either registration cancels its pending asks. A broker restart drops all registrations and pending messages. Pending asks do not survive it. On failure a command returns `{"v":1,"ok":false,"error":"reason"}`.
 
-The CLI listener appends events to its own `intercom/inbox.jsonl`. `events --follow` and `events --wait` use the existing durable cursor. For a worker, the three `JEEVES_WORKER_*` identity fields select its scope. When the owner exits, the listener stops. A Pi launch currently has no native messaging extension. Do not use the coordinator's listener as a substitute.
+The CLI listener appends events to its own `intercom/inbox.jsonl`. `events --follow` and `events --wait` use the existing durable cursor. For a worker, the three `JEEVES_WORKER_*` identity fields select its scope. When the owner exits, the listener stops.
+
+## Pi sessions
+
+Jeeves launches Pi with its bundled extension. Ordinary Pi sessions and intake interviews do not register a Jeeves identity. A worker, watchdog, or session-learning review registers under its own name. Use `jeeves_list` to find peers, `jeeves_send` to send a message, `jeeves_ask` to request a reply, and `jeeves_reply` to answer by message ID.
+
+After registration, a Pi manager or deputy starts the watcher. All roles receive turns from one `events --follow` reader. Worker readers consume only their own inbox. Managers also receive task changes, inbox requests, and project edits. The extension does not deliver listener stdout as a second event stream. A silent message waits for the next turn. An interrupted cursor checkpoint can replay an event.
+
+On normal session shutdown or reload, the extension stops and waits for its helpers. The shared broker stays available to other identities. If a helper fails, inspect the reported error before restarting. Do not start a second listener.

@@ -205,7 +205,7 @@ No agent configuration is required. The built-in defaults are:
 Built-in program defaults when switching programs:
 - `claude`: `claude-opus-5-5`, thinking `medium` (`--effort`)
 - `agy`: `gemini-4-neon`, thinking `high` (`--effort`)
-- `pi`: `openai/gpt-6.2-sol`, thinking `medium` (`--thinking`; workers and watchdogs only)
+- `pi`: `openai/gpt-6.2-sol`, thinking `medium` (`--thinking`)
 
 Jeeves does not change account configuration.
 If several providers are authenticated in Pi, a bare Pi model name fails.
@@ -249,11 +249,9 @@ Defaults belong to the program: a worker that selects Claude Code without a mode
 gets `claude-opus-5-5`, not the Pi default.
 When changing programs, replace a configured model or remove it.
 
-The manager and deputy programs support only `claude`.
-A Pi manager or deputy fails before launch because their instructions require Claude Code background jobs and Monitor support.
-The worker program supports `pi` and `claude`. Other values fail before terminal access.
+All roles support `pi`, `agy`, and `claude`. Other values fail before terminal access.
 These values select a known CLI protocol, not an executable path or shell command.
-Use `tools.claude` and `tools.pi` for executable locations.
+Use `tools.claude`, `tools.agy`, and `tools.pi` for executable locations.
 Initialization and runtime detect omitted tool paths on PATH. Initialization keeps agent defaults implicit.
 Jeeves does not switch agent programs because a tool is missing.
 Run `jeeves doctor` to see the selected programs, paths, models and thinking levels
@@ -269,13 +267,13 @@ Existing sessions do not change after a configuration edit.
 Live reuse and restart still require the manager executable, tab, and working directory to match.
 Selecting another model or thinking level does not update a reused manager session.
 
-Both programs receive normal interactive arguments without permission overrides.
+All programs receive normal interactive arguments without permission overrides.
 Manager instructions use `--append-system-prompt`. Interviews and workers receive a task prompt.
 The selected model, thinking level and, for Claude workers, the intercom instructions
 are separate argv values.
 Claude workers also receive intercom startup instructions through `--append-system-prompt`.
 Their launch wrapper exports a worker name, session ID and owner PID before `exec` starts Claude.
-Pi worker launches do not use that wrapper.
+Pi workers also use that wrapper. Their extension starts the listener and reads incoming events.
 Worker run records contain `agent`, `agent_session_id`, and, for learning, `agent_name`.
 Pi retains the descriptive session IDs. Claude receives UUIDs derived from the unique run ID.
 The recorded agent ID is the exact launch ID, separate from the terminal group ID.
@@ -487,7 +485,7 @@ Commands use the current listener’s private token. Listeners receive messages 
 
 ### Claude worker intercom
 
-Claude and agy workers use the same commands as managers with separate worker identities. Pi launches do not yet register a native identity.
+Claude and agy workers use the same commands as managers with separate worker identities. Pi workers use the same broker through the bundled extension.
 The rendered launch command and worker brief supply the startup instructions.
 No new configuration or daemon is required.
 
@@ -733,6 +731,7 @@ jeeves --home /absolute/example-home prompt show worker-brief
 jeeves skill setup --target /absolute/temporary-agent-skills
 ```
 
+User setup also installs `~/.pi/agent/extensions/jeeves-pi/index.ts` with a SHA-256 ownership receipt. Run `jeeves skill show jeeves-pi` to inspect it. Project and custom targets install only skill loaders. No setup action starts a service.
 By default, setup installs independent loaders in `~/.agents/skills` and `~/.claude/skills`.
 With `--project`, setup installs in the current directory's `.agents/skills` and creates relative links in `.claude/skills`.
 With `--target PATH`, setup installs loaders in that skills directory only.
@@ -1431,7 +1430,7 @@ Keep these choices in the Jeeves home's operator instructions unless an implemen
 | 13. Apps and network | macOS is required. For Rex, `start --open-app` uses `rex.app` on the execution host. Herdr rejects that flag. If needed, open Tailscale yourself. Use existing SSH routing or an operator-owned wrapper via JEEVES_SSH. No automatic network repair occurs. |
 | 14. Runtime paths | Set separate `state_dir` and `log_dir`. Never reuse another Jeeves home's state. Rendered briefs carry the selected paths. |
 | 15. Timing | Set watch, startup, and watchdog intervals as documented above. `intake.revisit_days` is not implemented. The manager's default Track revisit is two days. Record a different operator-approved date explicitly in Beads. |
-| 16. Monitor support | Require Claude Code background jobs and Monitor. Re-arm expired monitors and resume durable event cursors. Do not add idle model polling. |
+| 16. Monitor support | Use one event reader for the selected program. Pi starts its own reader. Do not add idle model polling. |
 | 17. Inherited identity | Remove inherited Pi/intercom/Claude and deputy identities as documented above. Preserve tools, PATH and permissions. Pass a deputy's own identity intentionally. |
 | 18. Intercom installation | Included in the Jeeves executable. |
 | 19. Project shortcuts | The `projects` configuration map is not implemented. Use an explicit `Project:` path in the task or `--project`. Never guess a shortcut's destination. |

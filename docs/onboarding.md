@@ -15,7 +15,7 @@ or [troubleshooting](#12-troubleshoot-without-expanding-authority).
 ## 1. Understand what runs and who decides
 
 Jeeves is a command-line tool for an interactive project coordinator.
-All roles default to Claude Code with Opus 5.5 and medium thinking. Managers, deputies, and interviews can also use Antigravity CLI (`agy`). Workers and watchdogs can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
+All roles default to Claude Code with Opus 5.5 and medium thinking. Every role can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
 See [agent selection](../src/assets/instance.md#agent-selection) for per-role settings.
 Beads is the task ledger, which records work and its status.
 Jeeves intercom carries messages between registered agents.
@@ -65,7 +65,7 @@ Prepare these requirements on the Mac that will run the manager:
 |---|---|
 | [Rex and its `rex` CLI](https://www.superlogical.com/rex/docs/automate/agent-skill), or [Herdr and its `herdr` CLI](https://herdr.dev) | Visible interactive terminals and process inspection. Rex is the default preference. Herdr targets 0.9.5 and public protocol 22. |
 | [Claude Code, `claude`](https://code.claude.com/docs/en/quickstart) | The manager and separate request interviews. It needs background jobs and Monitor support. |
-| [Pi, `pi`](https://pi.dev/docs/latest/quickstart) | Optional for workers and watchdog reviews. |
+| [Pi, `pi`](https://pi.dev/docs/latest/quickstart) | Optional for any role. Jeeves supplies its intercom extension. |
 | [Beads Rust, `br`](https://github.com/Dicklesworthstone/beads_rust) | Task creation, queries, claims, and review status. Use this Rust implementation, not another `bd` implementation. |
 | [jj](https://docs.jj-vcs.dev/latest/install-and-setup/) or Git | Versioned homes and project history. Jeeves prefers installed jj but leaves Git-only repositories as Git. |
 | Antigravity CLI, `agy` | Optional alternative to Claude Code. |
@@ -310,7 +310,8 @@ jeeves skill status
 ```
 
 Setup installs independent loaders under `~/.agents/skills` and `~/.claude/skills`.
-Use `jeeves skill remove` to remove the loaders. Jeeves leaves unrelated files alone.
+Setup also installs the Pi extension under `~/.pi/agent/extensions/jeeves-pi/`. Run `jeeves skill show jeeves-pi` to inspect it without starting Pi.
+Use `jeeves skill remove` to remove the managed files. Jeeves leaves unrelated files alone.
 For project and custom locations, see [the reference](../src/assets/instance.md#bundled-skills-and-worker-briefs).
 
 In an agent that loads the skill, ask it to tell Jeeves about your request.

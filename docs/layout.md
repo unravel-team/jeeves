@@ -89,7 +89,6 @@ The projects watcher, restart, and skills share VCS selection through `vcs.zig`.
 The full unchanged deputy lifecycle and Git-only inventory tests pass on the integrated line.
 
 Keep tests at observable CLI, filesystem and process boundaries. Shared fixture helpers can live in `scripts/`. They must not create production flags or exports solely for tests.
-`make compare-go` builds the reference only into ignored local scratch. Never install either binary or use a running home to compare.
 
 ## Terminal host contracts
 

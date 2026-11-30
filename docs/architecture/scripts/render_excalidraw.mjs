@@ -18,7 +18,7 @@ const browser = [
   '/Applications/Chromium.app/Contents/MacOS/Chromium',
 ].find(existsSync);
 if (!browser) throw new Error('Install no tools automatically. Ask for an available Chromium browser.');
-const scratch = resolve(dirname(fileURLToPath(import.meta.url)), '../../../.agents/plans/pwfw43-architecture/render');
+const scratch = resolve(dirname(fileURLToPath(import.meta.url)), '../../../.agents/plans/architecture/render');
 mkdirSync(scratch, { recursive: true });
 const work = mkdtempSync(join(scratch, 'jeeves-diagrams-'));
 const chrome = spawn(browser, ['--headless=new', '--disable-gpu', '--no-first-run', '--disable-background-networking', '--remote-debugging-port=0',

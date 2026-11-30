@@ -114,7 +114,7 @@ pub fn build(b: *std.Build) void {
     invalid_check.expectStdErrMatch("unexpected arguments; use --help");
     tests.dependOn(&invalid_check.step);
 
-    const scratch = b.root.joinString(b.allocator, ".agents/plans/pwfw37-integration-tests/tmp") catch @panic("out of memory");
+    const scratch = b.root.joinString(b.allocator, ".agents/plans/integration-tests/tmp") catch @panic("out of memory");
     const prepare_scratch = b.addSystemCommand(&.{ "mkdir", "-p", scratch });
     const contracts = b.addSystemCommand(&.{"./scripts/test-cli.py"});
     contracts.setEnvironmentVariable("TMPDIR", scratch);

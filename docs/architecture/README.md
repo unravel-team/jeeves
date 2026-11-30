@@ -56,7 +56,7 @@ Use existing Python 3, Node 22 or later with global fetch and WebSocket, and an
 installed Chromium browser. The renderer detects Google Chrome, Brave, then
 Chromium at their standard macOS paths. It starts its own headless browser and
 profile. It never connects to a personal browsing session. Scratch render pages
-and profiles remain under `.agents/plans/pwfw43-architecture/render/` for diagnosis.
+and profiles remain under `.agents/plans/architecture/render/` for diagnosis.
 It closes the browser process after success or failure.
 
 Rendering fetches Excalidraw 0.18.0, React 18.3.1, and font assets from esm.sh
@@ -110,12 +110,6 @@ these documents.
 3. Regenerate deliberately, render, inspect the PNGs, and build both pages.
    The inliner checks paths and resources, not whether prose is true.
 4. Run `make format`, `make check`, and `make test`, in that order.
-5. If the pinned oracle is available, run the differential contract suite:
-
-   ```sh
-   zig build test-integration -Doracle="$PWD/.agents/plans/pwfw42-publish-prep/jeeves-go-23132157"
-   ```
-
 Normal quality gates do not render diagrams or fetch diagram dependencies.
 No documentation command installs Jeeves, starts a manager, publishes a release,
 or updates a live home. Commit documentation in small `docs(architecture)`

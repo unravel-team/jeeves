@@ -64,44 +64,17 @@ The installed executable has no clock flag or environment override.
 The learning tests use fake session files, Beads and terminal hosts. They do not read personal sessions or write memory.
 Read [the inactivity contract](../src/assets/instance.md#session-learning) for signals, exclusions and approval requirements.
 
-For a Go oracle, an executable used for comparison, run:
-
-```sh
-zig build test-integration -Doracle=/absolute/path/to/jeeves-go
-```
-
-`make test-differential` uses `~/.local/bin/jeeves-go` as that reference.
-Historical evidence includes Go revision `23132157dcefcfeee8c2ac4f503b9ef83657dffc`. It cannot pass the current full comparison.
-The comparison does not install either binary or contact a live manager.
-The current agent selections, inactivity trigger, and stop and recovery behavior differ from that revision.
-The renamed `agents-*-idle` scenarios retain launch assertions but no longer claim the historical Go evidence hashes.
-The old hashes remain in the evidence manifest as historical records.
-The `jeeves-go-sync` port needs the fixed two-hour observer, persistent quiet-period state, watcher hook and watchdog identity history.
-It must remove interval admission, filter watchdog transcripts and messages, and preserve busy guards and cursor-on-dispatch behavior.
-It also needs source-root symlink resolution, canonical cwd exclusions, workspace-local `report_dir` in prompts and run records, and read-only inventory before dispatch.
-Windows with nothing to review now advance the cursor and consume the quiet period without a worker or Bead.
-It also needs fake-clock tests for boundaries, source and inbox changes, watchdog-only output and successive extraction windows.
-The Go port also needs `stop`, the teardown it shares with `restart`, and the pane-gone startup shortcut across the pinned host.
-Port the phase-specific grace refusal and the executable contracts for stop and recovery.
-
-The optional `make compare-go` needs the sibling Go checkout and Go 1.26 or later.
-It exports the pinned committed Go files through read-only jj commands into ignored `.agents/plans/go-source/`.
-It builds the Go reference with module downloads disabled, compares Python contracts, and runs the whole pinned Go suite against Zig.
-Some source-level tests still exercise Go helpers or reference scripts. See [integration tests](integration-tests.md) for the limits.
-The default gates do not need that checkout or Go.
-
 `make check-cross` compiles an Intel macOS artifact into ignored scratch without running it.
-The measurement targets record local build, size, and comparison samples under `.agents/plans/`.
 Compilation alone does not prove execution on another architecture.
 
 ## Version and release behavior
 
-`VERSION` stores `0.4`. Make adds the full Git HEAD commit count as its patch number.
+`VERSION` stores `1.0`. Make adds the full Git HEAD commit count as its patch number.
 In a colocated jj repository, HEAD excludes the current working change.
 In a non-colocated jj workspace, the version script resolves the Git store and committed `@-` revision.
-A history with 12 commits produces `jeeves 0.4.12`.
+A history with 12 commits produces `jeeves 1.0.12`.
 The installed executable never queries version control.
-A direct `zig build` reports `jeeves 0.4.0-unknown` unless you supply `-Dversion`.
+A direct `zig build` reports `jeeves 1.0.0-unknown` unless you supply `-Dversion`.
 Make refuses release builds from shallow history or archives. It never substitutes a partial count.
 
 `make major` and `make minor` change only `VERSION` without committing.

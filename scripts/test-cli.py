@@ -457,8 +457,6 @@ class CLI(unittest.TestCase):
                 self.assertEqual([], list(self.state.iterdir()), "doctor created runtime state")
 
     def test_installed_skills_are_neutral_and_preserve_edits(self):
-        # Default, offline ownership proof; compare-go also runs the upstream
-        # installed-guide suite with real Beads and explicit instance rendering.
         target = self.root / "skills"
         self.run_cli("skill", "setup", "--target", str(target))
         path = target / "tell-jeeves" / "SKILL.md"

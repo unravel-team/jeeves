@@ -2143,8 +2143,8 @@ fn runAll(init: std.process.Init, args: []const []const u8) !void {
     const binary = try Dir.cwd().realPathFileAlloc(io, args[1], a);
     const spring_binary = try Dir.cwd().realPathFileAlloc(io, args[2], a);
     const learning_binary = try Dir.cwd().realPathFileAlloc(io, args[3], a);
-    try Dir.cwd().createDirPath(io, ".agents/plans/pwfw37-integration-tests");
-    const base = try Dir.cwd().realPathFileAlloc(io, ".agents/plans/pwfw37-integration-tests", a);
+    try Dir.cwd().createDirPath(io, ".agents/plans/integration-tests");
+    const base = try Dir.cwd().realPathFileAlloc(io, ".agents/plans/integration-tests", a);
     const scratch = try std.fs.path.join(a, &.{ base, try std.fmt.allocPrint(a, "runs/{d}", .{std.c.getpid()}) });
     try Dir.cwd().createDirPath(io, scratch);
     try Dir.cwd().writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ base, "last-run.txt" }), .data = scratch });

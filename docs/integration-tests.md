@@ -1,22 +1,11 @@
 # Executable integration contracts
 
 `make test-integration` builds the CLI, a test-only clock launcher and a Zig runner. `make test` includes it.
-Neither target needs the sibling Go checkout. `make test-differential` runs the
-same scenarios against `~/.local/bin/jeeves-go`. For another reference, use
-`zig build test-integration -Doracle=/absolute/path/to/jeeves-go`.
-Go `df124e7b056172dce13801fb711a9dd1fabd0fde` predates the current per-role defaults and thinking selection, inactivity trigger, `stop`, and pane-gone startup shortcut.
-The last two differences affect `stop-manager`, `rex-closed-launch`, and `deputy-main-only`.
-Full differential success needs the `jeeves-go-sync` update.
-The standalone suite runs 63 scenarios.
-The ready-boundary protocol in `jeevesroot-pwfw.51` supersedes the old Go manager prompt bytes.
-The four agent-selection pins and `rex-uncertain-launch` pin are now historical comments in `integration-pinned-go-evidence.tsv`.
-Their executable assertions remain active. New prompt checks cover helper failures, worker inspection, the ready reply, and event-driven follow-up.
-Both main and deputy launches must receive the protocol. Deputies leave inbox triage to the main manager.
-These checks prove delivered instructions, not live agent compliance. A differential oracle must include this protocol change.
+The suite runs offline. It checks the prompts that managers and deputies receive. It cannot prove that a live agent follows those prompts.
 
 The runner imports only the Zig standard library. Each scenario owns separate
 homes, state, logs, tool directories, and repository trees for each executable.
-All scratch files and evidence stay in `.agents/plans/pwfw37-integration-tests/`.
+All scratch files and evidence stay in `.agents/plans/integration-tests/`.
 Each run uses a separate PID-named directory under `runs/`.
 `last-run.txt` names the latest directory. Raw captures remain under each retained fixture's `capture/` directory.
 A scenario never uses a real home, terminal server, model, broker, or network.
@@ -30,62 +19,6 @@ It checks that every recorded fake PID is absent.
 It kills its private process group on every exit path.
 Success removes temporary fixture trees but retains output/effect evidence.
 Failures retain the fixture for inspection.
-
-Differential comparison includes stdout, stderr, exit status, file contents,
-file types, link targets, and permissions under home/state/logs/output.
-It also compares sorted mutating fake-tool requests with duplicate requests retained.
-Read-only probe counts are not a public contract. Their full logs remain in retained fixtures.
-Normalization replaces fixture roots, RFC3339 times, numeric `pid` fields,
-and numeric `checked_at`/`started_at`/`quiet_since` fields.
-Raw results still supply every exit, phase, boundary, cursor, and quiet-start assertion.
-Only `state/session-learning/activity.json` replaces its 64-character lowercase hexadecimal `fingerprint` with `<ACTIVITY_FINGERPRINT>`.
-That hash includes fixture paths and filesystem metadata. All other fingerprints remain unchanged.
-The `skill show instance-guide` comparison replaces one exact sentence:
-`The binary contains the neutral worker prompt and the Zig extractor.`
-The same sentence with `Go` receives the same `<IMPLEMENTATION>` placeholder in place of the language name.
-No other guide text changes. Raw captures retain the original sentence and values.
-The init case checks its path-derived identity before normalization replaces that exact identity.
-The executable's absolute path becomes `<BINARY>`.
-The coordinator approved one additional normalization for watchdog run IDs.
-Each side first checks the exact Go format: twelve lowercase hexadecimal digits.
-It also checks that stdout, receipt, session argument, and prompt contain the same ID.
-Only then does normalization replace that run's ID.
-The agent-selection, idle-trigger, watchdog-output, and coordinator-output scenarios also check session-learning IDs as 32 lowercase hexadecimal digits.
-The watchdog-output scenario checks both generated watchdog IDs and their session identities before replacement.
-Each launch is selected by its label and exact session ID, so successive launches cannot reuse the wrong recorded arguments.
-For Claude workers, both executables must derive the same UUID from their own run ID.
-The test independently applies SHA256 and the UUID version-4 and variant bits from Go's contract.
-Before replacement, stdout, launch argv, embedded prompts, and persisted run records must agree.
-Learning descriptions and all four ledger comments must carry that same run ID, session ID, and agent name.
-Normalization replaces only these checked IDs, including their occurrences in output directory names.
-It also handles numeric `pid` fields inside JSON-encoded ledger comments.
-The learning title must equal `session-learning ` plus the date from that run's `until` value.
-Only that full title becomes `session-learning <RUN_DATE>`.
-No other random values or date-only values are normalized.
-Object keys, array order, whitespace, diagnostics, other fingerprints, and exit codes remain unchanged. The CLI version is not compared because the
-Zig experiment and Go reference intentionally have different release identities.
-
-## Normalization validation for pwfw.55
-
-The help regression failed before the fix and passed after `--drop` joined the top-level intake usage.
-`make format`, `make check`, and `make test` passed with all 53 integration scenarios.
-A comparison against a second execution of the current Zig clock launcher passed all 53 scenarios across separate fixture directories.
-Before normalization, that comparison reported differences for idle-trigger, watchdog-output, and coordinator-output.
-A local reference wrapper changed only the guide's extractor name from Zig to Go. `skills-and-prompt` passed.
-Changing `neutral worker prompt` to `CHANGED worker prompt` instead produced a comparison failure.
-These wrapper observations cover guide comparison only. They do not prove Go behavior.
-
-`make test-differential` against installed `jeeves-go` version `0.3.79` failed as expected.
-It reported 32 passing scenarios, 11 reference assertion failures, and 10 evidence differences.
-The reference lacks the current agent selection, ready-boundary instructions, two-hour inactivity admission, coordinator exclusions, and intake `--drop`.
-It still requires `interval_days`, so all four learning admission/output scenarios stop before their new behavior runs.
-The remaining differences expose older worker identity cleanup, bridge assets, watchdog receipts/session history, guides, intake diagnostics, and agent details in doctor output.
-No assertion or comparison was skipped to accommodate this older reference.
-
-Logs remain under ignored `.agents/plans/pwfw55/`.
-`differential-after.log` names retained evidence under `runs/65313` in the integration scratch directory.
-`self-direct-after.log` records the 53-scenario comparison against the current Zig executable.
-`self-after.log` records the extractor-name wrapper probe, and `guide-negative.log` records the rejected guide change.
 
 ## Coverage inventory
 
@@ -248,5 +181,3 @@ Herdr coverage checks topology and admission, not successful PTY-native startup.
 Restart coverage checks refusal before dispatch, not live process replacement.
 Stop coverage uses fake terminal responses and test-owned processes, not a live terminal host.
 Session-learning coverage checks extraction, scheduling guards, and recorded dispatch arguments, not a running review agent.
-The older optional `make compare-go` suite has additional lifecycle tests but is
-not required by the standalone default gates.

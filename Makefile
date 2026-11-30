@@ -43,13 +43,8 @@ format: check-zig ## Format Zig source and package metadata
 
 .PHONY: test-integration
 test-integration: check-zig ## Run isolated Zig executable scenarios and fake tools
-	@mkdir -p .agents/plans/pwfw37-integration-tests
+	@mkdir -p .agents/plans/integration-tests
 	@zig build test-integration
-
-.PHONY: test-differential
-test-differential: check-zig ## Compare Zig scenarios against installed jeeves-go, without installation
-	@mkdir -p .agents/plans/pwfw37-integration-tests
-	@zig build test-integration -Doracle="$(HOME)/.local/bin/jeeves-go"
 
 .PHONY: test-unit
 test-unit: check-zig ## Run Zig tests and executable CLI contracts (including integration)
@@ -82,44 +77,9 @@ install: build ## Build with gates, then install jeeves binaries to BINDIR (defa
 uninstall: ## Remove installed jeeves executables without building
 	@rm -f -- "$(BINDIR)/jeeves" "$(BINDIR)/jeeves-spring-clean" "$(BINDIR)/jeeves-session-learning"
 
-# Go reference: 23132157dcefcfeee8c2ac4f503b9ef83657dffc (scripts/reference.py).
-.PHONY: compare-go
-compare-go: build ## Build read-only Go reference into local scratch and compare synthetic CLI contracts
-	@./scripts/reference.py
-	@mkdir -p .agents/plans/go-bin .agents/plans/tmp
-	@GOTOOLCHAIN=local GOPROXY=off go -C .agents/plans/go-source build -o ../go-bin/jeeves ./cmd/jeeves
-	@./scripts/test-cli.py bin/jeeves .agents/plans/go-bin/jeeves
-	@./scripts/test-maintenance.py bin/jeeves .agents/plans/go-bin/jeeves
-	@JEEVES_TEST_BINARY="$(CURDIR)/bin/jeeves" GOTOOLCHAIN=local GOPROXY=off go -C .agents/plans/go-source test ./... -count=1
-
 .PHONY: check-cross
 check-cross: check-zig ## Compile an Intel macOS Zig artifact into local scratch without running it
 	@zig build -Dtarget=x86_64-macos -Doptimize=ReleaseSafe --prefix .agents/plans/zig-x86_64
-
-.PHONY: measure-layer
-measure-layer: check-zig ## Record one warm foundation build/test/size sample in ignored local scratch
-	@./scripts/measure-layer.py
-
-.PHONY: measure-l2
-measure-l2: check-zig ## Record warm L2 build, tests, size and matching source inventories
-	@mkdir -p .agents/plans/tmp
-	@TMPDIR="$(CURDIR)/.agents/plans/tmp" ./scripts/measure-l2.py
-
-.PHONY: measure-l3
-measure-l3: check-zig ## Measure warm L3 gates, size and identical pinned Go contracts on both binaries
-	@./scripts/measure-l3.py
-
-.PHONY: measure-maintenance
-measure-maintenance: check-zig ## Record warm L4 build, size, source and identical public-contract test samples
-	@./scripts/measure-maintenance.py
-
-.PHONY: measure-port
-measure-port: check-zig ## Record full-port warm builds, size, source and identical Go-suite timings
-	@./scripts/measure-port.py
-
-.PHONY: measure
-measure: check-zig compare-go ## Measure cold-local and warm builds/tests, writing ignored JSON evidence
-	@./scripts/measure.py
 
 .PHONY: ci
 ci: check test ## Run all checks and tests; no third-party dependencies to audit

@@ -3,6 +3,7 @@
 # Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 """Validate actual archive admission, platform bytes, and installed-free metadata."""
 from pathlib import Path
+import gzip
 import hashlib
 import os
 import platform
@@ -23,14 +24,23 @@ for line in lines:
     seen.add(name)
     archive = ROOT / "dist" / name
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest
+    forbidden = {b"/" + b"Users/", b"jeeves-build-", os.fsencode(Path.home())}
+    for account in (os.environ.get("USER"), Path.home().name):
+        if account:
+            forbidden.add(os.fsencode(account))
+    # Scan the raw tar stream, including headers, extensions and all payloads.
+    raw = gzip.decompress(archive.read_bytes())
+    assert not any(word in raw for word in forbidden), f"builder information in {name}"
     with tarfile.open(archive, "r:gz") as tar:
         members = tar.getmembers()
-        assert {member.name for member in members} == {"jeeves", "jeeves-spring-clean", "jeeves-session-learning", "LICENSE", "NOTICE"}
+        assert len(members) == 5 and {member.name for member in members} == {"jeeves", "jeeves-spring-clean", "jeeves-session-learning", "LICENSE", "NOTICE"}
+        assert tar.extractfile("NOTICE").read() == (ROOT / "NOTICE").read_bytes()
         binary, license = tar.getmember("jeeves"), tar.getmember("LICENSE")
         assert binary.isfile() and binary.mode == 0o755
         for helper_name in ("jeeves-spring-clean", "jeeves-session-learning"):
             helper = tar.getmember(helper_name)
             assert helper.isfile() and helper.mode == 0o755
+            assert struct.unpack("<II", tar.extractfile(helper).read(8)) == (0xFEEDFACF, expected[name])
         assert license.isfile() and license.mode == 0o644
         assert tar.extractfile(license).read() == (ROOT / "LICENSE").read_bytes(), "wrong license bytes"
         data = tar.extractfile(binary).read()

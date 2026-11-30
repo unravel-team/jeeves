@@ -5,6 +5,7 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const strip = b.option(bool, "strip", "Remove debug information from installed commands");
     const base = comptime std.mem.trim(u8, @embedFile("VERSION"), " \r\n\t");
     const version = b.option([]const u8, "version", "Embedded CLI version (Make supplies the commit count)") orelse base ++ ".0-unknown";
     const options = b.addOptions();
@@ -12,6 +13,7 @@ pub fn build(b: *std.Build) void {
 
     const module = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
+        .strip = strip,
         .target = target,
         .optimize = optimize,
     });
@@ -21,6 +23,7 @@ pub fn build(b: *std.Build) void {
 
     const spring_module = b.createModule(.{
         .root_source_file = b.path("src/bin_spring_clean.zig"),
+        .strip = strip,
         .target = target,
         .optimize = optimize,
     });
@@ -30,6 +33,7 @@ pub fn build(b: *std.Build) void {
 
     const learning_module = b.createModule(.{
         .root_source_file = b.path("src/bin_session_learning.zig"),
+        .strip = strip,
         .target = target,
         .optimize = optimize,
     });

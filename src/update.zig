@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+const std = @import("std");
+const Runtime = @import("runtime.zig").Runtime;
+const release = @import("release_info.zig");
+const version = @import("build_options").version;
+
+pub fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
+    var target: ?[]const u8 = null;
+    var json = false;
+    var check = false;
+    for (args) |arg| {
+        if (!json and std.mem.eql(u8, arg, "--json")) {
+            json = true;
+        } else if (!check and target == null and std.mem.eql(u8, arg, "--check")) {
+            check = true;
+        } else if (!check and target == null and release.isTag(arg)) {
+            target = arg;
+        } else return r.fail("usage: jeeves update [--check | vMAJOR.MINOR.PATCH] [--json]", .{});
+    }
+    r.exit_code = 1;
+    var env = try release.childEnvironment(r.a, r.env);
+    if (!check and target == null and !release.isVersion(version)) return r.fail("Unknown installed version. Give an exact release tag.", .{});
+    const tag = target orelse release.latest(r.a, r.io, &env, 30) catch return r.fail("Cannot find the latest release. For private access, run gh auth login.", .{});
+    const install = !check and (target != null or release.order(tag, version) == .gt);
+    if (install) {
+        const path = try r.realPath(try std.process.executablePathAlloc(r.io, r.a));
+        if (!std.mem.eql(u8, std.fs.path.basename(path), "jeeves")) return r.fail("The running executable must be named jeeves.", .{});
+        try env.put("BINDIR", std.fs.path.dirname(path) orelse return error.InvalidPath);
+        const result = try std.process.run(r.a, r.io, .{ .argv = &.{ "/bin/sh", "-c", release.installer, "install.sh", tag }, .environ_map = &env, .stdout_limit = .limited(4096), .stderr_limit = .limited(65536) });
+        if (!result.term.success()) return r.fail("{s}", .{std.mem.trim(u8, result.stderr, " \r\n\t")});
+    }
+    if (json) {
+        try std.json.Stringify.value(.{ .status = "ok", .current = version, .target = tag, .installed = install }, .{}, out);
+        try out.writeByte('\n');
+    } else try out.print("Current: {s}\nRelease: {s}\n{s}\n", .{ version, tag, if (install) "Installed all three commands." else "Nothing installed." });
+}

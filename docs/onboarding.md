@@ -87,7 +87,7 @@ If you need to build before a release exists, see [development](development.md).
 
 ## 3. Install Jeeves and run doctor
 
-Follow [Install or upgrade](release.md#install-or-upgrade) to download a pinned public release for your Mac. You do not need a GitHub account. If no release exists, follow the [source build guide](development.md).
+Follow [Install or upgrade](release.md#install-or-upgrade) to download a pinned release for your Mac. Private releases need a signed-in GitHub CLI with read access. If no release exists, follow the [source build guide](development.md).
 The installer verifies the archive and installs `jeeves`, `jeeves-spring-clean`, and `jeeves-session-learning` without sudo. It does not start a session.
 
 If the installer reports that `~/.local/bin` is absent, use your shell's normal PATH setup.
@@ -544,7 +544,7 @@ See [remote operation](../src/assets/instance.md#run-ordinary-commands-over-exis
 
 | Symptom | Next action |
 |---|---|
-| Installer cannot find a release or repository | Make sure that the first release exists and the tag is public. See [release troubleshooting](release.md#install-or-upgrade). |
+| Installer cannot find a release or repository | Make sure that the first release exists and your account can read it. See [release troubleshooting](release.md#install-or-upgrade). |
 | `jeeves` is not found after installation | Inspect the installer warning and your shell's PATH setup for `~/.local/bin`. Do not replace the agent's PATH. |
 | Doctor reports a required item as missing | Use its repair hint, then rerun doctor. Jeeves never installs the missing tool. |
 | Doctor passes but an agent stops | Inspect authentication, folder trust, Monitor support, and effective policy. Doctor does not prove them. |

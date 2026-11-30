@@ -128,7 +128,7 @@ Go decodes the redacted report into untyped maps before output. Zig sorts every 
 It embeds the unchanged operator prompt, creates a minimal home and baseline commit, and preserves partial-failure evidence.
 Only its login route writes a one-shot LaunchAgent, after operator approval. Runtime parsing stays in `cli.zig`.
 
-`make release` runs `make check` and `make test` before `scripts/package-release.py` creates two local macOS archives.
+`make release` runs `make check` and `make test` before `scripts/package-release.py` creates one local Apple Silicon macOS archive.
 `scripts/test-release.py` owns their public archive, checksum, architecture, and native embedded-metadata contracts.
 No network installer, tag creation, publication, or host installation belongs to release.
 See [integration tests](integration-tests.md) for test ownership.

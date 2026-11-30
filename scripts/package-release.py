@@ -21,7 +21,7 @@ def main():
     # Build outside the checkout. Mach-O object paths can survive ReleaseSafe.
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="jeeves-build-") as tmp:
         stage = Path(tmp)
-        for name in ("build.zig", "build.zig.zon", "VERSION"):
+        for name in ("build.zig", "build.zig.zon", "VERSION", "install.sh"):
             shutil.copyfile(ROOT / name, stage / name)
         for name in ("src", "tests"):
             shutil.copytree(ROOT / name, stage / name)

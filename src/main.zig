@@ -24,6 +24,7 @@ const help =
     \\  --home       Select the Jeeves home (then JEEVES_HOME, then local cwd marker).
     \\
     \\Commands:
+    \\  update       Check or install a release: [--check | vMAJOR.MINOR.PATCH] [--json].
     \\  doctor       Read-only prerequisite checks; works without a Jeeves home.
     \\  init         Create a new home: [--source-root PATH] [PATH].
     \\               --start-at-login offers a LaunchAgent; --yes confirms without prompting.
@@ -79,6 +80,10 @@ fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
     switch (options.command) {
         .help => return out.writeAll(help),
         .version => return out.writeAll("jeeves " ++ version ++ "\n"),
+        .update => {
+            if (options.rest.len == 1 and std.mem.eql(u8, options.rest[0], "--help")) return out.writeAll(@import("usage.zig").forCommand(.update));
+            return @import("update.zig").run(r, options.rest, out);
+        },
         .init => return @import("initialize.zig").run(r, options.initialize, out),
         .doctor => return @import("doctor.zig").run(r, options.home, options.rest, out),
         .skill, .prompt => return @import("skills.zig").run(r, @tagName(options.command), options.rest, options.home, out),
@@ -145,7 +150,7 @@ fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
             if ((options.finish_pid == 0) != (options.finish_start.len == 0)) return r.fail("internal restart requires both PID and birth evidence", .{});
             try writeJSON(out, try @import("restart.zig").run(i, options.finish_pid, options.finish_start));
         },
-        .help, .version, .doctor, .init, .skill, .prompt, .intake, .new => unreachable,
+        .help, .version, .update, .doctor, .init, .skill, .prompt, .intake, .new => unreachable,
     }
 }
 
@@ -168,6 +173,9 @@ pub fn main(init: std.process.Init) void {
     @import("signals.zig").install();
     var r: Runtime = .{ .a = init.arena.allocator(), .io = init.io, .env = init.environ_map };
     const args = init.minimal.args.toSlice(r.a) catch std.process.exit(2);
+    const notice = @import("update_notice.zig");
+    if (args.len == 2 and std.mem.eql(u8, args[1], notice.worker_arg)) return notice.worker(init, version);
+    if (notice.eligible(args[1..])) notice.print(init, version);
     var buffer: [4096]u8 = undefined;
     var stdout = std.Io.File.Writer.initStreaming(.stdout(), init.io, &buffer);
     runCancelable(&r, args[1..], &stdout.interface) catch |err| {

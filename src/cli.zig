@@ -11,6 +11,7 @@ const eql = std.mem.eql;
 pub const Command = enum {
     help,
     version,
+    update,
     doctor,
     init,
     start,
@@ -258,7 +259,7 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
         .init => return parseInit(r, o, cmd_args),
         .deputy, .release => return parseDeputy(r, o, cmd_args),
         .worker => return parseWorker(r, o, cmd_args),
-        .doctor, .skill, .prompt, .intercom, .intake, .new => {
+        .doctor, .skill, .prompt, .intercom, .intake, .new, .update => {
             o.rest = cmd_args;
             return o;
         },

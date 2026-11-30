@@ -5,6 +5,7 @@ const Command = @import("cli.zig").Command;
 pub fn forCommand(command: Command) []const u8 {
     return switch (command) {
         .init => "Usage: jeeves init [--source-root PATH] [--start-at-login [--yes]] [PATH]\n",
+        .update => "Usage: jeeves update [--check | vMAJOR.MINOR.PATCH] [--json]\n",
         .doctor => "Usage: jeeves [--home PATH] doctor\n",
         .start => "Usage: jeeves [--home PATH] start [--open-app]\n",
         .stop => "Usage: jeeves [--home PATH] stop\n",

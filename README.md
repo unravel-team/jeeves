@@ -17,7 +17,7 @@ When both are installed, Jeeves prefers Rex. Herdr targets version 0.9.5 and pub
 Read [terminal selection and ownership](src/assets/instance.md#terminal-selection-and-ownership) before the first launch.
 
 Install Rex or Herdr, Beads Rust (`br`), your chosen agent CLI, Node, and pi-intercom with its adjacent tsx loader. Use your own tool accounts.
-Once a public release exists, follow the [pinned installation procedure](docs/release.md#install-or-upgrade). No GitHub login is required.
+Follow the [pinned installation procedure](docs/release.md#install-or-upgrade). For private releases, sign in with `gh auth login`. Public releases need no login. After installation, run `jeeves update --check` to compare versions or `jeeves update` to upgrade.
 The installer verifies the archive checksum and installs all three commands under `~/.local/bin` without sudo.
 It does not install dependencies, create a home, change permissions, or start agents.
 For script review and a pinned version, see [installation details](docs/release.md#install-or-upgrade).

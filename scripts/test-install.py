@@ -9,7 +9,8 @@ writes fail here. No production injection hook or inherited gh is needed.
 """
 from pathlib import Path
 import hashlib
-import io
+import json
+import shlex
 import os
 import shutil
 import subprocess
@@ -173,6 +174,33 @@ esac
             for name in NAMES:
                 version = subprocess.check_output([installed.parent / name, "--version"], env=env, cwd=home)
                 self.assertTrue(version.startswith((name + " ").encode()), version)
+            if case["name"] in ("private-release", "fresh-install"):
+                # The updater forwards only GitHub's environment. Put fixture
+                # details in the fake programs, not in the production allowlist.
+                for tool in ("curl", "gh", "uname"):
+                    fake = tools / tool
+                    if fake.exists():
+                        script = fake.read_text().split("\n", 1)[1]
+                        exports = "".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items() if k.startswith("TEST_"))
+                        executable(fake, "#!/bin/sh\n" + exports + script)
+                with tempfile.TemporaryDirectory(dir=home) as active:
+                    cli = Path(active) / "jeeves"
+                    shutil.copy2(installed, cli)
+                    def update(*args):
+                        return subprocess.run([cli, "update", *args], cwd=home, env=env, capture_output=True, text=True, timeout=20)
+                    check = update("--check", "--json")
+                    self.assertEqual(check.returncode, 0, check.stderr)
+                    self.assertEqual(json.loads(check.stdout)["target"], TAG)
+                    self.assertFalse((cli.parent / NAMES[1]).exists())
+                    explicit = update(TAG)
+                    self.assertEqual(explicit.returncode, 0, explicit.stderr)
+                    for name in NAMES:
+                        self.assertEqual((cli.parent / name).read_bytes(), BINARIES[name].read_bytes())
+                    if "unknown" not in json.loads(check.stdout)["current"]:
+                        before = cli.stat().st_ino
+                        latest = update()
+                        self.assertEqual(latest.returncode, 0, latest.stderr)
+                        self.assertEqual(cli.stat().st_ino, before, "implicit downgrade replaced a newer binary")
             repeat = run()
             self.assertEqual(repeat.returncode, 0, repeat.stdout + repeat.stderr)
         self.assertEqual(list(home.glob("jeeves-install.*")), [])

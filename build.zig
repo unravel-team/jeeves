@@ -10,6 +10,7 @@ pub fn build(b: *std.Build) void {
     const version = b.option([]const u8, "version", "Embedded CLI version (Make supplies the commit count)") orelse base ++ ".0-unknown";
     const options = b.addOptions();
     options.addOption([]const u8, "version", version);
+    options.addOption([]const u8, "installer", @embedFile("install.sh"));
 
     const module = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),

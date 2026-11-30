@@ -19,13 +19,17 @@ less install-jeeves.sh
 sh install-jeeves.sh "$tag"
 ```
 
-Without a tag argument, the installer resolves the latest public release once. It downloads both the matching archive and its checksum list from that tag over HTTPS. Set `JEEVES_REPO=owner/repository` only for a trusted fork. No GitHub login or sudo is required. The installer checks for one matching SHA-256 entry before replacing any command. The checksum detects mismatched bytes, not a compromised publisher.
+For a private release, sign in with `gh auth login` and use an account with read access. Download the installer with `gh api -H 'Accept: application/vnd.github.raw+json' "repos/unravel-team/jeeves/contents/install.sh?ref=$tag" > install-jeeves.sh` instead of `curl`. Review it before running it.
+
+Without a tag, the installer resolves the latest release once. It first tries public HTTPS, then authenticated `gh api`. Set `JEEVES_REPO=owner/repository` only for a trusted fork. Public releases need no GitHub login. Neither path uses sudo. The installer checks for one matching SHA-256 entry before replacing any command. The checksum detects mismatched bytes, not a compromised publisher.
 
 Add `~/.local/bin` to PATH if needed. Run each command with `--version` to check the installation. The installer does not change a Jeeves home or start agents.
 
+Run `jeeves update --check` to compare the installed and published versions. Run `jeeves update` to install a newer release beside the running command. Give an exact tag to install an older version. Text commands such as `jeeves tasks` can show a cached update notice on stderr. The background lookup runs at most once per day. Set `JEEVES_NO_UPDATE_CHECK=1` to turn it off.
+
 ## Offline test boundary
 
-Installer tests replace the HTTPS transport with local fixtures. They test the archive, checksum, permission bits, and installed commands under disposable homes. They do not prove public hosting or account access.
+Installer tests replace curl and gh with local fixtures. They test the archive, checksum, permission bits, and installed commands under disposable homes. They do not prove public hosting or account access.
 
 ## Maintainer review
 

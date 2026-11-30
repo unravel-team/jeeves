@@ -41,6 +41,8 @@ check: check-format check-lint ## Check formatting and compiler diagnostics with
 format: check-zig ## Format Zig source and package metadata
 	@zig fmt build.zig build.zig.zon src tests
 
+test test-all test-unit test-integration release build check: export JEEVES_NO_UPDATE_CHECK := 1
+
 .PHONY: test-integration
 test-integration: check-zig ## Run isolated Zig executable scenarios and fake tools
 	@mkdir -p .agents/plans/integration-tests

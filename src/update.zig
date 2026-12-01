@@ -20,16 +20,24 @@ pub fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
     }
     var env = try release.childEnvironment(r.a, r.env);
     if (!check and target == null and !release.isVersion(version)) return r.fail("Unknown installed version. Give an exact release tag.", .{});
-    const tag = target orelse release.latest(r.a, r.io, &env, 30) catch return r.fail("Cannot find the latest release. For private access, run gh auth login.", .{});
+    const tag = target orelse release.latest(r.a, r.io, &env, 30, !json) catch return r.fail("Cannot find the latest release. For private access, run gh auth login.", .{});
     const install = !check and (target != null or release.order(tag, version) == .gt);
     if (install) {
         const path = try r.realPath(try std.process.executablePathAlloc(r.io, r.a));
         if (!std.mem.eql(u8, std.fs.path.basename(path), "jeeves")) return r.fail("The running executable must be named jeeves.", .{});
         try env.put("BINDIR", std.fs.path.dirname(path) orelse return error.InvalidPath);
-        const result = try std.process.run(r.a, r.io, .{ .argv = &.{ "/bin/sh", "-c", release.installer, "install.sh", tag }, .environ_map = &env, .stdout_limit = .limited(4096), .stderr_limit = .limited(65536) });
-        if (!result.term.success()) return r.fail("{s}", .{std.mem.trim(u8, result.stderr, " \r\n\t")});
+        const argv = &.{ "/bin/sh", "-c", release.installer, "install.sh", tag };
+        if (json) {
+            try env.put("JEEVES_INSTALL_QUIET", "1");
+            const result = try std.process.run(r.a, r.io, .{ .argv = argv, .environ_map = &env, .stdout_limit = .limited(4096), .stderr_limit = .limited(65536) });
+            if (!result.term.success()) return r.fail("{s}", .{std.mem.trim(u8, result.stderr, " \r\n\t")});
+        } else {
+            var child = try std.process.spawn(r.io, .{ .argv = argv, .environ_map = &env, .stdin = .ignore, .stdout = .{ .file = .stderr() } });
+            defer child.kill(r.io);
+            if (!(try child.wait(r.io)).success()) return r.fail("Installer failed. See the diagnostic above.", .{});
+        }
     }
-    const notes = if (install) release.notes(r.a, r.io, &env, tag) catch null else null;
+    const notes = if (install) release.notes(r.a, r.io, &env, tag, !json) catch null else null;
     if (json) {
         try std.json.Stringify.value(.{ .status = "ok", .current = version, .target = tag, .installed = install, .release_notes = notes }, .{}, out);
         try out.writeByte('\n');

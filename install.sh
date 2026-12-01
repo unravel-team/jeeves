@@ -4,6 +4,10 @@
 # GitHub release installer. No sudo or user configuration.
 set -eu
 
+progress() {
+    if [ "${JEEVES_INSTALL_QUIET:-}" != 1 ]; then printf '%s\n' "$*" >&2 || :; fi
+}
+
 fail() {
     printf 'jeeves install: %s\n' "$*" >&2
     exit 1
@@ -17,7 +21,14 @@ esac
 
 export GH_PROMPT_DISABLED=1 GH_HOST=github.com
 public_get() {
-    curl --disable --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 180 -fsSL "$@" 2>/dev/null
+    curl --disable --proto '=https' --proto-redir '=https' --connect-timeout 5 --max-time 180 -fL "$@"
+}
+public_download() {
+    if [ -t 2 ] && [ "${JEEVES_INSTALL_QUIET:-}" != 1 ]; then
+        public_get --progress-bar "$@"
+    else
+        public_get -s "$@" 2>/dev/null
+    fi
 }
 access='For a private repository, run gh auth login and check that your account has read access.'
 repo=${JEEVES_REPO:-unravel-team/jeeves}
@@ -28,10 +39,12 @@ mode=${1:-}
 if [ -n "$mode" ] && [ "$mode" != --latest ]; then
     tag=${mode#--metadata=}
 else
-    latest=$(public_get -o /dev/null -w '%{url_effective}' "$base/latest") || latest=
+    progress 'Checking for updates...'
+    latest=$(public_get -s -o /dev/null -w '%{url_effective}' "$base/latest" 2>/dev/null) || latest=
     case $latest in
         "$base/tag/"*) tag=${latest##*/} ;;
-        *) tag=$(gh api "$api/latest" --jq .tag_name 2>/dev/null) || fail "Cannot find the latest release. $access" ;;
+        *) progress 'Checking for updates with gh api...'
+           tag=$(gh api "$api/latest" --jq .tag_name 2>/dev/null) || fail "Cannot find the latest release. $access" ;;
     esac
 fi
 case $tag in
@@ -45,10 +58,12 @@ esac
 [ "$(printf '%s' "$version" | awk -F. '{print NF}')" -eq 3 ] || fail 'Release tags must contain v followed by three numeric parts.'
 if [ "$mode" = --latest ]; then printf '%s\n' "$tag"; exit 0; fi
 if [ "$mode" = "--metadata=$tag" ]; then
-    if metadata=$(public_get --max-time 5 --max-filesize 2097152 -o - "https://api.github.com/$api/tags/$tag"); then
+    progress "Fetching release notes for $tag..."
+    if metadata=$(public_get -s --max-time 5 --max-filesize 2097152 -o - "https://api.github.com/$api/tags/$tag" 2>/dev/null); then
         printf '%s\n' "$metadata"
     else
-        exec gh api "$api/tags/$tag"
+        progress 'Fetching release notes with gh api...'
+        exec gh api "$api/tags/$tag" 2>/dev/null
     fi
     exit 0
 fi
@@ -72,12 +87,15 @@ trap cleanup 0
 trap 'exit 1' HUP INT TERM
 
 for file in "$asset" SHA256SUMS; do
-    if ! public_get -o "$work/$file" "$base/download/$tag/$file"; then
+    progress "Downloading $file..."
+    if ! public_download -o "$work/$file" "$base/download/$tag/$file"; then
+        progress "Downloading $file with gh api..."
         id=$(gh api "$api/tags/$tag" --jq ".assets[] | select(.name == \"$file\") | .id" 2>/dev/null) || fail "Cannot download $file. $access"
         case $id in ''|*[!0-9]*) fail "No unique asset ID for $file." ;; esac
         gh api -H 'Accept: application/octet-stream' "$api/assets/$id" > "$work/$file" || fail "Cannot download $file. $access"
     fi
 done
+progress "Verifying SHA-256 for $asset..."
 expected=$(awk -v asset="$asset" '$2 == asset {print $1; count++} END {if (count != 1) exit 1}' "$work/SHA256SUMS") || fail "Missing or duplicate checksum for $asset."
 [ "${#expected}" -eq 64 ] || fail 'Invalid SHA-256 checksum.'
 case $expected in *[!0-9a-f]*) fail 'Invalid SHA-256 checksum.' ;; esac
@@ -90,6 +108,7 @@ actual=${actual%% *}
 [ "$actual" = "$expected" ] || fail "SHA-256 mismatch for $asset. Nothing was installed."
 
 commands='jeeves jeeves-spring-clean jeeves-session-learning'
+progress "Installing $commands..."
 bindir=${BINDIR:-$HOME/.local/bin}
 mkdir -p "$bindir"
 staged=$(mktemp -d "$bindir/.jeeves.XXXXXXXX")

@@ -42,30 +42,44 @@ pub fn childEnvironment(a: std.mem.Allocator, env: *const std.process.Environ.Ma
     return child;
 }
 
-pub fn notes(a: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, tag: []const u8) !?[]const u8 {
-    const mode = try std.fmt.allocPrint(a, "--metadata={s}", .{tag});
-    const result = try std.process.run(a, io, .{
+// The helper writes protocol data to stdout and progress to stderr. Keep the
+// lookup deadline and size bound without buffering the user's progress stream.
+fn lookup(a: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, mode: []const u8, seconds: i64, limit: usize, progress: bool) ![]const u8 {
+    const timeout: std.Io.Timeout = .{ .deadline = .fromNow(io, .{ .clock = .awake, .raw = .fromSeconds(seconds) }) };
+    var child = try std.process.spawn(io, .{
         .argv = &.{ "/bin/sh", "-c", installer, "install.sh", mode },
         .environ_map = env,
-        .timeout = .{ .deadline = .fromNow(io, .{ .clock = .awake, .raw = .fromSeconds(10) }) },
-        .stdout_limit = .limited(2 * 1024 * 1024),
-        .stderr_limit = .limited(4096),
+        .stdin = .ignore,
+        .stdout = .pipe,
+        .stderr = if (progress) .inherit else .ignore,
     });
-    if (!result.term.success()) return null;
-    const metadata = try std.json.parseFromSliceLeaky(struct { body: ?[]const u8 = null }, a, result.stdout, .{ .ignore_unknown_fields = true });
+    defer child.kill(io);
+    var output: std.Io.Writer.Allocating = .init(a);
+    var buf: [4096]u8 = undefined;
+    while (true) {
+        const read = try io.operateTimeout(.{ .file_read_streaming = .{ .file = child.stdout.?, .data = &.{&buf} } }, timeout);
+        const n = read.file_read_streaming catch |err| switch (err) {
+            error.EndOfStream => break,
+            else => |e| return e,
+        };
+        if (output.written().len + n > limit) return error.StreamTooLong;
+        try output.writer.writeAll(buf[0..n]);
+    }
+    if (!(try child.wait(io)).success()) return error.ReleaseNotFound;
+    return output.written();
+}
+
+pub fn notes(a: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, tag: []const u8, progress: bool) !?[]const u8 {
+    const mode = try std.fmt.allocPrint(a, "--metadata={s}", .{tag});
+    const bytes = try lookup(a, io, env, mode, 10, 2 * 1024 * 1024, progress);
+    const metadata = try std.json.parseFromSliceLeaky(struct { body: ?[]const u8 = null }, a, bytes, .{ .ignore_unknown_fields = true });
     const body = std.mem.trim(u8, metadata.body orelse return null, &std.ascii.whitespace);
     return if (body.len == 0) null else body;
 }
 
-pub fn latest(a: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, seconds: i64) ![]const u8 {
-    const result = try std.process.run(a, io, .{
-        .argv = &.{ "/bin/sh", "-c", installer, "install.sh", "--latest" },
-        .environ_map = env,
-        .timeout = .{ .deadline = .fromNow(io, .{ .clock = .awake, .raw = .fromSeconds(seconds) }) },
-        .stdout_limit = .limited(256),
-        .stderr_limit = .limited(4096),
-    });
-    const tag = std.mem.trim(u8, result.stdout, " \r\n\t");
-    if (!result.term.success() or !isTag(tag)) return error.ReleaseNotFound;
+pub fn latest(a: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, seconds: i64, progress: bool) ![]const u8 {
+    const bytes = try lookup(a, io, env, "--latest", seconds, 256, progress);
+    const tag = std.mem.trim(u8, bytes, " \r\n\t");
+    if (!isTag(tag)) return error.ReleaseNotFound;
     return tag;
 }

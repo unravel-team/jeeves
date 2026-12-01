@@ -105,7 +105,7 @@ fn refresh(init: std.process.Init, version: []const u8) !void {
     if (stat.kind != .file or stat.nlink != 1 or fresh(io, stat)) return;
     // Record the attempt before contacting GitHub, even if the lookup fails.
     try save(file, io, "-");
-    const tag = try release.latest(init.arena.allocator(), io, init.environ_map, 2);
+    const tag = try release.latest(init.arena.allocator(), io, init.environ_map, 2, false);
     try save(file, io, tag);
 }
 

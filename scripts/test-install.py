@@ -17,6 +17,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import select
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,8 +42,9 @@ case "$*" in
     if [ -f "$HOME/latest" ]; then read -r tag < "$HOME/latest"; fi
     printf 'https://github.com/unravel-team/jeeves/releases/tag/%s' "$tag" ;;
   https://api.github.com/repos/unravel-team/jeeves/releases/tags/v0.4.123)
-    cp "$HOME/metadata.json" /dev/stdout ;;
+    cat "$HOME/metadata.json" ;;
   https://github.com/unravel-team/jeeves/releases/download/v0.4.123/*)
+    while [ -f "$HOME/pause-download" ]; do /bin/sleep 0.05; done
     [ "$TEST_FAULT" != download-failed ]
     file=${1##*/}
     cp "$TEST_ASSETS/$file" "$dest"
@@ -107,7 +110,7 @@ class ReleaseInstaller(unittest.TestCase):
         tools = home / "tools"
         tools.mkdir(parents=True)
         # An allowlisted PATH cannot fall through to a real gh or host setup tool.
-        for name in ("cp", "rm", "mkdir", "chmod", "mv", "tar", "mktemp", "awk", "gzip"):
+        for name in ("cat", "cp", "rm", "mkdir", "chmod", "mv", "tar", "mktemp", "awk", "gzip"):
             tool = shutil.which(name)
             self.assertIsNotNone(tool, name)
             (tools / name).symlink_to(tool)
@@ -126,11 +129,13 @@ set -eu
 printf '%s\\n' "$*" >> "$TEST_LOG"
 case "$*" in
     'api repos/unravel-team/jeeves/releases/latest --jq .tag_name') echo v0.4.123 ;;
-    'api repos/unravel-team/jeeves/releases/tags/v0.4.123') cp "$HOME/metadata.json" /dev/stdout ;;
+    'api repos/unravel-team/jeeves/releases/tags/v0.4.123') cat "$HOME/metadata.json" ;;
     'api repos/unravel-team/jeeves/releases/tags/v0.4.123 --jq .assets[] | select(.name == "jeeves_0.4.123_darwin_arm64.tar.gz") | .id') echo 17 ;;
     'api repos/unravel-team/jeeves/releases/tags/v0.4.123 --jq .assets[] | select(.name == "SHA256SUMS") | .id') echo 18 ;;
-    'api -H Accept: application/octet-stream repos/unravel-team/jeeves/releases/assets/17') cp "$TEST_ASSETS/jeeves_0.4.123_darwin_arm64.tar.gz" /dev/stdout ;;
-    'api -H Accept: application/octet-stream repos/unravel-team/jeeves/releases/assets/18') cp "$TEST_ASSETS/SHA256SUMS" /dev/stdout ;;
+    'api -H Accept: application/octet-stream repos/unravel-team/jeeves/releases/assets/17')
+        while [ -f "$HOME/pause-download" ]; do /bin/sleep 0.05; done
+        cat "$TEST_ASSETS/jeeves_0.4.123_darwin_arm64.tar.gz" ;;
+    'api -H Accept: application/octet-stream repos/unravel-team/jeeves/releases/assets/18') cat "$TEST_ASSETS/SHA256SUMS" ;;
     *) exit 1 ;;
 esac
 ''')
@@ -210,9 +215,30 @@ esac
                     # The numbered build in the default suite upgrades to TAG.
                     # Private installs exercise the explicitly requested tag.
                     implicit = case["name"] == "fresh-install" and info["current"] == "0.4.122"
-                    result = update() if implicit else update(TAG)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertTrue(result.stdout.endswith(f"Installed all three commands.\n\nRelease notes ({TAG}):\n{notes}\n"), result.stdout)
+                    pause = home / "pause-download"
+                    pause.touch()
+                    with subprocess.Popen([cli, "update", *([] if implicit else [TAG])], cwd=home, env=env,
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                        live = b""
+                        deadline = time.monotonic() + 5
+                        try:
+                            while b"Downloading jeeves_" not in live:
+                                ready, _, _ = select.select([proc.stderr], [], [], max(0, deadline - time.monotonic()))
+                                self.assertTrue(ready, f"no live download progress: {live!r}")
+                                chunk = os.read(proc.stderr.fileno(), 4096)
+                                self.assertTrue(chunk, live)
+                                live += chunk
+                        finally:
+                            pause.unlink()
+                        stdout, remaining = proc.communicate(timeout=20)
+                    progress = (live + remaining).decode()
+                    self.assertEqual(proc.returncode, 0, progress)
+                    for stage in ("Verifying", "Installing", "Fetching release notes"):
+                        self.assertIn(stage, progress)
+                    if case["name"] == "private-release":
+                        self.assertIn("gh api", check_text.stderr)
+                        self.assertIn("gh api", progress)
+                    self.assertTrue(stdout.decode().endswith(f"Installed all three commands.\n\nRelease notes ({TAG}):\n{notes}\n"), (stdout, progress))
                     for name in NAMES:
                         self.assertEqual((cli.parent / name).read_bytes(), BINARIES[name].read_bytes())
                     if case["name"] == "fresh-install":
@@ -249,6 +275,12 @@ esac
                             self.assertNotIn(notes, latest.stdout)
                             self.assertEqual(cli.stat().st_ino, before)
                         (home / "latest").unlink()
+                    if case["name"] == "fresh-install":
+                        for flags in ([], ["--json"]):
+                            failed = update("v0.0.1", *flags)
+                            self.assertEqual(failed.returncode, 1)
+                            diagnostic = json.loads(failed.stdout)["message"] if flags else failed.stderr
+                            self.assertIn("Cannot download", diagnostic)
                     metadata.unlink(missing_ok=True)
             repeat = run()
             self.assertEqual(repeat.returncode, 0, repeat.stdout + repeat.stderr)

@@ -4,7 +4,7 @@
 Copyright (C) 2026 Unravel.tech, Vedang Manerikar -->
 
 This guide takes you from a new installation to reviewing a worker's result.
-It describes Jeeves 1.0, with Rex as the default terminal host and Herdr as an alternative.
+Jeeves 1.1 uses Rex or Herdr for terminal tabs. If both are available, Jeeves prefers Rex.
 The [Herdr section](#optional-herdr-terminal-host) explains its first-launch requirements and safety limits.
 Follow steps 1 through 9 for the first local workflow. Deputies and a second Mac are optional.
 
@@ -64,7 +64,7 @@ Prepare these requirements on the Mac that will run the manager:
 | Requirement | What Jeeves uses |
 |---|---|
 | [Rex and its `rex` CLI](https://www.superlogical.com/rex/docs/automate/agent-skill), or [Herdr and its `herdr` CLI](https://herdr.dev) | Visible interactive terminals and process inspection. Rex is the default preference. Herdr targets 0.9.5 and public protocol 22. |
-| [Claude Code, `claude`](https://code.claude.com/docs/en/quickstart) | The manager and separate request interviews. It needs background jobs and Monitor support. |
+| [Claude Code, `claude`](https://code.claude.com/docs/en/quickstart) | The default agent for the manager and request interviews. A Claude manager needs background jobs and Monitor support. |
 | [Pi, `pi`](https://pi.dev/docs/latest/quickstart) | Optional for any role. Jeeves supplies its intercom extension. |
 | [Beads Rust, `br`](https://github.com/Dicklesworthstone/beads_rust) | Task creation, queries, claims, and review status. Use this Rust implementation, not another `bd` implementation. |
 | [jj](https://docs.jj-vcs.dev/latest/install-and-setup/) or Git | Versioned homes and project history. Jeeves prefers installed jj but leaves Git-only repositories as Git. |
@@ -85,10 +85,9 @@ If you need to build before a release exists, see [development](development.md).
 
 ## 3. Install Jeeves and run doctor
 
-Follow [Install or upgrade](release.md#install-or-upgrade) to download a pinned release for your Mac. Private releases need a signed-in GitHub CLI with read access. If no release exists, follow the [source build guide](development.md).
-The installer verifies the archive and installs `jeeves`, `jeeves-spring-clean`, and `jeeves-session-learning` without sudo. It does not start a session.
+Follow the [README install command](../README.md#install) or [build from source](install.md#build-from-source). Neither method starts a session.
 
-If the installer reports that `~/.local/bin` is absent, use your shell's normal PATH setup.
+If the installer warns that the executable directory is not on `PATH`, add it to your shell's `PATH`.
 Then run:
 
 ```sh
@@ -104,7 +103,7 @@ Optional failures do not change the exit status. Read the permission warnings an
 Doctor cannot prove authentication, folder trust, effective policy, or Monitor support.
 See [doctor](doctor.md) for the exact checks and limits.
 
-Repeating the installer upgrades the executable only. It does not restart running managers.
+The [update command](../README.md#update) replaces the installed binaries. It does not restart running managers.
 Review any running-home switch separately. Never run two manager versions against one state directory or broker identity.
 
 ## 4. Review permissions before starting agents
@@ -231,7 +230,7 @@ Jeeves blocks further launches rather than sending more input after an uncertain
 A launcher marker proves execution of the launcher, not a ready model or completed work.
 Read [terminal selection and ownership](../src/assets/instance.md#terminal-selection-and-ownership) for recovery limits.
 The [module map](layout.md) records implementation owners.
-The [integration test guide](integration-tests.md#limits) separates automated evidence from live acceptance.
+See [automated proof and limits](../src/assets/instance.md#automated-proof-and-limits) for what the tests cover.
 
 ### Optional login start
 
@@ -523,12 +522,12 @@ jeeves intake --track --no-project --title 'Review later' --brief 'Record this i
 
 Replace every synthetic destination before running these commands.
 For fish on the second Mac, use `set -gx NAME VALUE` instead of `export NAME=VALUE`.
-`JEEVES_REMOTE_SHELL` must match the existing SSH login shell on the manager Mac: fish by default, or sh.
+`JEEVES_REMOTE_SHELL` must match the existing SSH login shell on the manager Mac: sh by default, or fish.
 It selects quoting, not a new shell. It does not describe the second Mac's local shell.
 
 With `JEEVES_HOST` nonempty, operational commands run on the manager Mac.
 `--home` overrides `JEEVES_HOME` and names a remote path.
-Help, version, and skill commands stay local. Clear `JEEVES_HOST` before inspecting a local installation with doctor.
+Help, version, skill, and update commands stay local. Clear `JEEVES_HOST` before inspecting a local installation with doctor.
 Bare intake finishes the second Mac's editor before SSH files the request remotely.
 `new` opens its interview through the manager Mac's selected terminal backend, not a terminal on the second Mac.
 
@@ -544,7 +543,7 @@ See [remote operation](../src/assets/instance.md#run-ordinary-commands-over-exis
 
 | Symptom | Next action |
 |---|---|
-| Installer cannot find a release or repository | Make sure that the first release exists and your account can read it. See [release troubleshooting](release.md#install-or-upgrade). |
+| Installer cannot find a release or repository | Make sure that the first release exists and your account can read it. See [release installation](install.md#install-a-release). |
 | `jeeves` is not found after installation | Inspect the installer warning and your shell's PATH setup for `~/.local/bin`. Do not replace the agent's PATH. |
 | Doctor reports a required item as missing | Use its repair hint, then rerun doctor. Jeeves never installs the missing tool. |
 | Doctor passes but an agent stops | Inspect authentication, folder trust, Monitor support, and effective policy. Doctor does not prove them. |

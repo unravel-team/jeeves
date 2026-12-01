@@ -1,91 +1,70 @@
 # Jeeves
 
-Jeeves helps you coordinate project work through interactive agents.
-A manager tracks requests in Beads and delegates all approved execution work to workers in visible terminal tabs, including work on Jeeves itself.
-All roles default to Claude Code with Opus 5.5 and medium thinking. Every role can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
-You review the results and control permissions. Jeeves is not a headless agent scheduler.
-The CLI uses Zig 0.17.0 and its standard library. A release installation does not need Zig or Go.
-Optional [session learning](src/assets/instance.md#session-learning) checks for sessions to review after two hours without activity.
-The watcher detects inactivity and skips empty review windows without model calls.
-When sessions need review, it starts one visible worker. Reports stay in ignored `.agents/plans/session-learning-<run>/` under the worker's directory. Learning stays disabled until the operator approves it.
+Jeeves coordinates coding agents on your Mac. A manager records your requests in Beads, a task tracker. It gives approved work to agents in visible terminal tabs. You set the limits, review the changes, and accept the result.
 
-## Start here
+## Install
 
-Read [the onboarding guide](docs/onboarding.md) for requirements, installation, your first manager, requests, review, reports, deputies, and a second Mac.
-Jeeves runs only on Apple Silicon macOS. It uses Rex or Herdr as the terminal host.
-When both are installed, Jeeves prefers Rex. Herdr targets version 0.9.5 and public protocol 22.
-Read [terminal selection and ownership](src/assets/instance.md#terminal-selection-and-ownership) before the first launch.
+Use an Apple Silicon Mac (`darwin_arm64`). For private access to `unravel-team/jeeves`, sign in with `gh auth login` using an account that can read the repository. Public releases need only HTTPS and no GitHub login.
 
-Install Rex or Herdr, Beads Rust (`br`), and your chosen agent CLI. Use your own tool accounts.
-Follow the [pinned installation procedure](docs/release.md#install-or-upgrade). For private releases, sign in with `gh auth login`. Public releases need no login. After installation, run `jeeves update --check` to compare versions or `jeeves update` to upgrade.
-The installer verifies the archive checksum and installs all three commands under `~/.local/bin` without sudo.
-It does not install dependencies, create a home, change permissions, or start agents.
-For script review and a pinned version, see [installation details](docs/release.md#install-or-upgrade).
-For a source build, see [development](docs/development.md).
+Paste this command to install the latest release:
 
-After installation, follow [onboarding](docs/onboarding.md) to run `jeeves doctor`, review permissions, and create your own home with `jeeves init`.
-Use your own tool logins. Do not copy another operator's Jeeves home, ledger, reports, or configuration.
+```sh
+sh -c '
+  set -e
+  f=$(mktemp)
+  clean() { rm -f "$f"; }
+  trap clean 0
+  export GH_HOST=github.com GH_PROMPT_DISABLED=1
+  api=repos/unravel-team/jeeves/contents/install.sh
+  if command -v gh >/dev/null && gh auth status --hostname github.com >/dev/null 2>&1; then
+    gh api -H "Accept: application/vnd.github.raw+json" "$api" >"$f"
+  else
+    curl --disable --proto "=https" --proto-redir "=https" -fsSL \
+      -H "Accept: application/vnd.github.raw+json" "https://api.github.com/$api" -o "$f"
+  fi
+  sh "$f"
+'
+```
 
-Before starting agents, read [the permission guide](docs/permissions.md).
-Track requests grant no work authority. Drive requests permit scoped local work through review, not pushes, publication, or deployment.
-To stop tracking a project, say “stop tracking X” or “drop X”, or file `jeeves intake --drop`.
-Use the same title, brief, words and project options as track or drive.
-Intake only files the request. The manager handles worker shutdown and task closure while keeping the repository and history.
-An agent message or report cannot override your policies.
+The installer checks the archive against `SHA256SUMS`. It installs `jeeves`, `jeeves-spring-clean`, and `jeeves-session-learning` in `~/.local/bin` without sudo. If that directory is not on your `PATH`, add it before running `jeeves --version`.
 
-## Documentation
+See the [installation guide](docs/install.md) to inspect the script, install a specific version, or build from source.
 
-- [Onboarding](docs/onboarding.md): Follow the path from a new installation to reviewing a result.
-- [Command and home reference](src/assets/instance.md): Read command behavior, defaults, configuration, and recovery limits.
-- [Doctor](docs/doctor.md): Diagnose missing tools without starting a manager.
-- [Permissions](docs/permissions.md): Review operator-owned policies and starter examples.
-- [Development](docs/development.md): Build, test, and install from source.
-- [Releases](docs/release.md): Inspect installation details and the separately approved maintainer procedure.
-- [Architecture and detailed design](docs/architecture/README.md): Review diagrams, storage formats, component contracts, and known limits.
-- [Module map](docs/layout.md): Find implementation owners and boundaries.
-- [Integration tests](docs/integration-tests.md): Read the offline test contracts and their limits.
+## Quick start
 
-The executable embeds prompts, skills, the command reference, and the native intercom broker.
-The reference link above points to the same source that `jeeves skill show instance-guide` prints.
-Your Jeeves home holds your ledger, reports, rules, and configuration. None belongs in this tool repository.
+On the manager Mac, install Rex or Herdr for terminal tabs. Install Beads Rust (`br`), jj or Git, and your agent CLI. Jeeves supports Claude Code, Antigravity CLI (`agy`), and Pi for every role. Jeeves 1.1 includes native intercom for local messages and a bundled Pi extension. Intercom needs no separate Node.js service or package.
 
-## License
+1. Run `jeeves doctor`. Fix any required failures. Read the [permission guide](docs/permissions.md) before you start an agent. Doctor checks for tools and policy files, not whether your agent enforces the rules.
+2. Run `jeeves init` to create your private home at `~/jeeves`. The directory must not already exist. Review the generated manager instructions and agent choices there.
+3. Run `jeeves skill setup` to install the bundled agent guides and the Pi extension. This does not start a manager.
+4. When you are ready to launch the manager, run `jeeves start`. Run `jeeves status` to check the manager and its watcher.
 
-See [NOTICE](NOTICE) for the terms that cover the Unicode ranges derived from Go.
+To try a request without approving work, run this command:
 
-The project is licensed under the [GNU General Public License](LICENSE), version 3 or (at your option) any later version.
-`SPDX-License-Identifier: GPL-3.0-or-later`.
+```sh
+jeeves intake --track --no-project --title 'Review the test guide' --brief 'Ask me before making any changes.'
+```
 
-Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+Run `jeeves tasks` to see the request. See [onboarding](docs/onboarding.md) to approve local work and review a result.
 
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU General Public License as published by
-the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
+## Update
 
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU General Public License for more details.
+Run `jeeves update --check` to compare versions. Run `jeeves update` to install it. Jeeves shows progress. If the release has notes, Jeeves prints them after installation. An update does not restart a running manager.
 
-You should have received a copy of the GNU General Public License
-along with this program. See [LICENSE](LICENSE). If not, see
-<https://www.gnu.org/licenses/>.
+## Commands and guides
+
+- `jeeves --help` lists the commands. The [command and home reference](src/assets/instance.md) explains their options.
+- [Doctor](docs/doctor.md) explains the checks and how to fix missing prerequisites.
+- [Intercom](docs/intercom.md) explains how agents exchange messages.
+- [Development](docs/development.md), [integration tests](docs/integration-tests.md), and [releases](docs/release.md) cover building, testing, and packaging Jeeves.
+- The [architecture guide](docs/architecture/README.md) and [module map](docs/layout.md) describe how the parts fit together.
 
 ## Bundled skills
 
-`jeeves skill show NAME` prints a guide without installing files or selecting a home.
-The bundled skills are `tell-jeeves`, `housekeeping`, `local-changes`, and `spring-clean`.
-`jeeves skill setup` installs small loaders in `~/.agents/skills` and `~/.claude/skills`.
-User setup also installs the bundled Pi extension in `~/.pi/agent/extensions/jeeves-pi/`. Run `jeeves skill show jeeves-pi` to inspect its source.
-Jeeves loads the extension on Pi launches even without setup. Setup does not start a listener or broker.
-Each loader tells the agent to run `jeeves skill show NAME` for the full guide.
-Use `jeeves skill status` to inspect the installation and `jeeves skill remove` to remove it.
-Add `--project` to manage skills in the current directory, or `--target PATH` for one custom skills directory.
-An explicit `--home` renders a guide for that instance. `prompt show worker-brief` always resolves an instance.
-Keep each skill command paired with its bundled guide. Test installation ownership and refusal through the executable.
+Run `jeeves skill show NAME` to read `tell-jeeves`, `housekeeping`, `local-changes`, or `spring-clean` without installing files. `jeeves skill status` lists the managed files. `jeeves skill remove` removes them. Keep each skill command paired with its bundled guide. Test installation and ownership checks through the executable.
 
-## Test limits
+## License
 
-Automated tests use disposable homes and fake terminal hosts. They do not prove live authentication, permission enforcement, or agent judgment.
-Installation, a running-instance switch, and release publication each require separate operator approval.
+[GNU General Public License, version 3 or later](LICENSE) (`GPL-3.0-or-later`). See [NOTICE](NOTICE) for the Unicode data terms.
+
+Copyright (C) 2026 Unravel.tech, Vedang Manerikar

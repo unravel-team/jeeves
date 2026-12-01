@@ -136,7 +136,18 @@ pub fn build(b: *std.Build) void {
     maintenance.addArtifactArg(learning_exe);
     tests.dependOn(&maintenance.step);
     const installer = b.addSystemCommand(&.{ "python3", "scripts/test-install.py" });
-    installer.addArtifactArg(exe);
+    // A development build has no comparable version. Exercise self-update from
+    // a numbered release so both upgrades and no-ops run in the default suite.
+    const installed_options = b.addOptions();
+    installed_options.addOption([]const u8, "version", "0.4.122");
+    installed_options.addOption([]const u8, "installer", @embedFile("install.sh"));
+    const installed_module = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    installed_module.addOptions("build_options", installed_options);
+    installer.addArtifactArg(b.addExecutable(.{ .name = "jeeves", .root_module = installed_module }));
     installer.addArtifactArg(spring_exe);
     installer.addArtifactArg(learning_exe);
     tests.dependOn(&installer.step);

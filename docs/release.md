@@ -25,7 +25,9 @@ Without a tag, the installer resolves the latest release once. It first tries pu
 
 Add `~/.local/bin` to PATH if needed. Run each command with `--version` to check the installation. The installer does not change a Jeeves home or start agents.
 
-Run `jeeves update --check` to compare the installed and published versions. Run `jeeves update` to install a newer release beside the running command. Give an exact tag to install an older version. Text commands such as `jeeves tasks` can show a cached update notice on stderr. The background lookup runs at most once per day. Set `JEEVES_NO_UPDATE_CHECK=1` to turn it off.
+Run `jeeves update --check` to compare the installed and published versions. Run `jeeves update` to install a newer release beside the running command. Give an exact tag to install an older version. After installation, Jeeves prints the release notes if they are available. With `--json`, the `release_notes` field contains the notes or `null`. If nothing was installed, Jeeves does not show notes.
+
+Text commands such as `jeeves tasks` can show a cached update notice on stderr. The background lookup runs at most once per day. Set `JEEVES_NO_UPDATE_CHECK=1` to turn it off.
 
 ## Offline test boundary
 

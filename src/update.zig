@@ -29,8 +29,12 @@ pub fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
         const result = try std.process.run(r.a, r.io, .{ .argv = &.{ "/bin/sh", "-c", release.installer, "install.sh", tag }, .environ_map = &env, .stdout_limit = .limited(4096), .stderr_limit = .limited(65536) });
         if (!result.term.success()) return r.fail("{s}", .{std.mem.trim(u8, result.stderr, " \r\n\t")});
     }
+    const notes = if (install) release.notes(r.a, r.io, &env, tag) catch null else null;
     if (json) {
-        try std.json.Stringify.value(.{ .status = "ok", .current = version, .target = tag, .installed = install }, .{}, out);
+        try std.json.Stringify.value(.{ .status = "ok", .current = version, .target = tag, .installed = install, .release_notes = notes }, .{}, out);
         try out.writeByte('\n');
-    } else try out.print("Current: {s}\nRelease: {s}\n{s}\n", .{ version, tag, if (install) "Installed all three commands." else "Nothing installed." });
+    } else {
+        try out.print("Current: {s}\nRelease: {s}\n{s}\n", .{ version, tag, if (install) "Installed all three commands." else "Nothing installed." });
+        if (notes) |body| try out.print("\nRelease notes ({s}):\n{s}\n", .{ tag, body });
+    }
 }

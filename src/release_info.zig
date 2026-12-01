@@ -42,6 +42,21 @@ pub fn childEnvironment(a: std.mem.Allocator, env: *const std.process.Environ.Ma
     return child;
 }
 
+pub fn notes(a: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, tag: []const u8) !?[]const u8 {
+    const mode = try std.fmt.allocPrint(a, "--metadata={s}", .{tag});
+    const result = try std.process.run(a, io, .{
+        .argv = &.{ "/bin/sh", "-c", installer, "install.sh", mode },
+        .environ_map = env,
+        .timeout = .{ .deadline = .fromNow(io, .{ .clock = .awake, .raw = .fromSeconds(10) }) },
+        .stdout_limit = .limited(2 * 1024 * 1024),
+        .stderr_limit = .limited(4096),
+    });
+    if (!result.term.success()) return null;
+    const metadata = try std.json.parseFromSliceLeaky(struct { body: ?[]const u8 = null }, a, result.stdout, .{ .ignore_unknown_fields = true });
+    const body = std.mem.trim(u8, metadata.body orelse return null, &std.ascii.whitespace);
+    return if (body.len == 0) null else body;
+}
+
 pub fn latest(a: std.mem.Allocator, io: std.Io, env: *const std.process.Environ.Map, seconds: i64) ![]const u8 {
     const result = try std.process.run(a, io, .{
         .argv = &.{ "/bin/sh", "-c", installer, "install.sh", "--latest" },

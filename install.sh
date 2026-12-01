@@ -26,7 +26,7 @@ case $repo in -*|*..*|*[!A-Za-z0-9_./-]*|*/*/*|/*|*/) fail 'Expected JEEVES_REPO
 api="repos/$repo/releases"
 mode=${1:-}
 if [ -n "$mode" ] && [ "$mode" != --latest ]; then
-    tag=$mode
+    tag=${mode#--metadata=}
 else
     latest=$(public_get -o /dev/null -w '%{url_effective}' "$base/latest") || latest=
     case $latest in
@@ -44,6 +44,14 @@ case $version in
 esac
 [ "$(printf '%s' "$version" | awk -F. '{print NF}')" -eq 3 ] || fail 'Release tags must contain v followed by three numeric parts.'
 if [ "$mode" = --latest ]; then printf '%s\n' "$tag"; exit 0; fi
+if [ "$mode" = "--metadata=$tag" ]; then
+    if metadata=$(public_get --max-time 5 --max-filesize 2097152 -o - "https://api.github.com/$api/tags/$tag"); then
+        printf '%s\n' "$metadata"
+    else
+        exec gh api "$api/tags/$tag"
+    fi
+    exit 0
+fi
 asset=jeeves_${version}_darwin_arm64.tar.gz
 
 [ -n "${HOME:-}" ] || fail 'HOME is not set.'

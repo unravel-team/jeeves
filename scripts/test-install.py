@@ -36,7 +36,11 @@ shift 2
 case "$*" in
   *https://github.com/unravel-team/jeeves/releases/latest)
     [ "$TEST_FAULT" != no-release ]
-    printf 'https://github.com/unravel-team/jeeves/releases/tag/v0.4.123' ;;
+    tag=v0.4.123
+    if [ -f "$HOME/latest" ]; then read -r tag < "$HOME/latest"; fi
+    printf 'https://github.com/unravel-team/jeeves/releases/tag/%s' "$tag" ;;
+  https://api.github.com/repos/unravel-team/jeeves/releases/tags/v0.4.123)
+    cp "$HOME/metadata.json" /dev/stdout ;;
   https://github.com/unravel-team/jeeves/releases/download/v0.4.123/*)
     [ "$TEST_FAULT" != download-failed ]
     file=${1##*/}
@@ -122,6 +126,7 @@ set -eu
 printf '%s\\n' "$*" >> "$TEST_LOG"
 case "$*" in
     'api repos/unravel-team/jeeves/releases/latest --jq .tag_name') echo v0.4.123 ;;
+    'api repos/unravel-team/jeeves/releases/tags/v0.4.123') cp "$HOME/metadata.json" /dev/stdout ;;
     'api repos/unravel-team/jeeves/releases/tags/v0.4.123 --jq .assets[] | select(.name == "jeeves_0.4.123_darwin_arm64.tar.gz") | .id') echo 17 ;;
     'api repos/unravel-team/jeeves/releases/tags/v0.4.123 --jq .assets[] | select(.name == "SHA256SUMS") | .id') echo 18 ;;
     'api -H Accept: application/octet-stream repos/unravel-team/jeeves/releases/assets/17') cp "$TEST_ASSETS/jeeves_0.4.123_darwin_arm64.tar.gz" /dev/stdout ;;
@@ -188,19 +193,63 @@ esac
                     shutil.copy2(installed, cli)
                     def update(*args):
                         return subprocess.run([cli, "update", *args], cwd=home, env=env, capture_output=True, text=True, timeout=20)
+                    notes = '## Changes\n\n- Show "release notes".'
+                    metadata = home / "metadata.json"
+                    metadata.write_text(json.dumps({"body": f" \r\n{notes}\n\t"}))
                     check = update("--check", "--json")
                     self.assertEqual(check.returncode, 0, check.stderr)
-                    self.assertEqual(json.loads(check.stdout)["target"], TAG)
+                    info = json.loads(check.stdout)
+                    self.assertEqual(info["target"], TAG)
+                    self.assertIsNone(info["release_notes"])
+                    check_text = update("--check")
+                    self.assertEqual(check_text.returncode, 0, check_text.stderr)
+                    self.assertIn("Nothing installed.", check_text.stdout)
+                    self.assertNotIn("Release notes", check_text.stdout)
+                    self.assertNotIn(notes, check_text.stdout)
                     self.assertFalse((cli.parent / NAMES[1]).exists())
-                    explicit = update(TAG)
-                    self.assertEqual(explicit.returncode, 0, explicit.stderr)
+                    # The numbered build in the default suite upgrades to TAG.
+                    # Private installs exercise the explicitly requested tag.
+                    implicit = case["name"] == "fresh-install" and info["current"] == "0.4.122"
+                    result = update() if implicit else update(TAG)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertTrue(result.stdout.endswith(f"Installed all three commands.\n\nRelease notes ({TAG}):\n{notes}\n"), result.stdout)
                     for name in NAMES:
                         self.assertEqual((cli.parent / name).read_bytes(), BINARIES[name].read_bytes())
-                    if "unknown" not in json.loads(check.stdout)["current"]:
+                    if case["name"] == "fresh-install":
+                        for payload, flags, expected in [
+                            ({"body": f"  {notes}\n"}, ["--json"], notes),
+                            ({"body": None}, ["--json"], None),
+                            ({"body": " \t\n"}, [], None),
+                            ({}, [], None),
+                            (None, [], None),  # unavailable metadata
+                        ]:
+                            with self.subTest(payload=payload):
+                                if payload is None:
+                                    metadata.unlink()
+                                else:
+                                    metadata.write_text(json.dumps(payload))
+                                p = update(TAG, *flags)
+                                self.assertEqual(p.returncode, 0, p.stderr)
+                                if flags:
+                                    obj = json.loads(p.stdout)
+                                    self.assertTrue(obj["installed"])
+                                    self.assertEqual(obj["release_notes"], expected)
+                                else:
+                                    self.assertIn("Installed all three commands.", p.stdout)
+                                    self.assertNotIn("Release notes", p.stdout)
+                    if case["name"] == "fresh-install" and "unknown" not in info["current"]:
+                        metadata.write_text(json.dumps({"body": notes}))
                         before = cli.stat().st_ino
-                        latest = update()
-                        self.assertEqual(latest.returncode, 0, latest.stderr)
-                        self.assertEqual(cli.stat().st_ino, before, "implicit downgrade replaced a newer binary")
+                        for tag in (f"v{info['current']}", "v0.0.0"):
+                            (home / "latest").write_text(tag + "\n")
+                            latest = update()
+                            self.assertEqual(latest.returncode, 0, latest.stderr)
+                            self.assertIn("Nothing installed.", latest.stdout)
+                            self.assertNotIn("Release notes", latest.stdout)
+                            self.assertNotIn(notes, latest.stdout)
+                            self.assertEqual(cli.stat().st_ino, before)
+                        (home / "latest").unlink()
+                    metadata.unlink(missing_ok=True)
             repeat = run()
             self.assertEqual(repeat.returncode, 0, repeat.stdout + repeat.stderr)
         self.assertEqual(list(home.glob("jeeves-install.*")), [])

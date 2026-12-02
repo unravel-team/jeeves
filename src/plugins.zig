@@ -195,6 +195,13 @@ pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writ
         try s.save(rc);
         return mutation(out, rc, machine);
     }
+    if (eq(op, "install") or eq(op, "upgrade")) {
+        const up = eq(op, "upgrade");
+        if (a.len != @as(usize, if (up) 5 else 4) or !eq(a[a.len - 2], "--sha256") or (up and !m.name(a[1], true))) return r.usage("expected plugin install SOURCE or upgrade ID SOURCE followed by --sha256 HEX", .{});
+        const src = a[a.len - 3];
+        const rc = @import("plugin_archive.zig").register(r, home, src, a[a.len - 1], if (up) a[1] else null) catch |err| return r.fail("plugin {s} {s}: {s}", .{ op, try json(r, src), r.takeDiagnostic(err) });
+        return mutation(out, rc, machine);
+    }
     const is_list = eq(op, "list") and a.len == 1;
     const is_info = eq(op, "info") and a.len == 2;
     const remove = eq(op, "remove") and a.len == 2;

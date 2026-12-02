@@ -3,6 +3,9 @@
 # Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 import errno
 import json
+import hashlib
+import io
+import tarfile
 import os
 from pathlib import Path
 import pty
@@ -91,6 +94,41 @@ class Plugins(unittest.TestCase):
         receipt = self.home / '.local/share/jeeves/plugins/.receipts' / (self.id + '.json')
         self.assertEqual(0o600, receipt.stat().st_mode & 0o777)
         self.assertEqual(removed, json.loads(receipt.read_text()))
+
+    def archive(self, version, extras=()):
+        archive = self.home / (version + '.tar.gz')
+        manifest = dict(json.loads(self.manifest.read_text()), version=version)
+        with tarfile.open(archive, 'w:gz') as tar:
+            for path, kind, data in [('plugin.json', tarfile.REGTYPE, json.dumps(manifest).encode()), ('bin/inventory', tarfile.REGTYPE, self.entry.read_bytes()), *extras]:
+                item = tarfile.TarInfo(path)
+                item.type, item.size, item.mode = kind, len(data), 0o6755
+                tar.addfile(item, io.BytesIO(data))
+        return archive, '--sha256', hashlib.sha256(archive.read_bytes()).hexdigest()
+
+    def test_immutable_upgrade_and_rollback(self):
+        first = self.archive('1.0.0')
+        second = self.archive('1.1.0')
+        install = ('plugin', 'install', *first, '--json')
+        rc = json.loads(self.approve(*install))
+        old_tree = Path(rc['root'])
+        self.assertEqual(0o700, (old_tree/'bin/inventory').stat().st_mode & 0o7777)
+        upgrade = ('plugin', 'upgrade', self.id, *second, '--json')
+        self.approve(*upgrade, answer=b'no\n', code=1)
+        self.assertEqual(rc, json.loads(self.call('plugin', 'info', self.id, '--json'))['receipt'])
+        self.call('plugin', 'upgrade', self.id, second[0], '--sha256', first[2], code=1)
+        self.assertEqual(first[2], json.loads(self.approve(*upgrade))['previous_digest'])
+        self.assertTrue(old_tree.is_dir())
+        self.call('plugin', 'upgrade', self.id, *first, code=1)
+        self.approve('plugin', 'remove', self.id)
+        self.assertEqual(rc, json.loads(self.approve(*install)))
+
+    def test_rejected_archives_do_not_register(self):
+        for path, kind in [('bin/Inventory', tarfile.REGTYPE), ('BIN/a', tarfile.REGTYPE), ('bin/inventory', tarfile.REGTYPE), ('bin/inventory/x', tarfile.REGTYPE), ('../outside', tarfile.REGTYPE), ('/absolute', tarfile.REGTYPE), ('link', tarfile.LNKTYPE), ('symlink', tarfile.SYMTYPE), ('pipe', tarfile.FIFOTYPE)]:
+            with self.subTest(path=path):
+                source = self.archive('1.0.0', [(path, kind, b'')])
+                err = self.call('plugin', 'install', *source, code=1)
+                self.assertNotIn(b'controlling terminal', err)
+                self.assertEqual([], json.loads(self.call('plugin', 'list', '--json')))
 
     def test_bad_manifest_before_confirmation(self):
         original = self.manifest.read_text()

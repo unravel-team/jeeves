@@ -63,6 +63,15 @@ fn run(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
     try out.writeByte('\n');
 }
 
+fn inventory(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
+    if (argv.len == 0 or !eql(u8, argv[0], "inventory")) return r.usage("expected inventory", .{});
+    for (argv[1..]) |arg| if (eql(u8, arg, "--home") or eql(u8, arg, "-home") or std.mem.startsWith(u8, arg, "--home=") or std.mem.startsWith(u8, arg, "-home=")) return r.usage("select --home before plugin run", .{});
+    return run(r, argv[1..], out);
+}
+pub fn pluginMain(init: std.process.Init) void {
+    @import("entry.zig").main(init, "spring_cleaning inventory", inventory);
+}
+
 pub fn main(init: std.process.Init) void {
     @import("entry.zig").main(init, "jeeves-spring-clean", run);
 }

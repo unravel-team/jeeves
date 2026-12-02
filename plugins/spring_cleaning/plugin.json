@@ -1,0 +1,23 @@
+{
+  "api": 1,
+  "id": "spring_cleaning",
+  "version": "1.0.0",
+  "description": "Report cleanup candidates without changing the machine",
+  "entry": "bin/inventory",
+  "commands": [
+    {
+      "name": "inventory",
+      "home": "required",
+      "role": "main",
+      "mode": "command"
+    }
+  ],
+  "skills": [
+    {
+      "name": "spring-clean",
+      "file": "skills/spring-clean.md"
+    }
+  ],
+  "hooks": [],
+  "prerequisites": []
+}

@@ -1,0 +1,2 @@
+#!/bin/sh
+printf '%s: %s\n' "$JEEVES_PLUGIN_ID" "$1"

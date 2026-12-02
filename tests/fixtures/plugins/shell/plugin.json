@@ -1,0 +1,18 @@
+{
+  "api": 1,
+  "id": "sample_inventory",
+  "version": "1.0.0",
+  "description": "Print the plugin identity and command",
+  "entry": "bin/inventory",
+  "commands": [
+    {
+      "name": "inventory",
+      "home": "optional",
+      "role": "any",
+      "mode": "command"
+    }
+  ],
+  "skills": [],
+  "hooks": [],
+  "prerequisites": []
+}

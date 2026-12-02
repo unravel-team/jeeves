@@ -32,6 +32,14 @@ pub fn build(b: *std.Build) void {
     const spring_exe = b.addExecutable(.{ .name = "jeeves-spring-clean", .root_module = spring_module });
     b.installArtifact(spring_exe);
 
+    const package = b.step("spring-cleaning", "Build the linkable spring_cleaning package in zig-out/plugins");
+    const package_module = b.createModule(.{ .root_source_file = b.path("plugins/spring_cleaning/main.zig"), .target = target, .optimize = optimize, .strip = strip });
+    package_module.addImport("spring", spring_module);
+    const inventory = b.addExecutable(.{ .name = "inventory", .root_module = package_module });
+    const package_root = "plugins/spring_cleaning/";
+    package.dependOn(&b.addInstallArtifact(inventory, .{ .dest_dir = .{ .override = .{ .custom = package_root ++ "bin" } } }).step);
+    inline for (.{ "plugin.json", "skills/spring-clean.md" }) |asset| package.dependOn(&b.addInstallFile(b.path(package_root ++ asset), package_root ++ asset).step);
+
     const learning_module = b.createModule(.{
         .root_source_file = b.path("src/bin_session_learning.zig"),
         .strip = strip,
@@ -47,6 +55,7 @@ pub fn build(b: *std.Build) void {
     const check = b.step("check", "Compile all CLIs and tests without installing");
     check.dependOn(&exe.step);
     check.dependOn(&spring_exe.step);
+    check.dependOn(&inventory.step);
     check.dependOn(&learning_exe.step);
     const unit = b.addTest(.{ .root_module = module });
     check.dependOn(&unit.step);

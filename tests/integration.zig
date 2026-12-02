@@ -454,9 +454,12 @@ fn learningRefusal(h: *Harness) !void {
     try equal(before, try h.effects());
 }
 fn initHome(h: *Harness) !void {
+    for ([_][]const u8{ "tools/rex", "tools/pi", "tools/git", "tools/claude" }) |tool| try Dir.cwd().deleteFile(h.io, try h.path(tool));
     const target = try h.path("output/new-home");
     const r = try h.run(&.{ "init", "--source-root", try h.path("repositories"), target }, "", 0);
-    try contains(r.stdout, target);
+    for ([_][]const u8{ "AGENTS.md", "prompts/manager.md", "config/jeeves.json", "projects/INDEX.md", "jeeves skill setup" }) |next| try contains(r.stdout, next);
+    try contains(r.stdout, try std.fmt.allocPrint(h.a, "jeeves --home '{s}' doctor", .{target}));
+    try equal("Warning: tool not found: claude\n", r.stderr);
     const config_ = try json(h.a, try h.read("output/new-home/config/jeeves.json"));
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(target, &digest, .{});

@@ -166,9 +166,21 @@ pub fn run(r: *Runtime, options: Options, out: *std.Io.Writer) !void {
     try out.print("Created Jeeves home: {s}\nSource root: {s}\n", .{ i.root, i.config.repositories.root });
     var buffer: [1024]u8 = undefined;
     var stderr = std.Io.File.Writer.initStreaming(.stderr(), r.io, &buffer);
-    for ([_][]const u8{ i.config.tools.rex, i.config.tools.claude, i.config.tools.pi, i.config.tools.git }) |tool| if (!available(r, tool)) try stderr.interface.print("Warning: tool not found: {s}\n", .{tool});
+    {
+        const guard = r.guardDiagnostic();
+        defer guard.deinit();
+        if (@import("terminal_host.zig").detect(i)) |_| {} else |err| switch (err) {
+            error.Reported => try stderr.interface.print("Warning: {s}\n", .{r.diagnostic orelse "install Rex or Herdr"}),
+            else => return err,
+        }
+    }
+    const agents = @import("agents.zig");
+    for ([_][]const u8{ "claude", "pi", "agy" }) |program| {
+        if (agents.usesProgram(i.config, program) and !available(r, agents.executable(i.config, program)))
+            try stderr.interface.print("Warning: tool not found: {s}\n", .{program});
+    }
     try stderr.interface.flush();
-    try out.writeAll("Run jeeves doctor from the new home before starting the manager.\n");
+    try out.print("Editable files: AGENTS.md, prompts/manager.md, config/jeeves.json, projects/INDEX.md\nBefore starting the manager, run:\n  jeeves --home {s} doctor\n  jeeves skill setup\n", .{try template.shellQuote(r, i.root)});
     try out.flush();
     if (!options.login) return;
     var confirmed = options.yes;

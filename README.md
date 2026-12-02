@@ -35,9 +35,12 @@ See the [installation guide](docs/install.md) to inspect the script, install a s
 On the manager Mac, install Rex or Herdr for terminal tabs. Install Beads Rust (`br`), jj or Git, and your agent CLI. Jeeves supports Claude Code, Antigravity CLI (`agy`), and Pi for every role. Jeeves 1.1 includes native intercom for local messages and a bundled Pi extension. Intercom needs no separate Node.js service or package.
 
 1. Run `jeeves doctor`. Fix any required failures. Read the [permission guide](docs/permissions.md) before you start an agent. Doctor checks for tools and policy files, not whether your agent enforces the rules.
-2. Run `jeeves init` to create your private home at `~/jeeves`. The directory must not already exist. Review the generated manager instructions and agent choices there.
-3. Run `jeeves skill setup` to install the bundled agent guides and the Pi extension. This does not start a manager.
-4. When you are ready to launch the manager, run `jeeves start`. Run `jeeves status` to check the manager and its watcher.
+2. Run `jeeves init` to create your private home at `~/jeeves`. The directory must not already exist. Review `AGENTS.md` and `prompts/manager.md`. Init leaves the `agents` section out of `config/jeeves.json`. Built-in choices apply unless you add overrides.
+3. Run `jeeves --home ~/jeeves doctor` to check the new home and see the agent selected for each role. Fix any required failures.
+4. Run `jeeves skill setup` to install the Jeeves guides and the Pi extension. Run `jeeves skill status` to see the installed files.
+5. When you are ready to launch the manager, run `jeeves start`. Run `jeeves status` to check the manager and its watcher.
+
+For Rex, `rex skill show` prints the terminal guide without setup. If you want its optional loader or hooks, preview `rex skill setup --dry-run` before running `rex skill setup`.
 
 To try a request without approving work, run this command:
 

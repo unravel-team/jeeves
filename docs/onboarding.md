@@ -72,8 +72,9 @@ Prepare these requirements on the Mac that will run the manager:
 | `curl` | Public HTTPS release downloads. |
 
 Use each tool's own installation and authentication procedure.
-Review your selected host's agent skill and integration setup before delegating terminal operations.
-Only the operator approves installation of those integrations. Jeeves does not install them.
+For Rex, run `rex skill show` to read the guide for the installed version. It works offline without setup in Claude Code, Pi, and Antigravity.
+If you want Rex to install its optional loader or hooks, preview the changes with `rex skill setup --dry-run`.
+Only run `rex skill setup` if you approve those changes. Jeeves does not install them.
 Make sure that your selected agents can run interactively with your chosen model access.
 Keep credentials in those tools' supported credential stores, not a Jeeves brief.
 The selected terminal host must use your working login environment.
@@ -135,8 +136,7 @@ jeeves init
 
 If `~/jeeves` does not exist, initialization creates it.
 It requires `br` and either jj or Git. It detects the operator name and runtime tools.
-Missing runtime tools produce warnings, not automatic installation.
-Init still warns about a missing Rex even on a Herdr-only Mac. Doctor checks the selected backend instead.
+Init warns if it finds neither terminal host or a selected agent is missing. It does not install tools.
 It creates a new ledger, commits a neutral baseline, and leaves an empty jj change or clean Git worktree.
 Ordinary initialization creates no service and launches no manager.
 
@@ -169,7 +169,8 @@ Initialization refuses every existing destination, including an empty directory.
 If creation fails partway, inspect the partial home. Do not delete it or retry blindly.
 It does not merge, import, or repair an existing home.
 
-If Jeeves defaults do not match your accounts, edit `agents` in your new home's `config/jeeves.json` before starting a manager.
+Init does not write an `agents` section in `config/jeeves.json`. Built-in choices apply unless you add that section.
+Run doctor for the new home to see the agent selected for each role.
 To leave the choice of model and thinking level to each agent, merge this section into that file:
 
 ```json

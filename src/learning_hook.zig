@@ -69,7 +69,7 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
         return idle(out);
     };
     const i = try inst.resolve(r, home);
-    const c = try learning.loadConfig(i, config, true);
+    const c = try learning.loadConfig(i, config);
     if (!c.enabled) {
         Dir.cwd().deleteFile(r.io, clock_path) catch |e| if (e != error.FileNotFound) return e;
         return idle(out);

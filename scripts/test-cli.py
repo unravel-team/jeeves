@@ -94,7 +94,7 @@ class CLI(unittest.TestCase):
     def resolve_cmd(self, args, binary=BINARY):
         if binary == BINARY and args:
             if args[0] == "spring-clean":
-                return [SPRING_BINARY, *args[1:]]
+                return [SPRING_BINARY, 'inventory', *args[1:]]
             if args[0] == "session-learning":
                 return [LEARNING_BINARY, *args[1:]]
         return [binary, *args]
@@ -112,21 +112,21 @@ class CLI(unittest.TestCase):
         return actual
 
     def test_redirected_streams_and_closed_stdout(self):
-        for binary in (BINARY, SPRING_BINARY, LEARNING_BINARY):
-            with self.subTest(binary=binary):
+        for command in ([BINARY], [SPRING_BINARY, "inventory"], [LEARNING_BINARY, "extract"]):
+            with self.subTest(command=command):
                 path = self.root / "redirected"
                 with path.open("wb", buffering=0) as stream:
                     stream.write(b"prefix\n")
                     expected = b"prefix\n"
-                    for flag in ("--version", "--unknown"):
-                        result = subprocess.run([binary, flag], capture_output=True, env=self.env, timeout=10)
+                    for flag in ("--help", "--unknown"):
+                        result = subprocess.run([*command, flag], capture_output=True, env=self.env, timeout=10)
                         expected += result.stdout + result.stderr
-                        subprocess.run([binary, flag], stdout=stream, stderr=stream, env=self.env, timeout=10)
+                        subprocess.run([*command, flag], stdout=stream, stderr=stream, env=self.env, timeout=10)
                 self.assertEqual(expected, path.read_bytes())
                 reader, writer = os.pipe()
                 os.close(reader)
                 with os.fdopen(writer, "wb") as pipe:
-                    result = subprocess.run([binary, "--help"], stdout=pipe, stderr=subprocess.PIPE, env=self.env, timeout=10)
+                    result = subprocess.run([*command, "--help"], stdout=pipe, stderr=subprocess.PIPE, env=self.env, timeout=10)
                 self.assertEqual((0, b""), (result.returncode, result.stderr))
 
     def test_remote_failure_preserves_child_stderr_in_redirected_file(self):
@@ -301,7 +301,7 @@ class CLI(unittest.TestCase):
             with self.subTest(value=value):
                 args = ("spring-clean", "--section", "credentials", "--since=" + value)
                 result = subprocess.run(self.resolve_cmd(args), env=self.env, capture_output=True, timeout=10)
-                self.assertEqual((2, b"", b"jeeves-spring-clean: since must be a positive duration\n"), (result.returncode, result.stdout, result.stderr))
+                self.assertEqual((2, b"", b"spring_cleaning inventory: since must be a positive duration\n"), (result.returncode, result.stdout, result.stderr))
 
     def test_beads_empty_response_diagnostics(self):
         for response in ("{}", '{"issues":null}', "null", '"not an array"', "[1]"):
@@ -329,8 +329,7 @@ class CLI(unittest.TestCase):
             (("--home", str(not_directory), "tasks"), f"jeeves: invalid Jeeves home config: stat {not_directory / 'config/jeeves.json'}: not a directory"),
             (("--home", str(missing), "tasks"), f"jeeves: invalid Jeeves home: lstat {missing}: no such file or directory"),
             (("local-changes",), f"jeeves: lstat {self.root / 'src'}: no such file or directory"),
-            (("spring-clean",), f"jeeves-spring-clean: lstat {self.root / 'src'}: no such file or directory"),
-            (("session-learning", "check"), f"jeeves-session-learning: open {self.home / 'config/session-learning.json'}: no such file or directory"),
+            (("spring-clean",), f"spring_cleaning inventory: lstat {self.root / 'src'}: no such file or directory"),
         ]
         for args, message in cases:
             with self.subTest(args=args):
@@ -733,7 +732,7 @@ class CLI(unittest.TestCase):
         self.assertEqual("", skill("setup"))
         legacy.parent.mkdir(parents=True)
         shared.rename(legacy)
-        unrelated = legacy.parent / "spring-clean"
+        unrelated = legacy.parent / "housekeeping"
         unrelated.mkdir()
         (unrelated / "SKILL.md").write_text("not managed")
         self.assertIn(f"legacy installed: {legacy}", skill("status"))
@@ -987,7 +986,7 @@ class CLI(unittest.TestCase):
         for args, flag in [(("tasks", "--width", "--json"), "width"),
                            (("worker", "launch", "--name", "--json"), "name"),
                            (("intake", "--title", "--json"), "title"),
-                           (("spring-clean", "--home", "--json"), "home"),
+                           (("spring-clean", "--section", "--json"), "section"),
                            (("session-learning", "extract", "--out", "--json"), "out")]:
             with self.subTest(args=args):
                 result = subprocess.run(self.resolve_cmd(args), env=self.env, capture_output=True, timeout=5)
@@ -1007,9 +1006,8 @@ class CLI(unittest.TestCase):
             result = subprocess.run([BINARY, *args], env=dict(self.env, JEEVES_HOST="offline.invalid"), capture_output=True, timeout=5)
             self.assertEqual((0, b""), (result.returncode, result.stderr))
             self.assertIn(b"Usage: jeeves", result.stdout)
-        for binary in (BINARY, SPRING_BINARY, LEARNING_BINARY):
-            env = dict(self.env, JEEVES_HOST="offline.invalid")
-            self.assertEqual(self.run_cli("--version", binary=binary, env=env), self.run_cli("version", binary=binary, env=env))
+        env = dict(self.env, JEEVES_HOST="offline.invalid")
+        self.assertEqual(self.run_cli("--version", env=env), self.run_cli("version", env=env))
         for args in (("tasks", "--unknown"), ("tasks", "--json=wrong"), ("tasks", "--width", "wrong"), ("events", "--poll"), ("watch", "--checks", "999999999999999999999999"), ("intake", "--unknown"), ("intake", "--drive=wrong"), ("intake", "--title"), ("new", "--project"), ("skill", "setup", "--unknown"), ("skill", "setup", "--target", "--project"), ("note", "--unknown"), ("note", "alpha", "--title"), ("unread", "--decisions=wrong"), ("projects-watch", "--poll", "wrong"), ("projects-watch", "--checks", "999999999999999999999999"), ("restart", "--finish-pid", "-1"), ("worker", "unknown")):
             result = subprocess.run([BINARY, *args], env=self.env, capture_output=True, timeout=5)
             self.assertEqual(2, result.returncode)

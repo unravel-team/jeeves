@@ -2,22 +2,12 @@
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
 const Runtime = @import("runtime.zig").Runtime;
-const instance = @import("instance.zig");
-const session_learning = @import("session_learning.zig");
 const session_extract = @import("session_extract.zig");
-const version = @import("build_options").version;
 
 const eql = std.mem.eql;
 
 const help =
-    \\Usage: jeeves-session-learning [--home PATH] <check | extract [options]>
-    \\
-    \\Inactivity-gated session learning admission and private transcript extractor.
-    \\
-    \\Commands:
-    \\  check    Observe inactivity and, if due and non-empty, launch one review worker.
-    \\  extract  Write private redacted session digests for an explicit [since, until) window.
-    \\
+    \\\\Usage: jeeves plugin run session_learning extract [options]
     \\Extract options:
     \\  --since RFC3339           Inclusive start timestamp
     \\  --until RFC3339           Exclusive end timestamp
@@ -31,33 +21,6 @@ const help =
     \\
 ;
 
-fn run(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
-    var args = argv;
-    var home: ?[]const u8 = null;
-    if (args.len == 0) return out.writeAll(help);
-    if (eql(u8, args[0], "--home")) {
-        if (args.len < 3 or @import("cli.zig").flagShaped(args[1])) return r.usage("--home requires a path and command", .{});
-        home = args[1];
-        args = args[2..];
-    } else if (std.mem.startsWith(u8, args[0], "--home=")) {
-        home = args[0][7..];
-        args = args[1..];
-    }
-    if (args.len == 0) return r.usage("session-learning requires check or extract", .{});
-    if (args.len == 1 and (eql(u8, args[0], "--help") or eql(u8, args[0], "-h"))) return out.writeAll(help);
-    if (args.len == 1 and (eql(u8, args[0], "--version") or eql(u8, args[0], "version"))) return out.writeAll("jeeves-session-learning " ++ version ++ "\n");
-    if (eql(u8, args[0], "check")) {
-        if (args.len == 2 and (eql(u8, args[1], "--help") or eql(u8, args[1], "-h"))) return out.writeAll(help);
-        if (args.len != 1) return r.usage("check takes no arguments", .{});
-        const exe = try std.process.executablePathAlloc(r.io, r.a);
-        r.core_bin = try r.path(&.{ std.fs.path.dirname(exe).?, "jeeves" });
-        const i = try instance.resolve(r, home);
-        try std.json.Stringify.value(try session_learning.run(i), .{}, out);
-        return out.writeByte('\n');
-    }
-    if (!eql(u8, args[0], "extract")) return r.usage("session-learning requires check or extract", .{});
-    return extract(r, args, out);
-}
 fn extract(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
     var o: session_extract.Options = .{};
     var excluded_ids: std.array_list.Managed([]const u8) = .init(r.a);
@@ -114,7 +77,4 @@ fn pluginRun(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
 }
 pub fn pluginMain(init: std.process.Init) void {
     @import("entry.zig").main(init, "session_learning", pluginRun);
-}
-pub fn main(init: std.process.Init) void {
-    @import("entry.zig").main(init, "jeeves-session-learning", run);
 }

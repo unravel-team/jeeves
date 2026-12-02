@@ -122,7 +122,7 @@ with tempfile.TemporaryDirectory(prefix="maintenance-") as temp:
     def run(*args, error=None):
         exe = binary
         if args and args[0] == "spring-clean":
-            exe, args = spring_binary, args[1:]
+            exe, args = spring_binary, ('inventory', *args[1:])
         elif args and args[0] == "session-learning":
             exe, args = learning_binary, args[1:]
         p = subprocess.run([exe, *args], env=env, capture_output=True, text=True, timeout=10)

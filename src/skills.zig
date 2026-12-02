@@ -4,7 +4,7 @@ const std = @import("std");
 const Runtime = @import("runtime.zig").Runtime;
 const Instance = @import("instance.zig").Instance;
 const template = @import("template.zig");
-pub const names = [_][]const u8{ "tell-jeeves", "housekeeping", "local-changes", "spring-clean" };
+pub const names = [_][]const u8{ "tell-jeeves", "housekeeping", "local-changes" };
 
 const vcs = @import("vcs.zig");
 pub fn toolCommand(i: Instance) ![]const u8 {

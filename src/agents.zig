@@ -217,7 +217,7 @@ fn piLaunch(i: Instance, agent: Agent, role: []const u8, name: []const u8, sessi
         if (!preview) try state.atomicBytes(r, file, ext);
         break :blk file;
     };
-    const cli = r.core_bin orelse try std.process.executablePathAlloc(r.io, r.a);
+    const cli = try std.process.executablePathAlloc(r.io, r.a);
     const args = try argv(r, i.config, agent, name, session, system, prompt);
     return std.mem.concat(r.a, []const u8, &.{
         &.{ "/usr/bin/env", try std.mem.concat(r.a, u8, &.{ "JEEVES_BIN=", cli }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_EXTENSION=", path }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_HOME=", i.root }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_BIN=", cli }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_ROLE=", role }), args[0], "--extension", path },

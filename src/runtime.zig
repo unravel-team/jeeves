@@ -54,7 +54,6 @@ pub const Runtime = struct {
     prelude: ?[]const u8 = null,
     command_timer: ?Timer = null,
     // Only the standalone 1.x learning helper is not itself the core CLI.
-    core_bin: ?[]const u8 = null,
     report_timing: bool = false,
 
     pub fn guardDiagnostic(r: *Runtime) DiagnosticGuard {

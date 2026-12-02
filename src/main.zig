@@ -65,9 +65,6 @@ const help =
     \\  unread       [PROJECT] [--decisions] [--needs-you]; print unread entries.
     \\  projects-watch  Watch stable uncommitted report edits (--poll SECONDS --checks N).
     \\
-    \\Standalone maintenance binaries:
-    \\  jeeves-spring-clean      Read-only system, MCP, skill, and credential audit JSON.
-    \\  jeeves-session-learning  Inactivity-gated session learning check and private extractor.
     \\
     \\JEEVES_HOST declares remote operation for all commands except help/version/skill/update.
     \\Set JEEVES_REMOTE_BIN and JEEVES_HOME to absolute remote-host paths.

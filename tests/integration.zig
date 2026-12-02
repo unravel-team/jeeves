@@ -20,7 +20,6 @@ const Harness = struct {
     count: usize = 0,
     run_ids: std.array_list.Managed([]const u8),
     session_ids: std.array_list.Managed([]const u8),
-    learning_title: ?[]const u8 = null,
 
     fn path(h: *Harness, suffix: []const u8) ![]const u8 {
         return std.fs.path.join(h.a, &.{ h.root, suffix });
@@ -88,6 +87,7 @@ const Harness = struct {
         var argv: std.array_list.Managed([]const u8) = .init(h.a);
         if (args.len > 0 and std.mem.eql(u8, args[0], "spring-clean")) {
             try argv.append(h.spring_binary);
+            try argv.append("inventory");
             try argv.appendSlice(args[1..]);
         } else if (args.len > 0 and std.mem.eql(u8, args[0], "session-learning")) {
             try argv.append(h.learning_binary);
@@ -156,7 +156,6 @@ const Harness = struct {
         var paths = try std.mem.replaceOwned(u8, h.a, subject_paths, h.root, "<ROOT>");
         for (h.run_ids.items, 0..) |id_, index| paths = try std.mem.replaceOwned(u8, h.a, paths, id_, try std.fmt.allocPrint(h.a, "<WATCHDOG_RUN_{d}>", .{index}));
         for (h.session_ids.items, 0..) |id_, index| paths = try std.mem.replaceOwned(u8, h.a, paths, id_, try std.fmt.allocPrint(h.a, "<AGENT_SESSION_{d}>", .{index}));
-        if (h.learning_title) |title| paths = try std.mem.replaceOwned(u8, h.a, paths, title, "session-learning <RUN_DATE>");
         var out: std.Io.Writer.Allocating = .init(h.a);
         var n: usize = 0;
         while (n < paths.len) {
@@ -329,7 +328,7 @@ fn reports(h: *Harness) !void {
     try equal(before, try h.effects());
 }
 fn skills(h: *Harness) !void {
-    for ([_][]const u8{ "tell-jeeves", "housekeeping", "local-changes", "spring-clean", "instance-guide" }) |name| {
+    for ([_][]const u8{ "tell-jeeves", "housekeeping", "local-changes", "instance-guide" }) |name| {
         const r = try h.run(&.{ "skill", "show", name }, "", 0);
         if (r.stdout.len < 100) return error.EmptyGuide;
         try equal("", r.stderr);
@@ -450,16 +449,6 @@ fn projectsWatch(h: *Harness) !void {
     try h.write("home/projects/alpha/progress.md", "# Alpha\n\n## Unread\n\n## Log\n");
     const before = try h.effects();
     try equal("", (try h.run(&.{ "projects-watch", "--poll", "0", "--checks", "2" }, "", 0)).stdout);
-    try equal(before, try h.effects());
-}
-fn learningRefusal(h: *Harness) !void {
-    try Dir.cwd().createDirPath(h.io, try h.path("state/session-learning"));
-    var dir = try Dir.cwd().openDir(h.io, try h.path("state/session-learning"), .{});
-    defer dir.close(h.io);
-    try dir.setPermissions(h.io, .fromMode(0o700));
-    try h.write("state/session-learning/job.lock", "");
-    const before = try h.effects();
-    try contains((try h.run(&.{ "session-learning", "check" }, "", 1)).stderr, "session-learning.json");
     try equal(before, try h.effects());
 }
 fn initHome(h: *Harness) !void {
@@ -909,32 +898,6 @@ fn herdrStatus(h: *Harness) !void {
     try equal(before, try h.effects());
 }
 
-fn learningFixture(h: *Harness) !void {
-    try h.write("sessions/reviewable.jsonl", "{\"timestamp\":\"2026-11-16T12:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"lasting review evidence\"}}\n");
-    try h.write("output/learning-workspace/.jj/marker", "fixture\n");
-    try h.write("output/local-policy", "synthetic local policy\n");
-    try h.write("output/rem-guide", "synthetic guide, never executed\n");
-    try h.write("output/global-policy", "synthetic global policy\n");
-    const hash = fingerprint("synthetic global policy\n");
-    try h.write("home/config/session-learning.json", try std.json.Stringify.valueAlloc(h.a, .{
-        .enabled = true,
-        .workspace = try h.path("output/learning-workspace"),
-        .session_label = "Jeeves",
-        .coordinator = "Synthetic coordinator",
-        .persona = "synthetic-persona",
-        .sources = .{ .pi = try h.path("sessions") },
-        .initial_since = "2000-01-01T00:00:00Z",
-        .output_dir = try h.path("output/reviews"),
-        .rem_skill_path = try h.path("output/rem-guide"),
-        .local_policy = try h.path("output/local-policy"),
-        .global_policy = try h.path("output/global-policy"),
-        .global_policy_sha256 = &hash,
-        .tools = .{ .rem = "must-never-execute-rem" },
-    }, .{}));
-    try h.env.put("FIXTURE_NOW", "1800000000");
-    try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
-    try h.env.put("FIXTURE_NOW", "1800007200");
-}
 fn agentConfig(h: *Harness, manager: []const u8, worker: []const u8, manager_model: ?[]const u8, worker_model: ?[]const u8, manager_thinking: ?[]const u8, worker_thinking: ?[]const u8, deputy_model: ?[]const u8, deputy_thinking: ?[]const u8, watchdog_model: ?[]const u8, watchdog_thinking: ?[]const u8) !void {
     var manager_agent: std.json.ObjectMap = .{};
     try manager_agent.put(h.a, "program", .{ .string = manager });
@@ -1039,9 +1002,9 @@ fn derivedSession(h: *Harness, program: []const u8, seed: []const u8) ![]const u
     const hex = std.fmt.bytesToHex(hash[0..16].*, .lower);
     return std.fmt.allocPrint(h.a, "{s}-{s}-{s}-{s}-{s}", .{ hex[0..8], hex[8..12], hex[12..16], hex[16..20], hex[20..32] });
 }
-fn validateRun(h: *Harness, run_: Value, argv: []const Value, program: []const u8, model: []const u8, thinking: []const u8, learning: bool) !void {
-    const id = run_.object.get(if (learning) "id" else "run").?.string;
-    if (id.len != @as(usize, if (learning) 32 else 12)) return error.AgentRunFormat;
+fn validateRun(h: *Harness, run_: Value, argv: []const Value, program: []const u8, model: []const u8, thinking: []const u8) !void {
+    const id = run_.object.get("run").?.string;
+    if (id.len != 12) return error.AgentRunFormat;
     for (id) |c| if (!std.ascii.isDigit(c) and !(c >= 'a' and c <= 'f')) return error.AgentRunFormat;
     try equal(program, run_.object.get("agent").?.object.get("program").?.string);
     const stored_model = run_.object.get("agent").?.object.get("model");
@@ -1049,54 +1012,17 @@ fn validateRun(h: *Harness, run_: Value, argv: []const Value, program: []const u
     const stored_thinking = run_.object.get("agent").?.object.get("thinking");
     try equal(thinking, if (stored_thinking) |t| t.string else "");
     const session = run_.object.get("agent_session_id").?.string;
-    const seed = if (learning) id else try std.fmt.allocPrint(h.a, "jeeves-watchdog-{s}", .{id});
+    const seed = try std.fmt.allocPrint(h.a, "jeeves-watchdog-{s}", .{id});
     // Independent Go contract: SHA256(seed), UUID version 4 and RFC variant bits.
     try equal(try derivedSession(h, program, seed), session);
     try equal(session, argValue(argv, "--session-id") orelse return error.MissingAgentSession);
-    if (learning) try equal(run_.object.get("agent_name").?.string, argValue(argv, "--name") orelse return error.MissingAgentName);
     const prompt = argv[argv.len - 1].string;
     const begin = (std.mem.lastIndexOf(u8, prompt, "```json\n") orelse return error.AgentPromptEnvelope) + "```json\n".len;
     const end = std.mem.indexOfPos(u8, prompt, begin, "\n```") orelse return error.AgentPromptEnvelope;
     const embedded = try json(h.a, prompt[begin..end]);
-    try equal(id, embedded.object.get(if (learning) "id" else "run").?.string);
+    try equal(id, embedded.object.get("run").?.string);
     try equal(session, embedded.object.get("agent_session_id").?.string);
-    if (learning) {
-        try equal(run_.object.get("agent_name").?.string, embedded.object.get("agent_name").?.string);
-        // Every persisted event, ledger description and comment must agree too.
-        try contains(try h.read("state/events.jsonl"), id);
-        const ledger = try json(h.a, try h.read("output/learning-ledger.json"));
-        const title = ledger.object.get("title").?.string;
-        const until = run_.object.get("until").?.string;
-        if (until.len < 10) return error.LearningRunTime;
-        try equal(try std.fmt.allocPrint(h.a, "session-learning {s}", .{until[0..10]}), title);
-        h.learning_title = title;
-        const description = try json(h.a, ledger.object.get("description").?.string);
-        try equal(id, description.object.get("id").?.string);
-        try equal(session, description.object.get("agent_session_id").?.string);
-        try equal(run_.object.get("agent_name").?.string, description.object.get("agent_name").?.string);
-        const comments = ledger.object.get("comments").?.array.items;
-        if (comments.len != 4) return error.LearningRunComments;
-        for (comments) |comment| {
-            const offset = (std.mem.indexOfScalar(u8, comment.string, '\n') orelse return error.LearningCommentEnvelope) + 1;
-            const recorded = try json(h.a, comment.string[offset..]);
-            try equal(id, recorded.object.get("id").?.string);
-            try equal(session, recorded.object.get("agent_session_id").?.string);
-            try equal(run_.object.get("agent_name").?.string, recorded.object.get("agent_name").?.string);
-        }
-        try equal(id, std.fs.path.basename(run_.object.get("out").?.string));
-        try equal(run_.object.get("out").?.string, embedded.object.get("out").?.string);
-        const report_dir = try h.path(try std.fmt.allocPrint(h.a, "output/learning-workspace/.agents/plans/session-learning-{s}", .{id}));
-        try equal(report_dir, (embedded.object.get("report_dir") orelse return error.MissingReportDirectory).string);
-        try equal(report_dir, description.object.get("report_dir").?.string);
-        for (comments) |comment| try contains(comment.string, report_dir);
-        try contains(prompt, "<report_dir>/report.md");
-        try contains(prompt, "<report_dir>/review-index.json");
-        try contains(prompt, "Prioritize blocks marked missing on the first `rem bootstrap` page.");
-        try contains(prompt, "Fetch each missing block with `rem summarize BLOCK`");
-        try contains(prompt, "After summary work, count missing rows on a fresh first `rem bootstrap` page");
-        try contains(prompt, "Before and after counts of missing rows on the first bootstrap page");
-        if (std.mem.indexOf(u8, prompt, "<out>/report.md") != null) return error.ReportOutsideWorkerCwd;
-    } else {
+    {
         const receipt = try json(h.a, try h.read("state/watchdog.json"));
         try equal(id, receipt.object.get("run").?.string);
         try equal(session, receipt.object.get("agent_session_id").?.string);
@@ -1107,15 +1033,6 @@ fn validateRun(h: *Harness, run_: Value, argv: []const Value, program: []const u
         for (h.session_ids.items) |prior| if (std.mem.eql(u8, prior, session)) return error.ReusedAgentSession;
         try h.session_ids.append(session);
     }
-}
-fn validateDispatchedRun(h: *Harness, run_: Value, learning: bool) !void {
-    const agent = run_.object.get("agent").?.object;
-    const program = agent.get("program").?.string;
-    const model = if (agent.get("model")) |m| m.string else "";
-    const thinking = if (agent.get("thinking")) |t| t.string else "";
-    const label = if (learning) run_.object.get("agent_name").?.string else "Jeeves watchdog";
-    const argv = try launchArgsMatching(h, label, run_.object.get("agent_session_id").?.string);
-    try validateRun(h, run_, argv, program, model, thinking, learning);
 }
 fn assertStartup(instructions: []const u8) !void {
     // These are delivered prompt contracts, not proof of live agent compliance.
@@ -1214,12 +1131,7 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     const watchdog = try json(h.a, (try h.run(&.{"watchdog"}, "", 0)).stdout);
     const watchdog_args = try launchArgs(h, "Jeeves watchdog");
     try assertAgent(h, watchdog_args, watchdog_program, watchdog_model_value, watchdog_thinking_value);
-    try validateRun(h, watchdog, watchdog_args, watchdog_program, watchdog_model_value, watchdog_thinking_value, false);
-    try learningFixture(h);
-    const learning = try json(h.a, (try h.run(&.{ "session-learning", "check" }, "", 0)).stdout);
-    const learning_args = try launchArgs(h, learning.object.get("agent_name").?.string);
-    try assertAgent(h, learning_args, worker, worker_model_value, worker_thinking_value);
-    try validateRun(h, learning, learning_args, worker, worker_model_value, worker_thinking_value, true);
+    try validateRun(h, watchdog, watchdog_args, watchdog_program, watchdog_model_value, watchdog_thinking_value);
     const before = try h.effects();
     const diagnostic = try h.invoke(&.{"doctor"}, "");
     try contains(diagnostic.stdout, try std.fmt.allocPrint(h.a, "manager agent: claude; executable: {s}; model: {s}; thinking: {s}", .{
@@ -1342,272 +1254,6 @@ fn agentsInvalidThinking(h: *Harness) !void {
         var it = calls.iterate();
         if (try it.next(h.io) != null) return error.UnsupportedThinkingReachedTool;
     }
-}
-fn learningGuards(h: *Harness) !void {
-    try h.write("home/config/session-learning.json", "{\"enabled\":false}");
-    try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"disabled\"");
-    try h.write("output/learning-workspace/.jj/marker", "fixture\n");
-    try h.write("output/local-policy", "synthetic local policy\n");
-    try h.write("output/rem-guide", "synthetic guide, never executed\n");
-    try h.write("output/global-policy", "synthetic global policy\n");
-    const policy_hash = fingerprint("synthetic global policy\n");
-    const Config = struct {
-        enabled: bool = true,
-        workspace: []const u8,
-        session_label: []const u8 = "Synthetic learning",
-        coordinator: []const u8 = "Synthetic coordinator",
-        persona: []const u8 = "synthetic-persona",
-        sources: struct { pi: []const u8 },
-        initial_since: []const u8 = "2999-01-01T00:00:00Z",
-        output_dir: []const u8,
-        rem_skill_path: []const u8,
-        local_policy: []const u8,
-        global_policy: []const u8,
-        global_policy_sha256: []const u8,
-        tools: struct { rem: []const u8 = "must-never-execute-rem" } = .{},
-    };
-    var config_: Config = .{ .workspace = try h.path("output/learning-workspace"), .sources = .{ .pi = try h.path("sessions") }, .output_dir = try h.path("output/reviews"), .rem_skill_path = try h.path("output/rem-guide"), .local_policy = try h.path("output/local-policy"), .global_policy = try h.path("output/global-policy"), .global_policy_sha256 = &policy_hash };
-    try h.write("home/config/session-learning.json", try std.json.Stringify.valueAlloc(h.a, config_, .{}));
-    try h.env.put("FIXTURE_NOW", "1800000000");
-    const not_idle = try json(h.a, (try h.run(&.{ "session-learning", "check" }, "", 0)).stdout);
-    try equal("not-idle", not_idle.object.get("phase").?.string);
-    try equal(config_.initial_since, not_idle.object.get("since").?.string);
-    try h.write("br-response", "[{\"id\":\"existing-review\"}]");
-    try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"busy\"");
-    try h.env.put("FIXTURE_NOW", "1800007200");
-    try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"busy\"");
-    try h.write("br-response", "[]");
-    config_.initial_since = "2000-01-01T00:00:00Z";
-    try h.write("home/config/session-learning.json", try std.json.Stringify.valueAlloc(h.a, config_, .{}));
-    try h.write("output/global-policy", "changed synthetic policy\n");
-    // Removing the busy Bead is activity, so observe it before advancing time.
-    try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
-    try h.env.put("FIXTURE_NOW", "1800014400");
-    for (0..2) |_| try contains((try h.run(&.{ "session-learning", "check" }, "", 1)).stderr, "global policy changed");
-    const events_ = try h.read("state/events.jsonl");
-    if (std.mem.count(u8, events_, "session-learning") != 1) return error.LearningFailureDeduplication;
-    const files = try h.effects();
-    if (std.mem.indexOf(u8, files, "processed.json") != null or std.mem.indexOf(u8, files, "rex-state.json") != null) return error.LearningAdmissionEffects;
-}
-// Primary owner for quiet admission: real CLI, fake clock, files and tools.
-fn learningIdle(h: *Harness) !void {
-    // A worker's in-progress status and an open session are not progress.
-    try h.write("output/ledger.json", "[{\"id\":\"work.1\",\"status\":\"in_progress\",\"assignee\":\"jeeves\"}]");
-    try h.write("sessions/project/pi.jsonl", "initial Pi session\n");
-    try h.write("claude/project/session.jsonl", "initial Claude session\n");
-    try learningFixture(h);
-    var c = try json(h.a, try h.read("home/config/session-learning.json"));
-    try c.object.getPtr("sources").?.object.put(h.a, "claude", .{ .string = try h.path("claude") });
-    try h.write("home/config/session-learning.json", try std.json.Stringify.valueAlloc(h.a, c, .{}));
-    try h.env.put("FIXTURE_NOW", "1800000000");
-    try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
-    try h.env.put("FIXTURE_NOW", "1800007199");
-    try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
-    // Changes in either agent, closed Beads, or any local inbox reset the timer.
-    for ([_][]const u8{ "sessions/project/pi.jsonl", "claude/project/session.jsonl", "output/ledger.json", "state/intercom/inbox.jsonl", "state/deputies/alpha/intercom/inbox.jsonl", "state/workers/worker/intercom/inbox.jsonl" }, 0..) |path, n| {
-        try h.write(path, if (std.mem.endsWith(u8, path, "ledger.json")) "[{\"id\":\"work.1\",\"status\":\"closed\"}]" else "new progress\n");
-        const at = 1800007200 + @as(i64, @intCast(n)) * 7200;
-        try h.env.put("FIXTURE_NOW", try std.fmt.allocPrint(h.a, "{d}", .{at}));
-        try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
-        try h.env.put("FIXTURE_NOW", try std.fmt.allocPrint(h.a, "{d}", .{at + 7199}));
-        try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
-    }
-    // Removed files are activity too.
-    try Dir.cwd().deleteFile(h.io, try h.path("claude/project/session.jsonl"));
-    try h.env.put("FIXTURE_NOW", "1800100000");
-    try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
-    // An unreadable oversized inbox cannot silently accrue quiet time.
-    const oversized = try h.a.alloc(u8, 65537);
-    @memset(oversized, 'x');
-    try h.write("state/intercom/inbox.jsonl", oversized);
-    _ = try h.run(&.{ "session-learning", "check" }, "", 1);
-    try h.write("state/intercom/inbox.jsonl", "new progress\n");
-    try h.env.put("FIXTURE_NOW", "1800200000");
-    try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
-    // A clock rollback cannot manufacture a long quiet period.
-    try h.env.put("FIXTURE_NOW", "1800000000");
-    try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
-    // Watch stays decoupled from session-learning; standalone jeeves-session-learning dispatches at the boundary.
-    try h.env.put("FIXTURE_NOW", "1800007200");
-    _ = try h.run(&.{ "watch", "--checks", "1" }, "", 0);
-    if (h.read("state/session-learning/processed.json")) |_| return error.WatchPolledLearning else |_| {}
-    _ = try h.run(&.{ "session-learning", "check" }, "", 0);
-    const first = try json(h.a, try h.read("output/learning-ledger.json"));
-    const run_ = try json(h.a, first.object.get("description").?.string);
-    try validateDispatchedRun(h, run_, true);
-    try equal("2000-01-01T00:00:00Z", run_.object.get("since").?.string);
-    try equal("2027-01-15T10:00:00Z", run_.object.get("until").?.string);
-    const cursor = try h.read("state/session-learning/processed.json");
-    try contains(cursor, "2027-01-15T10:00:00Z");
-    // No repeated reviews during the same unchanged idle spell.
-    try h.env.put("FIXTURE_NOW", "1800021600");
-    try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
-    try equal(cursor, try h.read("state/session-learning/processed.json"));
-    // New progress rearms; the next run starts at the dispatched cursor.
-    try h.write("sessions/project/pi.jsonl", "{\"timestamp\":\"2027-01-15T12:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"later progress\"}}\n");
-    const later = try Dir.cwd().openFile(h.io, try h.path("sessions/project/pi.jsonl"), .{ .mode = .read_write });
-    defer later.close(h.io);
-    try later.setTimestamps(h.io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = 1800021600 * @as(i128, 1000000000) } } });
-    try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
-    try h.env.put("FIXTURE_NOW", "1800028801");
-    const next = try json(h.a, (try h.run(&.{ "session-learning", "check" }, "", 0)).stdout);
-    try equal("launched", next.object.get("phase").?.string);
-    try validateDispatchedRun(h, next, true);
-    try equal("2027-01-15T10:00:00Z", next.object.get("since").?.string);
-    if (std.mem.eql(u8, cursor, try h.read("state/session-learning/processed.json"))) return error.LearningCursorDidNotAdvance;
-}
-fn learningNoReview(h: *Harness) !void {
-    try h.write("output/ledger.json", "[]");
-    try learningFixture(h);
-    try Dir.cwd().deleteFile(h.io, try h.path("sessions/reviewable.jsonl"));
-    var c = try json(h.a, try h.read("home/config/session-learning.json"));
-    try c.object.getPtr("sources").?.object.put(h.a, "claude", .{ .string = try h.path("claude") });
-    try c.object.getPtr("sources").?.object.put(h.a, "claude_live", .{ .string = try h.path("live") });
-    try Dir.cwd().createDirPath(h.io, try h.path("claude"));
-    try Dir.cwd().createDirPath(h.io, try h.path("live"));
-    try h.write("home/config/session-learning.json", try std.json.Stringify.valueAlloc(h.a, c, .{}));
-    for ([_][]const u8{ "1800000000", "1800010000" }, [_][]const u8{ "1800007200", "1800017200" }, 0..) |start, end, n| {
-        if (n == 1) {
-            try h.write("sessions/excluded.jsonl", try std.mem.concat(h.a, u8, &.{ try std.json.Stringify.valueAlloc(h.a, .{ .cwd = try h.path("output/learning-workspace") }, .{}), "\n{\"timestamp\":\"2027-01-15T10:30:00Z\",\"message\":{\"role\":\"user\",\"content\":\"excluded job output\"}}\n" }));
-            const file = try Dir.cwd().openFile(h.io, try h.path("sessions/excluded.jsonl"), .{ .mode = .read_write });
-            defer file.close(h.io);
-            try file.setTimestamps(h.io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = 1800010000 * @as(i128, 1000000000) } } });
-            try h.write("claude/live.jsonl", "live session need not be parsed\n");
-            const live = try Dir.cwd().openFile(h.io, try h.path("claude/live.jsonl"), .{ .mode = .read_write });
-            defer live.close(h.io);
-            try live.setTimestamps(h.io, .{ .modify_timestamp = .{ .new = .{ .nanoseconds = 1800010000 * @as(i128, 1000000000) } } });
-            try h.write("live/live.json", "{\"sessionId\":\"live\"}");
-        }
-        try h.env.put("FIXTURE_NOW", start);
-        try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
-        try h.env.put("FIXTURE_NOW", end);
-        _ = try h.run(&.{ "session-learning", "check" }, "", 0);
-        const cursor = try json(h.a, try h.read("state/session-learning/processed.json"));
-        try equal("skipped", (cursor.object.get("phase") orelse return error.EmptyReviewDispatched).string);
-        try equal(if (n == 0) "2027-01-15T10:00:00Z" else "2027-01-15T12:46:40Z", cursor.object.get("until").?.string);
-        try equal(if (n == 0) "2000-01-01T00:00:00Z" else "2027-01-15T10:00:00Z", cursor.object.get("since").?.string);
-        const counts = cursor.object.get("counts").?.object;
-        if (counts.get("files").?.integer != (if (n == 0) @as(i64, 0) else 2) or counts.get("pending_review").?.integer != 0 or counts.get("skipped").?.integer != (if (n == 0) @as(i64, 0) else 2)) return error.EmptyReviewCounts;
-        const saved = try h.read("state/session-learning/processed.json");
-        try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
-        try equal(saved, try h.read("state/session-learning/processed.json"));
-    }
-    const event_log = h.read("state/events.jsonl") catch |err| switch (err) {
-        error.FileNotFound => "",
-        else => return err,
-    };
-    if (std.mem.indexOf(u8, event_log, "session-learning") != null) return error.EmptyReviewManagerWakeup;
-    const skips = try h.read("state/session-learning/skips.jsonl");
-    try contains(skips, "nothing reviewable");
-    if (std.mem.count(u8, skips, "\n") != 2) return error.EmptyReviewLogCount;
-    var calls = try Dir.cwd().openDir(h.io, try h.path("calls"), .{ .iterate = true });
-    defer calls.close(h.io);
-    var it = calls.iterate();
-    while (try it.next(h.io)) |entry| {
-        const call = try json(h.a, try calls.readFileAlloc(h.io, entry.name, h.a, .limited(1024 * 1024)));
-        const tool = call.object.get("tool").?.string;
-        const args = call.object.get("args").?.array.items;
-        if (std.mem.eql(u8, tool, "pi") or std.mem.eql(u8, tool, "claude")) return error.EmptyReviewModelCall;
-        if (std.mem.eql(u8, tool, "br") and args.len > 0 and std.mem.eql(u8, args[0].string, "create")) return error.EmptyReviewBead;
-        if (std.mem.eql(u8, tool, "rex")) for (args) |arg| if (std.mem.eql(u8, arg.string, "new")) return error.EmptyReviewLaunch;
-    }
-    const effects = try h.effects();
-    if (std.mem.indexOf(u8, effects, "learning-ledger.json") != null or std.mem.indexOf(u8, effects, "digests/") != null) return error.EmptyReviewWrites;
-}
-fn learningCoordinators(h: *Harness) !void {
-    try startManager(h);
-    try h.write("output/ledger.json", "[{\"id\":\"epic\",\"issue_type\":\"epic\"}]");
-    _ = try h.run(&.{ "deputy", "alpha", "epic" }, "", 0);
-    try learningFixture(h);
-    var c = try json(h.a, try h.read("home/config/session-learning.json"));
-    try c.object.getPtr("sources").?.object.put(h.a, "claude", .{ .string = try h.path("claude") });
-    try c.object.getPtr("sources").?.object.put(h.a, "claude_live", .{ .string = try h.path("live") });
-    try h.write("home/config/session-learning.json", try std.json.Stringify.valueAlloc(h.a, c, .{}));
-    for ([_][]const u8{ "manager", "deputy", "worker", "other-home", "unknown-deputy" }, [_][]const u8{ "Jeeves", "Jeeves-alpha", "worker", "Jeeves", "Jeeves-beta" }) |id, name| {
-        try h.write(try std.fmt.allocPrint(h.a, "live/{s}.json", .{id}), try std.json.Stringify.valueAlloc(h.a, .{ .sessionId = id, .name = name, .cwd = try h.path(if (std.mem.eql(u8, id, "other-home")) "output/other-home" else "home") }, .{}));
-        try h.write(try std.fmt.allocPrint(h.a, "claude/project/{s}.jsonl", .{id}), "initial transcript\n");
-    }
-    try h.env.put("FIXTURE_NOW", "1800000000");
-    _ = try h.run(&.{ "session-learning", "check" }, "", 0);
-    for ([_][]const u8{ "manager", "deputy" }) |id| {
-        try h.write(try std.fmt.allocPrint(h.a, "claude/project/{s}.jsonl", .{id}), "Monitor re-arm and operator turns are both ignored\n");
-        try h.write(try std.fmt.allocPrint(h.a, "live/{s}.json", .{id}), try std.json.Stringify.valueAlloc(h.a, .{ .sessionId = id, .name = if (std.mem.eql(u8, id, "manager")) "Jeeves" else "Jeeves-alpha", .cwd = try h.path("home"), .updatedAt = 42 }, .{}));
-        try h.env.put("FIXTURE_NOW", "1800003600");
-        const result = try json(h.a, (try h.run(&.{ "session-learning", "check" }, "", 0)).stdout);
-        if (result.object.get("quiet_since").?.integer != 1800000000) return error.CoordinatorResetQuietTimer;
-    }
-    // Claude also writes tool results and subagent transcripts below its session UUID.
-    for ([_][]const u8{ "manager", "deputy" }) |id| {
-        for ([_][]const u8{ "tool-results/result.txt", "subagents/agent.jsonl" }) |suffix| {
-            try h.write(try std.fmt.allocPrint(h.a, "claude/project/{s}/{s}", .{ id, suffix }), "coordinator session output\n");
-            try h.env.put("FIXTURE_NOW", "1800003601");
-            const result = try json(h.a, (try h.run(&.{ "session-learning", "check" }, "", 0)).stdout);
-            if (result.object.get("quiet_since").?.integer != 1800000000) return error.CoordinatorChildResetQuietTimer;
-        }
-    }
-    // Same-cwd workers, other homes and unrecorded deputy names remain activity.
-    for ([_][]const u8{ "worker", "other-home", "unknown-deputy" }, 0..) |id, n| {
-        const at = 1800004000 + n * 100;
-        try h.env.put("FIXTURE_NOW", try std.fmt.allocPrint(h.a, "{d}", .{at}));
-        try h.write(try std.fmt.allocPrint(h.a, "claude/project/{s}.jsonl", .{id}), "real progress\n");
-        const result = try json(h.a, (try h.run(&.{ "session-learning", "check" }, "", 0)).stdout);
-        if (result.object.get("quiet_since").?.integer != @as(i64, @intCast(at))) return error.WorkerDidNotResetQuietTimer;
-    }
-    // Prefixes, suffixes and filename stems are not exact session directory IDs.
-    for ([_][]const u8{ "manager-worker", "worker-manager", "manager.txt", "worker" }, 0..) |directory, n| {
-        const at = 1800004300 + n;
-        try h.env.put("FIXTURE_NOW", try std.fmt.allocPrint(h.a, "{d}", .{at}));
-        try h.write(try std.fmt.allocPrint(h.a, "claude/project/{s}/tool-results/result.txt", .{directory}), "worker tool output\n");
-        const result = try json(h.a, (try h.run(&.{ "session-learning", "check" }, "", 0)).stdout);
-        if (result.object.get("quiet_since").?.integer != @as(i64, @intCast(at))) return error.WorkerChildDidNotResetQuietTimer;
-    }
-    try h.env.put("FIXTURE_NOW", "1800004500");
-    try h.write("live/worker.json", try std.json.Stringify.valueAlloc(h.a, .{ .sessionId = "worker", .name = "worker", .cwd = try h.path("home"), .updatedAt = 42 }, .{}));
-    const worker = try json(h.a, (try h.run(&.{ "session-learning", "check" }, "", 0)).stdout);
-    if (worker.object.get("quiet_since").?.integer != 1800004500) return error.WorkerLiveRecordDidNotResetQuietTimer;
-    try h.env.put("FIXTURE_NOW", "1800005000");
-    try h.write("state/intercom/inbox.jsonl", "{\"from\":\"Jeeves-alpha\",\"from_id\":\"deputy\",\"text\":\"progress\"}\n");
-    const message = try json(h.a, (try h.run(&.{ "session-learning", "check" }, "", 0)).stdout);
-    if (message.object.get("quiet_since").?.integer != 1800005000) return error.CoordinatorMessageDidNotResetQuietTimer;
-    try h.env.put("FIXTURE_NOW", "1800012200");
-    const launched = try h.run(&.{ "session-learning", "check" }, "", 0);
-    try contains(launched.stdout, "\"phase\":\"launched\"");
-    try validateDispatchedRun(h, try json(h.a, launched.stdout), true);
-}
-fn learningWatchdog(h: *Harness) !void {
-    try startManager(h);
-    try h.write("output/ledger.json", "[{\"id\":\"work.1\",\"status\":\"in_progress\",\"assignee\":\"jeeves\"}]");
-    try learningFixture(h);
-    var learning_config = try json(h.a, try h.read("home/config/session-learning.json"));
-    try learning_config.object.getPtr("sources").?.object.put(h.a, "claude_live", .{ .string = try h.path("live") });
-    try h.write("home/config/session-learning.json", try std.json.Stringify.valueAlloc(h.a, learning_config, .{}));
-    var messages: std.array_list.Managed(u8) = .init(h.a);
-    var first_path: []const u8 = "";
-    for ([_][]const u8{ "1800003600", "1800007199" }, 0..) |at, n| {
-        try h.env.put("FIXTURE_NOW", at);
-        var config_ = try json(h.a, try h.read("home/config/jeeves.json"));
-        try config_.object.put(h.a, "agents", try json(h.a, if (n == 0) "{\"watchdog\":{\"program\":\"pi\"}}" else "{\"watchdog\":{\"program\":\"claude\"}}"));
-        try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, config_, .{}));
-        // Real watchdog dispatch owns the exclusion receipt; the fixture does not supply it.
-        const run_ = try json(h.a, (try h.run(&.{"watchdog"}, "", 0)).stdout);
-        try equal(if (n == 0) "pi" else "claude", run_.object.get("agent").?.object.get("program").?.string);
-        try validateDispatchedRun(h, run_, false);
-        const id = run_.object.get("agent_session_id").?.string;
-        const path = try std.fmt.allocPrint(h.a, "sessions/{s}{s}.jsonl", .{ if (n == 0) "2027-01-15_" else "", id });
-        try h.write(path, "hourly automated watchdog output\n");
-        try h.write(try std.fmt.allocPrint(h.a, "sessions/project/{s}/tool-results/result.txt", .{id}), "automated tool output\n");
-        try h.write(try std.fmt.allocPrint(h.a, "sessions/project/{s}/subagents/agent.jsonl", .{id}), "automated subagent output\n");
-        try h.write("live/watchdog.json", try std.json.Stringify.valueAlloc(h.a, .{ .sessionId = id }, .{}));
-        if (n == 0) first_path = path else try h.write(first_path, "late output from replaced watchdog\n");
-        try messages.appendSlice(try std.json.Stringify.valueAlloc(h.a, .{ .event = "message", .from = if (n == 0) "Jeeves watchdog" else "alternate display", .from_id = id, .text = "hourly automated check" }, .{}));
-        try messages.append('\n');
-        try h.write("state/intercom/inbox.jsonl", messages.items);
-        try contains((try h.run(&.{ "session-learning", "check" }, "", 0)).stdout, "\"phase\":\"not-idle\"");
-    }
-    try h.env.put("FIXTURE_NOW", "1800007200");
-    const launched = try h.run(&.{ "session-learning", "check" }, "", 0);
-    try contains(launched.stdout, "\"phase\":\"launched\"");
-    try validateDispatchedRun(h, try json(h.a, launched.stdout), true);
 }
 fn initPrerequisites(h: *Harness) !void {
     try Dir.cwd().deleteFile(h.io, try h.path("tools/br"));
@@ -1928,9 +1574,6 @@ fn agyManagerAndDeputy(h: *Harness) !void {
 
     _ = try h.run(&.{"watchdog"}, "", 0);
     try expectAgyAuto(try launchArgs(h, "Jeeves watchdog"));
-    try learningFixture(h);
-    const learning = try json(h.a, (try h.run(&.{ "session-learning", "check" }, "", 0)).stdout);
-    try expectAgyAuto(try launchArgs(h, learning.object.get("agent_name").?.string));
 
     // Doctor reports agy defaults, version probe, and PreToolUse hook evidence.
     const doc = try h.invoke(&.{"doctor"}, "");
@@ -2022,20 +1665,7 @@ fn agyExtractAndSpringClean(h: *Harness) !void {
     const msgs = (try json(h.a, digest)).object.get("messages").?.array.items;
     if (msgs.len != 2) return error.AgyToolTurnNotSkipped;
 
-    // Coordinator exclusion via state/coordinator-sessions.jsonl.
-    try learningFixture(h);
-    var lc = try json(h.a, try h.read("home/config/session-learning.json"));
-    try lc.object.getPtr("sources").?.object.put(h.a, "agy", .{ .string = try h.path(".gemini/antigravity-cli/brain") });
-    try h.write("home/config/session-learning.json", try std.json.Stringify.valueAlloc(h.a, lc, .{}));
-    try h.write("state/coordinator-sessions.jsonl", "{\"conversation_id\":\"coord-agy-1\"}\n");
-    try h.env.put("FIXTURE_NOW", "1800000000");
-    _ = try h.run(&.{ "session-learning", "check" }, "", 0);
-    try h.write(".gemini/antigravity-cli/brain/coord-agy-1/.system_generated/logs/transcript.jsonl", "{\"type\":\"USER_INPUT\",\"created_at\":\"2027-01-15T08:00:00Z\",\"content\":\"coordinator wakeup\"}\n");
-    try h.env.put("FIXTURE_NOW", "1800003600");
-    const check_res = try json(h.a, (try h.run(&.{ "session-learning", "check" }, "", 0)).stdout);
-    if (check_res.object.get("quiet_since").?.integer != 1800000000) return error.AgyCoordinatorResetQuietTimer;
-
-    // jeeves-spring-clean discovers agy skills, MCP servers, and brain transcripts (with redaction).
+    // Inventory discovers agy skills, MCP servers, and redacted transcripts.
     const sc = try h.run(&.{"spring-clean"}, "", 0);
     if (std.mem.indexOf(u8, sc.stdout, secret) != null) return error.SpringCleanAgySecretLeaked;
     try contains(sc.stdout, "demo-agy");
@@ -2064,11 +1694,6 @@ const scenarios = [_]Scenario{
     .{ .name = "agents-deputy-unsupported", .run = agentsDeputyRefused },
     .{ .name = "agents-watchdog-unsupported", .run = agentsWatchdogRefused },
     .{ .name = "agents-invalid-thinking", .run = agentsInvalidThinking },
-    .{ .name = "learning-admission-guards", .run = learningGuards },
-    .{ .name = "learning-idle-trigger", .run = learningIdle },
-    .{ .name = "learning-nothing-reviewable", .run = learningNoReview },
-    .{ .name = "learning-watchdog-output", .run = learningWatchdog },
-    .{ .name = "learning-coordinator-output", .run = learningCoordinators },
     .{ .name = "init-missing-prerequisite", .run = initPrerequisites },
     .{ .name = "extract-private-review", .run = extractPrivateReview },
     .{ .name = "extract-symlink-roots", .run = extractSymlinkRoots },
@@ -2098,7 +1723,6 @@ const scenarios = [_]Scenario{
     .{ .name = "watch-empty-heartbeat", .run = watch },
     .{ .name = "maintenance-read-only", .run = inventories },
     .{ .name = "projects-watch-stable", .run = projectsWatch },
-    .{ .name = "learning-policy-missing", .run = learningRefusal },
     .{ .name = "init-home", .run = initHome },
     .{ .name = "doctor-read-only", .run = doctor },
     .{ .name = "audit-extract-accountnozzle", .run = extractAccount },
@@ -2116,11 +1740,6 @@ const scenarios = [_]Scenario{
     .{ .name = "events-cursors", .run = events },
 };
 
-fn fingerprint(bytes: []const u8) [64]u8 {
-    var digest: [32]u8 = undefined;
-    std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
-    return std.fmt.bytesToHex(digest, .lower);
-}
 fn runAll(init: std.process.Init, args: []const []const u8) !void {
     if (args.len != 4) return error.Usage;
     const a = init.arena.allocator();

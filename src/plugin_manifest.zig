@@ -68,8 +68,15 @@ fn bad(r: *R, field: []const u8) error{ Reported, OutOfMemory } {
 }
 pub fn parse(r: *R, bytes: []const u8) !V {
     if (bytes.len > limit or !std.unicode.utf8ValidateSlice(bytes)) return bad(r, "size or UTF-8");
-    const v = std.json.parseFromSliceLeaky(V, r.a, bytes, .{}) catch |err| return r.fail("invalid plugin.json: {s}", .{@errorName(err)});
-    if (!fields(v, &.{ "api", "id", "version", "description", "entry", "commands", "skills", "hooks", "prerequisites" }, &.{ "prompts", "config_example", "metadata" })) return bad(r, "missing or unknown field");
+    const v = std.json.parseFromSliceLeaky(V, r.a, bytes, .{}) catch return r.fail("plugin.json: malformed JSON or duplicate key", .{});
+    const required = [_][]const u8{ "api", "id", "version", "description", "entry", "commands", "skills", "hooks", "prerequisites" };
+    if (v != .object) return r.fail("plugin.json must be an object", .{});
+    for (required) |key| if (!v.object.contains(key)) return r.fail("plugin.json: missing field {s}", .{key});
+    for (v.object.keys()) |key| {
+        for (required ++ [_][]const u8{ "prompts", "config_example", "metadata" }) |known| {
+            if (eq(known, key)) break;
+        } else return r.fail("plugin.json: unknown field {s}", .{key});
+    }
     const api = v.object.get("api").?;
     if (api != .integer or api.integer != 1) return bad(r, "api");
     for ([_][]const u8{ "id", "version", "description", "entry" }) |k| if (v.object.get(k).? != .string) return bad(r, k);
@@ -107,7 +114,7 @@ pub fn parse(r: *R, bytes: []const u8) !V {
     var assets: std.StringHashMap(void) = .init(r.a);
     for ([_][]const u8{ "skills", "prompts" }) |k| for (list(v, k)) |x| {
         if (!strings(x, &.{ "name", "file" }) or !name(str(x, "name"), false) or !path(str(x, "file"))) return bad(r, k);
-        if ((try assets.getOrPut(str(x, "name"))).found_existing) return bad(r, "duplicate asset name");
+        if ((try assets.getOrPut(str(x, "name"))).found_existing) return r.fail("plugin.json {s}: duplicate asset name {s}", .{ k, str(x, "name") });
     };
     for (list(v, "prerequisites"), 0..) |x, i| {
         if (!strings(x, &.{ "kind", "value" })) return bad(r, "prerequisites");

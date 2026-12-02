@@ -7,7 +7,7 @@ const m = @import("plugin_manifest.zig");
 const Instance = @import("instance.zig").Instance;
 const review = @import("plugin_review.zig");
 const Dir = std.Io.Dir;
-pub const Last = struct { observed_at: []const u8, status: enum { failed, idle, review_requested }, failures: u32 };
+pub const Last = struct { observed_at: []const u8, status: enum { failed, idle, review_requested }, failures: u32, reason: ?[]const u8 = null, run_key: ?[]const u8 = null };
 const History = struct { digest: []const u8, last: Last, next_eligible_at: i64 };
 pub fn last(s: S.Store, rc: S.Receipt) !?Last {
     if (!s.explicit or rc.digest == null) return null;
@@ -68,10 +68,28 @@ pub fn runLocked(s: S.Store, i: Instance, rc: S.Receipt, known_manifest: ?m.V, a
     const previous = try last(s, rc);
     const failures = if (previous) |p| p.failures +| 1 else 1;
     var h = History{ .digest = rc.digest.?, .last = .{ .observed_at = time, .status = .failed, .failures = failures }, .next_eligible_at = now };
-    errdefer {
+    return attempt(s, i, rc, known_manifest, ad, out, time, &h) catch |err| {
+        h.last.status = .failed;
+        h.last.failures = failures;
+        h.last.reason = switch (err) {
+            error.HookFailed => "hook exited unsuccessfully",
+            error.TickTimeout => "hook timed out",
+            error.BeadCreateFailed => "br create failed without a Bead ID",
+            else => @errorName(err),
+        };
         h.next_eligible_at = @as(i64, @intFromFloat(@ceil(r.now()))) + retryDelay(failures);
-        auth.write(s, ad, "tick.json", h) catch {};
-    }
+        if (known_manifest == null and failures == 1) {
+            const g = try auth.read(s, rc);
+            const coordinator = if (g != null and g.?.worker_request != null) g.?.worker_request.?.coordinator else i.main_name;
+            const events = review.coordinatorEvents(i, coordinator) catch try i.state("events.jsonl");
+            try @import("state.zig").appendJSON(r, events, .{ .event = "plugin-tick-failed", .id = rc.id, .run_key = h.last.run_key, .reason = h.last.reason });
+        }
+        try auth.write(s, ad, "tick.json", h);
+        return err;
+    };
+}
+fn attempt(s: S.Store, i: Instance, rc: S.Receipt, known_manifest: ?m.V, ad: Dir, out: *std.Io.Writer, time: []const u8, h: *History) !void {
+    const r = s.r;
     var dir = try s.tree(rc);
     defer dir.close(r.io);
     const plugins = @import("plugins.zig");
@@ -112,18 +130,17 @@ pub fn runLocked(s: S.Store, i: Instance, rc: S.Receipt, known_manifest: ?m.V, a
         if (val.object.count() != 2) return error.InvalidHookResponse;
         h.last.status = .idle;
         h.last.failures = 0;
-        h.next_eligible_at = now;
-        try auth.write(s, ad, "tick.json", h);
+        try auth.write(s, ad, "tick.json", h.*);
         return emit(out, .{ .api = 1, .status = "idle" });
     }
     const hooks = m.list(v, "hooks");
     if (hooks.len != 1 or m.list(hooks[0], "effects").len != 1) return error.UndeclaredWorkerRequest;
     const req = try std.json.parseFromValueLeaky(review.Request, r.a, val, .{});
     if (!S.digest(req.run_key)) return error.InvalidRunKey;
+    h.last.run_key = req.run_key;
     const rec = try review.admit(s, i, rc, v, runs, jobs, base, req, approved, blocked);
     h.last.status = .review_requested;
     h.last.failures = 0;
-    h.next_eligible_at = now;
-    try auth.write(s, ad, "tick.json", h);
+    try auth.write(s, ad, "tick.json", h.*);
     try emit(out, rec);
 }

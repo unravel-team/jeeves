@@ -13,11 +13,20 @@ const inst = @import("instance.zig");
 fn reason(r: *R, err: anyerror) []const u8 {
     if (r.diagnostic != null) return r.takeDiagnostic(err);
     return switch (err) {
+        error.BeadCreateFailed => "br create failed without a Bead ID",
+        error.WorkerSettingsChanged => "worker program or executable changed; approve worker.request again",
+        error.MissingManifest => "archive does not contain a regular plugin.json at its root",
+        error.InvalidGzipFooter => "archive gzip checksum or size does not match",
+        error.TrailingArchiveData => "unexpected bytes after the archive",
+        error.InvalidTarEnd => "archive is missing its tar end marker",
+        error.InvalidTarAttribute, error.UnsupportedTarSizeOverride => "unsupported or malformed tar metadata",
+        error.WorkerGrantRequired => "worker.request grant required",
+        error.UnknownReviewRequiresInspection => "unknown review receipt requires inspection",
         error.ArchiveLimit => "archive exceeds its size or entry limit",
         error.ArchivePinMismatch, error.ReleasePinMismatch => "SHA-256 digest does not match the operator pin",
         error.PluginAlreadyActive => "plugin ID is already active",
         error.ReleaseIdentityMismatch, error.UpgradeIdentityMismatch => "manifest identity does not match the requested release or ID",
-        else => if (eq(@import("errors.zig").reason(err), "operation failed")) @errorName(err) else @import("errors.zig").reason(err),
+        else => @import("errors.zig").reason(err),
     };
 }
 fn json(r: *R, v: anytype) ![]const u8 {
@@ -27,10 +36,32 @@ fn emit(out: *std.Io.Writer, v: anytype) !void {
     try std.json.Stringify.value(v, .{ .escape_unicode = true }, out);
     try out.writeByte('\n');
 }
+pub fn confirmPackage(r: *R, rc: Rc, v: m.V, files: ?usize) !void {
+    try confirm(r, .{
+        .operation = rc.operation,
+        .id = rc.id,
+        .version = rc.version,
+        .source = rc.source,
+        .digest = rc.digest,
+        .previous_digest = rc.previous_digest,
+        .entry = m.str(v, "entry"),
+        .commands = m.list(v, "commands"),
+        .hooks_and_effects = m.list(v, "hooks"),
+        .prerequisites = m.list(v, "prerequisites"),
+        .file_count = files,
+        .warning = if (rc.digest == null) "Future edits run without another install" else null,
+    });
+}
 pub fn confirm(r: *R, proposal: anytype) !void {
     const tty = Dir.cwd().openFile(r.io, "/dev/tty", .{ .mode = .read_write }) catch return r.fail("plugin mutation requires confirmation on a controlling terminal", .{});
     defer tty.close(r.io);
-    try tty.writeStreamingAll(r.io, try json(r, proposal));
+    var summary: std.Io.Writer.Allocating = .init(r.a);
+    const fields = try r.json(m.V, try json(r, proposal));
+    for (fields.object.keys(), fields.object.values()) |label, value| {
+        try summary.writer.print("{s}: ", .{label});
+        try emit(&summary.writer, value);
+    }
+    try tty.writeStreamingAll(r.io, summary.written());
     try tty.writeStreamingAll(r.io, "\nType yes to confirm: ");
     var buf: [64]u8 = undefined;
     var input = tty.readerStreaming(r.io, &buf);
@@ -113,6 +144,15 @@ fn listing(s: Store) ![]Info {
 }
 fn human(out: *std.Io.Writer, x: Info) !void {
     try out.print("{s} {s} {s}\n", .{ x.receipt.id, x.receipt.version, if (x.problems.len != 0) "unavailable" else if (x.receipt.digest == null) "linked" else if (x.grant != null and (x.grant.?.watch_tick or x.grant.?.worker_request != null)) "enabled" else "installed" });
+    if (x.grant) |g| {
+        try out.print("  grant: watch.tick={any}, worker.request=", .{g.watch_tick});
+        try emit(out, g.worker_request);
+    }
+    if (x.last_tick) |last_| {
+        try out.print("  last_tick: {s} at {s}", .{ @tagName(last_.status), last_.observed_at });
+        if (last_.reason) |why| try out.print(" ({s})", .{why});
+        try out.writeByte('\n');
+    }
     for (x.problems) |p| {
         try out.writeAll("  ");
         try emit(out, p);
@@ -210,7 +250,8 @@ pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writ
         const why = try json(r, reason(r, err));
         const op = try json(r, args[0]);
         const subject = try json(r, if (args.len > 1) args[1] else "");
-        return if (err == error.Usage) r.usage("plugin {s} {s}: {s}", .{ op, subject, why }) else r.fail("plugin {s} {s}: {s}", .{ op, subject, why });
+        const parts = .{ op[1 .. op.len - 1], subject[1 .. subject.len - 1], why[1 .. why.len - 1] };
+        return if (err == error.Usage) r.usage("plugin {s} {s}: {s}", parts) else r.fail("plugin {s} {s}: {s}", parts);
     };
 }
 fn perform(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer) !void {
@@ -218,6 +259,15 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writ
     const is_run = eq(op, "run");
     const machine = !is_run and eq(args[args.len - 1], "--json");
     const a = args[0 .. args.len - @intFromBool(machine)];
+    if (eq(op, "resolve")) {
+        if (home == null or a.len != 4 or !m.name(a[1], true) or !store.digest(a[2]) or (!eq(a[3], "launched") and !eq(a[3], "abandoned"))) return r.usage("expected --home PATH plugin resolve ID RUN_KEY {{launched|abandoned}}", .{});
+        const i = try mainOperator(r, home);
+        var s = try Store.open(r, home, false);
+        defer s.close();
+        const rec = try @import("plugin_review.zig").resolve(s, i, a[1], a[2], eq(a[3], "launched"));
+        if (machine) return emit(out, .{ .id = rec.id, .run_key = rec.run_key, .resolution = a[3] });
+        return out.print("{s} {s}: {s}\n", .{ rec.id, rec.run_key, a[3] });
+    }
     if (eq(op, "enable") or eq(op, "disable")) return grant(r, home, a, out, machine);
     if (eq(op, "link") and a.len == 2) {
         const root = try r.realPath(a[1]);
@@ -231,7 +281,7 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writ
         defer lock.close(r.io);
         if (try s.get(rc.id)) |old| if (old.active) return r.fail("{s} is already active", .{rc.id});
         if (store.within(root, s.root) or store.within(s.root, root)) return r.fail("development directory overlaps registry", .{});
-        try confirm(r, .{ .receipt = rc, .manifest = v, .warning = "Future edits run without another install" });
+        try confirmPackage(r, rc, v, null);
         const approved = try json(r, v);
         if (!eq(try r.realPath(root), root) or !eq(approved, try json(r, try manifest(r, dir, rc)))) return r.fail("package changed during confirmation", .{});
         try s.save(rc);
@@ -329,15 +379,19 @@ pub fn asset(r: *R, command: []const u8, verb: []const u8, qualified: []const u8
     if (rendered.written().len > m.limit) return r.fail("rendered asset exceeds 64 KiB: {s}", .{qualified});
     try out.writeAll(rendered.written());
 }
-fn grant(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer, machine: bool) !void {
-    const enable = eq(args[0], "enable");
-    const tick = args.len >= 3 and eq(args[2], "watch.tick");
-    if (home == null or args.len < 3 or ((!enable or tick) and args.len != 3) or !m.name(args[1], true) or !(tick or eq(args[2], "worker.request"))) return r.usage("expected explicit --home and ID watch.tick or worker.request", .{});
+fn mainOperator(r: *R, home: ?[]const u8) !inst.Instance {
     for (@import("worker_intercom.zig").keys ++ [_][]const u8{"JEEVES_DEPUTY"}) |k| if (r.env.get(k)) |value| {
         if (value.len != 0) return r.fail("grants require the main operator", .{});
     };
     const i = try inst.resolve(r, home);
     if (i.deputy.len != 0) return r.fail("grants require the main operator", .{});
+    return i;
+}
+fn grant(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer, machine: bool) !void {
+    const enable = eq(args[0], "enable");
+    const tick = args.len >= 3 and eq(args[2], "watch.tick");
+    if (home == null or args.len < 3 or ((!enable or tick) and args.len != 3) or !m.name(args[1], true) or !(tick or eq(args[2], "worker.request"))) return r.usage("expected explicit --home and ID watch.tick or worker.request", .{});
+    const i = try mainOperator(r, home);
     var s = try Store.open(r, home, false);
     defer s.close();
     const lock = try s.lock(args[1]);
@@ -389,7 +443,12 @@ fn grant(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer
         .source = rc.source,
         .version = rc.version,
         .execution_host = try @import("intake.zig").hostname(r),
-        .grant = g,
+        .id = g.id,
+        .home = g.home,
+        .digest = g.digest,
+        .watch_tick = g.watch_tick,
+        .worker = g.worker,
+        .worker_request = g.worker_request,
     });
     if (enable and !tick and !review.sameWorker(g.worker.?, review.worker(try inst.resolve(r, home)))) return error.WorkerSettingsChanged;
     try authority.write(s, d, "grant.json", g);

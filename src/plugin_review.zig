@@ -11,14 +11,14 @@ const Dir = std.Io.Dir;
 const S = store.Store;
 const eq = m.eq;
 pub const Request = struct { api: u8, status: enum { review_requested }, run_key: []const u8 };
-pub const Receipt = struct { api: u8, id: []const u8, digest: []const u8, run_key: []const u8, phase: enum { intent, launched, unknown, closed }, bead: ?[]const u8, worker_id: ?[]const u8 };
+pub const Receipt = struct { api: u8, id: []const u8, digest: []const u8, run_key: []const u8, phase: enum { intent, launched, unknown, closed }, bead: ?[]const u8, worker_id: ?[]const u8, confirmed: bool = false };
 fn filename(s: S, key: []const u8) ![]const u8 {
     if (!store.digest(key)) return error.InvalidRunKey;
     return std.mem.concat(s.r.a, u8, &.{ key, ".json" });
 }
 fn load(s: S, runs: Dir, id: []const u8, key: []const u8) !?Receipt {
     const rec = (try auth.readFile(s, runs, try filename(s, key), Receipt)) orelse return null;
-    if ((rec.phase == .launched or rec.phase == .closed) and (rec.worker_id == null or rec.bead == null)) return error.InvalidRunReceipt;
+    if ((rec.phase == .launched or (rec.phase == .closed and !rec.confirmed)) and (rec.worker_id == null or rec.bead == null)) return error.InvalidRunReceipt;
     if (rec.api != 1 or !store.digest(rec.digest) or !eq(id, rec.id) or !eq(key, rec.run_key)) return error.InvalidRunReceipt;
     return rec;
 }
@@ -30,7 +30,7 @@ fn persist(s: S, runs: Dir, rec: Receipt) !void {
     try auth.write(s, runs, try filename(s, rec.run_key), rec);
 }
 const Job = struct { state: []const u8, br: []const u8, events: []const u8, coordinator: []const u8, workspace: []const u8, notified: bool = false };
-fn coordinatorEvents(i: Instance, name: []const u8) ![]const u8 {
+pub fn coordinatorEvents(i: Instance, name: []const u8) ![]const u8 {
     if (eq(name, i.main_name)) return i.state("events.jsonl");
     const prefix = try std.mem.concat(i.r.a, u8, &.{ i.main_name, "-" });
     if (!std.mem.startsWith(u8, name, prefix)) return error.UnknownReviewCoordinator;
@@ -113,6 +113,27 @@ pub fn snapshot(s: S, i: Instance, runs: Dir, jobs: Dir, id: []const u8, dest: D
     }
     return blocked;
 }
+pub fn resolve(s: S, i: Instance, id: []const u8, key: []const u8, launched: bool) !Receipt {
+    var ad = try auth.directory(s, id, false);
+    defer ad.close(s.r.io);
+    const guard = std.Io.File{ .handle = ad.handle, .flags = .{ .nonblocking = false } };
+    if (!try guard.tryLock(s.r.io, .exclusive)) return s.r.fail("plugin check busy", .{});
+    var runs = try auth.private(s, ad, "runs", false);
+    defer runs.close(s.r.io);
+    var rec = (try load(s, runs, id, key)) orelse return s.r.fail("no receipt for this run key", .{});
+    if (rec.phase != .unknown) return s.r.fail("only unknown receipts can be resolved", .{});
+    try @import("plugins.zig").confirm(s.r, .{ .operation = "resolve", .home = i.root, .receipt = rec, .resolution = if (launched) "launched" else "abandoned" });
+    if (launched) {
+        rec.confirmed = true;
+        rec.worker_id = try workerName(s, rec);
+        rec.phase = if (rec.bead != null) .launched else .closed;
+        try persist(s, runs, rec);
+    } else {
+        try runs.deleteFile(s.r.io, try filename(s, key));
+        try auth.sync(s, runs);
+    }
+    return rec;
+}
 pub fn worker(i: Instance) auth.Worker {
     const program = i.config.agents.worker.program;
     return .{ .program = program, .executable = @import("agents.zig").executable(i.config, program) };
@@ -161,15 +182,25 @@ pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, runs: Dir, jobs: Dir,
     var rec = Receipt{ .api = 1, .id = rc.id, .digest = rc.digest.?, .run_key = req.run_key, .phase = .intent, .bead = null, .worker_id = null };
     try auth.write(s, jobs, try filename(s, rec.run_key), job);
     try persist(s, runs, rec);
-    errdefer if (rec.phase == .intent) {
+    var rejected = false;
+    errdefer if (!rejected and rec.phase == .intent) {
         rec.phase = .unknown;
         persist(s, runs, rec) catch {};
     };
-    const issue = try r.json(struct { id: []const u8 }, try fresh.command(fresh.config.tools.br, &.{ "create", try std.mem.concat(r.a, u8, &.{ "Plugin review: ", rc.id }), "--type", "task", "--status", "in_progress", "--labels", try std.mem.concat(r.a, u8, &.{ "job:", rc.id }), "--description", data, "--json" }));
-    if (issue.id.len == 0) return error.AmbiguousBead;
-    rec.bead = issue.id;
+    const result = try @import("process.zig").captureBounded(r, fresh.root, &.{ fresh.config.tools.br, "create", try std.mem.concat(r.a, u8, &.{ "Plugin review: ", rc.id }), "--type", "task", "--status", "in_progress", "--labels", try std.mem.concat(r.a, u8, &.{ "job:", rc.id }), "--description", data, "--json" }, 30, .limited(65536));
+    const issue = r.json(struct { id: []const u8 }, result.stdout) catch null;
+    if (result.term == .exited and result.term.exited != 0 and (issue == null or issue.?.id.len == 0)) {
+        try runs.deleteFile(r.io, try filename(s, rec.run_key));
+        try auth.sync(s, runs);
+        rejected = true;
+        return error.BeadCreateFailed;
+    }
+    if (issue == null or result.term != .exited) return error.AmbiguousBead;
+    if (issue.?.id.len == 0) return error.AmbiguousBead;
+    rec.bead = issue.?.id;
     try persist(s, runs, rec);
-    const w = try workers.launch(fresh, .{ .name = try workerName(s, rec), .task = issue.id, .cwd = g.workspace, .brief = try r.path(&.{ rc.root, asset }), .prompt = prompt, .review = .{ .persona = g.persona, .coordinator = g.coordinator } });
+    if (!result.term.success()) return error.AmbiguousBead;
+    const w = try workers.launch(fresh, .{ .name = try workerName(s, rec), .task = issue.?.id, .cwd = g.workspace, .brief = try r.path(&.{ rc.root, asset }), .prompt = prompt, .review = .{ .persona = g.persona, .coordinator = g.coordinator } });
     rec.phase = .launched;
     rec.worker_id = w.name;
     try persist(s, runs, rec);

@@ -357,6 +357,7 @@ esac
         br, rex = self.home / 'br', self.home / 'rex'
         br.write_text("""#!/bin/sh
 case "$1" in
+create) if [ -f "$HOME/fail-create" ]; then exit 1; fi; echo bead >> "$HOME/effects"; echo '{"id":"job-1"}';;
 list) echo '[{"z":{"b":2,"a":1},"a":0}]';;
 show) if [ -f "$HOME/closed" ]; then echo '[{"id":"job-1","status":"closed"}]'; else echo '[{"id":"job-1","status":"open"}]'; fi;;
 create) echo bead >> "$HOME/effects"; echo '{"id":"job-1"}';;
@@ -471,7 +472,7 @@ cat "$HOME/result"
             run_key=key,
         )
         result.write_text(json.dumps(req))
-        self.assertIn(b'WorkerGrantRequired', self.call(*check, code=1))
+        self.assertIn(b'worker.request grant required', self.call(*check, code=1))
         self.approve(
             '--home',
             instance,
@@ -508,6 +509,10 @@ cat "$HOME/result"
         config_dir = instance / 'config/plugins'
         config_dir.mkdir()
         (config_dir / (self.id + '.json')).write_text('{"sources": {}}')
+        fail = self.home / 'fail-create'
+        fail.touch()
+        self.assertIn(b'br create failed', self.call(*check, code=1))
+        fail.unlink()
         receipt = json.loads(self.call(*check))
         self.assertEqual('launched', receipt['phase'])
         self.assertEqual(receipt, json.loads(self.call(*check)))
@@ -535,11 +540,17 @@ cat "$HOME/result"
         self.assertEqual('unknown', json.loads(self.call(*check))['phase'])
         self.assertEqual(['bead', 'tab'], (self.home / 'effects').read_text().splitlines())
         result.write_text(json.dumps(dict(req, run_key='b' * 64)))
-        self.assertIn(b'UnknownReviewRequiresInspection', self.call(*check, code=1))
+        self.assertIn(b'unknown review receipt', self.call(*check, code=1))
+        resolve = ('--home', instance, 'plugin', 'resolve', self.id, key)
+        self.assertIn(b'controlling terminal', self.call(*resolve, 'launched', code=1))
+        self.approve(*resolve, 'launched')
+        self.assertEqual('closed', json.loads(durable.read_text())['phase'])
+        durable.write_text(json.dumps(dict(receipt, phase='unknown', bead=None, worker_id=None)))
+        self.assertEqual('abandoned', json.loads(self.approve(*resolve, 'abandoned', '--json'))['resolution'])
+        self.assertFalse(durable.exists())
         tree = Path(json.loads(self.call('plugin', 'info', self.id, '--json'))['receipt']['root'])
         self.approve('plugin', 'remove', self.id)
         self.assertTrue((tree / 'bin/inventory').is_file())
-        self.assertTrue(durable.is_file())
         time.sleep(1)
         self.assertFalse((self.home / 'leaked').exists())
 
@@ -716,6 +727,17 @@ echo '{"api":1,"status":"idle"}'
             self.assertEqual(['run'], (self.home / (name + '.calls')).read_text().splitlines())
             last = history(name)
             self.assertEqual(('failed', 1), (last['status'], last['failures']))
+        events = [json.loads(line) for line in (state / 'events.jsonl').read_text().splitlines()]
+        failures = [e for e in events if e.get('event') == 'plugin-tick-failed']
+        self.assertCountEqual(['slow', 'crash', 'large', 'invalid'], [e['id'] for e in failures])
+        why = history('crash')['reason']
+        for command in [('plugin', 'info', 'crash'), ('doctor',)]:
+            process = subprocess.run([BIN, *map(str, (*cli, *command))], env=self.env,
+                                     cwd=self.home, capture_output=True, timeout=10)
+            report = process.stdout.decode()
+            self.assertIn('grant: watch.tick=true', report)
+            self.assertIn('last_tick: failed', report)
+            self.assertIn(why, report)
         self.assertEqual('idle', history('healthy')['status'])
         self.assertGreater(len((self.home / 'healthy.calls').read_text().splitlines()), 1)
         self.assertEqual(set(enabled), {p.stem for p in self.home.glob('*.calls')})
@@ -759,6 +781,8 @@ echo '{"api":1,"status":"idle"}'
                 source = self.archive('1.0.0', [(path, kind, b'')])
                 err = self.call('plugin', 'install', *source, code=1)
                 self.assertNotIn(b'controlling terminal', err)
+                if kind in (tarfile.REGTYPE, tarfile.SYMTYPE):
+                    self.assertIn(path.encode(), err)
                 self.assertEqual([], json.loads(self.call('plugin', 'list', '--json')))
 
     def test_bad_manifest_before_confirmation(self):
@@ -766,7 +790,7 @@ echo '{"api":1,"status":"idle"}'
         for change in ({'id': 'a-b'}, {'entry': '../run'}, {'version': '01.2.3'}, {'extra': 1}, {'prompts': None}, {'api': '1'}, {'description': '\u001b'}, {'description': [65]}, {'commands': [{'name': 'tick', 'role': 'main', 'home': 'required', 'mode': 'watch.tick'}]}, {'skills': [{'name': 'x', 'file': 'a'}] * 2}):
             with self.subTest(change=change):
                 self.manifest.write_text(json.dumps(dict(json.loads(original), **change)))
-                self.assertIn(b'plugin.json', self.call('plugin', 'link', self.pkg, code=1))
+                self.assertIn(next(iter(change)).encode(), self.call('plugin', 'link', self.pkg, code=1))
         for raw in (original.encode()+b'{}', b'\xff', original.encode()+b' '*(64*1024)):
             self.manifest.write_bytes(raw)
             self.assertIn(b'plugin.json', self.call('plugin', 'link', self.pkg, code=1))

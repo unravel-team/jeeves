@@ -219,9 +219,7 @@ pub fn register(r: *R, home: ?[]const u8, source: []const u8, pin: []const u8, u
     try writeTree(r, d, nodes);
     _ = try m.load(r, d);
     const rc = store.Receipt{ .id = id, .operation = if (upgrade != null) .upgrade else .install, .version = version, .source = src, .root = try r.path(&.{ s.root, id, pin }), .digest = pin, .previous_digest = previous };
-    var files: std.ArrayList([]const u8) = .empty;
-    for (nodes.values()) |n| try files.append(r.a, n.path);
-    try @import("plugins.zig").confirm(r, .{ .receipt = rc, .previous = old, .files = files.items, .manifest = v });
+    try @import("plugins.zig").confirmPackage(r, rc, v, nodes.count());
     var parent = try store.sub(r, s.dir, id, true);
     defer parent.close(r.io);
     s.dir.renamePreserve(stage, parent, pin, r.io) catch |err| switch (err) {

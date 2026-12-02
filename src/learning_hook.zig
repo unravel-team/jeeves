@@ -53,7 +53,7 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
             if (receipt.api != 1 or !eq(receipt.run_key, f.run_key) or !eq(receipt.id, t.id)) return error.InvalidRunReceipt;
             switch (receipt.phase) {
                 .launched, .closed => {
-                    if (receipt.worker_id == null or receipt.bead == null or receipt.worker_id.?.len == 0 or receipt.bead.?.len == 0) return error.InvalidRunReceipt;
+                    if (!receipt.confirmed and (receipt.worker_id == null or receipt.bead == null or receipt.worker_id.?.len == 0 or receipt.bead.?.len == 0)) return error.InvalidRunReceipt;
                     p.processed = f.until;
                     p.frozen = null;
                     try state.atomicJSON(r, progress, p);

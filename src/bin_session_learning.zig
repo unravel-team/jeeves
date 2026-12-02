@@ -56,7 +56,11 @@ fn run(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
         return out.writeByte('\n');
     }
     if (!eql(u8, args[0], "extract")) return r.usage("session-learning requires check or extract", .{});
+    return extract(r, args, out);
+}
+fn extract(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
     var o: session_extract.Options = .{};
+    var excluded_ids: std.array_list.Managed([]const u8) = .init(r.a);
     var excluded: std.array_list.Managed([]const u8) = .init(r.a);
     var n: usize = 1;
     while (n < args.len) : (n += 1) {
@@ -77,6 +81,8 @@ fn run(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
         };
         if (eql(u8, key, "exclude-cwd")) {
             try excluded.append(value);
+        } else if (eql(u8, key, "exclude-session")) {
+            try excluded_ids.append(value);
         } else if (eql(u8, key, "max-message-chars")) {
             o.max_message_chars = std.fmt.parseInt(i64, value, 0) catch return r.usage("invalid integer for --max-message-chars: {s}", .{value});
         } else if (eql(u8, key, "since")) {
@@ -96,10 +102,19 @@ fn run(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
         } else return r.usage("unknown flag --{s}", .{key});
     }
     o.exclude_cwd = excluded.items;
+    o.exclude_sessions = excluded_ids.items;
     try std.json.Stringify.value(try session_extract.run(r, o), .{}, out);
     try out.writeByte('\n');
 }
 
+fn pluginRun(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
+    if (args.len > 0 and eql(u8, args[0], "extract")) return extract(r, args, out);
+    if (args.len == 2 and eql(u8, args[0], "hook") and eql(u8, args[1], "watch.tick")) return @import("learning_hook.zig").run(r, out);
+    return r.usage("expected extract or hook watch.tick", .{});
+}
+pub fn pluginMain(init: std.process.Init) void {
+    @import("entry.zig").main(init, "session_learning", pluginRun);
+}
 pub fn main(init: std.process.Init) void {
     @import("entry.zig").main(init, "jeeves-session-learning", run);
 }

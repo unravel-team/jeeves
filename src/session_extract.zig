@@ -10,7 +10,7 @@ const transcript = @import("transcript.zig");
 const string = transcript.string;
 const field = transcript.field;
 const text = transcript.text;
-pub const Options = struct { since: []const u8 = "", until: []const u8 = "", out: []const u8 = "", pi_root: []const u8 = "", claude_root: []const u8 = "", claude_live: []const u8 = "", agy_root: []const u8 = "", exclude_cwd: [][]const u8 = &.{}, max_message_chars: i64 = 8000 };
+pub const Options = struct { since: []const u8 = "", until: []const u8 = "", out: []const u8 = "", pi_root: []const u8 = "", claude_root: []const u8 = "", claude_live: []const u8 = "", agy_root: []const u8 = "", exclude_cwd: [][]const u8 = &.{}, exclude_sessions: []const []const u8 = &.{}, max_message_chars: i64 = 8000 };
 const Message = struct { line: usize, role: []const u8, timestamp: []const u8, text: []const u8, truncated: bool };
 const Row = struct {
     source: []const u8 = "",
@@ -288,7 +288,7 @@ fn readSession(r: *Runtime, path: []const u8, source: []const u8, since: i128, u
     }
     return .{ .row = row, .messages = messages.items };
 }
-fn walk(r: *Runtime, root: []const u8, path: []const u8, source: []const u8, live: std.StringHashMap(void), o: Options, since: i128, until: i128, digests: bool, rows: *std.array_list.Managed(Row)) anyerror!void {
+fn walk(r: *Runtime, root: []const u8, path: []const u8, source: []const u8, live: std.StringHashMap(void), excluded: std.StringHashMap(void), o: Options, since: i128, until: i128, digests: bool, rows: *std.array_list.Managed(Row)) anyerror!void {
     const st = try std.Io.Dir.cwd().statFile(r.io, path, .{ .follow_symlinks = false });
     if (st.kind == .directory) {
         var dir = try std.Io.Dir.cwd().openDir(r.io, path, .{ .iterate = true });
@@ -297,10 +297,11 @@ fn walk(r: *Runtime, root: []const u8, path: []const u8, source: []const u8, liv
         var entries: std.array_list.Managed([]const u8) = .init(r.a);
         while (try it.next(r.io)) |entry| try entries.append(try r.a.dupe(u8, entry.name));
         std.mem.sort([]const u8, entries.items, {}, @import("vcs.zig").less);
-        for (entries.items) |name| try walk(r, root, try r.path(&.{ path, name }), source, live, o, since, until, digests, rows);
+        for (entries.items) |name| try walk(r, root, try r.path(&.{ path, name }), source, live, excluded, o, since, until, digests, rows);
         return;
     }
     if (st.kind != .file or !std.mem.endsWith(u8, path, ".jsonl") or st.mtime.nanoseconds < since) return;
+    if (@import("learning_activity.zig").sessionPath(path, excluded)) return;
     const base = std.fs.path.basename(path);
     if (std.mem.eql(u8, source, "agy") and !std.mem.eql(u8, base, "transcript.jsonl")) return;
     const stem = if (std.mem.eql(u8, source, "agy")) (agyConversationID(path) orelse base[0 .. base.len - 6]) else base[0 .. base.len - 6];
@@ -349,6 +350,8 @@ fn scan(r: *Runtime, options: Options, digests: bool) !Counts {
     } else null;
     defer if (held) |file| file.close(r.io);
     var live = std.StringHashMap(void).init(r.a);
+    var excluded = std.StringHashMap(void).init(r.a);
+    for (o.exclude_sessions) |id| try excluded.put(id, {});
     if (o.claude_live.len > 0) {
         const dirpath = try absolute(r, o.claude_live);
         var dir = std.Io.Dir.cwd().openDir(r.io, dirpath, .{ .iterate = true }) catch |err| switch (err) {
@@ -371,7 +374,7 @@ fn scan(r: *Runtime, options: Options, digests: bool) !Counts {
         if (source_root.len == 0) continue;
         // Resolve the configured root, but keep descendant symlinks out of the walk.
         const root = try std.Io.Dir.cwd().realPathFileAlloc(r.io, try absolute(r, source_root), r.a);
-        try walk(r, root, root, source, live, o, since, until, digests, &rows);
+        try walk(r, root, root, source, live, excluded, o, since, until, digests, &rows);
     }
     std.mem.sort(Row, rows.items, {}, struct {
         fn less(_: void, a: Row, b: Row) bool {

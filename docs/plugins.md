@@ -149,6 +149,10 @@ Keep first-party sources under `plugins/spring_cleaning/` and `plugins/session_l
 
 To build spring inventory from this repository, run `zig build spring-cleaning`. From a local terminal, run `jeeves plugin link zig-out/plugins/spring_cleaning`. To inspect the package without running it, use `jeeves plugin info spring_cleaning --json`. This build target does not change the standalone 1.x installer.
 
+For learning, run `zig build session-learning`. The package appears in `zig-out/plugins/session_learning`. A development link supports `extract`, but not `check`. To try `check`, archive the package contents and install the archive with its SHA-256 pin. Set up `config/plugins/session_learning.json` in the selected home. Use the standalone job's source and policy fields, but choose `initial_since` explicitly. The package does not use `session_label`. Core chooses the terminal group. Use the `worker.request` grant to approve the workspace, worker prompt, coordinator, and persona. Then run `jeeves --home PATH plugin run session_learning check`. This command does not enable a watcher.
+
+A gap longer than half an extra polling interval (at most 15 minutes between observations) starts a new quiet period. If a window has an ambiguous receipt, inspect the review Bead and terminal before taking further action. Core keeps old package trees even after removal. This lets a worker finish with the extractor that it started with.
+
 Keep a separate shell fixture under `tests/fixtures/plugins/` that uses only this document. For a local smoke test, use the example manifest with an optional-home, any-role command and no skills. Make `bin/inventory` executable with these contents:
 
 ```sh

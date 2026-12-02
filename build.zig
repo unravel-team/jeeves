@@ -49,6 +49,13 @@ pub fn build(b: *std.Build) void {
     learning_module.addOptions("build_options", options);
     const learning_exe = b.addExecutable(.{ .name = "jeeves-session-learning", .root_module = learning_module });
     b.installArtifact(learning_exe);
+    const learning_package = b.step("session-learning", "Build the linkable session_learning package in zig-out/plugins");
+    const learning_root = "plugins/session_learning/";
+    const entry_module = b.createModule(.{ .root_source_file = b.path(learning_root ++ "main.zig"), .target = target, .optimize = optimize, .strip = strip });
+    entry_module.addImport("learning", learning_module);
+    const learning_entry = b.addExecutable(.{ .name = "learning", .root_module = entry_module });
+    learning_package.dependOn(&b.addInstallArtifact(learning_entry, .{ .dest_dir = .{ .override = .{ .custom = learning_root ++ "bin" } } }).step);
+    inline for (.{ "plugin.json", "prompts/review.md" }) |asset| learning_package.dependOn(&b.addInstallFile(b.path(learning_root ++ asset), learning_root ++ asset).step);
 
     // Zig's unused-variable, type, and other static diagnostics are errors.
     // Compile without installing an artifact during normal checks.
@@ -57,6 +64,7 @@ pub fn build(b: *std.Build) void {
     check.dependOn(&spring_exe.step);
     check.dependOn(&inventory.step);
     check.dependOn(&learning_exe.step);
+    check.dependOn(&learning_entry.step);
     const unit = b.addTest(.{ .root_module = module });
     check.dependOn(&unit.step);
 
@@ -140,6 +148,7 @@ pub fn build(b: *std.Build) void {
     const plugins = b.addSystemCommand(&.{ "python3", "scripts/test-plugins.py" });
     plugins.addArtifactArg(exe);
     plugins.addArtifactArg(inventory);
+    plugins.addArtifactArg(learning_entry);
     tests.dependOn(&plugins.step);
     const maintenance = b.addSystemCommand(&.{"./scripts/test-maintenance.py"});
     maintenance.setEnvironmentVariable("TMPDIR", scratch);

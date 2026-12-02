@@ -27,6 +27,9 @@ pub const Config = struct {
 };
 fn config(i: Instance) !Config {
     const path = try i.r.path(&.{ i.root, "config/session-learning.json" });
+    return loadConfig(i, path, false);
+}
+pub fn loadConfig(i: Instance, path: []const u8, plugin: bool) !Config {
     var c = i.r.json(Config, try i.r.readRequired(path)) catch |err| return i.r.fail("decode {s}: {s}", .{ path, i.r.diagnostic orelse @import("errors.zig").reason(err) });
     if (!c.enabled) return c;
     inline for (.{ "workspace", "output_dir", "rem_skill_path", "local_policy", "global_policy" }) |name| {
@@ -36,7 +39,7 @@ fn config(i: Instance) !Config {
     inline for (.{ "pi", "claude", "claude_live", "agy" }) |name| if (@field(c.sources, name).len > 0) {
         @field(c.sources, name) = try @import("instance.zig").resolvePath(i.r, i.root, @field(c.sources, name));
     };
-    if (c.session_label.len == 0 or c.coordinator.len == 0 or c.persona.len == 0 or c.tools.rem.len == 0 or c.global_policy_sha256.len == 0 or (c.sources.pi.len == 0 and c.sources.claude.len == 0 and c.sources.agy.len == 0)) return i.r.fail("session-learning requires session_label, coordinator, persona, tools.rem, policy hash and source roots", .{});
+    if ((!plugin and c.session_label.len == 0) or c.coordinator.len == 0 or c.persona.len == 0 or c.tools.rem.len == 0 or c.global_policy_sha256.len == 0 or (c.sources.pi.len == 0 and c.sources.claude.len == 0 and c.sources.agy.len == 0)) return i.r.fail("session-learning requires session_label, coordinator, persona, tools.rem, policy hash and source roots", .{});
     if (std.mem.indexOfScalar(u8, c.tools.rem, '/') != null) c.tools.rem = try @import("instance.zig").resolvePath(i.r, i.root, c.tools.rem);
     _ = @import("rfc3339.zig").timestamp(c.initial_since) catch return i.r.fail("session-learning.initial_since must be RFC3339", .{});
     c.workspace = try @import("instance.zig").canonicalFuture(i.r, c.workspace);
@@ -44,7 +47,7 @@ fn config(i: Instance) !Config {
     if (vcs.contained(i.root, c.output_dir)) return i.r.fail("session-learning.output_dir must be outside the coordination instance", .{});
     return c;
 }
-fn preflight(i: Instance, c: Config) !void {
+pub fn preflight(i: Instance, c: Config) !void {
     for ([_][]const u8{ "workspace policy", "rem skill" }, [_][]const u8{ c.local_policy, c.rem_skill_path }) |name, path| {
         const st = std.Io.Dir.cwd().statFile(i.r.io, path, .{}) catch return i.r.fail("{s} missing or not regular", .{name});
         if (st.kind != .file) return i.r.fail("{s} missing or not regular", .{name});

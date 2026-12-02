@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 import errno
+from datetime import datetime, timedelta, timezone
 import json
 import hashlib
 import io
@@ -19,6 +20,7 @@ import unittest
 
 BIN = str(Path(sys.argv.pop(1)).resolve())
 INVENTORY = Path(sys.argv.pop(1)).resolve()
+LEARNING = Path(sys.argv.pop(1)).resolve()
 FIXTURE = Path(__file__).resolve().parents[1] / 'tests/fixtures/plugins/shell'
 
 
@@ -119,6 +121,46 @@ class Plugins(unittest.TestCase):
         self.assertTrue(history.is_dir())
         self.env['JEEVES_WORKER_NAME'] = 'worker'
         self.assertIn(b'main operator', self.call(*args, code=1))
+
+    def test_learning_freezes_window_until_proven_launch(self):
+        pkg = self.home/'session_learning'
+        shutil.copytree(FIXTURE.parents[3]/'plugins/session_learning', pkg)
+        (pkg/'bin').mkdir(); shutil.copy2(LEARNING, pkg/'bin/learning')
+        self.approve('plugin', 'link', pkg)
+        instance, state, src, receipts, workspace = [self.home/n for n in ('instance', 'state', 'sessions', 'receipts', 'workspace')]
+        for path in (state, src, receipts, workspace, instance/'config/plugins'): path.mkdir(mode=0o700, parents=True)
+        since = '2025-01-01T00:00:00Z'
+        args = ('plugin', 'run', 'session_learning', 'extract', '--since', since, '--until', '2025-01-02T00:00:00Z', '--out', self.home/'extract', '--pi-root', src)
+        self.assertEqual(0, json.loads(self.call(*args))['files'])
+        # A controllable br fixture supplies only pending review IDs. The workspace is a real, clean repository.
+        br = self.home/'br'; br.write_text('#!/bin/sh\nif [ -f "$HOME/pending" ]; then echo \'[{"id":"job-1"}]\'; else echo \'[]\'; fi\n'); br.chmod(0o700)
+        for args in (['init','-q'], ['-c','user.name=Synthetic','-c','user.email=synthetic@example.invalid','commit','-q','--allow-empty','-m','initial']):
+            subprocess.run(['git', *args],cwd=workspace,env=self.env,check=True)
+        (instance/'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(state), tools=dict(br=str(br)), repositories=dict(root=str(workspace)))))
+        config = instance/'config/plugins/session_learning.json'; act=self.home/'projection.json'; policy=self.home/'policy'; policy.write_text('reviewed policy')
+        empty=hashlib.sha256(b'').hexdigest(); act.write_text(json.dumps(dict(api=1, coordinator_ids=['manager'], watchdog_ids=['watchdog'], beads_digest=empty, inbox_digest=empty)))
+        env = dict(self.env, JEEVES_HOME=str(instance),JEEVES_PLUGIN_ACTIVITY=str(act), JEEVES_PLUGIN_STATE=str(state), JEEVES_PLUGIN_CONFIG=str(config), JEEVES_PLUGIN_RECEIPTS=str(receipts))
+        def tick(minutes, code=0):
+            stamp=(datetime(2025,1,1,tzinfo=timezone.utc)+timedelta(minutes=minutes)).strftime('%Y-%m-%dT%H:%M:%SZ')
+            msg=dict(api=1,id='session_learning',hook='watch.tick',invocation_id='0'*32,home=str(instance),observed_at=stamp)
+            p=subprocess.run([LEARNING,'hook','watch.tick'],cwd=instance,env=env,input=json.dumps(msg).encode(),capture_output=True,timeout=5)
+            self.assertEqual(code,p.returncode,p.stderr); return json.loads(p.stdout) if not code else p.stderr
+        idle=dict(api=1,status='idle'); self.assertEqual(idle,tick(0)); config.write_text('{"enabled":false}'); self.assertEqual(idle,tick(0))
+        settings=dict(enabled=True,workspace=str(workspace),output_dir=str(self.home/'private'),rem_skill_path=str(policy),local_policy=str(policy),global_policy=str(policy),global_policy_sha256=hashlib.sha256(policy.read_bytes()).hexdigest(),sources=dict(pi=str(src)),tools=dict(rem='rem'),coordinator='manager',persona='learning',initial_since=since)
+        config.write_text(json.dumps(settings)); session=dict(timestamp='2025-01-01T00:01:00Z',message=dict(role='user',content='test evidence'))
+        (src/'manager.jsonl').write_text(json.dumps(session)+'\n')
+        for n in range(0,121,10): self.assertEqual(idle,tick(n))
+        self.assertIn('2025-01-01T02:00:00Z',(state/'skips.jsonl').read_text()); self.assertFalse((state/'events.jsonl').exists())
+        session['timestamp']='2025-01-01T02:01:00Z'; (src/'user.jsonl').write_text(json.dumps(session)+'\n'); (self.home/'pending').touch()
+        for n in range(130,251,10): self.assertEqual(idle,tick(n))
+        (self.home/'pending').unlink(); policy.write_text('changed'); self.assertIn(b'global policy changed',tick(251,code=1)); policy.write_text('reviewed policy')
+        for n in range(260,380,10): self.assertEqual(idle,tick(n))
+        req=tick(380); self.assertEqual('review_requested',req['status']); self.assertEqual(req,tick(381)); frozen=json.loads((state/req['input_ref']).read_text()); self.assertEqual('2025-01-01T02:00:00Z',frozen['since'])
+        key=hashlib.sha256(json.dumps([str(workspace),frozen['since'],frozen['until']],separators=(',',':')).encode()).hexdigest(); self.assertEqual(key,req['run_key'])
+        rec=dict(api=1,id='session_learning',digest='0'*64,run_key=key,bead='job-1',worker_id=None); file=receipts/(key+'.json')
+        for phase in ('intent','unknown'):
+            file.write_text(json.dumps(dict(rec,phase=phase))); self.assertEqual(idle,tick(382)); file.unlink(); self.assertEqual(req,tick(383))
+        file.write_text(json.dumps(dict(rec,phase='launched',worker_id='review-1'))); self.assertEqual(idle,tick(384)); self.assertEqual(frozen['until'],json.loads((state/'progress.json').read_text())['processed'])
 
     def test_passive_assets_and_owned_loaders(self):
         self.pkg = self.pkg.rename(self.pkg.with_name('fixture-{{home}}'))

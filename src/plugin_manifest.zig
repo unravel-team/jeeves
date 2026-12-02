@@ -22,15 +22,7 @@ pub fn path(s: []const u8) bool {
     }
     return true;
 }
-pub fn version(s: []const u8) bool {
-    var it = std.mem.splitScalar(u8, s, '.');
-    for (0..3) |_| {
-        const n = it.next() orelse return false;
-        if (n.len == 0 or (n.len > 1 and n[0] == '0')) return false;
-        for (n) |c| if (!std.ascii.isDigit(c)) return false;
-    }
-    return it.next() == null;
-}
+pub const version = @import("release_info.zig").isVersion;
 pub fn newer(s: []const u8, old: []const u8) bool {
     var a = std.mem.splitScalar(u8, s, '.');
     var b = std.mem.splitScalar(u8, old, '.');
@@ -165,6 +157,15 @@ pub fn load(r: *R, root: Dir) !V {
     for ([_][]const u8{ "skills", "prompts" }) |k| for (list(v, k)) |x| {
         _ = try text(r, root, str(x, "file"));
     };
+    for (list(v, "prerequisites")) |x| {
+        if (!eq(str(x, "kind"), "file")) continue;
+        const p = str(x, "value");
+        const prereq = file(r, root, p) catch |err| switch (err) {
+            error.FileNotFound => continue,
+            else => return r.failPath("check prerequisite", p, err),
+        };
+        prereq.close(r.io);
+    }
     if (v.object.get("config_example")) |x| {
         const config = try std.json.parseFromSliceLeaky(V, r.a, try text(r, root, x.string), .{});
         if (config != .object) return bad(r, "config_example");

@@ -7,7 +7,7 @@ const Dir = std.Io.Dir;
 const eq = m.eq;
 pub const Receipt = struct { api: u8 = 1, operation: enum { install, upgrade, link, remove }, id: []const u8, version: []const u8, source: []const u8, root: []const u8, digest: ?[]const u8 = null, previous_digest: ?[]const u8 = null, active: bool = true };
 pub fn within(child: []const u8, parent: []const u8) bool {
-    return eq(child, parent) or (std.mem.startsWith(u8, child, parent) and (eq(parent, "/") or child[parent.len] == '/'));
+    return @import("vcs.zig").contained(parent, child);
 }
 fn checked(r: *R, d: Dir) !void {
     var st: std.c.Stat = undefined;
@@ -25,16 +25,19 @@ pub const Store = struct {
     root: []const u8,
     dir: Dir,
     receipts: Dir,
+    project: ?[]const u8,
     pub fn open(r: *R, home: ?[]const u8, create: bool) !Store {
         const login = r.env.get("HOME") orelse return r.fail("plugin registry requires HOME", .{});
         if (!std.fs.path.isAbsolute(login)) return r.fail("plugin registry requires absolute HOME", .{});
         const base = try r.realPath(login);
         const root = try r.path(&.{ base, ".local/share/jeeves/plugins" });
+        var project: ?[]const u8 = null;
         if (home orelse r.env.get("JEEVES_HOME")) |selection| {
             const i = try @import("instance.zig").resolve(r, selection);
             if (within(root, i.root) or within(i.root, root)) return r.fail("registry overlaps selected home", .{});
             if (i.config.repositories.root.len != 0) {
                 const repo = try @import("instance.zig").canonicalFuture(r, try @import("instance.zig").resolvePath(r, i.root, i.config.repositories.root));
+                project = repo;
                 if (within(root, repo) or within(repo, root)) return r.fail("registry overlaps selected repository", .{});
             }
         }
@@ -45,7 +48,7 @@ pub const Store = struct {
             dir.close(r.io);
             dir = next;
         }
-        return .{ .r = r, .root = root, .dir = dir, .receipts = try sub(r, dir, ".receipts", create) };
+        return .{ .r = r, .root = root, .project = project, .dir = dir, .receipts = try sub(r, dir, ".receipts", create) };
     }
     pub fn close(s: *Store) void {
         s.receipts.close(s.r.io);
@@ -69,7 +72,16 @@ pub const Store = struct {
             else => return e,
         };
         if (st.kind != .file or st.permissions.toMode() & 0o077 != 0) return error.UnsafeReceipt;
-        const rc = try std.json.parseFromSliceLeaky(Receipt, s.r.a, try m.text(s.r, s.receipts, k), .{});
+        const object = try std.json.parseFromSliceLeaky(m.V, s.r.a, try m.text(s.r, s.receipts, k), .{});
+        if (object != .object or object.object.count() != 9) return error.InvalidReceipt;
+        inline for (.{ "operation", "id", "version", "source", "root" }) |field| if ((object.object.get(field) orelse return error.InvalidReceipt) != .string) return error.InvalidReceipt;
+        inline for (.{ "digest", "previous_digest" }) |field| {
+            const val = object.object.get(field) orelse return error.InvalidReceipt;
+            if (val != .null and (val != .string or !digest(val.string))) return error.InvalidReceipt;
+        }
+        if ((object.object.get("api") orelse return error.InvalidReceipt) != .integer or (object.object.get("active") orelse return error.InvalidReceipt) != .bool) return error.InvalidReceipt;
+        const rc = try std.json.parseFromValueLeaky(Receipt, s.r.a, object, .{});
+        if ((rc.operation == .upgrade) != (rc.previous_digest != null) or (rc.operation == .link and rc.digest != null)) return error.InvalidReceipt;
         if (rc.api != 1 or !eq(rc.id, id) or !m.version(rc.version) or !std.fs.path.isAbsolute(rc.root) or rc.active == (rc.operation == .remove)) return error.InvalidReceipt;
         if (rc.digest) |dig| {
             if (!digest(dig) or !eq(rc.root, try s.r.path(&.{ s.root, id, dig }))) return error.InvalidReceipt;

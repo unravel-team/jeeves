@@ -124,8 +124,8 @@ pub fn route(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !bo
     }
     if (args.len == 0) return r.usage("a command is required", .{});
     const asset = std.mem.eql(u8, args[0], "skill") or std.mem.eql(u8, args[0], "prompt");
-    if (std.mem.eql(u8, args[0], "plugin") or (asset and args.len >= 3 and std.mem.indexOfScalar(u8, args[2], '/') != null)) return r.fail("plugin operations require local invocation; no local fallback", .{});
-    if (!remote) return false;
+    if (std.mem.eql(u8, args[0], "plugin") or (asset and args.len >= 3 and !@import("cli.zig").flagShaped(args[2]) and std.mem.indexOfScalar(u8, args[2], '/') != null)) return r.fail("plugin operations require local invocation; no local fallback", .{});
+    if (!remote or @import("cli.zig").helpCommand(original) != null) return false;
     if (args.len == 1 and (std.mem.eql(u8, args[0], "--help") or std.mem.eql(u8, args[0], "-h") or std.mem.eql(u8, args[0], "--version") or std.mem.eql(u8, args[0], "version") or std.mem.eql(u8, args[0], "help"))) return false;
     if (std.mem.eql(u8, args[0], "update")) return false;
     if (std.mem.eql(u8, args[0], "skill")) {

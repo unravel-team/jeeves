@@ -85,6 +85,8 @@ class Plugins(unittest.TestCase):
         self.assertEqual(['inventory', '--', '--json', '$HOME', str(self.home), 'absent', '/usr/bin:/bin'], self.call(*run, '--', '--json', '$HOME').decode().splitlines())
         self.entry.write_text('#!/bin/sh\nexit 42\n')
         self.call(*run, code=42)
+        self.entry.write_text('#!/bin/sh\nkill -TERM $$\n')
+        self.call(*run, code=143)
         self.entry.chmod(0o600)
         item = json.loads(self.call('plugin', 'list', '--json'))[0]
         self.assertIsNone(item['manifest'])
@@ -182,6 +184,35 @@ class Plugins(unittest.TestCase):
         self.approve('plugin', 'remove', self.id)
         self.assertEqual(rc, json.loads(self.approve(*install)))
 
+    def test_registry_boundaries(self):
+        self.approve('plugin', 'link', self.pkg)
+        root = self.home/'.local/share/jeeves/plugins'
+        root.chmod(0o777)
+        self.assertIn(b'writable by others', self.call('plugin', 'info', self.id, code=1))
+        root.chmod(0o700)
+        receipts = root/'.receipts'
+        moved = receipts.rename(root/'elsewhere')
+        receipts.symlink_to(moved, target_is_directory=True)
+        self.call('plugin', 'info', self.id, code=1)
+        receipts.unlink()
+        moved.rename(receipts)
+        home = self.home/'instance'
+        (home/'config').mkdir(parents=True)
+        (home/'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(self.home/'state'), repositories=dict(root=str(self.home)))))
+        self.assertIn(b'overlaps', self.call('--home', home, 'plugin', 'list', code=1))
+        for marker in ('JEEVES_HOST', 'JEEVES_FORWARDED'):
+            self.env[marker] = 'synthetic'
+            self.assertIn(b'local invocation', self.call('plugin', '--help', code=1))
+            del self.env[marker]
+
+    def test_archive_limits(self):
+        args = self.archive('1.0.0', [(f'files/{n}', tarfile.REGTYPE, b'') for n in range(4097)])
+        self.assertIn(b'entry limit', self.call('plugin', 'install', *args, code=1))
+        with args[0].open('wb') as f:
+            f.truncate(64 * 1024 * 1024 + 1)
+        self.assertIn(b'size limit', self.call('plugin', 'install', *args, code=1))
+        self.assertEqual([], json.loads(self.call('plugin', 'list', '--json')))
+
     def test_rejected_archives_do_not_register(self):
         for path, kind in [('bin/Inventory', tarfile.REGTYPE), ('BIN/a', tarfile.REGTYPE), ('bin/inventory', tarfile.REGTYPE), ('bin/inventory/x', tarfile.REGTYPE), ('../outside', tarfile.REGTYPE), ('/absolute', tarfile.REGTYPE), ('link', tarfile.LNKTYPE), ('symlink', tarfile.SYMTYPE), ('pipe', tarfile.FIFOTYPE)]:
             with self.subTest(path=path):
@@ -196,6 +227,9 @@ class Plugins(unittest.TestCase):
             with self.subTest(change=change):
                 self.manifest.write_text(json.dumps(dict(json.loads(original), **change)))
                 self.assertIn(b'plugin.json', self.call('plugin', 'link', self.pkg, code=1))
+        for raw in (original.encode()+b'{}', b'\xff', original.encode()+b' '*(64*1024)):
+            self.manifest.write_bytes(raw)
+            self.assertIn(b'plugin.json', self.call('plugin', 'link', self.pkg, code=1))
         self.manifest.write_text('{"api":1,' + original[1:])
         self.assertIn(b'plugin.json', self.call('plugin', 'link', self.pkg, code=1))
         self.manifest.write_text(original)

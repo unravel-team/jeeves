@@ -9,11 +9,22 @@ const Rc = store.Receipt;
 const Dir = std.Io.Dir;
 const eq = m.eq;
 const inst = @import("instance.zig");
+fn reason(r: *R, err: anyerror) []const u8 {
+    if (r.diagnostic != null) return r.takeDiagnostic(err);
+    return switch (err) {
+        error.ArchiveLimit => "archive exceeds its size or entry limit",
+        error.ArchivePinMismatch, error.ReleasePinMismatch => "SHA-256 digest does not match the operator pin",
+        error.InvalidUpgrade => "upgrade requires an active immutable package, the same origin, and a higher version",
+        error.PluginAlreadyActive => "plugin ID is already active",
+        error.ReleaseIdentityMismatch, error.UpgradeIdentityMismatch => "manifest identity does not match the requested release or ID",
+        else => if (eq(@import("errors.zig").reason(err), "operation failed")) @errorName(err) else @import("errors.zig").reason(err),
+    };
+}
 fn json(r: *R, v: anytype) ![]const u8 {
-    return std.json.Stringify.valueAlloc(r.a, v, .{});
+    return std.json.Stringify.valueAlloc(r.a, v, .{ .escape_unicode = true });
 }
 fn emit(out: *std.Io.Writer, v: anytype) !void {
-    try std.json.Stringify.value(v, .{}, out);
+    try std.json.Stringify.value(v, .{ .escape_unicode = true }, out);
     try out.writeByte('\n');
 }
 pub fn confirm(r: *R, proposal: anytype) !void {
@@ -33,7 +44,7 @@ fn pathEnv(r: *R, root: []const u8, project: ?[]const u8) ![]const u8 {
     while (it.next()) |p| {
         if (!std.fs.path.isAbsolute(p)) continue;
         const abs = Dir.cwd().realPathFileAlloc(r.io, p, r.a) catch continue;
-        if (eq(abs, cwd) or store.within(abs, root) or (project != null and store.within(abs, project.?))) continue;
+        if (std.mem.indexOfScalar(u8, abs, ':') != null or eq(abs, cwd) or store.within(abs, root) or (project != null and store.within(abs, project.?))) continue;
         const st = Dir.cwd().statFile(r.io, abs, .{}) catch continue;
         if (st.kind == .directory and st.permissions.toMode() & 0o022 == 0) try paths.append(r.a, abs);
     }
@@ -77,13 +88,13 @@ fn inspect(s: Store, rc: Rc, result: *Info) !void {
     defer dir.close(s.r.io);
     const v = try manifest(s.r, dir, rc);
     result.manifest = v;
-    result.problems = try problems(s.r, dir, v, try pathEnv(s.r, rc.root, null));
+    result.problems = try problems(s.r, dir, v, try pathEnv(s.r, rc.root, s.project));
 }
 fn info(s: Store, rc: Rc) !Info {
     var result = Info{ .receipt = rc };
     inspect(s, rc, &result) catch |err| {
         const p = try s.r.a.alloc([]const u8, 1);
-        p[0] = s.r.takeDiagnostic(err);
+        p[0] = reason(s.r, err);
         result.problems = p;
     };
     return result;
@@ -158,8 +169,17 @@ fn execute(s: Store, home: ?[]const u8, rc: Rc, args: []const []const u8) !void 
         try env.put("JEEVES_PLUGIN_CONFIG", try r.path(&.{ instance.root, "config/plugins", try std.mem.concat(r.a, u8, &.{ rc.id, ".json" }) }));
         const log = if (instance.config.log_dir.len == 0) try instance.state("logs") else try inst.resolvePath(r, instance.root, instance.config.log_dir);
         inline for (.{ .{ "JEEVES_PLUGIN_STATE", instance.config.state_dir }, .{ "JEEVES_PLUGIN_LOG", log } }) |item| {
-            const dest = try r.path(&.{ item[1], "plugins", rc.id });
-            try @import("state.zig").privateDir(r, dest);
+            const base = try inst.canonicalFuture(r, item[1]);
+            const dest = try r.path(&.{ base, "plugins", rc.id });
+            if (store.within(dest, rc.root) or store.within(dest, s.root)) return r.fail("plugin output overlaps package storage", .{});
+            try @import("state.zig").privateDir(r, base);
+            var parent = try Dir.cwd().openDir(r.io, base, .{ .follow_symlinks = false });
+            defer parent.close(r.io);
+            var namespace = try store.sub(r, parent, "plugins", true);
+            defer namespace.close(r.io);
+            var private = try store.sub(r, namespace, rc.id, true);
+            defer private.close(r.io);
+            if ((try private.stat(r.io)).permissions.toMode() & 0o077 != 0) return r.fail("plugin output directory is not private", .{});
             try env.put(item[0], dest);
         }
     }
@@ -173,6 +193,14 @@ fn execute(s: Store, home: ?[]const u8, rc: Rc, args: []const []const u8) !void 
 }
 pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer) !void {
     if (args.len == 0) return r.usage("expected plugin operation", .{});
+    perform(r, home, args, out) catch |err| {
+        const why = try json(r, reason(r, err));
+        const op = try json(r, args[0]);
+        const subject = try json(r, if (args.len > 1) args[1] else "");
+        return if (err == error.Usage) r.usage("plugin {s} {s}: {s}", .{ op, subject, why }) else r.fail("plugin {s} {s}: {s}", .{ op, subject, why });
+    };
+}
+fn perform(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer) !void {
     const op = args[0];
     const is_run = eq(op, "run");
     const machine = !is_run and eq(args[args.len - 1], "--json");
@@ -184,14 +212,15 @@ pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writ
         defer dir.close(r.io);
         const v = try m.load(r, dir);
         const rc = Rc{ .operation = .link, .id = m.str(v, "id"), .version = m.str(v, "version"), .source = root, .root = root };
-        try confirm(r, .{ .receipt = rc, .manifest = v, .warning = "Future edits run without another install" });
         var s = try Store.open(r, home, true);
         defer s.close();
         const lock = try s.lock(rc.id);
         defer lock.close(r.io);
         if (try s.get(rc.id)) |old| if (old.active) return r.fail("{s} is already active", .{rc.id});
         if (store.within(root, s.root) or store.within(s.root, root)) return r.fail("development directory overlaps registry", .{});
-        _ = try manifest(r, dir, rc);
+        try confirm(r, .{ .receipt = rc, .manifest = v, .warning = "Future edits run without another install" });
+        const approved = try json(r, v);
+        if (!eq(try r.realPath(root), root) or !eq(approved, try json(r, try manifest(r, dir, rc)))) return r.fail("package changed during confirmation", .{});
         try s.save(rc);
         return mutation(out, rc, machine);
     }
@@ -199,7 +228,7 @@ pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writ
         const up = eq(op, "upgrade");
         if (a.len != @as(usize, if (up) 5 else 4) or !eq(a[a.len - 2], "--sha256") or (up and !m.name(a[1], true))) return r.usage("expected plugin install SOURCE or upgrade ID SOURCE followed by --sha256 HEX", .{});
         const src = a[a.len - 3];
-        const rc = @import("plugin_archive.zig").register(r, home, src, a[a.len - 1], if (up) a[1] else null) catch |err| return r.fail("plugin {s} {s}: {s}", .{ op, try json(r, src), r.takeDiagnostic(err) });
+        const rc = try @import("plugin_archive.zig").register(r, home, src, a[a.len - 1], if (up) a[1] else null);
         return mutation(out, rc, machine);
     }
     const is_list = eq(op, "list") and a.len == 1;

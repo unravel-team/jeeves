@@ -14,7 +14,7 @@ pub fn eligible(args: []const []const u8) bool {
     }
     if (rest.len > 2 and std.mem.eql(u8, rest[0], "--home")) rest = rest[2..] else if (rest.len > 1 and std.mem.startsWith(u8, rest[0], "--home=")) rest = rest[1..];
     if (rest.len == 0) return false;
-    for ([_][]const u8{ "tasks", "status", "projects", "unread", "doctor", "local-changes" }) |cmd| if (std.mem.eql(u8, rest[0], cmd)) return true;
+    for ([_][]const u8{ "tasks", "status", "projects", "unread", "local-changes" }) |cmd| if (std.mem.eql(u8, rest[0], cmd)) return true;
     return false;
 }
 

@@ -85,8 +85,8 @@ fn writeJSON(out: *std.Io.Writer, value: anytype) !void {
 }
 
 fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
-    if (cli.helpCommand(args)) |command| return out.writeAll(if (command == .help) help else @import("usage.zig").forCommand(command));
     if (try @import("remote.zig").route(r, args, out)) return;
+    if (cli.helpCommand(args)) |command| return out.writeAll(if (command == .help) help else @import("usage.zig").forCommand(command));
     var options = try cli.parse(r, args);
     switch (options.command) {
         .help => return out.writeAll(help),

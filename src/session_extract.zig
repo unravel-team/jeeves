@@ -3,9 +3,13 @@
 const std = @import("std");
 const Runtime = @import("runtime.zig").Runtime;
 const state = @import("state.zig");
-const timestamp = @import("tasks.zig").timestamp;
+const timestamp = @import("rfc3339.zig").timestamp;
 const contained = @import("vcs.zig").contained;
 const V = std.json.Value;
+const transcript = @import("transcript.zig");
+const string = transcript.string;
+const field = transcript.field;
+const text = transcript.text;
 pub const Options = struct { since: []const u8 = "", until: []const u8 = "", out: []const u8 = "", pi_root: []const u8 = "", claude_root: []const u8 = "", claude_live: []const u8 = "", agy_root: []const u8 = "", exclude_cwd: [][]const u8 = &.{}, max_message_chars: i64 = 8000 };
 const Message = struct { line: usize, role: []const u8, timestamp: []const u8, text: []const u8, truncated: bool };
 const Row = struct {
@@ -32,23 +36,6 @@ const Row = struct {
         try j.endObject();
     }
 };
-pub fn field(v: V, key: []const u8) V {
-    return if (v == .object) v.object.get(key) orelse .null else .null;
-}
-pub fn string(v: V) []const u8 {
-    return if (v == .string) v.string else "";
-}
-pub fn text(r: *Runtime, content: V) !struct { value: []const u8, tool: bool } {
-    if (content == .string) return .{ .value = content.string, .tool = false };
-    var parts: std.array_list.Managed([]const u8) = .init(r.a);
-    var tool = false;
-    if (content == .array) for (content.array.items) |b| {
-        const kind = string(field(b, "type"));
-        if (std.mem.eql(u8, kind, "tool_use") or std.mem.eql(u8, kind, "toolCall")) tool = true;
-        if (std.mem.eql(u8, kind, "text")) try parts.append(string(field(b, "text")));
-    };
-    return .{ .value = try std.mem.join(r.a, "\n", parts.items), .tool = tool };
-}
 fn replaceBlock(r: *Runtime, input: []const u8, begin: []const u8, end: []const u8, replacement: []const u8) ![]const u8 {
     var out: std.Io.Writer.Allocating = .init(r.a);
     var rest = input;

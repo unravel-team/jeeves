@@ -32,7 +32,7 @@ const Other = struct {
                 stats.limit = "unreadable_path";
             }
         }
-        var row = try spring.maps.value(o.s.i, .{ .kind = kind, .path = path, .bytes = bytes, .size_complete = stats.complete, .size_entries = stats.entries, .size_limit = stats.limit, .modified = try @import("session_learning.zig").formatTime(o.s.i.r, @intCast(@divFloor(st.mtime.nanoseconds, 1000000000))), .flags = @as([]const []const u8, &.{}) });
+        var row = try spring.maps.value(o.s.i, .{ .kind = kind, .path = path, .bytes = bytes, .size_complete = stats.complete, .size_entries = stats.entries, .size_limit = stats.limit, .modified = try @import("rfc3339.zig").formatTime(o.s.i.r, @intCast(@divFloor(st.mtime.nanoseconds, 1000000000))), .flags = @as([]const []const u8, &.{}) });
         if (st.mtime.nanoseconds < o.s.since) try spring.appendFlag(o.s.i, &row, "old_directory_mtime_not_usage_proof");
         if (!stats.complete) {
             o.partial += 1;

@@ -10,7 +10,7 @@ const Clock = struct { fingerprint: []const u8, quiet_since: f64, checked_at: f6
 pub const Sources = struct { pi: []const u8 = "", claude: []const u8 = "", claude_live: []const u8 = "", agy: []const u8 = "" };
 const Kind = enum { session, live, inbox };
 
-const strings = @import("session_extract.zig");
+const strings = @import("transcript.zig");
 const IDs = std.StringHashMap(void);
 fn watchdogIDs(i: Instance) !IDs {
     var ids: IDs = .init(i.r.a);

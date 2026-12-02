@@ -206,7 +206,7 @@ pub fn run(s: *spring.Scan) ![]V {
                 try row.object.put(i.r.a, "running", .null);
                 try spring.maps.put(i, &row, "last_run", "unknown; launchctl list covers the current bootstrap domain only");
             }
-            try spring.maps.put(i, &row, "modified", try @import("session_learning.zig").formatTime(i.r, @intCast(@divFloor(info.mtime.nanoseconds, 1000000000))));
+            try spring.maps.put(i, &row, "modified", try @import("rfc3339.zig").formatTime(i.r, @intCast(@divFloor(info.mtime.nanoseconds, 1000000000))));
             try rows.append(row);
         }
     }

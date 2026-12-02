@@ -187,7 +187,7 @@ pub fn run(s: *spring.Scan, path: []const u8, credential: bool, usage: bool) !St
                 }
             }
             if (usage) if (decoded) |record| {
-                const moment = @import("tasks.zig").timestamp(stamp) catch 0;
+                const moment = @import("rfc3339.zig").timestamp(stamp) catch 0;
                 if (moment >= s.since) try @import("spring_usage.zig").record(s, record, stamp);
             };
         }

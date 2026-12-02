@@ -123,7 +123,7 @@ pub fn record(s: *spring.Scan, v: V, stamp: []const u8) anyerror!void {
                 if (name.len > 0) try s.use(try std.mem.concat(s.i.r.a, u8, &.{ "skill:", skillName(name) }), stamp);
             }
             if (std.mem.eql(u8, string(field(v, "role")), "user") or std.mem.eql(u8, kind, "user")) {
-                var text = (try @import("session_extract.zig").text(s.i.r, field(v, "content"))).value;
+                var text = (try @import("transcript.zig").text(s.i.r, field(v, "content"))).value;
                 if (text.len == 0) text = string(field(v, "text"));
                 var parts = std.mem.tokenizeAny(u8, text, " \t\r\n");
                 const first = parts.next() orelse "";

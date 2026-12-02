@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
 const Instance = @import("instance.zig").Instance;
-const Runtime = @import("runtime.zig").Runtime;
+const formatTime = @import("rfc3339.zig").formatTime;
+const transcript = @import("transcript.zig");
 const state = @import("state.zig");
 const vcs = @import("vcs.zig");
 const host = @import("terminal_host.zig");
@@ -24,26 +25,6 @@ pub const Config = struct {
     global_policy_sha256: []const u8 = "",
     tools: struct { rem: []const u8 = "" } = .{},
 };
-pub fn formatTime(r: *Runtime, seconds: i64) ![]const u8 {
-    // RFC3339 UTC dates can precede the Unix epoch (configured extraction windows).
-    var year: i64 = 1970;
-    var days = @divFloor(seconds, 86400);
-    while (days < 0) {
-        year -= 1;
-        days += std.time.epoch.getDaysInYear(@intCast(year));
-    }
-    while (days >= std.time.epoch.getDaysInYear(@intCast(year))) {
-        days -= std.time.epoch.getDaysInYear(@intCast(year));
-        year += 1;
-    }
-    var month: u4 = 1;
-    while (days >= std.time.epoch.getDaysInMonth(@intCast(year), @fromBackingInt(month))) {
-        days -= std.time.epoch.getDaysInMonth(@intCast(year), @fromBackingInt(month));
-        month += 1;
-    }
-    const time = @mod(seconds, 86400);
-    return std.fmt.allocPrint(r.a, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z", .{ @as(u64, @intCast(year)), month, @as(u64, @intCast(days + 1)), @as(u64, @intCast(@divFloor(time, 3600))), @as(u64, @intCast(@divFloor(@mod(time, 3600), 60))), @as(u64, @intCast(@mod(time, 60))) });
-}
 fn config(i: Instance) !Config {
     const path = try i.r.path(&.{ i.root, "config/session-learning.json" });
     var c = i.r.json(Config, try i.r.readRequired(path)) catch |err| return i.r.fail("decode {s}: {s}", .{ path, i.r.diagnostic orelse @import("errors.zig").reason(err) });
@@ -57,7 +38,7 @@ fn config(i: Instance) !Config {
     };
     if (c.session_label.len == 0 or c.coordinator.len == 0 or c.persona.len == 0 or c.tools.rem.len == 0 or c.global_policy_sha256.len == 0 or (c.sources.pi.len == 0 and c.sources.claude.len == 0 and c.sources.agy.len == 0)) return i.r.fail("session-learning requires session_label, coordinator, persona, tools.rem, policy hash and source roots", .{});
     if (std.mem.indexOfScalar(u8, c.tools.rem, '/') != null) c.tools.rem = try @import("instance.zig").resolvePath(i.r, i.root, c.tools.rem);
-    _ = @import("tasks.zig").timestamp(c.initial_since) catch return i.r.fail("session-learning.initial_since must be RFC3339", .{});
+    _ = @import("rfc3339.zig").timestamp(c.initial_since) catch return i.r.fail("session-learning.initial_since must be RFC3339", .{});
     c.workspace = try @import("instance.zig").canonicalFuture(i.r, c.workspace);
     c.output_dir = try @import("instance.zig").canonicalFuture(i.r, c.output_dir);
     if (vcs.contained(i.root, c.output_dir)) return i.r.fail("session-learning.output_dir must be outside the coordination instance", .{});
@@ -89,14 +70,14 @@ fn preflight(i: Instance, c: Config) !void {
     if (i.config.tools.br.len == 0 or @import("agents.zig").executable(i.config, i.config.agents.worker.program).len == 0) return i.r.fail("tools.br and worker executable are required", .{});
 }
 fn note(i: Instance, run_: V, message: []const u8) !void {
-    const bead = extract.string(extract.field(run_, "bead"));
+    const bead = transcript.string(transcript.field(run_, "bead"));
     _ = try i.command(i.config.tools.br, &.{ "comments", "add", bead, try std.mem.concat(i.r.a, u8, &.{ message, "\n", try std.json.Stringify.valueAlloc(i.r.a, run_, .{}) }), "--json" });
     _ = try i.command(i.config.tools.br, &.{ "sync", "--flush-only" });
 }
 fn event(i: Instance, phase: []const u8, until: []const u8, reason: []const u8, run_: ?V) !void {
     var key = try maps.value(i, .{ .phase = phase, .until = if (std.mem.eql(u8, phase, "failed")) "" else until, .reason = reason });
     if (std.mem.eql(u8, phase, "failed")) if (run_) |r| {
-        try maps.put(i, &key, "run", extract.string(extract.field(r, "id")));
+        try maps.put(i, &key, "run", transcript.string(transcript.field(r, "id")));
     };
     const path = try i.state("session-learning/event-key.json");
     if (try i.r.read(path)) |bytes| {
@@ -104,7 +85,7 @@ fn event(i: Instance, phase: []const u8, until: []const u8, reason: []const u8, 
         if (previous == .object and previous.object.count() == key.object.count()) {
             var equal = true;
             var it = key.object.iterator();
-            while (it.next()) |entry| if (!std.mem.eql(u8, extract.string(previous.object.get(entry.key_ptr.*) orelse .null), extract.string(entry.value_ptr.*))) {
+            while (it.next()) |entry| if (!std.mem.eql(u8, transcript.string(previous.object.get(entry.key_ptr.*) orelse .null), transcript.string(entry.value_ptr.*))) {
                 equal = false;
             };
             if (equal) return;
@@ -113,8 +94,8 @@ fn event(i: Instance, phase: []const u8, until: []const u8, reason: []const u8, 
     var e = try maps.value(i, .{ .event = "session-learning", .phase = phase, .until = until });
     if (reason.len > 0) try maps.put(i, &e, "reason", reason);
     if (run_) |r| {
-        try maps.put(i, &e, "run", extract.string(extract.field(r, "id")));
-        try maps.put(i, &e, "bead", extract.string(extract.field(r, "bead")));
+        try maps.put(i, &e, "run", transcript.string(transcript.field(r, "id")));
+        try maps.put(i, &e, "bead", transcript.string(transcript.field(r, "bead")));
     }
     try state.appendJSON(i.r, try i.state("events.jsonl"), e);
     try state.atomicJSON(i.r, path, key);
@@ -148,7 +129,7 @@ fn check(job: *Job, c: Config) !V {
     const cursor_path = try i.state("session-learning/processed.json");
     const Cursor = struct { until: []const u8 };
     const cursor: Cursor = if (try r.read(cursor_path)) |bytes| try r.json(Cursor, bytes) else .{ .until = c.initial_since };
-    const since = @import("tasks.zig").timestamp(cursor.until) catch return r.fail("invalid learning cursor", .{});
+    const since = @import("rfc3339.zig").timestamp(cursor.until) catch return r.fail("invalid learning cursor", .{});
     const now: i64 = @intFromFloat(@floor(r.now()));
     if (!activity.due or since >= @as(i128, now) * 1000000000) return maps.value(i, .{ .phase = "not-idle", .since = cursor.until, .quiet_since = activity.quiet_since });
     job.until = try formatTime(r, now);
@@ -190,8 +171,8 @@ fn check(job: *Job, c: Config) !V {
         try agents.writeRules(r, try r.path(&.{ out, "agy-rules" }), try agents.agyWorkerInstructions(i))
     else
         "";
-    const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), &.{try std.mem.concat(r.a, u8, &.{ "REM_PERSONA=", c.persona })}, try agents.workerArgvWithRules(i, i.config.agents.worker, extract.string(extract.field(run_, "agent_name")), extract.string(extract.field(run_, "agent_session_id")), prompt, rules_dir) });
-    const created = try (try host.mutation(i)).launch(.{ .group = sid, .label = extract.string(extract.field(run_, "agent_name")), .cwd = c.workspace, .argv = payload });
+    const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), &.{try std.mem.concat(r.a, u8, &.{ "REM_PERSONA=", c.persona })}, try agents.workerArgvWithRules(i, i.config.agents.worker, transcript.string(transcript.field(run_, "agent_name")), transcript.string(transcript.field(run_, "agent_session_id")), prompt, rules_dir) });
+    const created = try (try host.mutation(i)).launch(.{ .group = sid, .label = transcript.string(transcript.field(run_, "agent_name")), .cwd = c.workspace, .argv = payload });
     if (created.window_id.len == 0 or created.block_ids.len != 1 or created.block_ids[0].len == 0) return r.fail("ambiguous learning launch; inspect open Bead and terminal before retrying", .{});
     try state.atomicJSON(r, cursor_path, .{ .until = job.until });
     try @import("learning_activity.zig").consume(i);

@@ -3,8 +3,8 @@
 const std = @import("std");
 pub const Instance = @import("instance.zig").Instance;
 pub const V = std.json.Value;
-pub const field = @import("session_extract.zig").field;
-pub const string = @import("session_extract.zig").string;
+pub const field = @import("transcript.zig").field;
+pub const string = @import("transcript.zig").string;
 pub const maps = @import("workspaces.zig");
 pub const vcs = @import("vcs.zig");
 pub const Options = struct { section: []const u8 = "", since: f64 = 7776000, credential_budget: f64 = 600 };
@@ -251,7 +251,7 @@ pub fn run(i: Instance, o: Options) !V {
             };
         }
     }
-    const out = .{ .generated = try @import("session_learning.zig").formatTime(i.r, @intCast(@divFloor(now, 1000000000))), .since = try @import("session_learning.zig").formatTime(i.r, @intCast(@divFloor(since, 1000000000))), .sections = sections, .summaries = summaries, .errors = errors.items };
+    const out = .{ .generated = try @import("rfc3339.zig").formatTime(i.r, @intCast(@divFloor(now, 1000000000))), .since = try @import("rfc3339.zig").formatTime(i.r, @intCast(@divFloor(since, 1000000000))), .sections = sections, .summaries = summaries, .errors = errors.items };
     const encoded = try std.json.Stringify.valueAlloc(i.r.a, out, .{});
     return i.r.json(V, try @import("spring_credentials.zig").safe(i.r, encoded));
 }

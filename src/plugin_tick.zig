@@ -97,10 +97,9 @@ pub fn runLocked(s: S.Store, i: Instance, rc: S.Receipt, known_manifest: ?m.V, a
     try snapshot.setPermissions(r.io, .fromMode(0o500));
     defer snapshot.setPermissions(r.io, .fromMode(0o700)) catch {};
     try env.put("JEEVES_PLUGIN_RECEIPTS", receipts);
-    const activity = try r.path(&.{ temp, "activity.json" });
-    try @import("state.zig").atomicJSON(r, activity, try @import("plugin_activity.zig").project(i));
-    try env.put("JEEVES_PLUGIN_ACTIVITY", activity);
-    const request = try std.json.Stringify.valueAlloc(r.a, .{ .api = 1, .id = rc.id, .hook = "watch.tick", .invocation_id = &invocation, .home = s.home.?, .observed_at = time }, .{});
+    const grant = try auth.read(s, rc);
+    const approved = if (grant) |g| g.worker_request else null;
+    const request = try std.json.Stringify.valueAlloc(r.a, .{ .api = 1, .id = rc.id, .hook = "watch.tick", .invocation_id = &invocation, .home = s.home.?, .observed_at = time, .worker_request = approved }, .{});
     const response = try call(s, i, &.{ try r.path(&.{ rc.root, m.str(v, "entry") }), "hook", "watch.tick" }, &env, request);
     if (!std.unicode.utf8ValidateSlice(response)) return error.InvalidHookResponse;
     const val = try std.json.parseFromSliceLeaky(m.V, r.a, response, .{});
@@ -117,15 +116,11 @@ pub fn runLocked(s: S.Store, i: Instance, rc: S.Receipt, known_manifest: ?m.V, a
         try auth.write(s, ad, "tick.json", h);
         return emit(out, .{ .api = 1, .status = "idle" });
     }
-    for ([_][]const u8{ "run_key", "workspace", "prompt", "input_ref", "coordinator" }) |k| {
-        const field = val.object.get(k) orelse return error.InvalidHookResponse;
-        if (field != .string or std.mem.indexOfScalar(u8, field.string, 0) != null) return error.InvalidHookResponse;
-    }
     const hooks = m.list(v, "hooks");
     if (hooks.len != 1 or m.list(hooks[0], "effects").len != 1) return error.UndeclaredWorkerRequest;
     const req = try std.json.parseFromValueLeaky(review.Request, r.a, val, .{});
     if (!S.digest(req.run_key)) return error.InvalidRunKey;
-    const rec = try review.admit(s, i, rc, v, runs, jobs, base, req, blocked);
+    const rec = try review.admit(s, i, rc, v, runs, jobs, base, req, approved, blocked);
     h.last.status = .review_requested;
     h.last.failures = 0;
     h.next_eligible_at = now;

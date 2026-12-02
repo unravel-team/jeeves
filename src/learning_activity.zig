@@ -4,11 +4,12 @@
 //! Polling and a live PID are not user activity.
 const std = @import("std");
 const Instance = @import("instance.zig").Instance;
-const state = @import("state.zig");
+const Rows = std.array_list.Managed([]const u8);
+const V = std.json.Value;
+const m = @import("plugin_manifest.zig");
 const Dir = std.Io.Dir;
-const Clock = struct { fingerprint: []const u8, quiet_since: f64, checked_at: f64, dispatched: bool = false };
 pub const Sources = struct { pi: []const u8 = "", claude: []const u8 = "", claude_live: []const u8 = "", agy: []const u8 = "" };
-const Kind = enum { session, live, inbox };
+const Kind = enum { session, live };
 
 const strings = @import("transcript.zig");
 const IDs = std.StringHashMap(void);
@@ -92,30 +93,6 @@ pub fn sessionPath(path: []const u8, ids: IDs) bool {
     }
     return false;
 }
-fn inbox(i: Instance, dir: Dir, name: []const u8, ids: IDs) !?[32]u8 {
-    const file = try dir.openFile(i.r.io, name, .{});
-    defer file.close(i.r.io);
-    var buffer: [65536]u8 = undefined;
-    var reader = file.reader(i.r.io, &buffer);
-    var hash = std.crypto.hash.sha2.Sha256.init(.{});
-    var any = false;
-    var arena = std.heap.ArenaAllocator.init(i.r.a);
-    defer arena.deinit();
-    var local = i.r.*;
-    while (try reader.interface.takeDelimiter('\n')) |line| {
-        if (line.len == 0) continue;
-        _ = arena.reset(.retain_capacity);
-        local.a = arena.allocator();
-        const record = local.json(std.json.Value, line) catch .null;
-        const sender = strings.string(strings.field(record, "from"));
-        const id = strings.string(strings.field(record, "from_id"));
-        if (std.mem.eql(u8, sender, "Jeeves watchdog") or ids.contains(id)) continue;
-        hash.update(line);
-        hash.update("\n");
-        any = true;
-    }
-    return if (any) hash.finalResult() else null;
-}
 fn tree(i: Instance, root: []const u8, kind: Kind, ids: IDs, rows: *std.array_list.Managed([]const u8)) !void {
     if (root.len == 0) return;
     var dir = Dir.cwd().openDir(i.r.io, root, .{ .iterate = true }) catch |err| switch (err) {
@@ -127,11 +104,6 @@ fn tree(i: Instance, root: []const u8, kind: Kind, ids: IDs, rows: *std.array_li
     defer walk.deinit();
     while (try walk.next(i.r.io)) |entry| {
         if (entry.kind != .file) continue;
-        if (kind == .inbox) {
-            if (!std.mem.eql(u8, entry.basename, "inbox.jsonl")) continue;
-            if (try inbox(i, entry.dir, entry.basename, ids)) |digest| try rows.append(try std.json.Stringify.valueAlloc(i.r.a, .{ root, entry.path, std.fmt.bytesToHex(digest, .lower) }, .{}));
-            continue;
-        }
         if (sessionPath(entry.path, ids)) continue;
         if (kind == .live and std.mem.endsWith(u8, entry.basename, ".json")) {
             const bytes = try entry.dir.readFileAlloc(i.r.io, entry.basename, i.r.a, .limited(65536));
@@ -152,49 +124,77 @@ pub fn sourceRows(i: Instance, sources: Sources, ids: IDs, rows: *std.array_list
         try tree(i, root, if (n == 3) .live else .session, ids, rows);
     }
 }
-fn fingerprint(i: Instance, sources: Sources) ![]const u8 {
-    var rows: std.array_list.Managed([]const u8) = .init(i.r.a);
-    const watchdog_ids = try watchdogIDs(i);
-    var session_ids = try watchdog_ids.clone();
-    try coordinatorIDs(i, sources.claude_live, &session_ids);
-    for ([_][]const u8{ sources.pi, sources.claude, sources.agy }) |root| try tree(i, root, .session, session_ids, &rows);
-    try tree(i, sources.claude_live, .live, session_ids, &rows);
-    // Coordinator messages remain activity; only watchdog messages are automated.
-    for ([_][]const u8{ "intercom", "deputies", "workers" }) |part| try tree(i, try i.r.path(&.{ i.base_state, part }), .inbox, watchdog_ids, &rows);
-    // Logical records, not SQLite/WAL mtimes: a read-only poll must not rearm itself.
-    const bytes = try i.command(i.config.tools.br, &.{ "list", "--status", "all", "--deferred", "--limit", "0", "--json" });
-    const issues = try i.r.json(std.json.Value, bytes);
-    const list = if (issues == .array) issues else if (issues == .object) issues.object.get("issues") orelse return error.InvalidBeadsActivity else return error.InvalidBeadsActivity;
-    if (list != .array) return error.InvalidBeadsActivity;
-    for (list.array.items) |issue| try rows.append(try std.json.Stringify.valueAlloc(i.r.a, issue, .{}));
-    std.mem.sort([]const u8, rows.items, {}, less);
-    var hash = std.crypto.hash.sha2.Sha256.init(.{});
-    for (rows.items) |row| {
-        hash.update(row);
-        hash.update("\x00");
+pub const Projection = struct { api: u8, coordinator_ids: []const []const u8, watchdog_ids: []const []const u8, beads_digest: []const u8, inbox_digest: []const u8 };
+fn canonical(a: std.mem.Allocator, v: V) anyerror!V {
+    switch (v) {
+        .object => |obj| {
+            var sorted: V = .{ .object = .empty };
+            const keys = try a.dupe([]const u8, obj.keys());
+            std.mem.sort([]const u8, keys, {}, less);
+            for (keys) |k| try sorted.object.put(a, k, try canonical(a, obj.get(k).?));
+            return sorted;
+        },
+        .array => |arr| {
+            var sorted: V = .{ .array = .init(a) };
+            for (arr.items) |item| try sorted.array.append(try canonical(a, item));
+            return sorted;
+        },
+        else => return v,
     }
-    return i.r.a.dupe(u8, &std.fmt.bytesToHex(hash.finalResult(), .lower));
 }
-
-pub fn observe(i: Instance, sources: Sources) !struct { due: bool, quiet_since: f64 } {
-    const path = try i.state("session-learning/activity.json");
-    // Unreadable evidence must not count as quiet time on the next poll.
-    errdefer Dir.cwd().deleteFile(i.r.io, path) catch {};
-    const now = i.r.now();
-    const current = try fingerprint(i, sources);
-    const prior: ?Clock = if (try i.r.read(path)) |bytes| try i.r.json(Clock, bytes) else null;
-    var clock: Clock = .{ .fingerprint = current, .quiet_since = now, .checked_at = now };
-    if (prior) |old| if (now >= old.checked_at and std.mem.eql(u8, current, old.fingerprint)) {
-        clock.quiet_since = old.quiet_since;
-        clock.dispatched = old.dispatched;
-    };
-    try state.atomicJSON(i.r, path, clock);
-    return .{ .due = !clock.dispatched and now - clock.quiet_since >= 7200, .quiet_since = clock.quiet_since };
+pub fn digest(a: std.mem.Allocator, rows: Rows) ![]const u8 {
+    std.mem.sort([]const u8, rows.items, {}, less);
+    var h = std.crypto.hash.sha2.Sha256.init(.{});
+    for (rows.items) |row| {
+        h.update(row);
+        h.update("\n");
+    }
+    return a.dupe(u8, &std.fmt.bytesToHex(h.finalResult(), .lower));
 }
-/// A dispatch or an empty-window skip consumes this unchanged quiet period.
-pub fn consume(i: Instance) !void {
-    const path = try i.state("session-learning/activity.json");
-    var clock = try i.r.json(Clock, try i.r.readRequired(path));
-    clock.dispatched = true;
-    try state.atomicJSON(i.r, path, clock);
+fn append(i: Instance, rows: *Rows, record: V) !void {
+    if (record != .object) return error.InvalidActivity;
+    try rows.append(try std.json.Stringify.valueAlloc(i.r.a, try canonical(i.r.a, record), .{}));
+}
+fn sortedIDs(i: Instance, map: std.StringHashMap(void)) ![]const []const u8 {
+    var rows = Rows.init(i.r.a);
+    var it = map.keyIterator();
+    while (it.next()) |k| try rows.append(k.*);
+    std.mem.sort([]const u8, rows.items, {}, less);
+    return rows.items;
+}
+pub fn project(i: Instance) !Projection {
+    const r = i.r;
+    const watchdog = try watchdogIDs(i);
+    var coordinators = std.StringHashMap(void).init(r.a);
+    try coordinatorIDs(i, try r.path(&.{ r.env.get("HOME").?, ".claude/sessions" }), &coordinators);
+    const raw = try i.command(i.config.tools.br, &.{ "list", "--status", "all", "--deferred", "--limit", "0", "--json" });
+    const v = try r.json(V, raw);
+    const list = if (v == .object) v.object.get("issues") orelse return error.InvalidActivity else v;
+    if (list != .array) return error.InvalidActivity;
+    var rows = Rows.init(r.a);
+    for (list.array.items) |item| try append(i, &rows, item);
+    const beads = try digest(r.a, rows);
+    rows.clearRetainingCapacity();
+    for ([_][]const u8{ "workers", "deputies", "intercom" }) |sub| {
+        var dir = std.Io.Dir.cwd().openDir(r.io, try r.path(&.{ i.base_state, sub }), .{ .iterate = true }) catch |e| if (e == error.FileNotFound) continue else return e;
+        defer dir.close(r.io);
+        var walk = try dir.walk(r.a);
+        defer walk.deinit();
+        while (try walk.next(r.io)) |ent| {
+            if (!m.eq(ent.basename, "inbox.jsonl")) continue;
+            if (ent.kind != .file) return error.InvalidInbox;
+            const f = try ent.dir.openFile(r.io, ent.basename, .{ .follow_symlinks = false });
+            defer f.close(r.io);
+            var buf: [65536]u8 = undefined;
+            var reader = f.reader(r.io, &buf);
+            while (try reader.interface.takeDelimiter('\n')) |line| {
+                if (line.len == 0) continue;
+                const record = try r.json(V, line);
+                const t = @import("transcript.zig");
+                if (m.eq(t.string(t.field(record, "from")), "Jeeves watchdog") or watchdog.contains(t.string(t.field(record, "from_id")))) continue;
+                try append(i, &rows, record);
+            }
+        }
+    }
+    return .{ .api = 1, .coordinator_ids = try sortedIDs(i, coordinators), .watchdog_ids = try sortedIDs(i, watchdog), .beads_digest = beads, .inbox_digest = try digest(r.a, rows) };
 }

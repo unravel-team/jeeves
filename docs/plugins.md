@@ -2,7 +2,7 @@
 
 Jeeves 2.0 implements this local plugin contract. Core works without packages, network access, or a plugin runtime. API 1 supports manual commands, text assets, and one main watcher hook. A hook is a bounded request to a package process. There is no public Zig interface.
 
-Install only code you trust to run as your login user. A separate process limits protocol failures. It does not restrict filesystem or network access. Grants control what **core** does for a plugin. Neither an agent, a project file, nor a prompt grants authority.
+Install only code you trust to run as your login user. A separate process limits protocol failures. It does not restrict filesystem or network access. Grants control what **core** does for a plugin. The terminal prompt prevents accidental and unattended grants. It does not confine a hostile process that runs as the same user.
 
 ## What an author ships
 
@@ -123,8 +123,10 @@ If the instance has no log directory, use `<instance-state>/logs` as the instanc
 Only the main watcher schedules ticks. Use its existing cadence. Do not create a timer service. Per home and ID allow one invocation across processes, including manual requests. Drop overlapping ticks without a backlog. A concurrent manual request fails as busy. Keep the heartbeat independent of child I/O and waits. Manual dispatch requires an immutable package and explicit home but not `watch_tick:true`. Automatic dispatch requires the matching tick grant. Both require the same worker grant before any launch. Run `[absolute_entry,"hook","watch.tick"]` with the selected home as working directory. Send one object and close stdin:
 
 ```json
-{"api":1,"id":"session_learning","hook":"watch.tick","invocation_id":"0123456789abcdef0123456789abcdef","home":"/example/home","observed_at":"2026-12-02T15:04:05Z"}
+{"api":1,"id":"session_learning","hook":"watch.tick","invocation_id":"0123456789abcdef0123456789abcdef","home":"/example/home","observed_at":"2026-12-02T15:04:05Z","worker_request":null}
 ```
+
+For a worker grant, `worker_request` contains the approved `workspace`, `prompt`, `coordinator`, and `persona`. Otherwise it is null.
 
 Generate a fresh random 128-bit lowercase hex invocation ID. Times use UTC RFC 3339 at whole seconds. Accept exactly one of these stdout objects and exit 0:
 
@@ -132,18 +134,16 @@ Generate a fresh random 128-bit lowercase hex invocation ID. Times use UTC RFC 3
 {"api":1,"status":"idle"}
 ```
 ```json
-{"api":1,"status":"review_requested","run_key":"RUN_SHA256","workspace":"/example/review","prompt":"review","input_ref":"runs/RUN_SHA256/input.json","coordinator":"manager"}
+{"api":1,"status":"review_requested","run_key":"RUN_SHA256"}
 ```
 
-The run key is lowercase SHA-256 of the plugin's stable logical job identity, not the invocation ID. For learning, hash UTF-8 compact JSON `[canonical_workspace,since,until]` with UTC window boundaries. Freeze the proposed window and key durably before responding. Reuse them across restarts until reconciliation. `input_ref` must be exactly `runs/<run_key>/input.json`, an existing private regular file beneath plugin state. Disallow links. It contains plugin-owned input, not core launch instructions. The prompt names a manifest asset. Require exact agreement with the grant for prompt, canonical workspace, and coordinator. Reject undeclared fields, shell commands, agent choices, environment, or policy overrides.
+The run key is lowercase SHA-256 of the plugin's stable logical job identity, not the invocation ID. For learning, hash UTF-8 compact JSON `[canonical_workspace,since,until]` with UTC window boundaries. Freeze the proposed window and key durably before responding. Reuse them across restarts until reconciliation. Core reads the private regular file `runs/<run_key>/input.json` beneath plugin state. Disallow links. It contains plugin-owned input, not core launch instructions. The prompt names a manifest asset. Core uses the approved launch fields, not hook output. Reject undeclared fields, shell commands, agent choices, environment, or policy overrides.
 
 Limit wall time to 30 seconds including pipe reads. Limit stdout to 16 KiB and stderr to 8 KiB. Drain both concurrently. On excess, timeout, or cancellation, terminate the process group and reap the child. Any failure, including invalid UTF-8, nonzero status, or trailing non-whitespace, means no launch. Store only phase, time, failure counts, and any valid run key. Never log raw protocol input or diagnostics by default. After failure, wait at least `min(3600, 30 * 2^(failures-1))` seconds before another scheduled attempt. Persist the next eligible time. Success resets backoff. A broken package must not delay other work.
 
 ### What core supplies and what it records
 
-For both kinds of tick, supply `JEEVES_PLUGIN_ACTIVITY`, an absolute path to a private invocation snapshot. Write it before spawn and remove it after the invocation. Its complete schema is `{api:1,coordinator_ids:[string],watchdog_ids:[string],beads_digest:string,inbox_digest:string}`. Sort and deduplicate session IDs. Include corroborated coordinator identities and recorded watchdog identities for this home. Hash sorted logical Beads records, not database file times. Hash logical inbox records excluding watchdog senders but including coordinator messages. For each digest use SHA-256 over sorted compact UTF-8 JSON records with recursively sorted object keys and one newline per record. An empty stream hashes zero bytes. Never include inbox bodies, transcript text, or broker tokens in the projection. Unavailable evidence fails the tick and breaks the learning quiet period. Track gaps between successful observations rather than assuming failed polls were quiet.
-
-Learning combines this projection with its own source and live-session evidence. Exclude coordinator and watchdog sessions. Require two hours of unchanged evidence, a reviewed policy digest, a clean approved workspace, and no pending review Bead. A missing or disabled job stays idle. Consume an empty window privately without notifying the manager. Never advance past an unexamined window on error.
+Session learning reads its own Beads, inbox, and session evidence. Other plugins do not incur this cost. Exclude coordinator and watchdog sessions. Require two hours of unchanged evidence, a reviewed policy digest, a clean approved workspace, and no pending review Bead. Without a worker grant or plugin configuration, the hook stays idle. Consume an empty window privately without notifying the manager. Never advance past an unexamined window on error.
 
 Before effects, core locks the authority directory and consults `runs/<run_key>.json` there. The receipt schema is `{api:1,id,digest,run_key,phase,bead,worker_id}`. The last two fields are strings or null. Phases are `intent`, `launched`, `unknown`, and `closed`. Persist intent atomically **before** creating a Bead, group, or tab. Only one owner can dispatch that key, even across upgrades. Make sure that the endpoint is local and the configured worker, workspace, approved persona, prompt, and policy still match admission. Core creates and records the Bead, opens the visible worker through its terminal backend, and records the worker identity. Core supplies intercom and the selected worker's normal permission rules. Include the pinned entry path, private input path, approved persona, and coordinator in the brief as data. Never take a worker argv from the plugin.
 
@@ -161,7 +161,7 @@ For learning, run `zig build session-learning`. The package appears in `zig-out/
 
 To schedule the hook on each main watcher poll, run `jeeves --home PATH plugin enable session_learning watch.tick`. You do not need to restart the watcher. To stop future automatic runs, use `jeeves --home PATH plugin disable session_learning watch.tick`. This does not cancel a run in progress or remove the worker grant. The retry delay starts at the end of a failed run. You can still run the hook manually during that delay.
 
-Use the main coordinator's configured name or the name of an existing deputy. The grant records the worker program and executable. If either changes, review the new worker and enable `worker.request` again. Editing plugin source roots or other domain settings does not revoke the grant. For each launch, core records the original worker state directory, ledger tool, and coordinator event path outside the plugin's receipt snapshot. It adds one `plugin-review-launched` event per run key. On restart, core uses the original paths instead of a new home configuration.
+Use the main coordinator's configured name or the name of an existing deputy. The grant records the worker program and executable. If either changes, review the new worker and enable `worker.request` again. Editing the plugin configuration does not revoke the grant. For each launch, core records the original worker state directory, ledger tool, and coordinator event path outside the plugin's receipt snapshot. It adds one `plugin-review-launched` event per run key. On restart, core uses the original paths instead of a new home configuration.
 
 A gap longer than half an extra polling interval (at most 15 minutes between observations) starts a new quiet period. If a window has an ambiguous receipt, inspect the review Bead and terminal before taking further action. Core keeps old package trees even after removal. This lets a worker finish with the extractor that it started with.
 
@@ -191,4 +191,4 @@ jeeves plugin install "./$ASSET" --sha256 "$DIGEST"
 4. Install each desired plugin with `jeeves plugin install SOURCE --sha256 HEX`. Use a digest you reviewed independently. Core updates leave plugins unchanged.
 5. Review `config/plugins/session_learning.json`, source roots, workspace, persona, and policy digest. Record an explicit `initial_since` from the last proven processed boundary or a deliberate operator choice. Do not copy grants or replay the old window.
 6. Run `jeeves skill status` before `jeeves skill setup`. For the spring guide, run `jeeves skill setup spring_cleaning/spring-clean`. Inspect edited or obsolete loaders separately. Do not overwrite operator prompts.
-7. Approve `worker.request` for the selected home. Run `jeeves --home HOME plugin run session_learning check` and reconcile its receipt. If you want automatic reviews, enable `watch.tick` and restart the main watcher.
+7. Approve `worker.request` for the selected home. Run `jeeves --home HOME plugin run session_learning check` and reconcile its receipt. If you want automatic reviews, enable `watch.tick`. The running main watcher picks up the grant on its next poll.

@@ -28,7 +28,6 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    spring_module.addOptions("build_options", options);
 
     const package = b.step("spring-cleaning", "Build the linkable spring_cleaning package in zig-out/plugins");
     const package_module = b.createModule(.{ .root_source_file = b.path("plugins/spring_cleaning/main.zig"), .target = target, .optimize = optimize, .strip = strip });
@@ -44,7 +43,6 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    learning_module.addOptions("build_options", options);
     const learning_package = b.step("session-learning", "Build the linkable session_learning package in zig-out/plugins");
     const learning_root = "plugins/session_learning/";
     const entry_module = b.createModule(.{ .root_source_file = b.path(learning_root ++ "main.zig"), .target = target, .optimize = optimize, .strip = strip });

@@ -7,7 +7,7 @@ const session_extract = @import("session_extract.zig");
 const eql = std.mem.eql;
 
 const help =
-    \\\\Usage: jeeves plugin run session_learning extract [options]
+    \\Usage: jeeves plugin run session_learning extract [options]
     \\Extract options:
     \\  --since RFC3339           Inclusive start timestamp
     \\  --until RFC3339           Exclusive end timestamp

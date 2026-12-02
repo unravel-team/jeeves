@@ -65,8 +65,7 @@ const help =
     \\  unread       [PROJECT] [--decisions] [--needs-you]; print unread entries.
     \\  projects-watch  Watch stable uncommitted report edits (--poll SECONDS --checks N).
     \\
-    \\
-    \\JEEVES_HOST declares remote operation for all commands except help/version/skill/update.
+    \\JEEVES_HOST declares remote operation for all commands except local commands. Plugin commands refuse remote operation.
     \\Set JEEVES_REMOTE_BIN and JEEVES_HOME to absolute remote-host paths.
     \\JEEVES_REMOTE_SHELL selects sh (default) or fish quoting. JEEVES_SSH defaults to ssh.
     \\Bare intake edits locally before remote filing. Remote new uses the remote terminal backend.

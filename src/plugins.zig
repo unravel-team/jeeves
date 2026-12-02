@@ -38,16 +38,11 @@ pub fn confirm(r: *R, proposal: anytype) !void {
     const answer = input.interface.takeDelimiterInclusive('\n') catch return r.fail("plugin mutation not confirmed", .{});
     if (!eq(answer, "yes\n")) return r.fail("plugin mutation not confirmed", .{});
 }
-fn pathEnv(r: *R, root: []const u8, project: ?[]const u8) ![]const u8 {
+fn pathEnv(r: *R) ![]const u8 {
     var paths: std.ArrayList([]const u8) = .empty;
     var it = std.mem.splitScalar(u8, r.env.get("PATH") orelse "", ':');
-    const cwd = try std.process.currentPathAlloc(r.io, r.a);
     while (it.next()) |p| {
-        if (!std.fs.path.isAbsolute(p)) continue;
-        const abs = Dir.cwd().realPathFileAlloc(r.io, p, r.a) catch continue;
-        if (std.mem.indexOfScalar(u8, abs, ':') != null or eq(abs, cwd) or store.within(abs, root) or (project != null and store.within(abs, project.?))) continue;
-        const st = Dir.cwd().statFile(r.io, abs, .{}) catch continue;
-        if (st.kind == .directory and st.permissions.toMode() & 0o022 == 0) try paths.append(r.a, abs);
+        if (std.fs.path.isAbsolute(p)) try paths.append(r.a, p);
     }
     return std.mem.join(r.a, ":", paths.items);
 }
@@ -91,7 +86,7 @@ fn inspect(s: Store, rc: Rc, result: *Info) !void {
     result.manifest = v;
     result.grant = try authority.read(s, rc);
     result.last_tick = try @import("plugin_tick.zig").last(s, rc);
-    result.problems = try problems(s.r, dir, v, try pathEnv(s.r, rc.root, s.project));
+    result.problems = try problems(s.r, dir, v, try pathEnv(s.r));
 }
 fn info(s: Store, rc: Rc) !Info {
     var result = Info{ .receipt = rc };
@@ -175,7 +170,14 @@ pub fn environment(s: Store, i: ?inst.Instance, rc: Rc, dir: Dir, v: m.V) !std.p
     try env.put("JEEVES_PLUGIN_ID", rc.id);
     try env.put("JEEVES_PLUGIN_ROOT", rc.root);
     const repo = if (i) |instance| try inst.canonicalFuture(r, try inst.resolvePath(r, instance.root, instance.config.repositories.root)) else null;
-    const p = try pathEnv(r, rc.root, repo);
+    inline for (.{ "USER", "LOGNAME", "TMPDIR", "LANG", "TERM", "TZ" }) |key| {
+        if (r.env.get(key)) |value| try env.put(key, value);
+    }
+    var vars = r.env.iterator();
+    while (vars.next()) |entry| {
+        if (std.mem.startsWith(u8, entry.key_ptr.*, "LC_")) try env.put(entry.key_ptr.*, entry.value_ptr.*);
+    }
+    const p = try pathEnv(r);
     try env.put("PATH", p);
     const missing = try problems(r, dir, v, p);
     if (missing.len != 0) return r.fail("{s}: {s}", .{ rc.id, missing[0] });

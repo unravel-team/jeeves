@@ -68,6 +68,23 @@ class Plugins(unittest.TestCase):
         self.assertEqual(0o600, receipt.stat().st_mode & 0o777)
         self.assertEqual(removed, json.loads(receipt.read_text()))
 
+    def test_operator_tools_and_environment(self):
+        tools = self.home / 'operator-bin'
+        tools.mkdir()
+        tools.chmod(0o775)
+        probe = tools / 'operator-probe'
+        probe.write_text('#!/bin/sh\n/usr/bin/env\n')
+        probe.chmod(0o755)
+        self.entry.write_text('#!/bin/sh\nexec operator-probe\n')
+        values = dict(USER='operator', LOGNAME='login', TMPDIR=str(self.home), LANG='C',
+                      LC_TIME='C', TERM='dumb', TZ='UTC')
+        self.env.update(values, PATH=f'{tools}:.:relative::/bin')
+        self.approve('plugin', 'link', self.pkg)
+        lines = self.call('plugin', 'run', self.id, 'inventory').decode().splitlines()
+        for key, value in dict(values, PATH=f'{tools}:/bin').items():
+            self.assertIn(f'{key}={value}', lines)
+        self.assertFalse(any(line.startswith('SECRET_SENTINEL=') for line in lines))
+
     def test_spring_package_partial_inventory(self):
         self.approve('plugin', 'link', PACKAGES/'spring_cleaning')
         instance = self.home/'instance'

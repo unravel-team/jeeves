@@ -92,7 +92,7 @@ Here `{}` stands for the full object above. If the manifest is invalid, return n
 
 Resolve the active receipt. Make sure that the manifest, declared verb, entry, prerequisites, home, and role remain valid. For an optional home use only an explicit `--home` or `JEEVES_HOME`. A required home uses normal core resolution. Run `[absolute_entry, verb, ...args]` in the caller's working directory. Pass every argument after the verb unchanged, including `--json` and `--`. Do not invoke a shell. Stream all three standard descriptors without capture or JSON wrapping. Return the child exit code, or 128 plus the signal number. Only `mode:watch.tick` uses the special protocol below. It accepts no arguments and prints the validated idle result or core launch receipt as JSON.
 
-Start with an empty environment. Supply `HOME` for the login user and `PATH` with only absolute entries from the operator PATH, excluding empty entries and writable-by-others directories. Never add the project, current directory, or package root to PATH. Supply these additional variables:
+Start with an empty environment. Supply `HOME` for the login user and `PATH` with only absolute entries from the operator PATH, in their original order. Drop empty and relative entries (including `.`). Also copy the operator's values for `USER`, `LOGNAME`, `TMPDIR`, `LANG`, `LC_*`, `TERM`, and `TZ`. Omit unset variables. Supply these additional variables:
 
 | Name | Value |
 |---|---|

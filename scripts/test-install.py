@@ -35,11 +35,11 @@ while [ "$1" != -o ]; do shift; done
 dest=$2
 shift 2
 case "$*" in
-  *https://github.com/unravel-team/jeeves/releases/latest)
+  *'https://api.github.com/repos/unravel-team/jeeves/releases?per_page=100&page=1')
     [ "$TEST_FAULT" != no-release ]
     tag=v2.0.123
     if [ -f "$HOME/latest" ]; then read -r tag < "$HOME/latest"; fi
-    printf 'https://github.com/unravel-team/jeeves/releases/tag/%s' "$tag" ;;
+    printf '[{"tag_name":"spring_cleaning-v1.0.0","draft":false,"prerelease":false},{"tag_name":"%s","draft":false,"prerelease":false},{"tag_name":"v99.0.0","draft":true,"prerelease":false},{"tag_name":"v0.0.0","draft":false,"prerelease":false}]' "$tag" ;;
   https://api.github.com/repos/unravel-team/jeeves/releases/tags/v2.0.123)
     cat "$HOME/metadata.json" ;;
   https://github.com/unravel-team/jeeves/releases/download/v2.0.123/*)
@@ -108,7 +108,7 @@ class ReleaseInstaller(unittest.TestCase):
         tools = home / "tools"
         tools.mkdir(parents=True)
         # An allowlisted PATH cannot fall through to a real gh or host setup tool.
-        for name in ("cat", "cp", "rm", "mkdir", "chmod", "mv", "tar", "mktemp", "awk", "gzip"):
+        for name in ("cat", "cp", "rm", "mkdir", "chmod", "mv", "tar", "mktemp", "awk", "gzip", "jq"):
             tool = shutil.which(name)
             self.assertIsNotNone(tool, name)
             (tools / name).symlink_to(tool)
@@ -126,7 +126,7 @@ class ReleaseInstaller(unittest.TestCase):
 set -eu
 printf '%s\\n' "$*" >> "$TEST_LOG"
 case "$*" in
-    'api repos/unravel-team/jeeves/releases/latest --jq .tag_name') echo v2.0.123 ;;
+    'api --paginate repos/unravel-team/jeeves/releases?per_page=100 --jq .[] | select(.draft == false and .prerelease == false) | .tag_name') echo v2.0.123 ;;
     'api repos/unravel-team/jeeves/releases/tags/v2.0.123') cat "$HOME/metadata.json" ;;
     'api repos/unravel-team/jeeves/releases/tags/v2.0.123 --jq .assets[] | select(.name == "jeeves-2.0.123-darwin_arm64.tar.gz") | .id') echo 17 ;;
     'api repos/unravel-team/jeeves/releases/tags/v2.0.123 --jq .assets[] | select(.name == "SHA256SUMS") | .id') echo 18 ;;
@@ -173,7 +173,7 @@ esac
             self.assertEqual(installed.stat().st_mode & 0o777, 0o755)
             log = (home / "transport.log").read_text()
             self.assertIn("jeeves-2.0.123-darwin_arm64.tar.gz", log)
-            self.assertEqual("/releases/latest" in log, "tag" not in case)
+            self.assertEqual("/releases?per_page=100" in log, "tag" not in case)
             # Native bytes under fake platform reports do not prove foreign execution.
             guide = subprocess.run([str(installed), "skill", "show", "instance-guide"],
                                    env=env, cwd=home, capture_output=True, timeout=20)

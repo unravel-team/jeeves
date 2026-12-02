@@ -4,7 +4,11 @@
 
 Use a complete checkout and the Zig version in `build.zig.zon`. Run `make release`. This command runs the checks and tests before it writes separate Apple Silicon archives and checksums. It does not install, tag, push, or publish anything.
 
-The core archive in `dist/` contains only `jeeves`, `LICENSE`, and `NOTICE`. Each plugin has its own directory named `<id>-v<version>` with an archive and `SHA256SUMS`. Each archive name ends in `-darwin_arm64.tar.gz`. Take the plugin version from its manifest, not from the core version. Use `<id>-v<version>` for a plugin tag. If plugins share the core repository, keep the latest release pointer on the core tag.
+The core archive in `dist/` contains only `jeeves`, `LICENSE`, and `NOTICE`. Each plugin has its own directory named `<id>-v<version>` with an archive and `SHA256SUMS`. Each archive name ends in `-darwin_arm64.tar.gz`. Take the plugin version from its manifest, not from the core version. Use `<id>-v<version>` for a plugin tag. If plugins share the core repository, keep the latest release pointer on the core tag. For example, publish the plugin from its release directory:
+
+```sh
+gh release create spring_cleaning-v1.0.0 spring_cleaning-1.0.0-darwin_arm64.tar.gz SHA256SUMS --latest=false
+```
 
 Run `scripts/test-release.py` to build and validate temporary archives. On Apple Silicon, it installs both packages into a disposable home with the packaged core. No test publishes a release.
 

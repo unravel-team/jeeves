@@ -35,17 +35,41 @@ repo=${JEEVES_REPO:-unravel-team/jeeves}
 base=https://github.com/$repo/releases
 case $repo in -*|*..*|*[!A-Za-z0-9_./-]*|*/*/*|/*|*/) fail 'Expected JEEVES_REPO=owner/repository.' ;; */*) ;; *) fail 'Expected JEEVES_REPO=owner/repository.' ;; esac
 api="repos/$repo/releases"
+# A plugin release can own GitHub's "latest" pointer. Read published release
+# tags instead. Use the same filter for public HTTPS and authenticated gh.
+published='.[] | select(.draft == false and .prerelease == false) | .tag_name'
+public_tags() {
+    page=1
+    while :; do
+        data=$(public_get -s --max-filesize 16777216 -o - "https://api.github.com/$api?per_page=100&page=$page") || return 1
+        count=$(printf '%s' "$data" | jq -er 'arrays | length') || return 1
+        printf '%s' "$data" | jq -r "$published" || return 1
+        [ "$count" -eq 100 ] || break
+        page=$((page + 1))
+    done
+}
+highest_core() {
+    # Compare by length then digits, without converting unbounded versions to floats.
+    LC_ALL=C awk -F. '/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/ {
+        tag=$0; sub(/^v/, "", $1)
+        for (i=1;i<=3;i++) {
+            if (length($i)!=length(best[i])) { wins=length($i)>length(best[i]); break }
+            if ("v"$i!="v"best[i]) { wins=("v"$i>"v"best[i]); break }
+        }
+        if (wins) { selected=tag; for (i=1;i<=3;i++) best[i]=$i }
+    } END { print selected }'
+}
 mode=${1:-}
 if [ -n "$mode" ] && [ "$mode" != --latest ]; then
     tag=${mode#--metadata=}
 else
     progress 'Checking for updates...'
-    latest=$(public_get -s -o /dev/null -w '%{url_effective}' "$base/latest" 2>/dev/null) || latest=
-    case $latest in
-        "$base/tag/"*) tag=${latest##*/} ;;
-        *) progress 'Checking for updates with gh api...'
-           tag=$(gh api "$api/latest" --jq .tag_name 2>/dev/null) || fail "Cannot find the latest release. $access" ;;
-    esac
+    if ! tags=$(public_tags 2>/dev/null); then
+        progress 'Checking for updates with gh api...'
+        tags=$(gh api --paginate "$api?per_page=100" --jq "$published" 2>/dev/null) || fail "Cannot find the latest release. $access"
+    fi
+    tag=$(printf '%s\n' "$tags" | highest_core)
+    [ -n "$tag" ] || fail "Cannot find the latest release. $access"
 fi
 case $tag in
     v[0-9]*.[0-9]*.[0-9]*) ;;

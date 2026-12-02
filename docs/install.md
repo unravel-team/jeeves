@@ -4,7 +4,7 @@
 
 Use an Apple Silicon Mac. The [README install command](../README.md#install) downloads the installer to a temporary file. For a private repository, it needs GitHub CLI with read access to `unravel-team/jeeves`. For public access, it can use `curl` without a login.
 
-The installer selects the latest published release once. It tries public HTTPS first, then `gh api` for private access. It downloads the `darwin_arm64` archive and `SHA256SUMS` from the same release. It uses `sha256sum` or `shasum` to check the archive before replacing any executable. This check detects a damaged download. It is not an independent signature from the publisher.
+The installer selects the highest published core version (`vN.N.N`) once. It tries public HTTPS first, then `gh api` for private access. It downloads the `darwin_arm64` archive and `SHA256SUMS` from the same release. It uses `sha256sum` or `shasum` to check the archive before replacing any executable. This check detects a damaged download. It is not an independent signature from the publisher.
 
 By default, only `jeeves` goes in `~/.local/bin`. To choose another directory, set `BINDIR` in the installer environment. Installation needs no sudo or Zig. It does not create a Jeeves home, install skills, or start agents.
 

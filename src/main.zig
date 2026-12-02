@@ -30,6 +30,7 @@ const help =
     \\  doctor       Read-only prerequisite checks; works without a Jeeves home.
     \\  init         Create a new home: [--source-root PATH] [PATH].
     \\               --start-at-login offers a LaunchAgent; --yes confirms without prompting.
+    \\  plugin       Manage and run local packages; see plugin --help.
     \\  skill        show NAME | setup | status | remove (local agent skills).
     \\  prompt       show worker-brief (rendered for the selected instance).
     \\
@@ -92,6 +93,7 @@ fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
         .update => return @import("update.zig").run(r, options.rest, out),
         .init => return @import("initialize.zig").run(r, options.initialize, out),
         .doctor => return @import("doctor.zig").run(r, options.home, options.rest, out),
+        .plugin => return @import("plugins.zig").run(r, options.home, options.rest, out),
         .skill, .prompt => return @import("skills.zig").run(r, @tagName(options.command), options.rest, options.home, out),
         .intake, .new => return @import("intake.zig").run(r, @tagName(options.command), options.rest, options.home, out),
         else => {},
@@ -156,7 +158,7 @@ fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
             if ((options.finish_pid == 0) != (options.finish_start.len == 0)) return r.usage("internal restart requires both PID and birth evidence", .{});
             try writeJSON(out, try @import("restart.zig").run(i, options.finish_pid, options.finish_start));
         },
-        .help, .version, .update, .doctor, .init, .skill, .prompt, .intake, .new => unreachable,
+        .help, .version, .update, .doctor, .init, .plugin, .skill, .prompt, .intake, .new => unreachable,
     }
 }
 

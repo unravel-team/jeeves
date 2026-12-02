@@ -175,6 +175,7 @@ pub fn run(r: *Runtime, home: ?[]const u8, args: []const []const u8, out: *std.I
     } else |err| check.detail = r.diagnostic orelse @import("errors.zig").reason(err);
     try emit(r, out, check, &missing);
     for (try @import("doctor_permissions.zig").checks(r, selected)) |permission| try emit(r, out, permission, &missing);
+    try @import("plugins.zig").doctor(r, home, out);
     try out.flush();
     if (missing) {
         return r.fail("required prerequisites are missing or unusable", .{});

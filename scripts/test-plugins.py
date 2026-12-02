@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+import errno
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+BIN = str(Path(sys.argv.pop(1)).resolve())
+FIXTURE = Path(__file__).resolve().parents[1] / 'tests/fixtures/plugins/shell'
+
+
+class Plugins(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.pkg = self.home / 'fixture'
+        shutil.copytree(FIXTURE, self.pkg)
+        self.env = dict(HOME=str(self.home), PATH='/usr/bin:/bin:.::', JEEVES_NO_UPDATE_CHECK='1', SECRET_SENTINEL='private')
+        self.id = 'sample_inventory'
+        self.manifest = self.pkg / 'plugin.json'
+        self.entry = self.pkg / 'bin/inventory'
+
+    def call(self, *args, code=0):
+        p = subprocess.run([BIN, *map(str, args)], env=self.env, cwd=self.home, capture_output=True, start_new_session=True, timeout=10)
+        self.assertEqual(code, p.returncode, p.stderr)
+        return p.stdout if code == 0 else p.stderr
+
+    def approve(self, *args, answer=b'yes\n', code=0):
+        # Separate the controlling terminal from stdout: JSON must stay parseable.
+        with tempfile.TemporaryFile() as out:
+            pid, fd = pty.fork()
+            if not pid:
+                os.dup2(out.fileno(), 1)
+                os.execve(BIN, [BIN, *map(str, args)], self.env)
+            tty = b''
+            sent = False
+            try:
+                while select.select([fd], [], [], 10)[0]:
+                    try:
+                        part = os.read(fd, 8192)
+                    except OSError as exc:
+                        if exc.errno == errno.EIO:
+                            break
+                        raise
+                    if not part:
+                        break
+                    tty += part
+                    if not sent and b'Type yes to confirm:' in tty:
+                        os.write(fd, answer)
+                        sent = True
+                else:
+                    os.kill(pid, 9)
+                    self.fail('confirmation timed out')
+            finally:
+                os.close(fd)
+                _, status = os.waitpid(pid, 0)
+            self.assertEqual(code, os.waitstatus_to_exitcode(status), tty)
+            out.seek(0)
+            return out.read()
+
+    def test_edit_loop_and_consent(self):
+        link = ('plugin', 'link', self.pkg, '--json')
+        self.assertIn(b'controlling terminal', self.call(*link, code=1))
+        self.approve(*link, answer=b'no\n', code=1)
+        self.assertEqual([], json.loads(self.call('plugin', 'list', '--json')))
+        rc = json.loads(self.approve(*link))
+        self.assertIsNone(rc['digest'])
+        self.assertEqual(rc, json.loads(self.call('plugin', 'info', self.id, '--json'))['receipt'])
+        run = ('plugin', 'run', self.id, 'inventory')
+        self.assertEqual(b'sample_inventory: inventory\n', self.call(*run))
+        self.entry.write_text('#!/bin/sh\nprintf "%s\\n" "$@" "$PWD" "${SECRET_SENTINEL-absent}" "$PATH"\n')
+        self.assertEqual(['inventory', '--', '--json', '$HOME', str(self.home), 'absent', '/usr/bin:/bin'], self.call(*run, '--', '--json', '$HOME').decode().splitlines())
+        self.entry.write_text('#!/bin/sh\nexit 42\n')
+        self.call(*run, code=42)
+        self.entry.chmod(0o600)
+        item = json.loads(self.call('plugin', 'list', '--json'))[0]
+        self.assertIsNone(item['manifest'])
+        self.assertIn('not executable', item['problems'][0])
+        removed = json.loads(self.approve('plugin', 'remove', self.id, '--json'))
+        self.assertFalse(removed['active'])
+        self.assertTrue(self.entry.exists())
+        receipt = self.home / '.local/share/jeeves/plugins/.receipts' / (self.id + '.json')
+        self.assertEqual(0o600, receipt.stat().st_mode & 0o777)
+        self.assertEqual(removed, json.loads(receipt.read_text()))
+
+    def test_bad_manifest_before_confirmation(self):
+        original = self.manifest.read_text()
+        for change in ({'id': 'a-b'}, {'entry': '../run'}, {'version': '01.2.3'}, {'extra': 1}, {'prompts': None}, {'api': '1'}, {'description': '\u001b'}, {'description': [65]}, {'commands': [{'name': 'tick', 'role': 'main', 'home': 'required', 'mode': 'watch.tick'}]}, {'skills': [{'name': 'x', 'file': 'a'}] * 2}):
+            with self.subTest(change=change):
+                self.manifest.write_text(json.dumps(dict(json.loads(original), **change)))
+                self.assertIn(b'plugin.json', self.call('plugin', 'link', self.pkg, code=1))
+        self.manifest.write_text('{"api":1,' + original[1:])
+        self.assertIn(b'plugin.json', self.call('plugin', 'link', self.pkg, code=1))
+        self.manifest.write_text(original)
+        self.entry.unlink()
+        self.entry.symlink_to('/bin/sh')
+        self.assertIn(b'entry', self.call('plugin', 'link', self.pkg, code=1))
+
+
+if __name__ == '__main__':
+    unittest.main()

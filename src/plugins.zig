@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+const std = @import("std");
+const R = @import("runtime.zig").Runtime;
+const m = @import("plugin_manifest.zig");
+const store = @import("plugin_store.zig");
+const Store = store.Store;
+const Rc = store.Receipt;
+const Dir = std.Io.Dir;
+const eq = m.eq;
+const inst = @import("instance.zig");
+fn json(r: *R, v: anytype) ![]const u8 {
+    return std.json.Stringify.valueAlloc(r.a, v, .{});
+}
+fn emit(out: *std.Io.Writer, v: anytype) !void {
+    try std.json.Stringify.value(v, .{}, out);
+    try out.writeByte('\n');
+}
+pub fn confirm(r: *R, proposal: anytype) !void {
+    const tty = Dir.cwd().openFile(r.io, "/dev/tty", .{ .mode = .read_write }) catch return r.fail("plugin mutation requires confirmation on a controlling terminal", .{});
+    defer tty.close(r.io);
+    try tty.writeStreamingAll(r.io, try json(r, proposal));
+    try tty.writeStreamingAll(r.io, "\nType yes to confirm: ");
+    var buf: [64]u8 = undefined;
+    var input = tty.readerStreaming(r.io, &buf);
+    const answer = input.interface.takeDelimiterInclusive('\n') catch return r.fail("plugin mutation not confirmed", .{});
+    if (!eq(answer, "yes\n")) return r.fail("plugin mutation not confirmed", .{});
+}
+fn pathEnv(r: *R, root: []const u8, project: ?[]const u8) ![]const u8 {
+    var paths: std.ArrayList([]const u8) = .empty;
+    var it = std.mem.splitScalar(u8, r.env.get("PATH") orelse "", ':');
+    const cwd = try std.process.currentPathAlloc(r.io, r.a);
+    while (it.next()) |p| {
+        if (!std.fs.path.isAbsolute(p)) continue;
+        const abs = Dir.cwd().realPathFileAlloc(r.io, p, r.a) catch continue;
+        if (eq(abs, cwd) or store.within(abs, root) or (project != null and store.within(abs, project.?))) continue;
+        const st = Dir.cwd().statFile(r.io, abs, .{}) catch continue;
+        if (st.kind == .directory and st.permissions.toMode() & 0o022 == 0) try paths.append(r.a, abs);
+    }
+    return std.mem.join(r.a, ":", paths.items);
+}
+fn problems(r: *R, dir: Dir, v: m.V, path_env: []const u8) ![]const []const u8 {
+    var result: std.ArrayList([]const u8) = .empty;
+    for (m.list(v, "prerequisites")) |x| {
+        const k = m.str(x, "kind");
+        const p = m.str(x, "value");
+        if (eq(k, "file")) {
+            if (m.file(r, dir, p)) |f| {
+                f.close(r.io);
+                continue;
+            } else |_| {}
+        } else {
+            var it = std.mem.tokenizeScalar(u8, path_env, ':');
+            while (it.next()) |base| {
+                const f = try r.path(&.{ base, p });
+                const st = Dir.cwd().statFile(r.io, f, .{}) catch continue;
+                if (st.kind != .file) continue;
+                Dir.cwd().access(r.io, f, .{ .execute = true }) catch continue;
+                break;
+            } else {
+                try result.append(r.a, try std.fmt.allocPrint(r.a, "missing executable: {s}", .{p}));
+            }
+            continue;
+        }
+        try result.append(r.a, try std.fmt.allocPrint(r.a, "missing {s}: {s}", .{ k, p }));
+    }
+    return result.items;
+}
+const Info = struct { receipt: Rc, manifest: ?m.V = null, grant: ?m.V = null, problems: []const []const u8 = &.{}, last_tick: ?m.V = null };
+fn manifest(r: *R, dir: Dir, rc: Rc) !m.V {
+    const v = try m.load(r, dir);
+    if (!eq(m.str(v, "id"), rc.id) or (rc.digest != null and !eq(m.str(v, "version"), rc.version))) return r.fail("plugin.json identity differs from receipt", .{});
+    return v;
+}
+fn inspect(s: Store, rc: Rc, result: *Info) !void {
+    var dir = try s.tree(rc);
+    defer dir.close(s.r.io);
+    const v = try manifest(s.r, dir, rc);
+    result.manifest = v;
+    result.problems = try problems(s.r, dir, v, try pathEnv(s.r, rc.root, null));
+}
+fn info(s: Store, rc: Rc) !Info {
+    var result = Info{ .receipt = rc };
+    inspect(s, rc, &result) catch |err| {
+        const p = try s.r.a.alloc([]const u8, 1);
+        p[0] = s.r.takeDiagnostic(err);
+        result.problems = p;
+    };
+    return result;
+}
+fn less(_: void, a: Info, b: Info) bool {
+    return std.mem.lessThan(u8, a.receipt.id, b.receipt.id);
+}
+fn listing(s: Store) ![]Info {
+    var rows: std.ArrayList(Info) = .empty;
+    var it = s.receipts.iterate();
+    while (try it.next(s.r.io)) |e| {
+        if (!std.mem.endsWith(u8, e.name, ".json")) continue;
+        const id = e.name[0 .. e.name.len - 5];
+        const rc = (try s.get(id)) orelse continue;
+        if (rc.active) try rows.append(s.r.a, try info(s, rc));
+    }
+    std.mem.sort(Info, rows.items, {}, less);
+    return rows.items;
+}
+fn human(out: *std.Io.Writer, x: Info) !void {
+    try out.print("{s} {s} {s}\n", .{ x.receipt.id, x.receipt.version, if (x.problems.len != 0) "unavailable" else if (x.receipt.digest == null) "linked" else "installed" });
+    for (x.problems) |p| {
+        try out.writeAll("  ");
+        try emit(out, p);
+    }
+}
+pub fn doctor(r: *R, home: ?[]const u8, out: *std.Io.Writer) !void {
+    var s = Store.open(r, home, false) catch |err| {
+        if (err != error.FileNotFound) {
+            try out.writeAll("warn plugin registry (optional): ");
+            try emit(out, r.takeDiagnostic(err));
+        }
+        return;
+    };
+    defer s.close();
+    const rows = listing(s) catch |err| {
+        try out.writeAll("warn plugin registry (optional): ");
+        return emit(out, r.takeDiagnostic(err));
+    };
+    for (rows) |x| try human(out, x);
+}
+fn execute(s: Store, home: ?[]const u8, rc: Rc, args: []const []const u8) !void {
+    const r = s.r;
+    var dir = try s.tree(rc);
+    defer dir.close(r.io);
+    const v = try manifest(r, dir, rc);
+    const cmd = for (m.list(v, "commands")) |x| {
+        if (eq(m.str(x, "name"), args[0])) break x;
+    } else return r.usage("undeclared plugin verb for {s}", .{rc.id});
+    if (!eq(m.str(cmd, "mode"), "command")) return r.fail("watch.tick dispatch is not available yet", .{});
+    if (eq(m.str(cmd, "role"), "main")) {
+        for (@import("worker_intercom.zig").keys ++ [_][]const u8{"JEEVES_DEPUTY"}) |key| if (r.env.get(key)) |value| {
+            if (value.len != 0) return r.fail("{s} requires the main operator", .{rc.id});
+        };
+    }
+    var env = std.process.Environ.Map.init(r.a);
+    try env.put("HOME", r.env.get("HOME").?);
+    try env.put("JEEVES_BIN", try std.process.executablePathAlloc(r.io, r.a));
+    try env.put("JEEVES_PLUGIN_API", "1");
+    try env.put("JEEVES_PLUGIN_ID", rc.id);
+    try env.put("JEEVES_PLUGIN_ROOT", rc.root);
+    const i: ?inst.Instance = if (home != null or r.env.get("JEEVES_HOME") != null or eq(m.str(cmd, "home"), "required")) try inst.resolve(r, home) else null;
+    const repo = if (i) |instance| try inst.canonicalFuture(r, try inst.resolvePath(r, instance.root, instance.config.repositories.root)) else null;
+    const p = try pathEnv(r, rc.root, repo);
+    try env.put("PATH", p);
+    const missing = try problems(r, dir, v, p);
+    if (missing.len != 0) return r.fail("{s}: {s}", .{ rc.id, missing[0] });
+    if (i) |instance| {
+        if (store.within(s.root, instance.root) or store.within(s.root, repo.?)) return r.fail("registry overlaps selected project", .{});
+        try env.put("JEEVES_HOME", instance.root);
+        try env.put("JEEVES_REPO_ROOT", repo.?);
+        try env.put("JEEVES_PLUGIN_CONFIG", try r.path(&.{ instance.root, "config/plugins", try std.mem.concat(r.a, u8, &.{ rc.id, ".json" }) }));
+        const log = if (instance.config.log_dir.len == 0) try instance.state("logs") else try inst.resolvePath(r, instance.root, instance.config.log_dir);
+        inline for (.{ .{ "JEEVES_PLUGIN_STATE", instance.config.state_dir }, .{ "JEEVES_PLUGIN_LOG", log } }) |item| {
+            const dest = try r.path(&.{ item[1], "plugins", rc.id });
+            try @import("state.zig").privateDir(r, dest);
+            try env.put(item[0], dest);
+        }
+    }
+    const argv = try std.mem.concat(r.a, []const u8, &.{ &.{try r.path(&.{ rc.root, m.str(v, "entry") })}, args });
+    const term = try @import("transport.zig").run(r, argv, null, &env);
+    switch (term) {
+        .exited => |code| if (code != 0) std.process.exit(code),
+        .signal => |sig| std.process.exit(128 + @as(u8, @intCast(@backingInt(sig)))),
+        else => return error.PluginTerminated,
+    }
+}
+pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer) !void {
+    if (args.len == 0) return r.usage("expected plugin operation", .{});
+    const op = args[0];
+    const is_run = eq(op, "run");
+    const machine = !is_run and eq(args[args.len - 1], "--json");
+    const a = args[0 .. args.len - @intFromBool(machine)];
+    if (eq(op, "enable") or eq(op, "disable")) return r.fail("plugin automation grants are not available yet", .{});
+    if (eq(op, "link") and a.len == 2) {
+        const root = try r.realPath(a[1]);
+        var dir = try Dir.cwd().openDir(r.io, root, .{ .follow_symlinks = false });
+        defer dir.close(r.io);
+        const v = try m.load(r, dir);
+        const rc = Rc{ .operation = .link, .id = m.str(v, "id"), .version = m.str(v, "version"), .source = root, .root = root };
+        try confirm(r, .{ .receipt = rc, .manifest = v, .warning = "Future edits run without another install" });
+        var s = try Store.open(r, home, true);
+        defer s.close();
+        const lock = try s.lock(rc.id);
+        defer lock.close(r.io);
+        if (try s.get(rc.id)) |old| if (old.active) return r.fail("{s} is already active", .{rc.id});
+        if (store.within(root, s.root) or store.within(s.root, root)) return r.fail("development directory overlaps registry", .{});
+        _ = try manifest(r, dir, rc);
+        try s.save(rc);
+        return mutation(out, rc, machine);
+    }
+    const is_list = eq(op, "list") and a.len == 1;
+    const is_info = eq(op, "info") and a.len == 2;
+    const remove = eq(op, "remove") and a.len == 2;
+    if (!is_list and !is_info and !remove and !(is_run and a.len >= 3)) return r.usage("invalid plugin operation or arguments", .{});
+    if (!is_list and !m.name(a[1], true)) return r.usage("invalid plugin ID", .{});
+    var s = Store.open(r, home, false) catch |err| {
+        if (err == error.FileNotFound and is_list) {
+            if (machine) try out.writeAll("[]\n");
+            return;
+        }
+        return err;
+    };
+    defer s.close();
+    if (is_list) {
+        const rows = try listing(s);
+        if (machine) return emit(out, rows);
+        for (rows) |x| try human(out, x);
+        return;
+    }
+    if (remove) {
+        const lock = try s.lock(a[1]);
+        defer lock.close(r.io);
+        var rc = try s.active(a[1]);
+        rc.operation = .remove;
+        rc.active = false;
+        rc.previous_digest = null;
+        try confirm(r, rc);
+        try s.save(rc);
+        return mutation(out, rc, machine);
+    }
+    const rc = try s.active(a[1]);
+    if (is_run) return execute(s, home, rc, a[2..]);
+    const x = try info(s, rc);
+    if (machine) return emit(out, x);
+    try human(out, x);
+    if (x.manifest) |v| try emit(out, v);
+}
+fn mutation(out: *std.Io.Writer, rc: Rc, machine: bool) !void {
+    if (machine) return emit(out, rc);
+    try out.print("{s} {s} {s} {s}\n", .{ rc.id, @tagName(rc.operation), rc.version, rc.digest orelse "link" });
+}

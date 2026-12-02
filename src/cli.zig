@@ -34,6 +34,7 @@ pub const Command = enum {
     unread,
     housekeeping,
     @"local-changes",
+    plugin,
     skill,
     prompt,
 };
@@ -104,6 +105,9 @@ fn needValue(r: *Runtime, command: Command, args: []const []const u8, n: *usize,
 }
 
 pub fn wantsJson(args: []const []const u8) bool {
+    var rest = args;
+    if (rest.len > 2 and eql(u8, rest[0], "--home")) rest = rest[2..] else if (rest.len > 1 and std.mem.startsWith(u8, rest[0], "--home=")) rest = rest[1..];
+    if (rest.len != 0 and eql(u8, rest[0], "plugin")) return false;
     var enabled = false;
     for (args) |arg| {
         if (eql(u8, arg, "--")) break;
@@ -289,7 +293,7 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
         .init => return parseInit(r, o, cmd_args),
         .deputy, .release => return parseDeputy(r, o, cmd_args),
         .worker => return parseWorker(r, o, cmd_args),
-        .doctor, .skill, .prompt, .intercom, .intake, .new, .update => {
+        .doctor, .plugin, .skill, .prompt, .intercom, .intake, .new, .update => {
             o.rest = cmd_args;
             return o;
         },

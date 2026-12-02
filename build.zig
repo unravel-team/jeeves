@@ -137,6 +137,9 @@ pub fn build(b: *std.Build) void {
     contracts.addArtifactArg(spring_exe);
     contracts.addArtifactArg(learning_exe);
     tests.dependOn(&contracts.step);
+    const plugins = b.addSystemCommand(&.{ "python3", "scripts/test-plugins.py" });
+    plugins.addArtifactArg(exe);
+    tests.dependOn(&plugins.step);
     const maintenance = b.addSystemCommand(&.{"./scripts/test-maintenance.py"});
     maintenance.setEnvironmentVariable("TMPDIR", scratch);
     maintenance.step.dependOn(&prepare_scratch.step);

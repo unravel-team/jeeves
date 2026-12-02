@@ -22,8 +22,7 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-NAMES = ("jeeves",)
-BINARIES = dict(zip(NAMES, map(Path, sys.argv[1:] or [ROOT / "zig-out/bin" / n for n in NAMES]), strict=True))
+BINARY = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT/'zig-out/bin/jeeves'
 del sys.argv[1:]
 SCRATCH = ROOT / ".agents/plans/installer-tests"
 TAG = "v2.0.123"
@@ -67,15 +66,14 @@ def executable(path, text):
 class ReleaseInstaller(unittest.TestCase):
     def test_installation_contracts(self):
         SCRATCH.mkdir(parents=True, exist_ok=True)
-        data = BINARIES["jeeves"].read_bytes()
+        data = BINARY.read_bytes()
         with tempfile.TemporaryDirectory(prefix="installer-", dir=SCRATCH) as directory:
             base = Path(directory)
             assets = base / "assets"
             assets.mkdir()
             name = "jeeves-2.0.123-darwin_arm64.tar.gz"
             with tarfile.open(assets / name, "w:gz") as archive:
-                for command, path in BINARIES.items():
-                    archive.add(path, arcname=command)
+                archive.add(BINARY, arcname="jeeves")
                 for doc in ("LICENSE", "NOTICE"):
                     archive.add(ROOT / doc, arcname=doc)
             (assets / "SHA256SUMS").write_text(f"{hashlib.sha256((assets / name).read_bytes()).hexdigest()}  {name}\n")
@@ -181,9 +179,8 @@ esac
                                    env=env, cwd=home, capture_output=True, timeout=20)
             self.assertEqual(guide.returncode, 0, guide.stderr)
             self.assertIn(b"Run Jeeves with a selected home", guide.stdout)
-            for name in NAMES:
-                version = subprocess.check_output([installed.parent / name, "--version"], env=env, cwd=home)
-                self.assertTrue(version.startswith((name + " ").encode()), version)
+            version = subprocess.check_output([installed, "--version"], env=env, cwd=home)
+            self.assertTrue(version.startswith(b"jeeves 2.0."), version)
             if case["name"] in ("private-release", "fresh-install"):
                 # The updater forwards only GitHub's environment. Put fixture
                 # details in the fake programs, not in the production allowlist.
@@ -242,8 +239,7 @@ esac
                         self.assertIn("gh api", check_text.stderr)
                         self.assertIn("gh api", progress)
                     self.assertTrue(stdout.decode().endswith(f"Installed jeeves.\n\nRelease notes ({TAG}):\n{notes}\n"), (stdout, progress))
-                    for name in NAMES:
-                        self.assertEqual((cli.parent / name).read_bytes(), BINARIES[name].read_bytes())
+                    self.assertEqual(cli.read_bytes(), data)
                     if case["name"] == "fresh-install":
                         for payload, flags, expected in [
                             ({"body": f"  {notes}\n"}, ["--json"], notes),
@@ -291,7 +287,7 @@ esac
         self.assertEqual(list(home.glob(".local/bin/.jeeves.*")), [])
         # Only tools, the transport log, and the single installed binary are allowed.
         files = {str(p.relative_to(home)) for p in home.rglob("*") if p.is_file() or p.is_symlink()}
-        allowed = {str(p.relative_to(home)) for p in tools.iterdir()} | {"transport.log"} | {".local/bin/" + n for n in NAMES}
+        allowed = {str(p.relative_to(home)) for p in tools.iterdir()} | {"transport.log"} | {".local/bin/jeeves"}
         self.assertFalse(files - allowed, f"unexpected setup writes: {files - allowed}")
 
 

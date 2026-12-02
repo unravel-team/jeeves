@@ -21,9 +21,10 @@ import select
 import time
 import unittest
 
+from plugin_consent_fixture import link
+
 BINARY = str(Path(sys.argv.pop(1)).resolve())
-SPRING_BINARY = str(Path(sys.argv.pop(1)).resolve())
-LEARNING_BINARY = str(Path(sys.argv.pop(1)).resolve())
+PACKAGES = Path(sys.argv.pop(1)).resolve()
 GO = None
 ROOT = Path(__file__).resolve().parents[1]
 FAKE_BR = '''#!/usr/bin/env python3
@@ -63,6 +64,7 @@ def issue(id, **extra):
 
 class CLI(unittest.TestCase):
     def setUp(self):
+        self.linked = set()
         scratch = ROOT / ".agents/plans"
         scratch.mkdir(parents=True, exist_ok=True)
         self.temp = tempfile.TemporaryDirectory(prefix="cli-", dir=scratch)
@@ -90,13 +92,14 @@ class CLI(unittest.TestCase):
 
     def seed(self, **data):
         (self.home / "fixture.json").write_text(json.dumps(data))
-
     def resolve_cmd(self, args, binary=BINARY):
-        if binary == BINARY and args:
-            if args[0] == "spring-clean":
-                return [SPRING_BINARY, 'inventory', *args[1:]]
-            if args[0] == "session-learning":
-                return [LEARNING_BINARY, *args[1:]]
+        if binary == BINARY and args and args[0] in ("spring-clean", "session-learning"):
+            spring = args[0] == "spring-clean"
+            package = "spring_cleaning" if spring else "session_learning"
+            if package not in self.linked:
+                link(binary, self.root, PACKAGES/package)
+                self.linked.add(package)
+            return [binary, "plugin", "run", package, *(["inventory"] if spring else []), *args[1:]]
         return [binary, *args]
 
     def run_cli(self, *args, code=0, binary=BINARY, env=None, **kwargs):
@@ -112,7 +115,7 @@ class CLI(unittest.TestCase):
         return actual
 
     def test_redirected_streams_and_closed_stdout(self):
-        for command in ([BINARY], [SPRING_BINARY, "inventory"], [LEARNING_BINARY, "extract"]):
+        for command in ([BINARY], [PACKAGES/"spring_cleaning/bin/inventory", "inventory"], [PACKAGES/"session_learning/bin/learning", "extract"]):
             with self.subTest(command=command):
                 path = self.root / "redirected"
                 with path.open("wb", buffering=0) as stream:
@@ -196,7 +199,8 @@ class CLI(unittest.TestCase):
         for binary in ([GO, BINARY] if GO else [BINARY]):
             with self.subTest(binary=binary):
                 out = self.root / ("go-stream" if binary == GO else "zig-stream")
-                with subprocess.Popen(self.resolve_cmd(("session-learning", "extract", "--since", "2026-01-01T00:00:00Z", "--until", "2026-01-02T00:00:00Z", "--pi-root", str(source), "--out", str(out)), binary), env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                entry = [binary, "session-learning"] if binary == GO else [PACKAGES/"session_learning/bin/learning"]
+                with subprocess.Popen([*entry, "extract", "--since", "2026-01-01T00:00:00Z", "--until", "2026-01-02T00:00:00Z", "--pi-root", str(source), "--out", str(out)], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
                     _, status, usage = os.wait4(child.pid, 0)
                     child.returncode = os.waitstatus_to_exitcode(status)
                     stdout, stderr = child.communicate()

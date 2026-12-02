@@ -2,8 +2,10 @@
 # Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 import errno
 import os
+from pathlib import Path
 import pty
 import select
+import sys
 import tempfile
 
 
@@ -39,3 +41,13 @@ def approve(binary, env, *args, answer=b'yes\n', code=0):
         assert code == os.waitstatus_to_exitcode(status), tty
         out.seek(0)
         return out.read()
+
+
+def link(binary, home, package):
+    # All authority and package receipts stay in the disposable login home.
+    approve(binary, dict(HOME=str(home), PATH='/usr/bin:/bin'), 'plugin', 'link', package)
+
+
+if __name__ == '__main__':
+    binary, home, package = sys.argv[1:]
+    link(binary, Path(home), Path(package))

@@ -12,9 +12,10 @@ import subprocess
 import sys
 import tempfile
 
+from plugin_consent_fixture import link
+
 binary = str(Path(sys.argv[1]).resolve())
-spring_binary = str(Path(sys.argv[2]).resolve())
-learning_binary = str(Path(sys.argv[3]).resolve())
+packages = Path(sys.argv[2]).resolve()
 
 
 def local_changes_jj(root):
@@ -120,12 +121,7 @@ with tempfile.TemporaryDirectory(prefix="maintenance-") as temp:
     env.update(HOME=str(root), JEEVES_HOME=str(home), PATH="/nonexistent")
 
     def run(*args, error=None):
-        exe = binary
-        if args and args[0] == "spring-clean":
-            exe, args = spring_binary, ('inventory', *args[1:])
-        elif args and args[0] == "session-learning":
-            exe, args = learning_binary, args[1:]
-        p = subprocess.run([exe, *args], env=env, capture_output=True, text=True, timeout=10)
+        p = subprocess.run([binary, *args], env=env, capture_output=True, text=True, timeout=10)
         assert p.returncode == (1 if error else 0), p
         if error:
             if "--json" in args:
@@ -141,6 +137,8 @@ with tempfile.TemporaryDirectory(prefix="maintenance-") as temp:
     run("housekeeping", error="dedicated repository tree")
     run("local-changes", "--json", error="dedicated repository tree")
     save(tree)
+    for package in ("session_learning", "spring_cleaning"):
+        link(binary, root, packages/package)
     rows = json.loads(run("local-changes", "--json"))["repositories"]
     assert len(rows) == 1 and rows[0]["repo"] == str(home) and rows[0]["commits"] == [] and "not a jj or Git repository" in rows[0]["error"], rows
     # Reports may be references, but an escaped report is not authority to read.
@@ -157,7 +155,7 @@ with tempfile.TemporaryDirectory(prefix="maintenance-") as temp:
     lock.touch(mode=0o600)
     with lock.open("r+") as held:
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run("session-learning", "extract", "--since", "2026-01-01T00:00:00Z",
+        run("plugin", "run", "session_learning", "extract", "--since", "2026-01-01T00:00:00Z",
             "--until", "2026-01-02T00:00:00Z", "--out", str(out),
             "--pi-root", str(root / "absent-source"), error="another process holds")
     assert not (out / "inventory.json").exists(), "contending extraction wrote output"
@@ -168,17 +166,17 @@ with tempfile.TemporaryDirectory(prefix="maintenance-") as temp:
     source = root / ".pi/agent/sessions/boundaries.jsonl"
     source.parent.mkdir(parents=True)
     source.write_text(token + "_suffix\n" + token + "-\n" + token + "\n" + slack + "_suffix\n")
-    data = json.loads(run("spring-clean", "--section", "credentials"))
+    data = json.loads(run("plugin", "run", "spring_cleaning", "inventory", "--section", "credentials"))
     findings = data["sections"]["credentials"]
     assert len(findings) == 1 and findings[0]["fingerprint"] == hashlib.sha256(token.encode()).hexdigest()[:16] and findings[0]["count"] == 2, "token boundary or fingerprint regression"
     assert token not in json.dumps(data) and slack not in json.dumps(data), "synthetic token disclosed"
     service = root / "Library/LaunchAgents/nested.plist"
     service.parent.mkdir(parents=True)
     service.write_text(f"<plist><dict><key>Label</key><string>test&amp;lt;entity&#x21;</string><key>Program</key><string>{root}/program</string><key>EnvironmentVariables</key><dict><key>Program</key><string>/nonexistent/nested</string></dict></dict></plist>")
-    processes = json.loads(run("spring-clean", "--section", "processes"))["sections"]["processes"]
+    processes = json.loads(run("plugin", "run", "spring_cleaning", "inventory", "--section", "processes"))["sections"]["processes"]
     service_row = next(row for row in processes if row.get("source") == str(service))
     assert service_row["program"] == str(root / "program") and service_row["label"] == "test&lt;entity!", "nested plist dictionary or XML entity decoded incorrectly"
-    assert not (root / "state").exists(), "read-only inventory created runtime state"
+    assert sorted(p.relative_to(root/"state").as_posix() for p in (root/"state").rglob("*") if p.is_file()) == [], "inventory wrote state files"
     assert ledger.read_text().startswith("not-json\n"), "inventory changed the ledger"
 with tempfile.TemporaryDirectory(prefix="local-changes-jj-") as temp:
     local_changes_jj(Path(temp).resolve())

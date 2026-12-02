@@ -17,8 +17,7 @@ import time
 import unittest
 
 BIN = str(Path(sys.argv.pop(1)).resolve())
-INVENTORY = Path(sys.argv.pop(1)).resolve()
-LEARNING = Path(sys.argv.pop(1)).resolve()
+PACKAGES = Path(sys.argv.pop(1)).resolve()
 FIXTURE = Path(__file__).resolve().parents[1] / 'tests/fixtures/plugins/shell'
 
 
@@ -70,11 +69,7 @@ class Plugins(unittest.TestCase):
         self.assertEqual(removed, json.loads(receipt.read_text()))
 
     def test_spring_package_partial_inventory(self):
-        pkg = self.home/'spring_cleaning'
-        shutil.copytree(FIXTURE.parents[3]/'plugins/spring_cleaning', pkg)
-        (pkg/'bin').mkdir()
-        shutil.copy2(INVENTORY, pkg/'bin/inventory')
-        self.approve('plugin', 'link', pkg)
+        self.approve('plugin', 'link', PACKAGES/'spring_cleaning')
         instance = self.home/'instance'
         (instance/'config').mkdir(parents=True)
         (instance/'repo').mkdir()
@@ -91,10 +86,7 @@ class Plugins(unittest.TestCase):
         self.assertIn(b'main operator', self.call(*args, code=1))
 
     def test_learning_freezes_window_until_proven_launch(self):
-        pkg = self.home / 'session_learning'
-        shutil.copytree(FIXTURE.parents[3] / 'plugins/session_learning', pkg)
-        (pkg / 'bin').mkdir()
-        shutil.copy2(LEARNING, pkg / 'bin/learning')
+        pkg = PACKAGES/'session_learning'
         self.approve('plugin', 'link', pkg)
         instance, state, src, receipts, workspace = [
             self.home / n for n in ('instance', 'state', 'sessions', 'receipts', 'workspace')
@@ -205,7 +197,7 @@ esac
                 observed_at=stamp(minutes),
             )
             p = subprocess.run(
-                [LEARNING, 'hook', 'watch.tick'],
+                [pkg/'bin/learning', 'hook', 'watch.tick'],
                 cwd=instance,
                 env=env,
                 input=json.dumps(msg).encode(),

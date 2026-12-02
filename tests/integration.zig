@@ -12,8 +12,8 @@ const Harness = struct {
     io: std.Io,
     root: []const u8,
     binary: []const u8,
-    spring_binary: []const u8,
-    learning_binary: []const u8,
+    packages: []const u8,
+    linked: [2]bool = .{ false, false },
     helper: []const u8,
     env: std.process.Environ.Map,
     transcript: std.array_list.Managed([]const u8),
@@ -32,8 +32,8 @@ const Harness = struct {
     fn read(h: *Harness, suffix: []const u8) ![]const u8 {
         return Dir.cwd().readFileAlloc(h.io, try h.path(suffix), h.a, .limited(16 * 1024 * 1024));
     }
-    fn init(a: A, io: std.Io, root: []const u8, binary: []const u8, spring_binary: []const u8, learning_binary: []const u8, helper: []const u8) !Harness {
-        var h: Harness = .{ .a = a, .io = io, .root = root, .binary = binary, .spring_binary = spring_binary, .learning_binary = learning_binary, .helper = helper, .env = .init(a), .transcript = .init(a), .run_ids = .init(a), .session_ids = .init(a) };
+    fn init(a: A, io: std.Io, root: []const u8, binary: []const u8, packages: []const u8, helper: []const u8) !Harness {
+        var h: Harness = .{ .a = a, .io = io, .root = root, .binary = binary, .packages = packages, .helper = helper, .env = .init(a), .transcript = .init(a), .run_ids = .init(a), .session_ids = .init(a) };
         for ([_][]const u8{ "home/config", "state", "logs", "tools", "calls", "repositories", "output" }) |p| try Dir.cwd().createDirPath(io, try h.path(p));
         var private_root = try Dir.cwd().openDir(io, root, .{});
         defer private_root.close(io);
@@ -85,17 +85,20 @@ const Harness = struct {
         const stderr = try Dir.cwd().createFile(h.io, try h.path("capture/stderr"), .{ .permissions = .fromMode(0o600) });
         defer stderr.close(h.io);
         var argv: std.array_list.Managed([]const u8) = .init(h.a);
-        if (args.len > 0 and std.mem.eql(u8, args[0], "spring-clean")) {
-            try argv.append(h.spring_binary);
-            try argv.append("inventory");
-            try argv.appendSlice(args[1..]);
-        } else if (args.len > 0 and std.mem.eql(u8, args[0], "session-learning")) {
-            try argv.append(h.learning_binary);
-            try argv.appendSlice(args[1..]);
-        } else {
-            try argv.append(h.binary);
-            try argv.appendSlice(args);
+        try argv.append(h.binary);
+        if (args.len >= 3 and std.mem.eql(u8, args[0], "plugin") and std.mem.eql(u8, args[1], "run")) {
+            const id = args[2];
+            const index: usize = @intFromBool(std.mem.eql(u8, id, "session_learning"));
+            if (!h.linked[index]) {
+                const result = try std.process.run(h.a, h.io, .{ .argv = &.{ "python3", "scripts/plugin_consent_fixture.py", h.binary, h.root, try std.fs.path.join(h.a, &.{ h.packages, id }) } });
+                if (!result.term.success()) {
+                    std.debug.print("link {s}: {s}\n", .{ id, result.stderr });
+                    return error.PluginLinkFailed;
+                }
+                h.linked[index] = true;
+            }
         }
+        try argv.appendSlice(args);
         var child = try std.process.spawn(h.io, .{ .argv = argv.items, .environ_map = &h.env, .cwd = .{ .path = try h.path("home") }, .stdin = .{ .file = stdin }, .stdout = .{ .file = stdout }, .stderr = .{ .file = stderr }, .pgid = 0 });
         const pid = child.id.?;
         var reaped = false;
@@ -198,16 +201,7 @@ const Harness = struct {
                 const name = try std.fmt.allocPrint(h.a, "{s}/{s}", .{ sub, e.path });
                 const stat = try e.dir.statFile(h.io, e.basename, .{ .follow_symlinks = false });
                 var link: [4096]u8 = undefined;
-                var bytes = if (e.kind == .file) try dir.readFileAlloc(h.io, e.path, h.a, .limited(16 * 1024 * 1024)) else if (e.kind == .sym_link) link[0..try e.dir.readLink(h.io, e.basename, &link)] else "";
-                if (std.mem.eql(u8, name, "state/session-learning/activity.json")) {
-                    // The activity hash includes fixture paths and filesystem metadata.
-                    // Keep its schema and all other fingerprints intact.
-                    const activity = try json(h.a, bytes);
-                    const hash = activity.object.get("fingerprint").?.string;
-                    if (hash.len != 64) return error.ActivityFingerprintFormat;
-                    for (hash) |c| if (!std.ascii.isDigit(c) and !(c >= 'a' and c <= 'f')) return error.ActivityFingerprintFormat;
-                    bytes = try std.mem.replaceOwned(u8, h.a, bytes, hash, "<ACTIVITY_FINGERPRINT>");
-                }
+                const bytes = if (e.kind == .file) try dir.readFileAlloc(h.io, e.path, h.a, .limited(16 * 1024 * 1024)) else if (e.kind == .sym_link) link[0..try e.dir.readLink(h.io, e.basename, &link)] else "";
                 try rows.append(try std.json.Stringify.valueAlloc(h.a, .{ .path = try h.normalize(name), .kind = @tagName(e.kind), .mode = stat.permissions.toMode(), .bytes = try h.normalize(bytes) }, .{}));
             }
         }
@@ -481,7 +475,7 @@ fn doctor(h: *Harness) !void {
 fn extract(h: *Harness, message: []const u8) !void {
     const row = try std.json.Stringify.valueAlloc(h.a, .{ .timestamp = "2026-11-16T12:00:00Z", .message = .{ .role = "user", .content = message } }, .{});
     try h.write("sessions/audit.jsonl", try std.fmt.allocPrint(h.a, "{s}\n", .{row}));
-    const r = try h.run(&.{ "session-learning", "extract", "--since", "2026-11-16T00:00:00Z", "--until", "2026-11-17T00:00:00Z", "--pi-root", try h.path("sessions"), "--out", try h.path("output/extract") }, "", 0);
+    const r = try h.run(&.{ "plugin", "run", "session_learning", "extract", "--since", "2026-11-16T00:00:00Z", "--until", "2026-11-17T00:00:00Z", "--pi-root", try h.path("sessions"), "--out", try h.path("output/extract") }, "", 0);
     const summary = try json(h.a, r.stdout);
     const inventory = try json(h.a, try h.read("output/extract/inventory.json"));
     if (summary.object.get("files").?.integer != @as(i64, @intCast(inventory.object.get("files").?.array.items.len))) return error.ExtractionInventoryCount;
@@ -544,15 +538,17 @@ fn credentials(h: *Harness) !void {
     try h.write(".git/HEAD", "ref: refs/heads/synthetic\n");
     const token = "eyJabcdefgh.abcdefgh.abcdefgh-";
     try h.write(".pi/agent/sessions/jwt.jsonl", "{\"timestamp\":\"2026-11-16T12:00:00Z\",\"message\":{\"content\":\"" ++ token ++ "\"}}\n");
+    _ = try h.run(&.{ "plugin", "run", "spring_cleaning", "inventory", "--help" }, "", 0);
     const before = try h.effects();
-    const r = try h.run(&.{ "spring-clean", "--section", "credentials" }, "", 0);
+    const r = try h.run(&.{ "plugin", "run", "spring_cleaning", "inventory", "--section", "credentials" }, "", 0);
     if (std.mem.indexOf(u8, r.stdout, token) != null) return error.CredentialDisclosure;
     try contains(r.stdout, "fingerprint");
     try equal(before, try h.effects());
 }
 fn duration(h: *Harness) !void {
+    _ = try h.run(&.{ "plugin", "run", "spring_cleaning", "inventory", "--help" }, "", 0);
     const before = try h.effects();
-    const r = try h.invoke(&.{ "spring-clean", "--section", "credentials", "--since", ".5ns.5ns" }, "");
+    const r = try h.invoke(&.{ "plugin", "run", "spring_cleaning", "inventory", "--section", "credentials", "--since", ".5ns.5ns" }, "");
     switch (r.term) {
         .exited => |c| if (c != 0 and c != 2) return error.DurationExit,
         else => return error.DurationExit,
@@ -868,12 +864,13 @@ fn springSections(h: *Harness) !void {
     try h.write(".npm/cache/synthetic", "synthetic cache\n");
     try h.write(".git/HEAD", "ref: refs/heads/synthetic\n");
     try h.write(".pi/agent/sessions/synthetic.jsonl", "{\"timestamp\":\"2026-11-16T12:00:00Z\",\"message\":{\"content\":\"ghp_Ab7QAb7QAb7QAb7QAb7QAb7Q\"}}\n");
+    _ = try h.run(&.{ "plugin", "run", "spring_cleaning", "inventory", "--help" }, "", 0);
     const before = try h.effects();
     for ([_][]const u8{ "skills", "mcp_servers", "processes", "other", "credentials" }) |section| {
-        const report = try json(h.a, (try h.run(&.{ "spring-clean", "--section", section }, "", 0)).stdout);
+        const report = try json(h.a, (try h.run(&.{ "plugin", "run", "spring_cleaning", "inventory", "--section", section }, "", 0)).stdout);
         if (report.object.get("sections").?.object.get(section).?.array.items.len == 0) return error.UnexercisedSpringSection;
     }
-    const all = try h.run(&.{"spring-clean"}, "", 0);
+    const all = try h.run(&.{ "plugin", "run", "spring_cleaning", "inventory" }, "", 0);
     const report = try json(h.a, all.stdout);
     if (report.object.get("sections").?.object.count() != 5) return error.SpringAllSections;
     if (std.mem.indexOf(u8, all.stdout, "ghp_Ab7QAb7QAb7QAb7QAb7QAb7Q") != null) return error.CredentialDisclosure;
@@ -1270,7 +1267,7 @@ fn extractPrivateReview(h: *Harness) !void {
         "{\"timestamp\":\"2026-11-16T12:01:00Z\",\"message\":{\"role\":\"assistant\",\"content\":\"password=synthetic-not-real\"}}\n" ++
         "{\"timestamp\":\"2026-11-16T12:02:00Z\",\"message\":{\"role\":\"user\",\"content\":\"token " ++ secret ++ "\"}}\n");
     const source = try h.read("sessions/mixed.jsonl");
-    const r = try h.run(&.{ "session-learning", "extract", "--since", "2026-11-16T00:00:00Z", "--until", "2026-11-17T00:00:00Z", "--pi-root", try h.path("sessions"), "--out", try h.path("output/review") }, "", 0);
+    const r = try h.run(&.{ "plugin", "run", "session_learning", "extract", "--since", "2026-11-16T00:00:00Z", "--until", "2026-11-17T00:00:00Z", "--pi-root", try h.path("sessions"), "--out", try h.path("output/review") }, "", 0);
     try contains(r.stdout, "\"pending_review\":1");
     try equal(source, try h.read("sessions/mixed.jsonl"));
     const inventory = try json(h.a, try h.read("output/review/inventory.json"));
@@ -1292,7 +1289,7 @@ fn extractPrivateReview(h: *Harness) !void {
     const before = try h.effects();
     const lock = try Dir.cwd().openFile(h.io, try h.path("output/review/extract.lock"), .{ .lock = .exclusive, .lock_nonblocking = true });
     defer lock.close(h.io);
-    _ = try h.run(&.{ "session-learning", "extract", "--since", "2026-11-16T00:00:00Z", "--until", "2026-11-17T00:00:00Z", "--pi-root", try h.path("sessions"), "--out", try h.path("output/review") }, "", 1);
+    _ = try h.run(&.{ "plugin", "run", "session_learning", "extract", "--since", "2026-11-16T00:00:00Z", "--until", "2026-11-17T00:00:00Z", "--pi-root", try h.path("sessions"), "--out", try h.path("output/review") }, "", 1);
     try equal(before, try h.effects());
 }
 fn extractSymlinkRoots(h: *Harness) !void {
@@ -1305,12 +1302,12 @@ fn extractSymlinkRoots(h: *Harness) !void {
     for ([_][]const u8{ "--pi-root", "--claude-root" }) |flag| {
         var baseline: ?[]const u8 = null;
         for ([_][]const u8{ "source", "source-link" }) |root| {
-            const result = try h.run(&.{ "session-learning", "extract", "--since", "2026-11-16T00:00:00Z", "--until", "2026-11-17T00:00:00Z", flag, try h.path(root), "--out", try h.path("output/review") }, "", 0);
+            const result = try h.run(&.{ "plugin", "run", "session_learning", "extract", "--since", "2026-11-16T00:00:00Z", "--until", "2026-11-17T00:00:00Z", flag, try h.path(root), "--out", try h.path("output/review") }, "", 0);
             try contains(result.stdout, "\"pending_review\":1");
             const inventory = try h.read("output/review/inventory.json");
             if (baseline) |expected| try equal(expected, inventory) else baseline = inventory;
             for ([_][]const u8{ "workspace", "workspace-link" }) |excluded| {
-                const skipped = try h.run(&.{ "session-learning", "extract", "--since", "2026-11-16T00:00:00Z", "--until", "2026-11-17T00:00:00Z", flag, try h.path(root), "--out", try h.path("output/excluded"), "--exclude-cwd", try h.path(excluded) }, "", 0);
+                const skipped = try h.run(&.{ "plugin", "run", "session_learning", "extract", "--since", "2026-11-16T00:00:00Z", "--until", "2026-11-17T00:00:00Z", flag, try h.path(root), "--out", try h.path("output/excluded"), "--exclude-cwd", try h.path(excluded) }, "", 0);
                 try contains(skipped.stdout, "\"pending_review\":0");
                 try contains(skipped.stdout, "\"skipped\":1");
             }
@@ -1640,16 +1637,10 @@ fn agyExtractAndSpringClean(h: *Harness) !void {
     try h.write(".gemini/config/mcp_config.json", "{\"mcpServers\":{\"agy-demo\":{\"command\":\"/synthetic/missing-agy-mcp\"}}}\n");
 
     const extracted = try h.run(&.{
-        "session-learning",
-        "extract",
-        "--since",
-        "2026-11-16T00:00:00Z",
-        "--until",
-        "2026-11-17T00:00:00Z",
-        "--agy-root",
-        try h.path(".gemini/antigravity-cli/brain"),
-        "--out",
-        try h.path("output/agy-review"),
+        "plugin",                                    "run",                  "session_learning",
+        "extract",                                   "--since",              "2026-11-16T00:00:00Z",
+        "--until",                                   "2026-11-17T00:00:00Z", "--agy-root",
+        try h.path(".gemini/antigravity-cli/brain"), "--out",                try h.path("output/agy-review"),
     }, "", 0);
     try contains(extracted.stdout, "\"pending_review\":1");
     const inv = try json(h.a, try h.read("output/agy-review/inventory.json"));
@@ -1666,7 +1657,7 @@ fn agyExtractAndSpringClean(h: *Harness) !void {
     if (msgs.len != 2) return error.AgyToolTurnNotSkipped;
 
     // Inventory discovers agy skills, MCP servers, and redacted transcripts.
-    const sc = try h.run(&.{"spring-clean"}, "", 0);
+    const sc = try h.run(&.{ "plugin", "run", "spring_cleaning", "inventory" }, "", 0);
     if (std.mem.indexOf(u8, sc.stdout, secret) != null) return error.SpringCleanAgySecretLeaked;
     try contains(sc.stdout, "demo-agy");
     try contains(sc.stdout, "agy-demo");
@@ -1741,13 +1732,12 @@ const scenarios = [_]Scenario{
 };
 
 fn runAll(init: std.process.Init, args: []const []const u8) !void {
-    if (args.len != 4) return error.Usage;
+    if (args.len != 3) return error.Usage;
     const a = init.arena.allocator();
     const io = init.io;
     const helper = try Dir.cwd().realPathFileAlloc(io, args[0], a);
     const binary = try Dir.cwd().realPathFileAlloc(io, args[1], a);
-    const spring_binary = try Dir.cwd().realPathFileAlloc(io, args[2], a);
-    const learning_binary = try Dir.cwd().realPathFileAlloc(io, args[3], a);
+    const packages = try Dir.cwd().realPathFileAlloc(io, args[2], a);
     try Dir.cwd().createDirPath(io, ".agents/plans/integration-tests");
     const base = try Dir.cwd().realPathFileAlloc(io, ".agents/plans/integration-tests", a);
     const scratch = try std.fs.path.join(a, &.{ base, try std.fmt.allocPrint(a, "runs/{d}", .{std.c.getpid()}) });
@@ -1758,7 +1748,7 @@ fn runAll(init: std.process.Init, args: []const []const u8) !void {
     for (scenarios) |scenario| {
         const root = try std.fs.path.join(a, &.{ scratch, scenario.name, "zig" });
         Dir.cwd().deleteTree(io, root) catch {};
-        var h = try Harness.init(a, io, root, binary, spring_binary, learning_binary, helper);
+        var h = try Harness.init(a, io, root, binary, packages, helper);
         scenario.run(&h) catch |err| {
             std.debug.print("FAIL {s}: {s} (fixture retained at {s})\n", .{ scenario.name, @errorName(err), root });
             failures += 1;

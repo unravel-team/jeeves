@@ -79,8 +79,9 @@ pub fn build(b: *std.Build) void {
 
     const integration = b.addRunArtifact(runner);
     integration.addArtifactArg(clock_cli);
-    integration.addArtifactArg(inventory);
-    integration.addArtifactArg(learning_entry);
+    integration.step.dependOn(package);
+    integration.step.dependOn(learning_package);
+    integration.addDirectoryArg(b.graph.path(.install_prefix, "plugins"));
     const integration_step = b.step("test-integration", "Run isolated Zig executable integration contracts");
     integration_step.dependOn(&integration.step);
 
@@ -115,20 +116,23 @@ pub fn build(b: *std.Build) void {
     contracts.setEnvironmentVariable("TMPDIR", scratch);
     contracts.step.dependOn(&prepare_scratch.step);
     contracts.addArtifactArg(exe);
-    contracts.addArtifactArg(inventory);
-    contracts.addArtifactArg(learning_entry);
+    contracts.step.dependOn(package);
+    contracts.step.dependOn(learning_package);
+    contracts.addDirectoryArg(b.graph.path(.install_prefix, "plugins"));
     tests.dependOn(&contracts.step);
     const plugins = b.addSystemCommand(&.{ "python3", "scripts/test-plugins.py" });
     plugins.addArtifactArg(exe);
-    plugins.addArtifactArg(inventory);
-    plugins.addArtifactArg(learning_entry);
+    plugins.step.dependOn(package);
+    plugins.step.dependOn(learning_package);
+    plugins.addDirectoryArg(b.graph.path(.install_prefix, "plugins"));
     tests.dependOn(&plugins.step);
     const maintenance = b.addSystemCommand(&.{"./scripts/test-maintenance.py"});
     maintenance.setEnvironmentVariable("TMPDIR", scratch);
     maintenance.step.dependOn(&prepare_scratch.step);
     maintenance.addArtifactArg(exe);
-    maintenance.addArtifactArg(inventory);
-    maintenance.addArtifactArg(learning_entry);
+    maintenance.step.dependOn(package);
+    maintenance.step.dependOn(learning_package);
+    maintenance.addDirectoryArg(b.graph.path(.install_prefix, "plugins"));
     tests.dependOn(&maintenance.step);
     const installer = b.addSystemCommand(&.{ "python3", "scripts/test-install.py" });
     // A development build has no comparable version. Exercise self-update from

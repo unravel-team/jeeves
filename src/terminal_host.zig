@@ -53,11 +53,10 @@ pub fn name(i: Instance) []const u8 {
     const s = selection(i) catch return "the selected terminal host";
     return if (eql(u8, s.terminal.backend, "herdr")) "Herdr" else "Rex";
 }
-pub const select_guide = "Select a home and identify its terminal backend before inspecting any pane.";
 pub fn guide(i: Instance) []const u8 {
     const terminal = name(i);
     if (eql(u8, terminal, "Herdr")) return "Read the [Herdr 0.9.5 guide](https://github.com/herdrdev/herdr/blob/v0.9.5/skills/herdr/SKILL.md). Use only the recorded local socket scope, workspace, tab and pane IDs. Read pane process-info and bounded recent-unwrapped output. Resolve caller aliases with pane current --pane <caller-id>. Never use the UI-focused fallback, agent badges as liveness proof, or an unrelated server. Never type, focus, close resources, attach, start or stop a server during read-only inspection.";
-    if (!eql(u8, terminal, "Rex")) return select_guide;
+    if (!eql(u8, terminal, "Rex")) return "The terminal backend is unknown. Stop terminal inspection until the operator identifies the host.";
     return "Read `rex skill show` for the installed version's offline guide. No setup is needed. Inspect only the recorded session and block. Read process information and bounded screen output. Never type into a pane, change focus or close resources during inspection.";
 }
 pub fn rex(i: Instance, comptime T: type, autostart: bool, args: []const []const u8) !T {

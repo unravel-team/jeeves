@@ -410,6 +410,10 @@ fn restartRefusal(h: *Harness) !void {
 }
 fn herdrRefusal(h: *Harness) !void {
     try h.config("herdr");
+    const guide = (try h.run(&.{ "--home", try h.path("home"), "skill", "show", "housekeeping" }, "", 0)).stdout;
+    try contains(guide, "v0.9.5/skills/herdr/SKILL.md");
+    try contains(guide, "recorded local socket scope");
+    if (std.mem.indexOf(u8, guide, "rex skill show") != null) return error.WrongTerminalGuide;
     try h.write("state/startup.lock", "");
     const before = try h.effects();
     const r = try h.run(&.{"start"}, "", 1);

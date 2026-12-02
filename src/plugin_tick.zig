@@ -125,7 +125,7 @@ pub fn runLocked(s: S.Store, i: Instance, rc: S.Receipt, known_manifest: ?m.V, a
     if (hooks.len != 1 or m.list(hooks[0], "effects").len != 1) return error.UndeclaredWorkerRequest;
     const req = try std.json.parseFromValueLeaky(review.Request, r.a, val, .{});
     if (!S.digest(req.run_key)) return error.InvalidRunKey;
-    const rec = try review.admit(s, i, rc, v, ad, runs, jobs, base, req, blocked);
+    const rec = try review.admit(s, i, rc, v, runs, jobs, base, req, blocked);
     h.last.status = .review_requested;
     h.last.failures = 0;
     h.next_eligible_at = now;

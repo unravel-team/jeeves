@@ -527,6 +527,9 @@ cat "$HOME/result"
             self.call(*check, code=1)
         result.write_text(json.dumps(req))
         self.assertFalse((self.home / 'effects').exists())
+        config_dir = instance / 'config/plugins'
+        config_dir.mkdir()
+        (config_dir / (self.id + '.json')).write_text('{"sources": {}}')
         receipt = json.loads(self.call(*check))
         self.assertEqual('launched', receipt['phase'])
         self.assertEqual(receipt, json.loads(self.call(*check)))
@@ -610,14 +613,14 @@ cat "$HOME/result"
             'enable',
             self.id,
             'worker.request',
+            '--persona',
+            'learning',
+            '--coordinator',
+            'manager',
             '--workspace',
             self.pkg,
             '--prompt',
             'review',
-            '--coordinator',
-            'manager',
-            '--persona',
-            'learning',
             '--json',
         )
         info = ('plugin', 'info', self.id, '--json')
@@ -630,6 +633,7 @@ cat "$HOME/result"
         second = self.archive('1.1.0', extra)
         self.approve('plugin', 'install', *first)
         self.assertIn(b'controlling terminal', self.call(*enable, code=1))
+        self.assertIn(b'missing --prompt', self.call(*enable[:-3], code=2))
         self.approve(*enable, answer=b'no\n', code=1)
         self.assertIn(b'controlling terminal', self.call(*tick, code=1))
         self.approve(*tick, answer=b'no\n', code=1)

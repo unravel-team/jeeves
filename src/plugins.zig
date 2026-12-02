@@ -332,7 +332,7 @@ pub fn asset(r: *R, command: []const u8, verb: []const u8, qualified: []const u8
 fn grant(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer, machine: bool) !void {
     const enable = eq(args[0], "enable");
     const tick = args.len >= 3 and eq(args[2], "watch.tick");
-    if (home == null or args.len != @as(usize, if (enable and !tick) 11 else 3) or !m.name(args[1], true) or !(tick or eq(args[2], "worker.request"))) return r.usage("expected explicit --home and ID watch.tick or worker.request", .{});
+    if (home == null or args.len < 3 or ((!enable or tick) and args.len != 3) or !m.name(args[1], true) or !(tick or eq(args[2], "worker.request"))) return r.usage("expected explicit --home and ID watch.tick or worker.request", .{});
     for (@import("worker_intercom.zig").keys ++ [_][]const u8{"JEEVES_DEPUTY"}) |k| if (r.env.get(k)) |value| {
         if (value.len != 0) return r.fail("grants require the main operator", .{});
     };
@@ -354,24 +354,44 @@ fn grant(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer
         g.watch_tick = enable;
     } else if (enable) {
         if (hooks.len != 1 or m.list(hooks[0], "effects").len != 1) return r.fail("undeclared worker.request", .{});
-        inline for (.{ "--workspace", "--prompt", "--coordinator", "--persona" }, 0..) |flag, n| if (!eq(args[3 + 2 * n], flag)) return r.usage("expected {s}", .{flag});
+        const flags = [_][]const u8{ "--workspace", "--prompt", "--coordinator", "--persona" };
+        var values: [flags.len]?[]const u8 = @splat(null);
+        var pos: usize = 3;
+        while (pos < args.len) : (pos += 2) {
+            const n = for (flags, 0..) |flag, n| {
+                if (eq(flag, args[pos])) break n;
+            } else return r.usage("unknown worker.request flag: {s}", .{args[pos]});
+            if (values[n] != null) return r.usage("duplicate {s}", .{flags[n]});
+            if (pos + 1 == args.len or std.mem.startsWith(u8, args[pos + 1], "--")) return r.usage("missing value for {s}", .{flags[n]});
+            values[n] = args[pos + 1];
+        }
+        for (values, flags) |value, flag| if (value == null) return r.usage("missing {s}", .{flag});
+        const prompt = values[1].?;
+        const coordinator = values[2].?;
+        const persona = values[3].?;
         for (m.list(v, "prompts")) |asset_| {
-            if (eq(m.str(asset_, "name"), args[6])) break;
-        } else return r.fail("undeclared prompt: {s}", .{args[6]});
-        if (args[8].len == 0 or args[8].len > 240 or std.mem.indexOfScalar(u8, args[8], '/') != null or !std.unicode.utf8ValidateSlice(args[8]) or !m.name(args[10], false)) return r.usage("invalid coordinator or persona name", .{});
-        const workspace = try r.realPath(args[4]);
+            if (eq(m.str(asset_, "name"), prompt)) break;
+        } else return r.fail("undeclared prompt: {s}", .{prompt});
+        if (coordinator.len == 0 or coordinator.len > 240 or std.mem.indexOfScalar(u8, coordinator, '/') != null or !std.unicode.utf8ValidateSlice(coordinator)) return r.usage("invalid --coordinator name", .{});
+        if (!m.name(persona, false)) return r.usage("invalid --persona name", .{});
+        const workspace = try r.realPath(values[0].?);
         if (authority.overlaps(workspace, try authority.path(s)) or authority.overlaps(workspace, s.root)) return error.ReviewWorkspaceOverlapsPluginStorage;
         if ((try Dir.cwd().statFile(r.io, workspace, .{})).kind != .directory) return error.NotDir;
-        g.worker_request = .{ .workspace = workspace, .prompt = args[6], .coordinator = args[8], .persona = args[10] };
+        g.worker_request = .{ .workspace = workspace, .prompt = prompt, .coordinator = coordinator, .persona = persona };
     } else g.worker_request = null;
     var d = try authority.directory(s, rc.id, true);
     defer d.close(r.io);
-    const pin = if (enable and !tick) try @import("plugin_review.zig").approval(i, g) else null;
-    try confirm(r, .{ .worker_executable = @import("agents.zig").executable(i.config, i.config.agents.worker.program), .approval = pin, .operation = args[0], .permission = args[2], .execution_host = try @import("intake.zig").hostname(r), .source = rc.source, .version = rc.version, .capabilities = hooks, .worker = @import("agents.zig").selected(i.config.agents.worker), .prompts = m.list(v, "prompts"), .skills = m.list(v, "skills"), .grant = g });
-    if (pin) |approved| {
-        if (!eq(&approved, &try @import("plugin_review.zig").approval(try inst.resolve(r, home), g))) return error.WorkerSettingsChanged;
-        try authority.write(s, d, "worker.json", @as([]const u8, &approved));
-    }
+    const review = @import("plugin_review.zig");
+    if (!tick) g.worker = if (enable) review.worker(i) else null;
+    try confirm(r, .{
+        .operation = args[0],
+        .permission = args[2],
+        .source = rc.source,
+        .version = rc.version,
+        .execution_host = try @import("intake.zig").hostname(r),
+        .grant = g,
+    });
+    if (enable and !tick and !review.sameWorker(g.worker.?, review.worker(try inst.resolve(r, home)))) return error.WorkerSettingsChanged;
     try authority.write(s, d, "grant.json", g);
     if (machine) return emit(out, g);
     try out.print("{s} {s} {s} {s} {s}\n", .{ rc.id, args[0], args[2], rc.version, digest });

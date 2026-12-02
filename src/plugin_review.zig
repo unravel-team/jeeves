@@ -113,15 +113,14 @@ pub fn snapshot(s: S, i: Instance, runs: Dir, jobs: Dir, id: []const u8, dest: D
     }
     return blocked;
 }
-pub fn approval(i: Instance, g: auth.Grant) ![64]u8 {
-    const config = try i.r.path(&.{ i.root, "config/plugins", try std.mem.concat(i.r.a, u8, &.{ g.id, ".json" }) });
-    const bytes = try i.r.read(config);
-    const hash = @import("skills.zig").hash;
-    var worker_grant = g;
-    worker_grant.watch_tick = false;
-    return hash(try std.json.Stringify.valueAlloc(i.r.a, .{ .grant = worker_grant, .agent = @import("agents.zig").selected(i.config.agents.worker), .tools = i.config.tools, .terminal = i.config.terminal, .state = i.base_state, .identity = i.main_name, .config = if (bytes) |b| @as(?[64]u8, hash(b)) else null }, .{}));
+pub fn worker(i: Instance) auth.Worker {
+    const program = i.config.agents.worker.program;
+    return .{ .program = program, .executable = @import("agents.zig").executable(i.config, program) };
 }
-pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, authdir: Dir, runs: Dir, jobs: Dir, base: []const u8, req: Request, blocked: bool) !Receipt {
+pub fn sameWorker(a: auth.Worker, b: auth.Worker) bool {
+    return eq(a.program, b.program) and eq(a.executable, b.executable);
+}
+pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, runs: Dir, jobs: Dir, base: []const u8, req: Request, blocked: bool) !Receipt {
     const r = s.r;
     const lock = try s.lock(rc.id);
     defer lock.close(r.io);
@@ -133,9 +132,9 @@ pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, authdir: Dir, runs: D
     const g = grant.worker_request orelse return error.WorkerGrantRequired;
     if (!eq(g.prompt, req.prompt) or !eq(g.coordinator, req.coordinator) or !eq(g.workspace, req.workspace) or !eq(try r.realPath(g.workspace), g.workspace)) return error.RequestDiffersFromGrant;
     const fresh = try @import("instance.zig").resolve(r, i.root);
-    const pin = (try auth.readFile(s, authdir, "worker.json", []const u8)) orelse return error.WorkerGrantRequired;
-    if (!eq(pin, &try approval(fresh, grant))) return error.WorkerSettingsChanged;
-    const executable = @import("agents.zig").executable(fresh.config, fresh.config.agents.worker.program);
+    const approved = grant.worker orelse return error.WorkerGrantRequired;
+    if (!sameWorker(approved, worker(fresh))) return error.WorkerSettingsChanged;
+    const executable = approved.executable;
     if (!std.fs.path.isAbsolute(executable)) return error.MissingWorkerExecutable;
     try Dir.cwd().access(r.io, executable, .{ .execute = true });
     var job = Job{ .events = try coordinatorEvents(fresh, g.coordinator), .coordinator = g.coordinator, .workspace = g.workspace, .state = fresh.base_state, .br = fresh.config.tools.br };

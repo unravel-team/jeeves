@@ -6,7 +6,8 @@ const m = @import("plugin_manifest.zig");
 const Store = store.Store;
 const Dir = std.Io.Dir;
 pub const Request = struct { workspace: []const u8, prompt: []const u8, coordinator: []const u8, persona: []const u8 };
-pub const Grant = struct { api: u8, home: []const u8, id: []const u8, digest: []const u8, watch_tick: bool, worker_request: ?Request };
+pub const Worker = struct { program: []const u8, executable: []const u8 };
+pub const Grant = struct { api: u8, home: []const u8, id: []const u8, digest: []const u8, watch_tick: bool, worker_request: ?Request, worker: ?Worker = null };
 
 pub fn overlaps(a: []const u8, b: []const u8) bool {
     return store.within(a, b) or store.within(b, a);

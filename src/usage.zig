@@ -28,8 +28,8 @@ pub fn forCommand(command: Command) []const u8 {
         .housekeeping => "Usage: jeeves [--home PATH] housekeeping\n",
         .@"local-changes" => "Usage: jeeves [--home PATH] local-changes [--json] [--commits]\n",
         .plugin => "Usage: jeeves plugin {install SOURCE --sha256 HEX | upgrade ID SOURCE --sha256 HEX | list | info ID | link DIR | remove ID} [--json] | run ID VERB [ARG ...]\n",
-        .skill => "Usage: jeeves skill show NAME (including jeeves-pi) | {setup|status|remove} [--project | --target PATH]\n",
-        .prompt => "Usage: jeeves [--home PATH] prompt show worker-brief\n",
+        .skill => "Usage: jeeves skill show NAME (including jeeves-pi) | {show|setup|status|remove} ID/NAME | {setup|status|remove} [--project | --target PATH]\n",
+        .prompt => "Usage: jeeves [--home PATH] prompt show worker-brief | ID/NAME\n",
         .help => "Usage: jeeves help\n",
         .version => "Usage: jeeves version\n",
     };

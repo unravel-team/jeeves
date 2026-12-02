@@ -229,6 +229,7 @@ pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writ
         rc.active = false;
         rc.previous_digest = null;
         try confirm(r, rc);
+        try @import("skill_install.zig").removePluginLoaders(r, rc.id);
         try s.save(rc);
         return mutation(out, rc, machine);
     }
@@ -238,6 +239,53 @@ pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writ
     if (machine) return emit(out, x);
     try human(out, x);
     if (x.manifest) |v| try emit(out, v);
+}
+pub fn asset(r: *R, command: []const u8, verb: []const u8, qualified: []const u8, home: ?[]const u8, out: *std.Io.Writer) !void {
+    const slash = std.mem.indexOfScalar(u8, qualified, '/').?;
+    const id = qualified[0..slash];
+    const name = qualified[slash + 1 ..];
+    if (!m.name(id, true) or !m.name(name, false)) return r.usage("expected ID/NAME", .{});
+    const show = eq(verb, "show");
+    const action = std.meta.stringToEnum(@import("skill_install.zig").Action, verb);
+    if (!show and (!eq(command, "skill") or action == null)) return r.usage("unknown qualified asset operation", .{});
+    var s = try Store.open(r, home, false);
+    defer s.close();
+    const lock = if (!show and action.? != .status) try s.lock(id) else null;
+    defer if (lock) |f| f.close(r.io);
+    const rc = try s.active(id);
+    var dir = try s.tree(rc);
+    defer dir.close(r.io);
+    const v = try manifest(r, dir, rc);
+    const p = for (m.list(v, if (eq(command, "skill")) "skills" else "prompts")) |x| {
+        if (eq(name, m.str(x, "name"))) break m.str(x, "file");
+    } else return r.fail("undeclared {s}: {s}", .{ command, qualified });
+    if (!show) return @import("skill_install.zig").plugin(r, action.?, id, name, out);
+    const bytes = try m.text(r, dir, p);
+    const i = if (home != null) try inst.resolve(r, home) else null;
+    const repo = if (i) |instance| try inst.canonicalFuture(r, try inst.resolvePath(r, instance.root, instance.config.repositories.root)) else "";
+    var rendered: std.Io.Writer.Allocating = .init(r.a);
+    var pos: usize = 0;
+    while (pos < bytes.len) {
+        const start = std.mem.indexOfScalarPos(u8, bytes, pos, '{') orelse bytes.len;
+        try rendered.writer.writeAll(bytes[pos..start]);
+        pos = start;
+        if (pos == bytes.len) break;
+        const keys = [_][]const u8{ "{{plugin_id}}", "{{plugin_root}}", "{{home}}", "{{repo_root}}" };
+        const values = [_][]const u8{ id, rc.root, if (i) |instance| instance.root else "", repo };
+        for (keys, values, 0..) |key, value, n| {
+            if ((n < 2 or i != null) and std.mem.startsWith(u8, bytes[pos..], key)) {
+                try rendered.writer.writeAll(value);
+                pos += key.len;
+                break;
+            }
+        } else {
+            try rendered.writer.writeByte('{');
+            pos += 1;
+        }
+        if (rendered.written().len > m.limit) return r.fail("rendered asset exceeds 64 KiB: {s}", .{qualified});
+    }
+    if (rendered.written().len > m.limit) return r.fail("rendered asset exceeds 64 KiB: {s}", .{qualified});
+    try out.writeAll(rendered.written());
 }
 fn mutation(out: *std.Io.Writer, rc: Rc, machine: bool) !void {
     if (machine) return emit(out, rc);

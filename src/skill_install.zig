@@ -85,6 +85,79 @@ const Place = struct {
         return .installed;
     }
 };
+/// Plugin loaders share the built-in ownership check, but the receipt names the
+/// qualified asset, not the directory slug. Never infer ownership from a prefix.
+fn pluginPlace(r: *Runtime, root: []const u8, id: []const u8, asset: []const u8) !Place {
+    var place = try Place.init(r, root, try std.fmt.allocPrint(r.a, "jeeves-plugin-{s}--{s}", .{ id, asset }));
+    place.name = try std.mem.concat(r.a, u8, &.{ id, "/", asset });
+    return place;
+}
+fn installedRoot(r: *Runtime, rel: []const u8, create: bool) !?[]const u8 {
+    var root = try r.realPath(r.env.get("HOME") orelse return error.MissingHome);
+    var it = std.mem.splitScalar(u8, rel, '/');
+    while (it.next()) |part| {
+        root = try r.path(&.{ root, part });
+        if (try kind(r, root)) |k| {
+            if (k != .directory) return r.fail("unmanaged skill ancestor: {s}", .{root});
+        } else if (create) {
+            try Dir.cwd().createDir(r.io, root, .fromMode(0o700));
+        } else return null;
+    }
+    return root;
+}
+const plugin_locations = [_][]const u8{ ".agents/skills", ".claude/skills" };
+fn dropPlace(r: *Runtime, p: Place) !void {
+    try Dir.cwd().deleteFile(r.io, p.guide);
+    try Dir.cwd().deleteFile(r.io, p.proof);
+    try Dir.cwd().deleteDir(r.io, p.path);
+}
+pub fn plugin(r: *Runtime, action: Action, id: []const u8, asset: []const u8, out: *std.Io.Writer) !void {
+    var places: [plugin_locations.len]?Place = @splat(null);
+    for (plugin_locations, 0..) |rel, n| {
+        const root = (try installedRoot(r, rel, action == .setup)) orelse {
+            try report(out, "missing", rel);
+            continue;
+        };
+        const p = try pluginPlace(r, root, id, asset);
+        const state = try p.inspect(r, null);
+        if (state == .unmanaged and action != .status) return r.fail("unmanaged or edited loader retained: {s}", .{p.path});
+        if (action == .status or (action == .setup and state == .installed) or (action == .remove and state == .missing)) {
+            try report(out, @tagName(state), p.path);
+            continue;
+        }
+        places[n] = p;
+    }
+    for (places) |item| if (item) |p| {
+        if (action == .remove) {
+            try dropPlace(r, p);
+            try report(out, "removed", p.path);
+        } else {
+            const slug = std.fs.path.basename(p.path);
+            const bytes = try std.fmt.allocPrint(r.a, "---\nname: {s}\ndescription: Load the {s} plugin skill.\n---\nRun `jeeves skill show {s}` and follow the printed guide.\n", .{ slug, p.name, p.name });
+            try mkdir(r, p.path, out);
+            try write(r, p.guide, bytes, out);
+            try write(r, p.proof, try receipt(r, p.name, bytes), out);
+        }
+    };
+}
+pub fn removePluginLoaders(r: *Runtime, id: []const u8) !void {
+    const prefix = try std.fmt.allocPrint(r.a, "jeeves-plugin-{s}--", .{id});
+    for (plugin_locations) |rel| {
+        const root = (try installedRoot(r, rel, false)) orelse continue;
+        var dir = try Dir.cwd().openDir(r.io, root, .{ .iterate = true, .follow_symlinks = false });
+        defer dir.close(r.io);
+        var places: std.ArrayList(Place) = .empty;
+        var it = dir.iterate();
+        while (try it.next(r.io)) |e| {
+            if (e.kind != .directory or !std.mem.startsWith(u8, e.name, prefix)) continue;
+            const asset = e.name[prefix.len..];
+            if (!@import("plugin_manifest.zig").name(asset, false)) continue;
+            const p = try pluginPlace(r, root, id, asset);
+            if (try p.inspect(r, null) == .installed) try places.append(r.a, p);
+        }
+        for (places.items) |p| try dropPlace(r, p);
+    }
+}
 /// Only choose an installed extension if it is still the bundled version.
 pub fn installedExtension(r: *Runtime) !?[]const u8 {
     var root = r.env.get("HOME") orelse return null;

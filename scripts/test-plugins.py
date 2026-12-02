@@ -95,6 +95,44 @@ class Plugins(unittest.TestCase):
         self.assertEqual(0o600, receipt.stat().st_mode & 0o777)
         self.assertEqual(removed, json.loads(receipt.read_text()))
 
+    def test_passive_assets_and_owned_loaders(self):
+        self.pkg = self.pkg.rename(self.pkg.with_name('fixture-{{home}}'))
+        self.entry = self.pkg / 'bin/inventory'
+        self.manifest = self.pkg / 'plugin.json'
+        self.entry.write_text('#!/bin/sh\ntouch "$HOME/entry-ran"\n')
+        value = dict(json.loads(self.manifest.read_text()), skills=[dict(name='guide', file='guide.md')], prompts=[dict(name='brief', file='brief.md')], prerequisites=[dict(kind='executable', value='synthetic-absent')])
+        self.manifest.write_text(json.dumps(value))
+        (self.pkg/'guide.md').write_text('{{plugin_id}}: {{plugin_root}} {{home}} {{repo_root}}')
+        (self.pkg/'brief.md').write_text('Brief for {{home}}')
+        self.approve('plugin', 'link', self.pkg)
+        item = json.loads(self.call('plugin', 'list', '--json'))[0]
+        self.assertEqual(item, json.loads(self.call('plugin', 'info', self.id, '--json')))
+        self.assertIn('synthetic-absent', item['problems'][0])
+        guide = self.id + '/guide'
+        self.assertEqual(f'{self.id}: {self.pkg} {{{{home}}}} {{{{repo_root}}}}', self.call('skill', 'show', guide).decode())
+        home = self.home / 'instance'
+        (home/'config').mkdir(parents=True)
+        (home/'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(self.home/'state'), repositories=dict(root='repo'))))
+        self.assertEqual(f'Brief for {home}', self.call('--home', home, 'prompt', 'show', self.id+'/brief').decode())
+        self.assertEqual(f'{self.id}: {self.pkg} {home} {home}/repo', self.call('--home', home, 'skill', 'show', guide).decode())
+        self.call('doctor', code=1)
+        self.assertFalse((self.home/'entry-ran').exists())
+        canonical = self.home/'.agents/skills'/('jeeves-plugin-'+self.id+'--guide')
+        other = self.home/'.claude/skills'/canonical.name
+        self.call('skill', 'setup', guide)
+        self.assertIn(b'installed', self.call('skill', 'status', guide))
+        self.call('skill', 'remove', guide)
+        self.assertFalse(canonical.exists())
+        self.call('skill', 'setup', guide)
+        (canonical/'SKILL.md').write_text('operator edit')
+        self.assertIn(b'unmanaged', self.call('skill', 'status', guide))
+        self.call('skill', 'setup', guide, code=1)
+        self.call('skill', 'remove', guide, code=1)
+        self.approve('plugin', 'remove', self.id)
+        self.assertEqual('operator edit', (canonical/'SKILL.md').read_text())
+        self.assertFalse(other.exists())
+        self.assertFalse((self.home/'entry-ran').exists())
+
     def archive(self, version, extras=()):
         archive = self.home / (version + '.tar.gz')
         manifest = dict(json.loads(self.manifest.read_text()), version=version)

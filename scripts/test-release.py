@@ -1,59 +1,79 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Unravel.tech, Vedang Manerikar
-"""Validate actual archive admission, platform bytes, and installed-free metadata."""
-from pathlib import Path
+"""Validate release assets, including installation through the packaged core."""
+import argparse
 import gzip
 import hashlib
+import json
 import os
+from pathlib import Path
 import platform
 import struct
 import subprocess
 import tarfile
 import tempfile
 
+from plugin_consent_fixture import approve
+
 ROOT = Path(__file__).resolve().parents[1]
-version = subprocess.check_output([str(ROOT / "scripts/release.sh"), "build-version"], cwd=ROOT, text=True).strip()
-lines = (ROOT / "dist/SHA256SUMS").read_text().splitlines()
-expected = {f"jeeves_{version}_darwin_arm64.tar.gz": 0x0100000C}
-assert len(lines) == len(expected), "one checksum per platform required"
-seen = set()
-for line in lines:
-    digest, name = line.split("  ")
-    assert name in expected and name not in seen
-    seen.add(name)
-    archive = ROOT / "dist" / name
-    assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest
-    forbidden = {b"/" + b"Users/", b"jeeves-build-", os.fsencode(Path.home())}
-    for account in (os.environ.get("USER"), Path.home().name):
+
+
+def inspect(dest, name, entry, assets):
+    archive = dest / name
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    assert (dest/'SHA256SUMS').read_bytes() == f'{digest}  {name}\n'.encode()
+    forbidden = {b'/' + b'Users/', b'jeeves-build-', os.fsencode(Path.home())}
+    for account in (os.environ.get('USER'), Path.home().name):
         if account:
             forbidden.add(os.fsencode(account))
-    # Scan the raw tar stream, including headers, extensions and all payloads.
     raw = gzip.decompress(archive.read_bytes())
-    assert not any(word in raw for word in forbidden), f"builder information in {name}"
-    with tarfile.open(archive, "r:gz") as tar:
-        members = tar.getmembers()
-        assert len(members) == 5 and {member.name for member in members} == {"jeeves", "jeeves-spring-clean", "jeeves-session-learning", "LICENSE", "NOTICE"}
-        assert tar.extractfile("NOTICE").read() == (ROOT / "NOTICE").read_bytes()
-        binary, license = tar.getmember("jeeves"), tar.getmember("LICENSE")
-        assert binary.isfile() and binary.mode == 0o755
-        for helper_name in ("jeeves-spring-clean", "jeeves-session-learning"):
-            helper = tar.getmember(helper_name)
-            assert helper.isfile() and helper.mode == 0o755
-            assert struct.unpack("<II", tar.extractfile(helper).read(8)) == (0xFEEDFACF, expected[name])
-        assert license.isfile() and license.mode == 0o644
-        assert tar.extractfile(license).read() == (ROOT / "LICENSE").read_bytes(), "wrong license bytes"
-        data = tar.extractfile(binary).read()
-    assert struct.unpack("<II", data[:8]) == (0xFEEDFACF, expected[name]), "wrong Mach-O architecture"
-    if platform.system() == "Darwin" and platform.machine() == "arm64":
-        with tempfile.TemporaryDirectory(prefix="release-", dir=ROOT / ".agents/plans/tmp") as tmp:
-            binary = Path(tmp) / "jeeves"
-            binary.write_bytes(data)
-            binary.chmod(0o755)
-            env = dict(os.environ, HOME=tmp, PATH="", JEEVES_HOME="/nonexistent", JEEVES_HOST="")
-            result = subprocess.run([str(binary), "--version"], cwd=tmp, env=env, capture_output=True, check=True)
-            assert result.stdout == f"jeeves {version}\n".encode() and result.stderr == b""
-            subprocess.run(["python3", ROOT / "scripts/test-update-notice.py", binary], check=True)
-            guide = subprocess.check_output([str(binary), "skill", "show", "instance-guide"], cwd=tmp, env=env)
-            assert b"Run Jeeves with a selected home" in guide
-print("release archive, checksum, architecture and embedded metadata contracts passed")
+    assert not any(word in raw for word in forbidden), f'builder information in {name}'
+    with tarfile.open(archive, 'r:gz') as tar:
+        assert sorted(tar.getnames()) == sorted([entry, *assets]), tar.getnames()
+        for member in tar.getmembers():
+            assert member.isfile() and member.mode == (0o755 if member.name == entry else 0o644)
+        for member, source in assets.items():
+            assert tar.extractfile(member).read() == source.read_bytes(), member
+        data = tar.extractfile(entry).read()
+    assert struct.unpack('<II', data[:8]) == (0xFEEDFACF, 0x0100000C), 'not arm64 Mach-O'
+    print(f'{entry}: {len(data)} bytes')
+    return archive, digest, data
+
+
+def verify(dest, home):
+    version = subprocess.check_output([ROOT/'scripts/release.sh', 'build-version'], cwd=ROOT, text=True).strip()
+    _, _, data = inspect(dest, f'jeeves-{version}-darwin_arm64.tar.gz', 'jeeves',
+                         {p: ROOT/p for p in ('LICENSE', 'NOTICE')})
+    native = platform.system() == 'Darwin' and platform.machine() == 'arm64'
+    binary = home/'jeeves'
+    env = dict(HOME=str(home), PATH='/usr/bin:/bin', JEEVES_NO_UPDATE_CHECK='1')
+    if native:
+        binary.write_bytes(data)
+        binary.chmod(0o755)
+        assert subprocess.check_output([binary, '--version'], env=env) == f'jeeves {version}\n'.encode()
+        subprocess.run(['python3', ROOT/'scripts/test-update-notice.py', binary], check=True)
+        assert b'Run Jeeves with a selected home' in subprocess.check_output([binary, 'skill', 'show', 'instance-guide'], env=env)
+    for plugin in ('spring_cleaning', 'session_learning'):
+        root = ROOT/'plugins'/plugin
+        manifest = json.loads((root/'plugin.json').read_bytes())
+        v = manifest['version']
+        assets = ['plugin.json', *(a['file'] for k in ('skills', 'prompts') for a in manifest.get(k, []))]
+        archive, digest, _ = inspect(dest/f'{plugin}-v{v}', f'{plugin}-{v}-darwin_arm64.tar.gz',
+                                     manifest['entry'], {p: root/p for p in assets})
+        if native:
+            rc = json.loads(approve(str(binary), env, 'plugin', 'install', archive.resolve(), '--sha256', digest, '--json'))
+            assert (rc['id'], rc['version'], rc['digest']) == (plugin, v, digest)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--assets', type=Path, help='validate existing assets instead of building in a temporary directory')
+    dest = parser.parse_args().assets
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp).resolve()
+        if dest is None:
+            dest = home/'release'
+            subprocess.run([ROOT/'scripts/package-release.py', '--output', dest], check=True)
+        verify(dest, home)
+    print('Release archive contracts passed')

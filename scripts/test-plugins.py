@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Unravel.tech, Vedang Manerikar
-import errno
+from plugin_consent_fixture import approve
 from datetime import datetime, timedelta, timezone
 import json
 import hashlib
@@ -9,8 +9,6 @@ import io
 import tarfile
 import os
 from pathlib import Path
-import pty
-import select
 import shutil
 import subprocess
 import sys
@@ -41,38 +39,8 @@ class Plugins(unittest.TestCase):
         self.assertEqual(code, p.returncode, p.stderr)
         return p.stdout if code == 0 else p.stderr
 
-    def approve(self, *args, answer=b'yes\n', code=0):
-        # Separate the controlling terminal from stdout: JSON must stay parseable.
-        with tempfile.TemporaryFile() as out:
-            pid, fd = pty.fork()
-            if not pid:
-                os.dup2(out.fileno(), 1)
-                os.execve(BIN, [BIN, *map(str, args)], self.env)
-            tty = b''
-            sent = False
-            try:
-                while select.select([fd], [], [], 10)[0]:
-                    try:
-                        part = os.read(fd, 8192)
-                    except OSError as exc:
-                        if exc.errno == errno.EIO:
-                            break
-                        raise
-                    if not part:
-                        break
-                    tty += part
-                    if not sent and b'Type yes to confirm:' in tty:
-                        os.write(fd, answer)
-                        sent = True
-                else:
-                    os.kill(pid, 9)
-                    self.fail('confirmation timed out')
-            finally:
-                os.close(fd)
-                _, status = os.waitpid(pid, 0)
-            self.assertEqual(code, os.waitstatus_to_exitcode(status), tty)
-            out.seek(0)
-            return out.read()
+    def approve(self, *args, **kwargs):
+        return approve(BIN, self.env, *args, **kwargs)
 
     def test_edit_loop_and_consent(self):
         link = ('plugin', 'link', self.pkg, '--json')

@@ -106,10 +106,10 @@ minor: ## Bump minor in VERSION without committing
 	@$(VERSION_SCRIPT) minor
 
 .PHONY: release
-release: check-zig check test ## Build one local Apple Silicon macOS archive and SHA256SUMS; never tag or publish
+release: check-zig check test ## Build and validate separate local core and plugin release assets
 	@mkdir -p .agents/plans/tmp
 	@./scripts/package-release.py
-	@./scripts/test-release.py
+	@./scripts/test-release.py --assets dist
 
 .PHONY: release-notes
 release-notes: ## Print Markdown notes since the last release tag

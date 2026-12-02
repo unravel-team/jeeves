@@ -4,6 +4,7 @@
 zig-out/
 /bin/
 dist/
+__pycache__/
 # Self-contained architecture pages inline the tracked PNGs (over 1 MB each).
 docs/architecture/architecture.html
 docs/architecture/design.html

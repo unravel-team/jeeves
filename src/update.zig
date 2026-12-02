@@ -31,6 +31,7 @@ pub fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
             try env.put("JEEVES_INSTALL_QUIET", "1");
             const result = try std.process.run(r.a, r.io, .{ .argv = argv, .environ_map = &env, .stdout_limit = .limited(4096), .stderr_limit = .limited(65536) });
             if (!result.term.success()) return r.fail("{s}", .{std.mem.trim(u8, result.stderr, " \r\n\t")});
+            if (result.stderr.len > 0) try std.Io.File.stderr().writeStreamingAll(r.io, result.stderr);
         } else {
             var child = try std.process.spawn(r.io, .{ .argv = argv, .environ_map = &env, .stdin = .ignore, .stdout = .{ .file = .stderr() } });
             defer child.kill(r.io);
@@ -42,7 +43,7 @@ pub fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
         try std.json.Stringify.value(.{ .status = "ok", .current = version, .target = tag, .installed = install, .release_notes = notes }, .{}, out);
         try out.writeByte('\n');
     } else {
-        try out.print("Current: {s}\nRelease: {s}\n{s}\n", .{ version, tag, if (install) "Installed all three commands." else "Nothing installed." });
+        try out.print("Current: {s}\nRelease: {s}\n{s}\n", .{ version, tag, if (install) "Installed jeeves." else "Nothing installed." });
         if (notes) |body| try out.print("\nRelease notes ({s}):\n{s}\n", .{ tag, body });
     }
 }

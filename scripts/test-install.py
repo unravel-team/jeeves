@@ -22,11 +22,11 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-NAMES = ("jeeves", "jeeves-spring-clean", "jeeves-session-learning")
+NAMES = ("jeeves",)
 BINARIES = dict(zip(NAMES, map(Path, sys.argv[1:] or [ROOT / "zig-out/bin" / n for n in NAMES]), strict=True))
 del sys.argv[1:]
 SCRATCH = ROOT / ".agents/plans/installer-tests"
-TAG = "v0.4.123"
+TAG = "v2.0.123"
 
 FAKE_CURL = r'''#!/bin/sh
 set -eu
@@ -38,12 +38,12 @@ shift 2
 case "$*" in
   *https://github.com/unravel-team/jeeves/releases/latest)
     [ "$TEST_FAULT" != no-release ]
-    tag=v0.4.123
+    tag=v2.0.123
     if [ -f "$HOME/latest" ]; then read -r tag < "$HOME/latest"; fi
     printf 'https://github.com/unravel-team/jeeves/releases/tag/%s' "$tag" ;;
-  https://api.github.com/repos/unravel-team/jeeves/releases/tags/v0.4.123)
+  https://api.github.com/repos/unravel-team/jeeves/releases/tags/v2.0.123)
     cat "$HOME/metadata.json" ;;
-  https://github.com/unravel-team/jeeves/releases/download/v0.4.123/*)
+  https://github.com/unravel-team/jeeves/releases/download/v2.0.123/*)
     while [ -f "$HOME/pause-download" ]; do /bin/sleep 0.05; done
     [ "$TEST_FAULT" != download-failed ]
     file=${1##*/}
@@ -72,7 +72,7 @@ class ReleaseInstaller(unittest.TestCase):
             base = Path(directory)
             assets = base / "assets"
             assets.mkdir()
-            name = "jeeves_0.4.123_darwin_arm64.tar.gz"
+            name = "jeeves-2.0.123-darwin_arm64.tar.gz"
             with tarfile.open(assets / name, "w:gz") as archive:
                 for command, path in BINARIES.items():
                     archive.add(path, arcname=command)
@@ -97,7 +97,7 @@ class ReleaseInstaller(unittest.TestCase):
                 dict(name="linux-amd64-logged-out", system="Linux", arch="amd64", fault="logged-out", message="Intel macOS and Linux"),
                 dict(name="unsupported-os", system="FreeBSD", message="Intel macOS and Linux"),
                 dict(name="unsupported-arch", arch="riscv64", message="Intel macOS and Linux"),
-                dict(name="tag-traversal", tag="v0.4.123/../../other", message="three numeric parts"),
+                dict(name="tag-traversal", tag="v2.0.123/../../other", message="three numeric parts"),
                 dict(name="tag-missing-part", tag="v0.4", message="Expected a release tag"),
                 dict(name="tag-empty-part", tag="v0..123", message="Expected a release tag"),
             ]
@@ -128,13 +128,13 @@ class ReleaseInstaller(unittest.TestCase):
 set -eu
 printf '%s\\n' "$*" >> "$TEST_LOG"
 case "$*" in
-    'api repos/unravel-team/jeeves/releases/latest --jq .tag_name') echo v0.4.123 ;;
-    'api repos/unravel-team/jeeves/releases/tags/v0.4.123') cat "$HOME/metadata.json" ;;
-    'api repos/unravel-team/jeeves/releases/tags/v0.4.123 --jq .assets[] | select(.name == "jeeves_0.4.123_darwin_arm64.tar.gz") | .id') echo 17 ;;
-    'api repos/unravel-team/jeeves/releases/tags/v0.4.123 --jq .assets[] | select(.name == "SHA256SUMS") | .id') echo 18 ;;
+    'api repos/unravel-team/jeeves/releases/latest --jq .tag_name') echo v2.0.123 ;;
+    'api repos/unravel-team/jeeves/releases/tags/v2.0.123') cat "$HOME/metadata.json" ;;
+    'api repos/unravel-team/jeeves/releases/tags/v2.0.123 --jq .assets[] | select(.name == "jeeves-2.0.123-darwin_arm64.tar.gz") | .id') echo 17 ;;
+    'api repos/unravel-team/jeeves/releases/tags/v2.0.123 --jq .assets[] | select(.name == "SHA256SUMS") | .id') echo 18 ;;
     'api -H Accept: application/octet-stream repos/unravel-team/jeeves/releases/assets/17')
         while [ -f "$HOME/pause-download" ]; do /bin/sleep 0.05; done
-        cat "$TEST_ASSETS/jeeves_0.4.123_darwin_arm64.tar.gz" ;;
+        cat "$TEST_ASSETS/jeeves-2.0.123-darwin_arm64.tar.gz" ;;
     'api -H Accept: application/octet-stream repos/unravel-team/jeeves/releases/assets/18') cat "$TEST_ASSETS/SHA256SUMS" ;;
     *) exit 1 ;;
 esac
@@ -174,7 +174,7 @@ esac
             self.assertEqual(installed.read_bytes(), data)
             self.assertEqual(installed.stat().st_mode & 0o777, 0o755)
             log = (home / "transport.log").read_text()
-            self.assertIn("jeeves_0.4.123_darwin_arm64.tar.gz", log)
+            self.assertIn("jeeves-2.0.123-darwin_arm64.tar.gz", log)
             self.assertEqual("/releases/latest" in log, "tag" not in case)
             # Native bytes under fake platform reports do not prove foreign execution.
             guide = subprocess.run([str(installed), "skill", "show", "instance-guide"],
@@ -211,10 +211,11 @@ esac
                     self.assertIn("Nothing installed.", check_text.stdout)
                     self.assertNotIn("Release notes", check_text.stdout)
                     self.assertNotIn(notes, check_text.stdout)
-                    self.assertFalse((cli.parent / NAMES[1]).exists())
+                    legacy = cli.parent / "jeeves-session-learning"
+                    legacy.write_bytes(b"operator file")
                     # The numbered build in the default suite upgrades to TAG.
                     # Private installs exercise the explicitly requested tag.
-                    implicit = case["name"] == "fresh-install" and info["current"] == "0.4.122"
+                    implicit = case["name"] == "fresh-install" and info["current"] == "2.0.122"
                     pause = home / "pause-download"
                     pause.touch()
                     with subprocess.Popen([cli, "update", *([] if implicit else [TAG])], cwd=home, env=env,
@@ -222,7 +223,7 @@ esac
                         live = b""
                         deadline = time.monotonic() + 5
                         try:
-                            while b"Downloading jeeves_" not in live:
+                            while b"Downloading jeeves-" not in live:
                                 ready, _, _ = select.select([proc.stderr], [], [], max(0, deadline - time.monotonic()))
                                 self.assertTrue(ready, f"no live download progress: {live!r}")
                                 chunk = os.read(proc.stderr.fileno(), 4096)
@@ -233,12 +234,14 @@ esac
                         stdout, remaining = proc.communicate(timeout=20)
                     progress = (live + remaining).decode()
                     self.assertEqual(proc.returncode, 0, progress)
+                    self.assertIn(str(legacy), progress)
+                    self.assertEqual(legacy.read_bytes(), b"operator file")
                     for stage in ("Verifying", "Installing", "Fetching release notes"):
                         self.assertIn(stage, progress)
                     if case["name"] == "private-release":
                         self.assertIn("gh api", check_text.stderr)
                         self.assertIn("gh api", progress)
-                    self.assertTrue(stdout.decode().endswith(f"Installed all three commands.\n\nRelease notes ({TAG}):\n{notes}\n"), (stdout, progress))
+                    self.assertTrue(stdout.decode().endswith(f"Installed jeeves.\n\nRelease notes ({TAG}):\n{notes}\n"), (stdout, progress))
                     for name in NAMES:
                         self.assertEqual((cli.parent / name).read_bytes(), BINARIES[name].read_bytes())
                     if case["name"] == "fresh-install":
@@ -261,7 +264,7 @@ esac
                                     self.assertTrue(obj["installed"])
                                     self.assertEqual(obj["release_notes"], expected)
                                 else:
-                                    self.assertIn("Installed all three commands.", p.stdout)
+                                    self.assertIn("Installed jeeves.", p.stdout)
                                     self.assertNotIn("Release notes", p.stdout)
                     if case["name"] == "fresh-install" and "unknown" not in info["current"]:
                         metadata.write_text(json.dumps({"body": notes}))

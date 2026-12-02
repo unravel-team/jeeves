@@ -67,19 +67,15 @@ build: check-zig check test ## Wait for gates, then build release-safe binaries 
 	zig build -Doptimize=ReleaseSafe -Dversion="$$version"
 	@mkdir -p bin
 	@install -m 755 zig-out/bin/jeeves bin/jeeves
-	@install -m 755 zig-out/bin/jeeves-spring-clean bin/jeeves-spring-clean
-	@install -m 755 zig-out/bin/jeeves-session-learning bin/jeeves-session-learning
 
 .PHONY: install
 install: build ## Build with gates, then install jeeves binaries to BINDIR (default ~/.local/bin)
 	@install -d "$(BINDIR)"
 	@install -m 755 bin/jeeves "$(BINDIR)/jeeves"
-	@install -m 755 bin/jeeves-spring-clean "$(BINDIR)/jeeves-spring-clean"
-	@install -m 755 bin/jeeves-session-learning "$(BINDIR)/jeeves-session-learning"
 
 .PHONY: uninstall
 uninstall: ## Remove installed jeeves executables without building
-	@rm -f -- "$(BINDIR)/jeeves" "$(BINDIR)/jeeves-spring-clean" "$(BINDIR)/jeeves-session-learning"
+	@rm -f -- "$(BINDIR)/jeeves"
 
 .PHONY: ci
 ci: check test ## Run all checks and tests; no third-party dependencies to audit

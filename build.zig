@@ -161,7 +161,7 @@ pub fn build(b: *std.Build) void {
     // A development build has no comparable version. Exercise self-update from
     // a numbered release so both upgrades and no-ops run in the default suite.
     const installed_options = b.addOptions();
-    installed_options.addOption([]const u8, "version", "0.4.122");
+    installed_options.addOption([]const u8, "version", "2.0.122");
     installed_options.addOption([]const u8, "installer", @embedFile("install.sh"));
     const installed_module = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
@@ -170,8 +170,6 @@ pub fn build(b: *std.Build) void {
     });
     installed_module.addOptions("build_options", installed_options);
     installer.addArtifactArg(b.addExecutable(.{ .name = "jeeves", .root_module = installed_module }));
-    installer.addArtifactArg(spring_exe);
-    installer.addArtifactArg(learning_exe);
     tests.dependOn(&installer.step);
     const version_contracts = b.addSystemCommand(&.{"./scripts/test-version.py"});
     version_contracts.setEnvironmentVariable("TMPDIR", scratch);

@@ -67,7 +67,7 @@ if [ "$mode" = "--metadata=$tag" ]; then
     fi
     exit 0
 fi
-asset=jeeves_${version}_darwin_arm64.tar.gz
+asset=jeeves-${version}-darwin_arm64.tar.gz
 
 [ -n "${HOME:-}" ] || fail 'HOME is not set.'
 if command -v sha256sum >/dev/null 2>&1; then
@@ -107,19 +107,19 @@ fi
 actual=${actual%% *}
 [ "$actual" = "$expected" ] || fail "SHA-256 mismatch for $asset. Nothing was installed."
 
-commands='jeeves jeeves-spring-clean jeeves-session-learning'
-progress "Installing $commands..."
+progress "Installing jeeves..."
 bindir=${BINDIR:-$HOME/.local/bin}
 mkdir -p "$bindir"
 staged=$(mktemp -d "$bindir/.jeeves.XXXXXXXX")
-for name in $commands; do
-    [ ! -d "$bindir/$name" ] || fail "Destination is a directory: $bindir/$name"
-    tar -xOzf "$work/$asset" "$name" > "$staged/$name" || fail "Cannot extract $name."
-    [ -s "$staged/$name" ] || fail "Missing executable: $name."
-    chmod 0755 "$staged/$name"
-done
-for name in $commands; do
-    mv -f "$staged/$name" "$bindir/$name"
+[ ! -d "$bindir/jeeves" ] || fail "Destination is a directory: $bindir/jeeves"
+tar -xOzf "$work/$asset" jeeves > "$staged/jeeves" || fail "Cannot extract jeeves."
+[ -s "$staged/jeeves" ] || fail "Missing executable: jeeves."
+chmod 0755 "$staged/jeeves"
+mv -f "$staged/jeeves" "$bindir/jeeves"
+for name in jeeves-spring-clean jeeves-session-learning; do
+    if [ -e "$bindir/$name" ] || [ -L "$bindir/$name" ]; then
+        printf 'Review legacy helper: %s (left unchanged)\n' "$bindir/$name" >&2
+    fi
 done
 printf 'Installed %s in %s\nTo install the bundled agent guides, run: jeeves skill setup\n' "$tag" "$bindir"
 case :${PATH:-}: in

@@ -184,6 +184,43 @@ class Plugins(unittest.TestCase):
         self.approve('plugin', 'remove', self.id)
         self.assertEqual(rc, json.loads(self.approve(*install)))
 
+    def test_grant_is_bound_to_home_and_installation(self):
+        instance = self.home/'instance'
+        (instance/'config').mkdir(parents=True)
+        (instance/'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(self.home/'state'), repositories=dict(root='repo'))))
+        manifest = json.loads(self.manifest.read_text())
+        manifest.update(prompts=[dict(name='review', file='review.md')], hooks=[dict(name='watch.tick', effects=['worker.request'])])
+        self.manifest.write_text(json.dumps(manifest))
+        (self.pkg/'review.md').write_text('Review')
+        extra = [('review.md', tarfile.REGTYPE, b'Review')]
+        enable = ('--home', instance, 'plugin', 'enable', self.id, 'worker.request', '--workspace', self.pkg, '--prompt', 'review', '--coordinator', 'manager', '--persona', 'learning', '--json')
+        info = ('plugin', 'info', self.id, '--json')
+        self.approve('plugin', 'link', self.pkg)
+        self.assertIn(b'mutable', self.call(*enable, code=1))
+        self.approve('plugin', 'remove', self.id)
+        first = self.archive('1.0.0', extra)
+        second = self.archive('1.1.0', extra)
+        self.approve('plugin', 'install', *first)
+        self.assertIn(b'controlling terminal', self.call(*enable, code=1))
+        self.approve(*enable, answer=b'no\n', code=1)
+        grant = json.loads(self.approve(*enable))
+        self.assertEqual(first[2], grant['digest'])
+        self.assertEqual(str(self.pkg), grant['worker_request']['workspace'])
+        key = hashlib.sha256(os.fsencode(instance)).hexdigest()
+        grant_path = self.home/'.local/state/jeeves/plugin-authority'/key/self.id/'grant.json'
+        self.assertEqual(0o600, grant_path.stat().st_mode & 0o777)
+        self.assertEqual(grant, json.loads(self.call('--home', instance, *info))['grant'])
+        self.assertIsNone(json.loads(self.call(*info))['grant'])
+        disabled = json.loads(self.approve('--home', instance, 'plugin', 'disable', self.id, 'worker.request', '--json'))
+        self.assertIsNone(disabled['worker_request'])
+        self.approve(*enable)
+        self.approve('plugin', 'upgrade', self.id, *second)
+        self.assertFalse(grant_path.exists())
+        self.approve(*enable)
+        self.approve('plugin', 'remove', self.id)
+        self.approve('plugin', 'install', *second)
+        self.assertIsNone(json.loads(self.call('--home', instance, *info))['grant'])
+
     def test_registry_boundaries(self):
         self.approve('plugin', 'link', self.pkg)
         root = self.home/'.local/share/jeeves/plugins'

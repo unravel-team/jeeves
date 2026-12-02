@@ -5,6 +5,7 @@ const R = @import("runtime.zig").Runtime;
 const m = @import("plugin_manifest.zig");
 const store = @import("plugin_store.zig");
 const Store = store.Store;
+const authority = @import("plugin_authority.zig");
 const Rc = store.Receipt;
 const Dir = std.Io.Dir;
 const eq = m.eq;
@@ -77,7 +78,7 @@ fn problems(r: *R, dir: Dir, v: m.V, path_env: []const u8) ![]const []const u8 {
     }
     return result.items;
 }
-const Info = struct { receipt: Rc, manifest: ?m.V = null, grant: ?m.V = null, problems: []const []const u8 = &.{}, last_tick: ?m.V = null };
+const Info = struct { receipt: Rc, manifest: ?m.V = null, grant: ?authority.Grant = null, problems: []const []const u8 = &.{}, last_tick: ?m.V = null };
 fn manifest(r: *R, dir: Dir, rc: Rc) !m.V {
     const v = try m.load(r, dir);
     if (!eq(m.str(v, "id"), rc.id) or (rc.digest != null and !eq(m.str(v, "version"), rc.version))) return r.fail("plugin.json identity differs from receipt", .{});
@@ -88,6 +89,7 @@ fn inspect(s: Store, rc: Rc, result: *Info) !void {
     defer dir.close(s.r.io);
     const v = try manifest(s.r, dir, rc);
     result.manifest = v;
+    result.grant = try authority.read(s, rc);
     result.problems = try problems(s.r, dir, v, try pathEnv(s.r, rc.root, s.project));
 }
 fn info(s: Store, rc: Rc) !Info {
@@ -115,7 +117,7 @@ fn listing(s: Store) ![]Info {
     return rows.items;
 }
 fn human(out: *std.Io.Writer, x: Info) !void {
-    try out.print("{s} {s} {s}\n", .{ x.receipt.id, x.receipt.version, if (x.problems.len != 0) "unavailable" else if (x.receipt.digest == null) "linked" else "installed" });
+    try out.print("{s} {s} {s}\n", .{ x.receipt.id, x.receipt.version, if (x.problems.len != 0) "unavailable" else if (x.receipt.digest == null) "linked" else if (x.grant != null and x.grant.?.worker_request != null) "enabled" else "installed" });
     for (x.problems) |p| {
         try out.writeAll("  ");
         try emit(out, p);
@@ -205,7 +207,7 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writ
     const is_run = eq(op, "run");
     const machine = !is_run and eq(args[args.len - 1], "--json");
     const a = args[0 .. args.len - @intFromBool(machine)];
-    if (eq(op, "enable") or eq(op, "disable")) return r.fail("plugin automation grants are not available yet", .{});
+    if (eq(op, "enable") or eq(op, "disable")) return grant(r, home, a, out, machine);
     if (eq(op, "link") and a.len == 2) {
         const root = try r.realPath(a[1]);
         var dir = try Dir.cwd().openDir(r.io, root, .{ .follow_symlinks = false });
@@ -315,6 +317,43 @@ pub fn asset(r: *R, command: []const u8, verb: []const u8, qualified: []const u8
     }
     if (rendered.written().len > m.limit) return r.fail("rendered asset exceeds 64 KiB: {s}", .{qualified});
     try out.writeAll(rendered.written());
+}
+fn grant(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer, machine: bool) !void {
+    const enable = eq(args[0], "enable");
+    if (home == null or args.len != @as(usize, if (enable) 11 else 3) or !m.name(args[1], true) or !eq(args[2], "worker.request")) return r.usage("expected explicit --home and ID worker.request", .{});
+    for (@import("worker_intercom.zig").keys ++ [_][]const u8{"JEEVES_DEPUTY"}) |k| if (r.env.get(k)) |value| {
+        if (value.len != 0) return r.fail("grants require the main operator", .{});
+    };
+    const i = try inst.resolve(r, home);
+    if (i.deputy.len != 0) return r.fail("grants require the main operator", .{});
+    var s = try Store.open(r, home, false);
+    defer s.close();
+    const lock = try s.lock(args[1]);
+    defer lock.close(r.io);
+    const rc = try s.active(args[1]);
+    const digest = rc.digest orelse return r.fail("mutable plugin links cannot receive grants", .{});
+    var tree = try s.tree(rc);
+    defer tree.close(r.io);
+    const v = try manifest(r, tree, rc);
+    const hooks = m.list(v, "hooks");
+    var g = authority.Grant{ .api = 1, .home = s.home.?, .id = rc.id, .digest = digest, .watch_tick = false, .worker_request = null };
+    if (enable) {
+        if (hooks.len != 1 or m.list(hooks[0], "effects").len != 1) return r.fail("undeclared worker.request", .{});
+        inline for (.{ "--workspace", "--prompt", "--coordinator", "--persona" }, 0..) |flag, n| if (!eq(args[3 + 2 * n], flag)) return r.usage("expected {s}", .{flag});
+        for (m.list(v, "prompts")) |asset_| {
+            if (eq(m.str(asset_, "name"), args[6])) break;
+        } else return r.fail("undeclared prompt: {s}", .{args[6]});
+        if (!m.name(args[8], false) or !m.name(args[10], false)) return r.usage("invalid coordinator or persona name", .{});
+        const workspace = try r.realPath(args[4]);
+        if ((try Dir.cwd().statFile(r.io, workspace, .{})).kind != .directory) return error.NotDir;
+        g.worker_request = .{ .workspace = workspace, .prompt = args[6], .coordinator = args[8], .persona = args[10] };
+    }
+    var d = try authority.directory(s, rc.id, true);
+    defer d.close(r.io);
+    try confirm(r, .{ .operation = args[0], .execution_host = try @import("intake.zig").hostname(r), .source = rc.source, .version = rc.version, .capabilities = hooks, .worker = @import("agents.zig").selected(i.config.agents.worker), .prompts = m.list(v, "prompts"), .skills = m.list(v, "skills"), .grant = g });
+    try authority.write(s, d, "grant.json", g);
+    if (machine) return emit(out, g);
+    try out.print("{s} {s} worker.request {s} {s}\n", .{ rc.id, args[0], rc.version, digest });
 }
 fn mutation(out: *std.Io.Writer, rc: Rc, machine: bool) !void {
     if (machine) return emit(out, rc);

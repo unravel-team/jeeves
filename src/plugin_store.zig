@@ -26,14 +26,18 @@ pub const Store = struct {
     dir: Dir,
     receipts: Dir,
     project: ?[]const u8,
+    home: ?[]const u8,
+    explicit: bool,
     pub fn open(r: *R, home: ?[]const u8, create: bool) !Store {
         const login = r.env.get("HOME") orelse return r.fail("plugin registry requires HOME", .{});
         if (!std.fs.path.isAbsolute(login)) return r.fail("plugin registry requires absolute HOME", .{});
         const base = try r.realPath(login);
         const root = try r.path(&.{ base, ".local/share/jeeves/plugins" });
         var project: ?[]const u8 = null;
+        var selected: ?[]const u8 = null;
         if (home orelse r.env.get("JEEVES_HOME")) |selection| {
             const i = try @import("instance.zig").resolve(r, selection);
+            selected = try r.realPath(i.root);
             if (within(root, i.root) or within(i.root, root)) return r.fail("registry overlaps selected home", .{});
             if (i.config.repositories.root.len != 0) {
                 const repo = try @import("instance.zig").canonicalFuture(r, try @import("instance.zig").resolvePath(r, i.root, i.config.repositories.root));
@@ -48,7 +52,7 @@ pub const Store = struct {
             dir.close(r.io);
             dir = next;
         }
-        return .{ .r = r, .root = root, .project = project, .dir = dir, .receipts = try sub(r, dir, ".receipts", create) };
+        return .{ .r = r, .root = root, .home = selected, .explicit = home != null, .project = project, .dir = dir, .receipts = try sub(r, dir, ".receipts", create) };
     }
     pub fn close(s: *Store) void {
         s.receipts.close(s.r.io);
@@ -97,6 +101,7 @@ pub const Store = struct {
         defer a.deinit(s.r.io);
         try a.file.writeStreamingAll(s.r.io, try std.json.Stringify.valueAlloc(s.r.a, rc, .{}));
         try a.file.sync(s.r.io);
+        try @import("plugin_authority.zig").invalidate(s, rc.id);
         try a.replace(s.r.io);
     }
     pub fn tree(s: Store, rc: Receipt) !Dir {

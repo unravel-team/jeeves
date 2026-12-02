@@ -119,9 +119,11 @@ fn contents(r: *R, bytes: []const u8) !Nodes {
         count += 1;
         if (count > 4096 or f.size > expanded) return error.ArchiveLimit;
         const dir = f.kind == .directory;
-        if (f.kind != .file and !dir or f.link_name.len != 0 or (dir and f.size != 0)) return error.NonRegularArchiveEntry;
-        const p = if (dir and std.mem.endsWith(u8, f.name, "/")) f.name[0 .. f.name.len - 1] else f.name;
-        if (!m.path(p)) return error.InvalidArchivePath;
+        if (f.kind != .file and !dir or f.link_name.len != 0 or (dir and f.size != 0)) return r.fail("archive member {s}: expected a regular file or directory", .{f.name});
+        if (dir and (eq(f.name, ".") or eq(f.name, "./"))) continue;
+        const normalized = if (std.mem.startsWith(u8, f.name, "./")) f.name[2..] else f.name;
+        const p = if (dir and std.mem.endsWith(u8, normalized, "/")) normalized[0 .. normalized.len - 1] else normalized;
+        if (!m.path(p)) return r.fail("archive member {s}: invalid package path", .{f.name});
         var end: usize = 0;
         while (end < p.len) {
             end = std.mem.indexOfScalarPos(u8, p, end + 1, '/') orelse p.len;
@@ -133,7 +135,7 @@ fn contents(r: *R, bytes: []const u8) !Nodes {
             if (!res.found_existing) res.key_ptr.* = try r.a.dupe(u8, key);
             if (nodes.count() > 4096) return error.ArchiveLimit;
             if (res.found_existing) {
-                if (!eq(res.value_ptr.path, prefix) or !res.value_ptr.directory or (last and (!dir or res.value_ptr.explicit))) return error.ArchivePathConflict;
+                if (!eq(res.value_ptr.path, prefix) or !res.value_ptr.directory or (last and (!dir or res.value_ptr.explicit))) return r.fail("archive member {s}: path conflicts with {s}", .{ f.name, res.value_ptr.path });
                 if (last) res.value_ptr.explicit = true;
             } else res.value_ptr.* = .{ .path = try r.a.dupe(u8, prefix), .explicit = last, .directory = !last or dir };
             if (last and !dir) {
@@ -178,10 +180,6 @@ fn sameTree(r: *R, d: Dir, nodes: Nodes) !void {
     }
     if (count != nodes.count()) return error.ExistingTreeDiffers;
 }
-fn origin(src: []const u8) []const u8 {
-    if (release(src)) |rel| return rel.repo;
-    return std.fs.path.dirname(src) orelse "";
-}
 pub fn register(r: *R, home: ?[]const u8, source: []const u8, pin: []const u8, upgrade: ?[]const u8) !store.Receipt {
     if (!store.digest(pin)) return r.usage("--sha256 requires 64 lowercase hexadecimal digits", .{});
     const rel = release(source);
@@ -203,7 +201,12 @@ pub fn register(r: *R, home: ?[]const u8, source: []const u8, pin: []const u8, u
     const old = try s.get(id);
     var previous: ?[]const u8 = null;
     if (upgrade != null) {
-        if (old == null or !old.?.active or old.?.digest == null or !eq(origin(old.?.source), origin(src)) or !m.newer(version, old.?.version)) return error.InvalidUpgrade;
+        if (old == null or !old.?.active) return r.fail("no active installation to upgrade", .{});
+        if (old.?.digest == null) return r.fail("cannot upgrade a development link", .{});
+        if (rel) |next| if (release(old.?.source)) |prior| {
+            if (!eq(prior.repo, next.repo)) return r.fail("release repository differs from the installed release", .{});
+        };
+        if (!m.newer(version, old.?.version)) return r.fail("version {s} must be higher than installed version {s}", .{ version, old.?.version });
         previous = old.?.digest;
     } else if (old != null and old.?.active) return error.PluginAlreadyActive;
     var random: [16]u8 = undefined;

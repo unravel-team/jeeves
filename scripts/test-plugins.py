@@ -562,9 +562,19 @@ cat "$HOME/result"
         time.sleep(1)
         self.assertFalse((self.home / 'leaked').exists())
 
+    def test_install_tar_directory_contents(self):
+        archive = self.home / 'package.tar.gz'
+        subprocess.run(['tar', '-czf', archive, '-C', self.pkg, '.'], check=True)
+        pin = hashlib.sha256(archive.read_bytes()).hexdigest()
+        self.approve('plugin', 'install', archive, '--sha256', pin)
+        self.assertEqual(b'sample_inventory: inventory\n', self.call('plugin', 'run', self.id, 'inventory'))
+
     def test_immutable_upgrade_and_rollback(self):
         first = self.archive('1.0.0')
         second = self.archive('1.1.0')
+        downloads = self.home / 'downloads'
+        downloads.mkdir()
+        second = (second[0].rename(downloads / second[0].name), *second[1:])
         install = ('plugin', 'install', *first, '--json')
         rc = json.loads(self.approve(*install))
         old_tree = Path(rc['root'])

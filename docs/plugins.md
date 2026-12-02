@@ -6,6 +6,14 @@ Install only code you trust to run as your login user. A separate process limits
 
 ## What an author ships
 
+Ship a standalone binary or a script that uses system tools. API 1 accepts ASCII filenames and at most 4,096 entries. Use only regular files and directories. Do not include symbolic links or hard links.
+
+To package the contents of `pkg`, run:
+
+```sh
+tar -czf pkg.tar.gz -C pkg .
+```
+
 Place `plugin.json` at the archive root. Paths in it start at that root. For example:
 
 ```json
@@ -53,7 +61,7 @@ Use this exact receipt object for disk and for successful mutation output:
 {"api":1,"operation":"install","id":"spring_cleaning","version":"1.0.0","source":"acme/tools@spring_cleaning-v1.0.0","root":"/example/registry/spring_cleaning/DIGEST","digest":"DIGEST","previous_digest":null,"active":true}
 ```
 
-`DIGEST` stands for the archive digest. `root` is canonical and absolute. `source` is the release locator or canonical local archive path. `operation` is `install`, `upgrade`, `link`, or `remove`. Install and link require no active receipt. Link records the canonical development directory path as source and root, with null digest. Upgrade records the old digest in `previous_digest`. It requires the same ID and origin, a strictly higher version, and an immutable active receipt. Origin is owner/repository for releases and the canonical parent directory for local archives. Never switch origins implicitly. Remove writes a tombstone with `active:false` and the old source, root, version, and digest. Only upgrade sets `previous_digest`. Subsequent installs ignore tombstones for ID availability. A failed operation preserves the prior selection.
+`DIGEST` stands for the archive digest. `root` is canonical and absolute. `source` is the release locator or canonical local archive path. `operation` is `install`, `upgrade`, `link`, or `remove`. Install and link require no active receipt. Link records the canonical development directory path as source and root, with null digest. Upgrade records the old digest in `previous_digest`. An upgrade needs the same ID, a strictly higher version, the new digest pin, and an active immutable package. Two release locators must name the same repository. Local archives can come from different directories. You can switch between a release locator and a local archive. Remove writes a tombstone with `active:false` and the old source, root, version, and digest. Only upgrade sets `previous_digest`. Subsequent installs ignore tombstones for ID availability. A failed operation preserves the prior selection.
 
 The authority directory is `~/.local/state/jeeves/plugin-authority/<home-key>/<id>/`. The home key is SHA-256 of the canonical absolute home path as UTF-8, with no trailing newline. Reject overlap with the home or its repository. Never derive this directory from editable home configuration. Apply the registry ownership and private write rules here. `grant.json` has this form:
 
@@ -167,6 +175,13 @@ printf '%s: %s\n' "$JEEVES_PLUGIN_ID" "$1"
 Run `jeeves plugin link ./fixture`, inspect `jeeves plugin info spring_cleaning --json`, then run `jeeves plugin run spring_cleaning inventory`. Expect `spring_cleaning: inventory`. Edit the entry and run it again without installing. Use a synthetic home and direct fixture stdin to exercise a hook without an agent. Never grant a link access to core worker launch.
 
 Publish `<id>-<version>-<os>_<arch>.tar.gz` and `SHA256SUMS` under release tag `<id>-v<version>`. Each line of `SHA256SUMS` is `HEX`, two spaces, the exact basename, and LF. Initial target: `darwin_arm64`. `SOURCE` is a local archive path or `OWNER/REPO@TAG` on GitHub. For a release derive the ID and version from the tag. Require the selected asset, manifest identity, published digest, and operator pin to agree. For a local archive require the pin and manifest. To snapshot a directory, archive it first. Use `link` for editable development. Never clone, build, install prerequisites, or run lifecycle scripts during installation. Matching digests detect corruption, not publisher compromise. Core update never changes plugins.
+
+For a private repository, download the asset with an authenticated GitHub CLI. Then install the file with the digest you verified:
+
+```sh
+gh release download "$TAG" --repo "$REPO" --pattern "$ASSET"
+jeeves plugin install "./$ASSET" --sha256 "$DIGEST"
+```
 
 ### Breaking installer and learning cursor handoff
 

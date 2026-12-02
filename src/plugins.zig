@@ -15,7 +15,6 @@ fn reason(r: *R, err: anyerror) []const u8 {
     return switch (err) {
         error.ArchiveLimit => "archive exceeds its size or entry limit",
         error.ArchivePinMismatch, error.ReleasePinMismatch => "SHA-256 digest does not match the operator pin",
-        error.InvalidUpgrade => "upgrade requires an active immutable package, the same origin, and a higher version",
         error.PluginAlreadyActive => "plugin ID is already active",
         error.ReleaseIdentityMismatch, error.UpgradeIdentityMismatch => "manifest identity does not match the requested release or ID",
         else => if (eq(@import("errors.zig").reason(err), "operation failed")) @errorName(err) else @import("errors.zig").reason(err),

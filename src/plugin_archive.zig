@@ -118,6 +118,7 @@ fn contents(r: *R, bytes: []const u8) !Nodes {
     while (try it.next()) |f| {
         count += 1;
         if (count > 4096 or f.size > expanded) return error.ArchiveLimit;
+        if (!std.unicode.utf8ValidateSlice(f.name)) return r.fail("archive member name contains non-UTF-8 bytes (hex: {x})", .{f.name});
         const dir = f.kind == .directory;
         if (f.kind != .file and !dir or f.link_name.len != 0 or (dir and f.size != 0)) return r.fail("archive member {s}: expected a regular file or directory", .{f.name});
         if (dir and (eq(f.name, ".") or eq(f.name, "./"))) continue;

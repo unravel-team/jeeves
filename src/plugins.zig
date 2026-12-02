@@ -20,6 +20,15 @@ fn reason(r: *R, err: anyerror) []const u8 {
         error.TrailingArchiveData => "unexpected bytes after the archive",
         error.InvalidTarEnd => "archive is missing its tar end marker",
         error.InvalidTarAttribute, error.UnsupportedTarSizeOverride => "unsupported or malformed tar metadata",
+        error.RequestDiffersFromGrant => "worker.request changed during the tick; retry with the current grant",
+        error.AuthorityNotPrivate => "plugin authority directory must have mode 0700",
+        error.UnsafeAuthorityFile => "authority file must belong to the operator and have mode 0600",
+        error.UnknownReviewCoordinator => "worker.request coordinator does not name the main manager or an existing deputy",
+        error.UnsafeReviewInput => "review input must belong to the operator and have mode 0600",
+        error.MissingWorkerExecutable => "approved worker executable must be an absolute path",
+        error.InvalidHookResponse => "hook response has invalid fields or values",
+        error.HookFailed => "hook exited unsuccessfully",
+        error.TickTimeout => "hook exceeded its time limit",
         error.WorkerGrantRequired => "worker.request grant required",
         error.UnknownReviewRequiresInspection => "unknown review receipt requires inspection",
         error.ArchiveLimit => "archive exceeds its size or entry limit",
@@ -110,12 +119,12 @@ pub fn manifest(r: *R, dir: Dir, rc: Rc) !m.V {
     return v;
 }
 fn inspect(s: Store, rc: Rc, result: *Info) !void {
+    result.grant = try authority.read(s, rc);
+    result.last_tick = try @import("plugin_tick.zig").last(s, rc);
     var dir = try s.tree(rc);
     defer dir.close(s.r.io);
     const v = try manifest(s.r, dir, rc);
     result.manifest = v;
-    result.grant = try authority.read(s, rc);
-    result.last_tick = try @import("plugin_tick.zig").last(s, rc);
     result.problems = try problems(s.r, dir, v, try pathEnv(s.r));
 }
 fn info(s: Store, rc: Rc) !Info {
@@ -448,7 +457,10 @@ fn grant(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer
         .digest = g.digest,
         .watch_tick = g.watch_tick,
         .worker = g.worker,
-        .worker_request = g.worker_request,
+        .workspace = if (g.worker_request) |w| w.workspace else null,
+        .prompt = if (g.worker_request) |w| w.prompt else null,
+        .coordinator = if (g.worker_request) |w| w.coordinator else null,
+        .persona = if (g.worker_request) |w| w.persona else null,
     });
     if (enable and !tick and !review.sameWorker(g.worker.?, review.worker(try inst.resolve(r, home)))) return error.WorkerSettingsChanged;
     try authority.write(s, d, "grant.json", g);

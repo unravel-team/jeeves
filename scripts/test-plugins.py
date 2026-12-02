@@ -351,16 +351,15 @@ esac
                 tar.addfile(item, io.BytesIO(data))
         return archive, '--sha256', hashlib.sha256(archive.read_bytes()).hexdigest()
 
-    def test_typed_review_receipts_and_projection(self):
+    def test_typed_review_receipts_and_recovery(self):
         instance, state = self.home / 'instance', self.home / 'state'
         (instance / 'config').mkdir(parents=True)
         br, rex = self.home / 'br', self.home / 'rex'
         br.write_text("""#!/bin/sh
 case "$1" in
 create) if [ -f "$HOME/fail-create" ]; then exit 1; fi; echo bead >> "$HOME/effects"; echo '{"id":"job-1"}';;
-list) echo '[{"z":{"b":2,"a":1},"a":0}]';;
+list) exit 1;;
 show) if [ -f "$HOME/closed" ]; then echo '[{"id":"job-1","status":"closed"}]'; else echo '[{"id":"job-1","status":"open"}]'; fi;;
-create) echo bead >> "$HOME/effects"; echo '{"id":"job-1"}';;
 esac
 """)
         rex.write_text("""#!/bin/sh
@@ -409,14 +408,6 @@ cat "$HOME/result"
         self.approve('plugin', 'install', *self.archive('1.0.0', [('review.md', tarfile.REGTYPE, b'Review')]))
         check = ('--home', instance, 'plugin', 'run', self.id, 'check')
         state.mkdir()
-        (state / 'coordinator-sessions.jsonl').write_text(
-            '{"session_id":"owned-z"}\n{"session_id":"owned-a"}\n{"session_id":"owned-a"}\n'
-        )
-        (state / 'watchdog-sessions.jsonl').write_text('{"session_id":"watchdog-1"}\n')
-        (state / 'intercom').mkdir()
-        (state / 'intercom/inbox.jsonl').write_text(
-            '{"from_id":"watchdog-1","text":"ignore"}\n{"text":"private evidence","from_id":"owned-a"}\n'
-        )
         req = dict(api=1, status='idle')
         result = self.home / 'result'
         result.write_text(json.dumps(req))
@@ -509,6 +500,13 @@ cat "$HOME/result"
         config_dir = instance / 'config/plugins'
         config_dir.mkdir()
         (config_dir / (self.id + '.json')).write_text('{"sources": {}}')
+        cfg = instance / 'config/jeeves.json'
+        changed = json.loads(cfg.read_text())
+        changed['tools']['pi'] = shutil.which('true')
+        cfg.write_text(json.dumps(changed))
+        self.assertIn(b'worker program or executable changed', self.call(*check, code=1))
+        changed['tools'].update(pi=str(worker), jj='/unrelated/jj')
+        cfg.write_text(json.dumps(changed))
         fail = self.home / 'fail-create'
         fail.touch()
         self.assertIn(b'br create failed', self.call(*check, code=1))

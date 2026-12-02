@@ -30,7 +30,7 @@ init: check-zig ## Validate the dependency-free project; no installation or conf
 
 .PHONY: check-format
 check-format: check-zig ## Require zig fmt-clean source without rewriting it
-	@zig fmt --check build.zig build.zig.zon src tests
+	@zig fmt --check build.zig build.zig.zon src tests plugins
 
 .PHONY: check-lint
 check-lint: check-zig ## Compile CLI and tests; Zig static diagnostics are errors, not warnings
@@ -41,7 +41,7 @@ check: check-format check-lint ## Check formatting and compiler diagnostics with
 
 .PHONY: format
 format: check-zig ## Format Zig source and package metadata
-	@zig fmt build.zig build.zig.zon src tests
+	@zig fmt build.zig build.zig.zon src tests plugins
 
 test test-all test-unit test-integration release build check: export JEEVES_NO_UPDATE_CHECK := 1
 

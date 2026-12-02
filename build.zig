@@ -139,6 +139,7 @@ pub fn build(b: *std.Build) void {
     tests.dependOn(&contracts.step);
     const plugins = b.addSystemCommand(&.{ "python3", "scripts/test-plugins.py" });
     plugins.addArtifactArg(exe);
+    plugins.addArtifactArg(inventory);
     tests.dependOn(&plugins.step);
     const maintenance = b.addSystemCommand(&.{"./scripts/test-maintenance.py"});
     maintenance.setEnvironmentVariable("TMPDIR", scratch);

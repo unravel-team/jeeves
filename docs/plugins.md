@@ -147,6 +147,8 @@ For tick processes only, also supply `JEEVES_PLUGIN_RECEIPTS`, a private snapsho
 
 Keep first-party sources under `plugins/spring_cleaning/` and `plugins/session_learning/`. Each owns its manifest, assets, entry build, and version. Shared Zig utilities remain internal. Spring declares `inventory` as in the example. Learning declares `extract` with optional home, any role, and command mode. It declares `check` with required home, main role, and `watch.tick` mode. It declares the `review` prompt and the `worker.request` effect.
 
+To build spring inventory from this repository, run `zig build spring-cleaning`. From a local terminal, run `jeeves plugin link zig-out/plugins/spring_cleaning`. To inspect the package without running it, use `jeeves plugin info spring_cleaning --json`. This build target does not change the standalone 1.x installer.
+
 Keep a separate shell fixture under `tests/fixtures/plugins/` that uses only this document. For a local smoke test, use the example manifest with an optional-home, any-role command and no skills. Make `bin/inventory` executable with these contents:
 
 ```sh

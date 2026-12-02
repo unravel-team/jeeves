@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory(prefix="zig-version-") as tmp:
         assert result.returncode == 0 and not result.stdout and not result.stderr, result
         calls = log.read_text().splitlines()
         assert calls[0] == "version" and calls.count("version") == 1, calls
-        assert sorted(calls[1:]) == ["build check", "fmt --check build.zig build.zig.zon src tests"], calls
+        assert sorted(calls[1:]) == ["build check", "fmt --check build.zig build.zig.zon src tests plugins"], calls
 
     # Changing package metadata must change the guard without editing Make or sh.
     metadata = root / "build.zig.zon"

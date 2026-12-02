@@ -17,6 +17,7 @@ import tempfile
 import unittest
 
 BIN = str(Path(sys.argv.pop(1)).resolve())
+INVENTORY = Path(sys.argv.pop(1)).resolve()
 FIXTURE = Path(__file__).resolve().parents[1] / 'tests/fixtures/plugins/shell'
 
 
@@ -94,6 +95,27 @@ class Plugins(unittest.TestCase):
         receipt = self.home / '.local/share/jeeves/plugins/.receipts' / (self.id + '.json')
         self.assertEqual(0o600, receipt.stat().st_mode & 0o777)
         self.assertEqual(removed, json.loads(receipt.read_text()))
+
+    def test_spring_package_partial_inventory(self):
+        pkg = self.home/'spring_cleaning'
+        shutil.copytree(FIXTURE.parents[3]/'plugins/spring_cleaning', pkg)
+        (pkg/'bin').mkdir()
+        shutil.copy2(INVENTORY, pkg/'bin/inventory')
+        self.approve('plugin', 'link', pkg)
+        instance = self.home/'instance'
+        (instance/'config').mkdir(parents=True)
+        (instance/'repo').mkdir()
+        (instance/'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(self.home/'state'), repositories=dict(root='repo'))))
+        history = self.home/'.bash_history'
+        history.mkdir()  # A directory is not readable history evidence.
+        args = ('--home', instance, 'plugin', 'run', 'spring_cleaning', 'inventory', '--section', 'credentials')
+        report = json.loads(self.call(*args))
+        self.assertFalse(report['summaries']['credentials']['complete'])
+        self.assertEqual('partial', report['summaries']['credentials']['read_status'])
+        self.assertTrue(report['errors'])
+        self.assertTrue(history.is_dir())
+        self.env['JEEVES_WORKER_NAME'] = 'worker'
+        self.assertIn(b'main operator', self.call(*args, code=1))
 
     def test_passive_assets_and_owned_loaders(self):
         self.pkg = self.pkg.rename(self.pkg.with_name('fixture-{{home}}'))

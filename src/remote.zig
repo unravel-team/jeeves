@@ -40,7 +40,7 @@ pub fn mapCwd(r: *Runtime, relative: []const u8) ![]const u8 {
 }
 fn forwardInput(r: *Runtime, d: Destination, args: []const []const u8, input: ?std.Io.File, json_out: ?*std.Io.Writer) !void {
     var argv: std.array_list.Managed([]const u8) = .init(r.a);
-    try argv.appendSlice(&.{ "env", "JEEVES_HOST=", d.binary, "--home", d.home });
+    try argv.appendSlice(&.{ "env", "JEEVES_HOST=", "JEEVES_FORWARDED=1", d.binary, "--home", d.home });
     try argv.appendSlice(args);
     if (args.len != 0 and std.mem.eql(u8, args[0], "new")) try argv.appendSlice(&.{ "--caller-home-relative", try callerRelative(r) });
     if (args.len != 0 and (std.mem.eql(u8, args[0], "tasks") or std.mem.eql(u8, args[0], "status"))) {
@@ -110,7 +110,8 @@ pub fn intake(r: *Runtime, d: Destination, req: @import("intake.zig").Request) !
 
 /// Route before command parsing: the remote executable owns the command vocabulary.
 pub fn route(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !bool {
-    if (env(r, "JEEVES_HOST", "").len == 0 or original.len == 0) return false;
+    const remote = env(r, "JEEVES_HOST", "").len != 0;
+    if ((!remote and env(r, "JEEVES_FORWARDED", "").len == 0) or original.len == 0) return false;
     var args = original;
     var home: ?[]const u8 = null;
     if (std.mem.eql(u8, args[0], "--home")) {
@@ -122,6 +123,9 @@ pub fn route(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !bo
         args = args[1..];
     }
     if (args.len == 0) return r.usage("a command is required", .{});
+    const asset = std.mem.eql(u8, args[0], "skill") or std.mem.eql(u8, args[0], "prompt");
+    if (std.mem.eql(u8, args[0], "plugin") or (asset and args.len >= 3 and std.mem.indexOfScalar(u8, args[2], '/') != null)) return r.fail("plugin operations require local invocation; no local fallback", .{});
+    if (!remote) return false;
     if (args.len == 1 and (std.mem.eql(u8, args[0], "--help") or std.mem.eql(u8, args[0], "-h") or std.mem.eql(u8, args[0], "--version") or std.mem.eql(u8, args[0], "version") or std.mem.eql(u8, args[0], "help"))) return false;
     if (std.mem.eql(u8, args[0], "update")) return false;
     if (std.mem.eql(u8, args[0], "skill")) {

@@ -22,13 +22,13 @@ with tempfile.TemporaryDirectory() as tmp:
     home = Path(tmp)
     tools = home / 'tools'
     tools.mkdir()
-    for name in ('awk', 'uname'):
+    for name in ('awk', 'jq', 'uname'):
         (tools / name).symlink_to('/usr/bin/' + name)
     fake = tools / 'curl'
     fake.write_text('''#!/bin/sh
 printf 'lookup\\n' >> "$HOME/log"
 while [ ! -f "$HOME/ready" ]; do /bin/sleep 0.02; done
-printf https://github.com/unravel-team/jeeves/releases/tag/v999.0.0
+printf '%s' '[{"tag_name":"v999.0.0","prerelease":false,"draft":false}]'
 ''')
     fake.chmod(0o755)
     env = dict(HOME=tmp, PATH=str(tools), JEEVES_HOME=str(home / 'absent'))

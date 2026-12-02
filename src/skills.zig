@@ -21,7 +21,7 @@ pub fn skill(r: *Runtime, name: []const u8, instance: ?Instance) ![]const u8 {
     const vals = [_][]const u8{ "the operator", "Select a Jeeves home explicitly with --home PATH, or JEEVES_HOME, or a cwd marker. Never infer it from this skill's installation directory.", "jeeves --home HOME", "the configured repositories.root tree", "the coordination group label", "the manager tab label" };
     for (keys, vals) |k, v| try data.put(k, v);
     try data.put("Terminal", "the selected terminal host");
-    try data.put("TerminalGuide", "Use the selected backend skill (Rex or Herdr) and exact recorded server scope; never assume a UI-focused target.");
+    try data.put("TerminalGuide", @import("terminal_host.zig").select_guide);
     const v = try vcs.preferred(r, if (instance) |i| i.config.tools.jj else "jj");
     try data.put("VCS", v);
     try data.put("HistoryRules", vcs.history(v));

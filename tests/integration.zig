@@ -1161,6 +1161,8 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     try assertAgent(h, manager, "claude", manager_model_value, manager_thinking_value);
     const instructions = argValue(manager, "--append-system-prompt") orelse return error.MissingManagerInstructions;
     try assertStartup(instructions);
+    try contains(instructions, "rex skill show");
+    try contains(instructions, "--session NAME");
     try contains(instructions, "projects/jeeves/handoff.md");
     try contains(instructions, "Triage inbox requests in that turn too.");
     try assertDeputyUpdateProtocol(instructions);

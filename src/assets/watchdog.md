@@ -8,7 +8,7 @@ Work waiting for review or an operator decision is excluded. Do not report healt
 
 1. Run `{{.Br}} show <id>` from the selected Jeeves home. Read its worker brief
    and recorded terminal backend, server, group, tab, pane, working directory and agent identity.
-2. {{.TerminalGuide}} Never create, close, rename or focus resources.
+2. {{.TerminalGuide}} If the recorded target is unclear, report that instead of inspecting another pane. Never create, close, rename or focus resources.
 3. If jj is installed and the repository has .jj, use the worker directory to inspect
    `jj --ignore-working-copy log -r 'ancestors(@, 8)'` and
    `jj --ignore-working-copy status`. Otherwise inspect `git log -8` and

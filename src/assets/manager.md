@@ -89,7 +89,7 @@ Keep small instruction or configuration edits to `AGENTS.md`, `prompts/manager.m
 Before running any other command or writing any other file, stop and launch a worker instead.
 Launch the worker in a new {{.Terminal}} tab. Check its evidence and relay the result to {{.Operator}}.
 Use `{{.Command}} worker launch --name <worker-name> --task <task-id> --cwd <path> --brief <brief-path> --title "<short description of the work>"`
-Use a title that tells the operator what the worker is doing. Rex selects the project session from `--cwd`. Use `--session NAME` only to override that choice. Add `--read-only` for read-only workers. Inspect workers with `{{.Command}} worker list` and stop them with `{{.Command}} worker stop <worker-name>`.
+Use a title that tells the operator what the worker is doing. {{if eq .Terminal "Rex"}}Rex selects the project session from `--cwd`. Use `--session NAME` only to override that choice. {{end}}{{if eq .Terminal "Herdr"}}Herdr opens workers in the coordination workspace. {{end}} Add `--read-only` for read-only workers. Inspect workers with `{{.Command}} worker list` and stop them with `{{.Command}} worker stop <worker-name>`.
 The CLI enforces working-copy exclusivity, durable launch receipts, clean environment scrubbing, and the configured worker command (`{{.WorkerCommand}}`). Do not substitute another agent or model.
 {{if eq .WorkerProgram "claude"}}Claude workers automatically receive a fresh UUID, owner-PID launch wrapper, and private intercom scope.
 {{else}}{{if eq .WorkerProgram "agy"}}Antigravity CLI (agy) workers automatically receive a fresh UUID, owner-PID launch wrapper, compaction-safe intercom rules, and private intercom scope.

@@ -86,3 +86,4 @@ together and ledger changes separately. State any incomplete inspection clearly.
 ## Terminal evidence
 
 {{.TerminalGuide}}
+If there is no recorded target, report that and stop terminal inspection.

@@ -9,7 +9,7 @@ jeeves doctor
 jeeves --home /absolute/coordination-home doctor
 ```
 
-Each result starts with `ok` or `missing`.
+Results start with `ok`, `missing`, or `warn`. A warning does not change the exit status.
 A missing result includes a one-line repair hint.
 The command continues after a failure so that you can see all missing items.
 Exit status 0 means that all required installation checks passed.
@@ -36,6 +36,9 @@ Doctor uses the same tool detection as initialization and runtime commands.
 If jj is available, doctor prefers it. Otherwise, Git is required.
 Each must answer a version request within three seconds.
 Doctor uses `rex version` for Rex and `ssh -V` for SSH.
+If the Rex version check passes, doctor reads `rex skill status --json` for the selected agents.
+If Rex cannot confirm a current loader, doctor prints a warning. Agents can read `rex skill show` without setup.
+Operators can preview optional changes with `rex skill setup --dry-run`. Doctor never runs setup.
 It uses `--version` for Herdr, Pi, Claude Code, br, jj, Git, and rem.
 The Herdr adapter targets 0.9.5 and requires public protocol 22 at runtime.
 Doctor reports only the CLI version. It does not connect to a socket or check the running server protocol.
@@ -82,7 +85,9 @@ An invalid explicit selection or nearest marker is an error.
 It does not try another home after that error.
 
 For a selected home, doctor uses the existing configuration parser and path rules.
-It also reports missing startup and worker fields.
+It also reports missing startup and worker fields. It expects `AGENTS.md`, `prompts/manager.md`, and `projects/INDEX.md` to be files and `.beads` to be a directory.
+If you set `memory.skill_path`, the path must point to a file. Relative paths start at the selected home.
+Doctor checks these paths without reading their contents or replacing your edits.
 Configured executable paths take precedence over installation discovery.
 The command never prints the complete configuration or creates its state directory.
 It does not query or repair the Beads ledger.
@@ -94,7 +99,7 @@ Clear `JEEVES_HOST` to inspect a local installation.
 
 ## Read-only boundary and test evidence
 
-Doctor only reads files, runs version requests, and reads the macOS account's login shell.
+Doctor only reads files, runs version and Rex skill status requests, and reads the macOS account's login shell.
 Each request has a time limit and retains at most 4096 output bytes.
 The command removes inherited agent identity from these subprocesses and preserves the rest of the login environment.
 It does not contact a terminal server, start a broker, extract assets, launch a model, create state, or change permissions.

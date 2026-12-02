@@ -634,6 +634,45 @@ class CLI(unittest.TestCase):
                     with (state / lock).open() as file:
                         fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
+    def test_doctor_home_and_optional_rex_loader(self):
+        tools = self.root / "tools"
+        version = tools / "version"
+        version.write_text("#!/bin/sh\necho v1\n")
+        version.chmod(0o755)
+        rex = tools / "rex"
+        rex.write_text('#!/bin/sh\ncase "$*" in\nversion) echo v1;;\n'
+                       '"skill status --json") /bin/cat "$HOME/status.json";;\n'
+                       '*) echo "$*" >> "$HOME/unexpected"; exit 1;;\nesac\n')
+        rex.chmod(0o755)
+        self.config.update(operator={"name": "Operator"}, identity={"session_id": "synthetic"},
+                           log_dir="logs", tools={k: str(version) for k in ("br", "claude", "jj")})
+        self.save_config()
+        env = dict(self.env, PATH=str(tools), SHELL="/bin/sh")
+        files = ("AGENTS.md", "prompts/manager.md", "projects/INDEX.md")
+        first = self.run_cli("doctor", env=env, code=1)
+        for name in (*files, ".beads"):
+            self.assertIn(f"missing {name}:".encode(), first)
+        self.assertNotIn(b"memory.skill_path", first)
+        for name in files:
+            path = self.home / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("edited by operator")
+        (self.home / ".beads").mkdir()
+        self.config["memory"] = {"skill_path": "guide.md"}
+        self.save_config()
+        self.assertIn(b"missing memory.skill_path:", self.run_cli("doctor", env=env, code=1))
+        (self.home / "guide.md").touch()
+        for state, expected in (("missing", b"warn"), ("current", b"ok")):
+            status = {"harnesses": [{"id": "claude", "items": [{"kind": "skill", "state": state}]}]}
+            (self.root / "status.json").write_text(json.dumps(status))
+            output = self.run_cli("doctor", env=env)
+            self.assertIn(expected + b" Rex skill loader for claude", output)
+            if state == "missing":
+                self.assertIn(b"rex skill show", output)
+                self.assertIn(b"rex skill setup --dry-run", output)
+        self.assertFalse((self.root / "unexpected").exists())
+        self.assertEqual("edited by operator", (self.home / "AGENTS.md").read_text())
+
     def test_doctor_bounds_noisy_and_silent_version_probes(self):
         # Upstream covers prerequisite admission, but not output draining or the
         # doctor's shorter deadline. Exercise real children, without live tools.

@@ -68,6 +68,34 @@ fn version(r: *Runtime, name: []const u8, tool: []const u8, fix: []const u8, opt
     check.detail = try std.fmt.allocPrint(r.a, "{s} ({s})", .{ text[0 .. std.mem.indexOfScalar(u8, text, '\n') orelse text.len], path });
     return check;
 }
+fn homePath(i: instance.Instance, label: []const u8, path: []const u8, kind: std.Io.File.Kind) !Check {
+    const full = try instance.resolvePath(i.r, i.root, path);
+    const info = std.Io.Dir.cwd().statFile(i.r.io, full, .{}) catch null;
+    return .{ .name = label, .detail = full, .ok = info != null and info.?.kind == kind, .fix = "Review the path and restore the intended home item." };
+}
+
+const RexHarness = struct {
+    id: []const u8,
+    items: []const struct { kind: []const u8, state: []const u8 },
+};
+
+fn rexLoaders(i: instance.Instance, out: *std.Io.Writer) !void {
+    const path = try process.lookPath(i.r, i.config.tools.rex);
+    const result = process.captureFor(i.r, ".", &.{ path, "skill", "status", "--json" }, 3, .limited(4096)) catch null;
+    const Report = struct { harnesses: []const RexHarness };
+    const report = if (result) |p| (if (p.term == .exited and p.term.exited == 0) i.r.json(Report, p.stdout) catch null else null) else null;
+    for ([_][]const u8{ "claude", "pi", "agy" }) |agent| {
+        if (!@import("agents.zig").usesProgram(i.config, agent)) continue;
+        const current = current: {
+            for (if (report) |data| data.harnesses else &.{}) |h| {
+                if (!std.mem.eql(u8, h.id, agent)) continue;
+                for (h.items) |item| if (std.mem.eql(u8, item.kind, "skill")) break :current std.mem.eql(u8, item.state, "current");
+            }
+            break :current false;
+        };
+        try out.print("{s} Rex skill loader for {s} (optional): {s}\n", .{ if (current) "ok" else "warn", agent, if (current) "current" else "not confirmed current. Read the guide without setup: rex skill show. To preview optional installation: rex skill setup --dry-run." });
+    }
+}
 fn selectionValue(r: *Runtime, configured: ?[]const u8, builtin: []const u8) ![]const u8 {
     const value = configured orelse return std.fmt.allocPrint(r.a, "{s} (built-in default)", .{builtin});
     if (value.len == 0) return "agent default (no argument)";
@@ -96,6 +124,13 @@ pub fn run(r: *Runtime, home: ?[]const u8, args: []const []const u8, out: *std.I
         check.detail = "no home selected; installation checks only";
     }
     try emit(r, out, check, &missing);
+    if (selected) |home_instance| {
+        for ([_][]const u8{ "AGENTS.md", "prompts/manager.md", "projects/INDEX.md", ".beads" }) |item| {
+            try emit(r, out, try homePath(home_instance, item, item, if (std.mem.eql(u8, item, ".beads")) .directory else .file), &missing);
+        }
+        const memory = home_instance.config.memory.skill_path;
+        if (memory.len != 0) try emit(r, out, try homePath(home_instance, "memory.skill_path", memory, .file), &missing);
+    }
     var i = selected orelse instance.Instance{ .r = r, .root = ".", .config = .{}, .base_state = "", .main_actor = "", .main_name = "", .main_manager_tab = "" };
     inline for (@typeInfo(@TypeOf(i.config.tools)).@"struct".field_names) |field| if (@field(i.config.tools, field).len == 0) {
         @field(i.config.tools, field) = try process.lookPath(r, field);
@@ -114,7 +149,11 @@ pub fn run(r: *Runtime, home: ?[]const u8, args: []const []const u8, out: *std.I
     } else check.detail = r.diagnostic orelse "terminal selection failed";
     try emit(r, out, check, &missing);
     if (selected_terminal) |s| {
-        if (std.mem.eql(u8, s.terminal.backend, "herdr")) try emit(r, out, try version(r, "Herdr", "herdr", "Install Herdr 0.9.5 and expose its CLI on PATH: https://herdr.dev", false), &missing) else try emit(r, out, try version(r, "Rex", i.config.tools.rex, "Install Rex and enable its CLI: https://rex.so", false), &missing);
+        if (std.mem.eql(u8, s.terminal.backend, "herdr")) try emit(r, out, try version(r, "Herdr", "herdr", "Install Herdr 0.9.5 and expose its CLI on PATH: https://herdr.dev", false), &missing) else {
+            const cli = try version(r, "Rex", i.config.tools.rex, "Install Rex and enable its CLI: https://rex.so", false);
+            try emit(r, out, cli, &missing);
+            if (cli.ok) try rexLoaders(i, out);
+        }
     }
     const jj = std.mem.eql(u8, try @import("vcs.zig").preferred(r, i.config.tools.jj), "jj");
     const Tool = struct { name: []const u8, path: []const u8, fix: []const u8, optional: bool = false };

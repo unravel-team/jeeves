@@ -2,15 +2,17 @@
 
 ## Build locally
 
-Use a complete checkout and the Zig version in `build.zig.zon`. Run `make release`. This command runs the checks and tests before it writes one Apple Silicon macOS archive and `SHA256SUMS` under `dist/`. It does not install, tag, push, or publish anything.
+Use a complete checkout and the Zig version in `build.zig.zon`. Run `make release`. This command runs the checks and tests before it writes separate Apple Silicon archives and checksums. It does not install, tag, push, or publish anything.
 
-Each archive contains `jeeves`, `jeeves-spring-clean`, `jeeves-session-learning`, `LICENSE`, and `NOTICE`. The packager builds in a temporary directory with separate source and cache paths. The release test checks archive checksums, executable architecture, and builder information. It runs the main binary on Apple Silicon macOS.
+The core archive in `dist/` contains only `jeeves`, `LICENSE`, and `NOTICE`. Each plugin has its own directory named `<id>-v<version>` with an archive and `SHA256SUMS`. Each archive name ends in `-darwin_arm64.tar.gz`. Take the plugin version from its manifest, not from the core version. Use `<id>-v<version>` for a plugin tag. If plugins share the core repository, keep the latest release pointer on the core tag.
 
-`VERSION` supplies the major and minor numbers. The patch number counts commits reachable from Git HEAD, including the root. For example, 20 commits with `VERSION` set to `1.0` give `1.0.20`. The public root starts a new count. Do not import old tags to preserve numbering. Do not reuse a version for different source.
+Run `scripts/test-release.py` to build and validate temporary archives. On Apple Silicon, it installs both packages into a disposable home with the packaged core. No test publishes a release.
+
+`VERSION` supplies the major and minor numbers. The patch number counts commits reachable from Git HEAD, including the root. For example, 20 commits with `VERSION` set to `2.0` give `2.0.20`. The public root starts a new count. Do not import old tags to preserve numbering. Do not reuse a version for different source.
 
 ## Install or upgrade
 
-See [Install Jeeves](install.md) for the latest release, a specific version, or a source build. See [Update](../README.md#update) to compare versions or install a newer release.
+See [Install Jeeves](install.md) for the latest release, a specific version, or a source build. For a 1.x installation, follow the [upgrade checklist](install.md#upgrade-from-1x). For later upgrades, see [Update](../README.md#update) to compare versions or install a newer release.
 
 ## Offline test boundary
 
@@ -18,4 +20,4 @@ Installer tests replace curl and gh with local fixtures. They test the archive, 
 
 ## Maintainer review
 
-Before publication, review the complete history, author addresses, license notices, archive contents, and corresponding source. Check the version on an Apple Silicon Mac. Verify that the destination repository is empty and distinct from any private repository. Publish only after the owner approves that exact destination, commit, tag, and assets. Publish the source and build scripts at the same tag as the binaries.
+Before publication, review the complete history, author addresses, license notices, archive contents, and corresponding source. Make sure that the version matches the core tag on an Apple Silicon Mac. Make sure that the destination repository is empty and distinct from any private repository. Publish only after the owner approves that exact destination, commit, tag, and assets. Publish the source and build scripts at the same tag as the binaries.

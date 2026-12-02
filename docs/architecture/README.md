@@ -5,7 +5,7 @@ stored fields, component interfaces, failure behavior, test owners, risks, and
 coverage. Both built pages work offline as single files.
 
 These documents describe the Zig runtime at `eb750b96`. The recovery sections
-include changes through `cb325fcf`. The pages do not describe the Go package layout
+include changes through `cb325fcf`. The plugin and release sections describe the 2.0 cutover. The pages do not describe the Go package layout
 or an operator's deployment.
 Source references name files in this repository. They are printed paths rather
 than checkout-dependent links, so copied pages remain readable.

@@ -48,7 +48,7 @@ make build
 `make doctor` diagnoses the build tools. It is separate from the installed CLI's `jeeves doctor`.
 `make init` compiles the dependency-free project. It does not create a Jeeves home.
 `make check` requires formatted Zig source and compiles the CLI, unit tests, and integration runner without installing them.
-`make test` runs Zig tests, CLI process contracts, maintenance contracts, version contracts, installer contracts, and 63 standalone integration scenarios.
+`make test` runs Zig tests, CLI process contracts, maintenance contracts, version contracts, installer contracts, plugin contracts, and isolated integration scenarios.
 The installer tests use a fake GitHub CLI and temporary HOME. They never replace the host executable.
 `make build` repeats check and test before writing the `ReleaseSafe` executable to `bin/jeeves`.
 `make ci` runs check and test without network access. `make test-all` runs the default test suite.
@@ -75,6 +75,8 @@ Read [integration contracts](integration-tests.md) for the assertions, pinned ev
 The integration suite uses a test-only launcher around the real CLI entry point.
 When a fixture supplies `FIXTURE_NOW`, the launcher replaces only the standard `std.Io` wall clock.
 The installed executable has no clock flag or environment override.
+Build the two optional packages with `zig build spring-cleaning` and `zig build session-learning`. Neither target installs into your home. Run `scripts/test-release.py` to build and validate all archives in a temporary directory.
+
 The learning tests use fake session files, Beads and terminal hosts. They do not read personal sessions or write memory.
 Read [the inactivity contract](../src/assets/instance.md#session-learning) for signals, exclusions and approval requirements.
 
@@ -91,7 +93,7 @@ For the same `VERSION`, a direct `zig build` reports `jeeves 2.0.0-unknown` unle
 Make refuses release builds from shallow history or archives. It never substitutes a partial count.
 
 `make major` and `make minor` change only `VERSION` without committing.
-`make release` repeats check and test, then writes one Apple Silicon macOS archive and `SHA256SUMS` in `dist/`.
+`make release` repeats check and test, then writes separate core and plugin archives with checksums under `dist/`.
 It does not tag, push, publish, install, or deploy.
 Read [the release procedure](release.md) before any separately approved publication.
 

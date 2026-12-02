@@ -59,7 +59,7 @@ SSH and rem are optional installation checks.
 Missing optional tools do not change the exit status.
 Git supports inventories of Git repositories.
 SSH supports remote operation.
-Session learning requires rem and its separate reviewed job configuration.
+Core does not require either first-party plugin. Run `jeeves --home HOME plugin info session_learning --json` to inspect the package and its grants. Learning requires rem and a reviewed job in `config/plugins/session_learning.json`.
 Zig is a source-build dependency, not an installed runtime dependency. Go is needed only for optional reference comparisons.
 
 Pi worker safety extensions and Claude Code permission rules are also optional checks.

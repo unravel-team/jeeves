@@ -26,13 +26,15 @@ sh -c '
 '
 ```
 
-The installer checks the archive against `SHA256SUMS`. It installs `jeeves`, `jeeves-spring-clean`, and `jeeves-session-learning` in `~/.local/bin` without sudo. If that directory is not on your `PATH`, add it before running `jeeves --version`.
+The installer checks the archive against `SHA256SUMS`. It installs only `jeeves` in `~/.local/bin` without sudo. If that directory is not on your `PATH`, add it before running `jeeves --version`.
 
 See the [installation guide](docs/install.md) to inspect the script, install a specific version, or build from source.
 
+If you run 1.x, follow the [upgrade checklist](docs/install.md#upgrade-from-1x) before installing. Do not use the 1.x update command.
+
 ## Quick start
 
-On the manager Mac, install Rex or Herdr for terminal tabs. Install Beads Rust (`br`), jj or Git, and your agent CLI. Jeeves supports Claude Code, Antigravity CLI (`agy`), and Pi for every role. Jeeves 1.1 includes native intercom for local messages and a bundled Pi extension. Intercom needs no separate Node.js service or package.
+On the manager Mac, install Rex or Herdr for terminal tabs. Install Beads Rust (`br`), jj or Git, and your agent CLI. Jeeves supports Claude Code, Antigravity CLI (`agy`), and Pi for every role. Jeeves includes native intercom for local messages and a bundled Pi extension. Intercom needs no separate Node.js service or package.
 
 1. Run `jeeves doctor`. Fix any required failures. Read the [permission guide](docs/permissions.md) before you start an agent. Doctor checks for tools and policy files, not whether your agent enforces the rules.
 2. Run `jeeves init` to create your private home at `~/jeeves`. The directory must not already exist. Review `AGENTS.md` and `prompts/manager.md`. Init leaves the `agents` section out of `config/jeeves.json`. Built-in choices apply unless you add overrides.
@@ -52,7 +54,7 @@ Run `jeeves tasks` to see the request. See [onboarding](docs/onboarding.md) to a
 
 ## Update
 
-Run `jeeves update --check` to compare versions. Run `jeeves update` to install it. Jeeves shows progress. If the release has notes, Jeeves prints them after installation. An update does not restart a running manager.
+If you run 1.x, use the [standalone installer](docs/install.md#upgrade-from-1x) instead. On 2.0 or later, run `jeeves update --check` to compare versions. Run `jeeves update` to install it. Jeeves shows progress. If the release has notes, Jeeves prints them after installation. An update does not restart a running manager.
 
 ## Commands and guides
 
@@ -64,7 +66,11 @@ Run `jeeves update --check` to compare versions. Run `jeeves update` to install 
 
 ## Bundled skills
 
-Run `jeeves skill show NAME` to read `tell-jeeves`, `housekeeping`, `local-changes`, or `spring-clean` without installing files. `jeeves skill status` lists the managed files. `jeeves skill remove` removes them. Keep each skill command paired with its bundled guide. Test installation and ownership checks through the executable.
+Run `jeeves skill show NAME` to read `tell-jeeves`, `housekeeping`, or `local-changes` without installing files. `jeeves skill status` lists the managed files. `jeeves skill remove` removes them. Keep each skill command paired with its bundled guide. Test installation and ownership checks through the executable.
+
+## Optional plugins
+
+Install spring inventory or session learning from a local terminal with `jeeves plugin install SOURCE --sha256 HEX`. Read the [plugin guide](docs/plugins.md) for package sources, digest pins, and per-home permissions. Core updates do not change plugins.
 
 ## License
 

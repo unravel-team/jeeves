@@ -4,7 +4,7 @@
 Copyright (C) 2026 Unravel.tech, Vedang Manerikar -->
 
 This guide takes you from a new installation to reviewing a worker's result.
-Jeeves 1.1 uses Rex or Herdr for terminal tabs. If both are available, Jeeves prefers Rex.
+Jeeves uses Rex or Herdr for terminal tabs. If both are available, Jeeves prefers Rex.
 The [Herdr section](#optional-herdr-terminal-host) explains its first-launch requirements and safety limits.
 Follow steps 1 through 9 for the first local workflow. Deputies and a second Mac are optional.
 
@@ -104,7 +104,7 @@ Optional failures do not change the exit status. Read the permission warnings an
 Doctor cannot prove authentication, folder trust, effective policy, or Monitor support.
 See [doctor](doctor.md) for the exact checks and limits.
 
-The [update command](../README.md#update) replaces the installed binaries. It does not restart running managers.
+The [update command](../README.md#update) replaces only `jeeves`. It does not restart running managers.
 Review any running-home switch separately. Never run two manager versions against one state directory or broker identity.
 
 ## 4. Review permissions before starting agents
@@ -562,7 +562,7 @@ For a manager context reset, use the [guarded restart procedure](../src/assets/i
 It requires a nonempty committed handoff and exact live process evidence. Do not substitute another `start` for an uncertain restart.
 For stale local work or cleanup questions, read the [maintenance inventories](../src/assets/instance.md#maintenance-inventories).
 Inventories do not approve deletion, tab closure, fetching, or publication.
-Optional [session learning](../src/assets/instance.md#session-learning) requires a separate reviewed job and rem setup. Init does not enable it.
+Optional [session learning](../src/assets/instance.md#session-learning) requires the `session_learning` package, a reviewed job, and rem. For a 1.x home, follow the [installer and cursor checklist](install.md#upgrade-from-1x). Init does not enable it.
 
 ## Evidence and limits
 

@@ -1,6 +1,6 @@
 # Jeeves 2.0 local plugin contract
 
-This is the implementation contract for the 2.0 rollout, not a list of commands available in 1.x. Core works without packages, network access, or a plugin runtime. API 1 supports manual commands, text assets, and one main watcher hook. A hook is a bounded request to a package process. There is no public Zig interface.
+Jeeves 2.0 implements this local plugin contract. Core works without packages, network access, or a plugin runtime. API 1 supports manual commands, text assets, and one main watcher hook. A hook is a bounded request to a package process. There is no public Zig interface.
 
 Install only code you trust to run as your login user. A separate process limits protocol failures. It does not restrict filesystem or network access. Grants control what **core** does for a plugin. Neither an agent, a project file, nor a prompt grants authority.
 
@@ -147,7 +147,7 @@ For tick processes only, also supply `JEEVES_PLUGIN_RECEIPTS`, a private snapsho
 
 Keep first-party sources under `plugins/spring_cleaning/` and `plugins/session_learning/`. Each owns its manifest, assets, entry build, and version. Shared Zig utilities remain internal. Spring declares `inventory` as in the example. Learning declares `extract` with optional home, any role, and command mode. It declares `check` with required home, main role, and `watch.tick` mode. It declares the `review` prompt and the `worker.request` effect.
 
-To build spring inventory from this repository, run `zig build spring-cleaning`. From a local terminal, run `jeeves plugin link zig-out/plugins/spring_cleaning`. To inspect the package without running it, use `jeeves plugin info spring_cleaning --json`. This build target does not change the standalone 1.x installer.
+To build spring inventory from this repository, run `zig build spring-cleaning`. From a local terminal, run `jeeves plugin link zig-out/plugins/spring_cleaning`. To inspect the package without running it, use `jeeves plugin info spring_cleaning --json`. Core does not install this package.
 
 For learning, run `zig build session-learning`. The package appears in `zig-out/plugins/session_learning`. A development link supports `extract`, but not `check`. To try `check`, archive the package contents and install the archive with its SHA-256 pin. Set up `config/plugins/session_learning.json` in the selected home. Use the standalone job's source and policy fields, but choose `initial_since` explicitly. The package does not use `session_label`. Core chooses the terminal group. Use the `worker.request` grant to approve the workspace, worker prompt, coordinator, and persona. Then run `jeeves --home PATH plugin run session_learning check`. This command does not enable a watcher.
 
@@ -170,10 +170,10 @@ Publish `<id>-<version>-<os>_<arch>.tar.gz` and `SHA256SUMS` under release tag `
 
 ### Breaking installer and learning cursor handoff
 
-1. Complete manual dispatch and passive discovery first. Prove spring inventory retains partial coverage and never performs cleanup. Prove the external fixture needs no Zig imports.
-2. Package learning extraction and manual admission. Prove empty, busy, policy drift, and ambiguous launch paths. Then enable bounded watcher delivery. Prove restart cannot duplicate a review.
-3. At final cutover only, set `VERSION` to `2.0`. Ship core with only `jeeves`, LICENSE, and NOTICE. Update installer, release tests, fixture routing, help, guides, and diagrams together. Do not rewrite operator-owned prompts.
-4. Stop the old watcher. Finish active reviews and reconcile outstanding Beads and terminal receipts. Preserve the old configuration, private cursor, skips, job evidence, and output. Do not infer progress from the most recent poll.
-5. Use the new standalone installer, not 1.x `jeeves update`. The old embedded installer expects three executables. Provide no dummy files or aliases. Identify leftover helpers for operator review. Do not delete files by basename.
-6. Install each desired package by reviewed digest. Review the new namespaced configuration, workspace, persona, policy digest, and source roots. Select the new `initial_since` explicitly from the last proven processed boundary or a deliberate operator choice. Record that choice before first admission. Do not import grants or replay the original window automatically.
-7. Refresh unchanged owned skill loaders. Inspect edits separately. Try manual admission with only the reviewed worker grant. Reconcile its result. If you want automatic reviews, enable ticks. Restart the main watcher.
+1. Stop the 1.x watcher. Finish active reviews and reconcile outstanding Beads with their terminal receipts.
+2. Preserve the old configuration, private cursor, skip records, job evidence, and output. A poll does not prove progress.
+3. Run the 2.0 installer. Do not run `jeeves update` from 1.x. Its embedded installer expects three executables. Review any old helpers the installer reports. It does not remove them.
+4. Install each desired plugin with `jeeves plugin install SOURCE --sha256 HEX`. Use a digest you reviewed independently. Core updates leave plugins unchanged.
+5. Review `config/plugins/session_learning.json`, source roots, workspace, persona, and policy digest. Record an explicit `initial_since` from the last proven processed boundary or a deliberate operator choice. Do not copy grants or replay the old window.
+6. Run `jeeves skill status` before `jeeves skill setup`. For the spring guide, run `jeeves skill setup spring_cleaning/spring-clean`. Inspect edited or obsolete loaders separately. Do not overwrite operator prompts.
+7. Approve `worker.request` for the selected home. Run `jeeves --home HOME plugin run session_learning check` and reconcile its receipt. If you want automatic reviews, enable `watch.tick` and restart the main watcher.

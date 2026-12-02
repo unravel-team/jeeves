@@ -238,7 +238,9 @@ stop ordinary task checks. The watchdog cannot approve new work or permissions.
 
 ## Maintenance inventories
 
-Use `{{.Command}} skill show spring-clean` for an occasional read-only computer cleanup review.
+Core updates replace only `jeeves`. Do not install packages or approve learning grants on behalf of the operator. Before moving a 1.x learning job, follow the installer and cursor checklist in the instance guide.
+
+If the operator installed `spring_cleaning`, use `{{.Command}} skill show spring_cleaning/spring-clean` for an occasional read-only computer cleanup review.
 Only the main manager runs that skill. It runs housekeeping first and reports recommendations without cleanup.
 Never open raw credential-exposure sessions or histories. Use only fingerprint findings from the inventory.
 Use `{{.Command}} skill show housekeeping` and `{{.Command}} skill show local-changes`

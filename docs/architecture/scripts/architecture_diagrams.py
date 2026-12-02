@@ -65,8 +65,8 @@ def components():
     card(s, "instance", 1, 0, "Home + shared boundaries", ["instance.zig resolves configuration", "state.zig: synced writes and locks", "process.zig + child.zig: owned I/O"])
     card(s, "runtime", 2, 0, "Coordination helpers", ["tasks.zig → watch.zig → events.zig", "listener → native intercom broker", "terminal_host.zig → Rex / Herdr"])
     card(s, "requests", 0, 1, "Requests and reports", ["intake.zig + intake_editor.zig", "remote.zig + transport.zig: SSH", "reports.zig + projects_watch.zig"])
-    card(s, "maintenance", 1, 1, "Maintenance evidence", ["inventory.zig + workspaces.zig", "local_changes.zig", "spring_clean.zig + spring_*.zig"])
-    card(s, "assets", 2, 1, "Assets and learning", ["skills.zig: neutral managed guides", "session_learning.zig: admission", "session_extract.zig: private digests"], "factory")
+    card(s, "maintenance", 1, 1, "Maintenance evidence", ["inventory.zig + workspaces.zig", "local_changes.zig", "spring_cleaning: optional inventory"])
+    card(s, "assets", 2, 1, "Assets and learning", ["skills.zig: neutral managed guides", "plugin_review.zig: launch receipts", "session_extract.zig: private digests"], "factory")
     s.arrow("cli_instance", "cli.r", "instance.l")
     s.arrow("instance_runtime", "instance.r", "runtime.l")
     s.arrow("cli_requests", "cli.b", "requests.t")
@@ -82,7 +82,7 @@ def stored_state():
     s.zone("runtime", 610, 125, 1060, 720, "state_dir · private recovery state outside home")
     card(s, "beads", 0, 0, "Beads tasks and epics", ["id, title, status, assignee, labels", "ready / inbox / track / drive", "deputy labels on ancestor epics"], "data")
     card(s, "streams", 1, 0, "Wake-up records", ["events.jsonl + intercom/inbox.jsonl", "events-cursor.json: byte offsets", "heartbeat.json: PID + fingerprints"], "owned")
-    card(s, "receipts", 2, 0, "Resource receipts", ["manager.json: launching / launched", "restart.json + watchdog.json", "session-learning/processed.json"], "owned")
+    card(s, "receipts", 2, 0, "Resource receipts", ["manager.json: launching / launched", "restart.json + watchdog.json", "Plugin receipts by run key"], "owned")
     card(s, "reports", 0, 1, "Reports and configuration", ["progress.md / decisions.md", "INDEX.md + committed handoffs", "config/jeeves.json and job config"], "data")
     card(s, "locks", 1, 1, "Runtime locks", ["startup / watch / events / intercom", "base ownership.lock + reports.lock"], "owned")
     card(s, "deputy", 2, 1, "Isolated session state", ["deputies/<name>: manager streams", "workers/<key>: worker inbox only", "Own locks, cursor and broker ID"], "owned")
@@ -90,7 +90,7 @@ def stored_state():
     s.arrow("streams_receipts", "streams.r", "receipts.l", dashed=True)
     s.arrow("reports_locks", "reports.r", "locks.l", both=True)
     s.arrow("locks_deputy", "locks.r", "deputy.l", dashed=True)
-    return notes(s, [("Shared versus isolated", ["Managers share the ledger and report/ownership locks. Claude workers use separate state, removed after owner exit."]), ("Recovery is not disposable", ["Deleting a cursor can replay events. Deleting launch intent can remove a duplicate-launch brake."]), ("Writers and readers", ["src/state.zig, tasks.zig, watch.zig, reports.zig, deputies.zig and session_learning.zig."])])
+    return notes(s, [("Shared versus isolated", ["Managers share the ledger and report/ownership locks. Claude workers use separate state, removed after owner exit."]), ("Recovery is not disposable", ["Deleting a cursor can replay events. Deleting launch intent can remove a duplicate-launch brake."]), ("Writers and readers", ["src/state.zig, tasks.zig, watch.zig, reports.zig, deputies.zig and plugin_review.zig."])])
 
 
 @diagram
@@ -171,13 +171,13 @@ def recovery():
 
 @diagram
 def maintenance_learning():
-    s = base("maintenance and learning", "Inventories inform operator decisions. A separately configured learning check admits a visible review.")
+    s = base("maintenance and learning", "Inventories inform operator decisions. Core admits review requests from a pinned plugin.")
     card(s, "inventory", 0, 0, "Housekeeping / local-changes", ["Tree + referenced projects + home", "Host tabs + jj / Git workspace evidence", "Local refs, no fetch or push"])
-    card(s, "spring", 1, 0, "Spring-clean evidence", ["Processes, MCP, skills, other", "Shared bounded transcript pass", "Credential fingerprints, not values"])
+    card(s, "spring", 1, 0, "spring_cleaning plugin", ["Processes, MCP, skills, other", "Shared bounded transcript pass", "Credential fingerprints, not values"])
     card(s, "report", 2, 0, "Operator review", ["Recommendations in home reports", "Partial evidence stays explicit", "No automatic cleanup or rotation"], "data")
-    card(s, "admit", 0, 1, "Learning check", ["Enabled, due, no open run", "Clean jj / Git + reviewed policy", "Synced Bead intent before host launch"])
-    card(s, "learning", 1, 1, "Visible selected-worker review", ["Configured workspace and persona", "Confirmed tab advances until cursor", "Cursor means dispatched only"], "computer")
-    card(s, "extract", 2, 1, "Private extraction + rem skill", ["Explicit roots and [since, until)", "inventory.json + text digests", "Worker reviews facts; rem owns writes"], "owned")
+    card(s, "admit", 0, 1, "session_learning plugin", ["Enabled, due, no open run", "Clean jj / Git + reviewed policy", "Frozen window and stable run key"])
+    card(s, "learning", 1, 1, "Visible selected-worker review", ["Pinned digest and home grant", "Core records intent before launch", "Receipt lets plugin advance cursor"], "computer")
+    card(s, "extract", 2, 1, "Private extraction + rem skill", ["Explicit roots and [since, until)", "inventory.json + text digests", "Worker reviews facts with rem"], "owned")
     s.arrow("i_r", "inventory.r:0.3", "report.l:0.3", via=[(565, 259), (565, 155), (1185, 155), (1185, 259)])
     s.arrow("s_r", "spring.r", "report.l")
     s.arrow("a_l", "admit.r", "learning.l")

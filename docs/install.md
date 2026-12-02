@@ -6,16 +6,16 @@ Use an Apple Silicon Mac. The [README install command](../README.md#install) dow
 
 The installer selects the latest published release once. It tries public HTTPS first, then `gh api` for private access. It downloads the `darwin_arm64` archive and `SHA256SUMS` from the same release. It uses `sha256sum` or `shasum` to check the archive before replacing any executable. This check detects a damaged download. It is not an independent signature from the publisher.
 
-By default, all three commands go in `~/.local/bin`. To choose another directory, set `BINDIR` in the installer environment. Installation needs no sudo or Zig. It does not create a Jeeves home, install skills, or start agents.
+By default, only `jeeves` goes in `~/.local/bin`. To choose another directory, set `BINDIR` in the installer environment. Installation needs no sudo or Zig. It does not create a Jeeves home, install skills, or start agents.
 
-If a private download fails, run `gh auth status --hostname github.com`. Check that your account can read the repository and that the release has an archive and `SHA256SUMS`.
+If a private download fails, run `gh auth status --hostname github.com`. Make sure that your account can read the repository and that the release has an archive and `SHA256SUMS`.
 
 ## Inspect and install a specific release
 
 In a scratch directory, set `tag` to a published release. For example, in sh, Bash, or zsh:
 
 ```sh
-tag=v1.1.42
+tag=v2.0.42
 ```
 
 For private access, download the script with your GitHub login:
@@ -46,10 +46,20 @@ Use a full checkout on Apple Silicon macOS. The build uses the complete commit h
 make install
 ```
 
-This runs checks and tests before it builds and installs the three commands. To select another directory, use `make install BINDIR="$HOME/tools/bin"` instead.
+This runs checks and tests before it builds and installs `jeeves`. To select another directory, use `make install BINDIR="$HOME/tools/bin"` instead.
 
 ## After installation
 
-Run `jeeves --version`, then follow the [quick start](../README.md#quick-start). For later releases, see [Update](../README.md#update). Updating the binaries does not change your home or restart a running manager.
+Run `jeeves --version`, then follow the [quick start](../README.md#quick-start). For later releases, see [Update](../README.md#update). Updating `jeeves` does not change your home or restart a running manager.
 
 `jeeves update` installs beside the running executable. Use `jeeves update --json` for machine-readable output. The `release_notes` field contains the notes or `null`. To disable the daily background check for update notices, set `JEEVES_NO_UPDATE_CHECK=1`.
+
+## Upgrade from 1.x
+
+1. Stop the 1.x watcher. Finish active reviews and reconcile outstanding Beads with their terminal receipts.
+2. Preserve the old configuration, private cursor, skip records, job evidence, and output. A poll does not prove progress.
+3. Run the 2.0 installer. Do not run `jeeves update` from 1.x. Its embedded installer expects three executables. Review any old helpers the installer reports. It does not remove them.
+4. Install each desired plugin with `jeeves plugin install SOURCE --sha256 HEX`. Use a digest you reviewed independently. Core updates leave plugins unchanged.
+5. Review `config/plugins/session_learning.json`, source roots, workspace, persona, and policy digest. Record an explicit `initial_since` from the last proven processed boundary or a deliberate operator choice. Do not copy grants or replay the old window.
+6. Run `jeeves skill status` before `jeeves skill setup`. For the spring guide, run `jeeves skill setup spring_cleaning/spring-clean`. Inspect edited or obsolete loaders separately. Do not overwrite operator prompts.
+7. Approve `worker.request` for the selected home. Run `jeeves --home HOME plugin run session_learning check` and reconcile its receipt. If you want automatic reviews, enable `watch.tick` and restart the main watcher.

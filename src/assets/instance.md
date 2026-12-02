@@ -8,7 +8,7 @@ L2 adds `skill`, `prompt`, `intake` and `new`.
 L3 adds project reports and reply notifications.
 L4 adds `deputy`, `release`, `restart`, `stop`, and `watchdog`.
 L5 adds `housekeeping`, `local-changes`, and their skills.
-L6 adds `session-learning check` and `session-learning extract`.
+The optional `session_learning` package supplies `check` and `extract`.
 The Jeeves home is a directory with one operator's ledger, projects, rules, prompts and configuration.
 Runtime recovery state and logs have separate configured paths.
 This guide retains the installed name `instance-guide`. The public selector is `--home` or `JEEVES_HOME`.
@@ -274,11 +274,11 @@ are separate argv values.
 Claude workers also receive intercom startup instructions through `--append-system-prompt`.
 Their launch wrapper exports a worker name, session ID and owner PID before `exec` starts Claude.
 Pi workers also use that wrapper. Their extension starts the listener and reads incoming events.
-Worker run records contain `agent`, `agent_session_id`, and, for learning, `agent_name`.
+Core records worker identity in the launch receipt.
 Pi retains the descriptive session IDs. Claude receives UUIDs derived from the unique run ID.
 The recorded agent ID is the exact launch ID, separate from the terminal group ID.
 
-Session-learning source roots stay explicit in `config/session-learning.json`.
+Session-learning source roots stay explicit in `config/plugins/session_learning.json`.
 They describe transcripts to read, not the program that runs the review.
 The extractor continues to support both Claude and Pi sources.
 Spring-clean inventories continue to inspect all supported installed-agent roots.
@@ -870,12 +870,11 @@ The old Python `start --tailscale` opened the Tailscale app before startup.
 If needed, open that app yourself, then use ordinary start with existing routing.
 The tool never configures SSH/Tailscale, opens a network app or repairs a connection.
 
-All operational commands run remotely by default, including read-only queries, mutations, streams,
-intercom, prompts, inventories and both session-learning subcommands.
+Most core commands support SSH. Plugin commands and qualified plugin assets require a local terminal on the execution host.
 Their input/output paths belong to the execution host.
 `watch`, `events --follow`, `projects-watch` and `intercom listen` keep streaming through SSH.
 The caller's interrupt cancels the SSH process. There is no forced pseudo-terminal.
-`start`, `new`, `deputy`, `restart`, `watchdog` and enabled learning launch work on the remote host.
+`start`, `new`, `deputy`, `restart` and `watchdog` launch work on the remote host.
 Remote `new` opens its separate interview through the remote terminal backend, not a laptop terminal.
 Routing grants no new launch or work authority.
 
@@ -1059,15 +1058,15 @@ No live cleanup, existing-home write, HOME scan, or model call runs in these tes
 
 ## Spring-clean review
 
-Run `jeeves spring-clean` for read-only JSON with `generated`, `since`, `sections`, `summaries` and `errors`.
+Run `jeeves plugin run spring_cleaning inventory` for read-only JSON with `generated`, `since`, `sections`, `summaries` and `errors`.
 Select the Jeeves home and set repositories.root as described above. No additional configuration is required.
 This command does not invoke housekeeping or snapshot jj. The installed skill runs housekeeping first as a separate step.
 
 ```sh
-jeeves --home HOME spring-clean
-jeeves --home HOME spring-clean --section credentials --credential-budget 10m
-jeeves --home HOME spring-clean --section skills --since 720h
-jeeves skill show spring-clean
+jeeves --home HOME plugin run spring_cleaning inventory
+jeeves --home HOME plugin run spring_cleaning inventory --section credentials --credential-budget 10m
+jeeves --home HOME plugin run spring_cleaning inventory --section skills --since 720h
+jeeves skill show spring_cleaning/spring-clean
 ```
 
 `--section` accepts `processes`, `mcp_servers`, `skills`, `credentials` or `other`.
@@ -1208,24 +1207,24 @@ These time checks are cooperative between filesystem calls. They do not interrup
 
 ## Session learning
 
-Session learning opens one visible worker to review configured session records.
-The worker proposes lasting facts, follows an installed rem skill and reports to
-its coordinator. The coordinator reviews the result and closes the run Bead.
-The check never runs rem, writes memory, changes policy or closes a run automatically.
-The binary contains the neutral worker prompt and the Zig extractor.
-The main watcher checks for two hours without activity. No model calls detect inactivity.
-This replaces the weekly interval. There is no interval setting or separate learning service.
+The optional `session_learning` package owns the extractor and review prompt. Core owns launch permissions and receipts. A plugin cannot launch workers by returning shell commands.
 
-Keep the source roots, persona, permission prerequisites and credentials
-in the Jeeves home or its existing login environment. No service is installed.
-The example below is disabled and uses synthetic paths and a placeholder hash.
-Save reviewed job values in `<home>/config/session-learning.json`:
+### Upgrade from 1.x
+
+1. Stop the 1.x watcher. Finish active reviews and reconcile outstanding Beads with their terminal receipts.
+2. Preserve the old configuration, private cursor, skip records, job evidence, and output. A poll does not prove progress.
+3. Run the 2.0 installer. Do not run `jeeves update` from 1.x. Its embedded installer expects three executables. Review any old helpers the installer reports. It does not remove them.
+4. Install each desired plugin with `jeeves plugin install SOURCE --sha256 HEX`. Use a digest you reviewed independently. Core updates leave plugins unchanged.
+5. Review `config/plugins/session_learning.json`, source roots, workspace, persona, and policy digest. Record an explicit `initial_since` from the last proven processed boundary or a deliberate operator choice. Do not copy grants or replay the old window.
+6. Run `jeeves skill status` before `jeeves skill setup`. For the spring guide, run `jeeves skill setup spring_cleaning/spring-clean`. Inspect edited or obsolete loaders separately. Do not overwrite operator prompts.
+7. Approve `worker.request` for the selected home. Run `jeeves --home HOME plugin run session_learning check` and reconcile its receipt. If you want automatic reviews, enable `watch.tick` and restart the main watcher.
+
+Save the reviewed job in `<home>/config/plugins/session_learning.json`. This example starts disabled:
 
 ```json
 {
   "enabled": false,
   "workspace": "/absolute/learning-workspace",
-  "session_label": "Example learning",
   "coordinator": "Example Coordinator",
   "persona": "example-persona",
   "sources": {
@@ -1246,7 +1245,7 @@ Save reviewed job values in `<home>/config/session-learning.json`:
 Runtime detects omitted tools on PATH. Explicit `tools` executable values still win.
 Each executable is one PATH name or path. If jj is installed, Jeeves prefers it. Otherwise, it uses Git.
 All job paths resolve against the Jeeves home, not the workspace.
-At least one Pi or Claude source root is required. The quiet period is always two hours.
+At least one Pi, Claude, or Antigravity source root is required. The quiet period is always two hours.
 The output directory must be outside the Jeeves home, including symlink aliases.
 Do not track inventories, digests or detailed review reports in project reports.
 
@@ -1259,100 +1258,20 @@ For jj, the check snapshots `jj --no-pager status` before requiring an empty, no
 and no conflicts in its ancestors. For Git, it requires a clean worktree with committed HEAD and no unfinished merge, rebase or cherry-pick.
 The worker makes no tracked edits or commits.
 
-After separate approval for a visible worker run, enable the reviewed job and use:
+
+From a local terminal, run:
 
 ```sh
-jeeves --home /absolute/example-home session-learning check
+jeeves --home HOME plugin enable session_learning worker.request --workspace DIR --prompt review --coordinator NAME --persona NAME
+jeeves --home HOME plugin run session_learning check
+jeeves --home HOME plugin enable session_learning watch.tick
 ```
 
-A check holds `state_dir/session-learning/job.lock`.
-It returns `disabled`, `busy`, `not-idle`, `skipped` or `launched` as JSON.
-Disabled checks contact neither Beads nor a terminal server. Busy and not-idle checks do not contact a terminal server.
-An absent configuration file disables learning in the watcher. Explicit checks still report the missing file.
-An open, in-progress or deferred `job:session-learning` Bead blocks the next run.
-The first extraction window starts at `initial_since`, not at the start of the quiet period.
-Later windows start at `state_dir/session-learning/processed.json`.
-There is no environment clock override in the installed executable.
-
-The first enabled observation starts a full two-hour quiet period.
-The watcher observes these signals on each poll:
-
-- Regular files below the configured Pi, Claude and Claude live-record roots: path, size, modification time, change time and inode, except identified coordinator and watchdog sessions.
-- All Beads records, including deferred and closed issues: changes in the logical JSON records, not database file timestamps.
-- Intercom inbox records under the main state directory, including deputy and worker inboxes.
-
-File creation, removal or changes reset the timer. A changed Beads record or inbox record also resets it.
-A running PID, an open agent tab or an unchanged in-progress Bead does not prove progress.
-Session writes, Beads updates and intercom messages supply evidence of worker progress.
-The watcher does not inspect CPU use or terminal screens. Computation without these signals is not observable activity.
-The watcher ignores its own heartbeat, task events and polling writes.
-It does not follow nested source symlinks or infer additional source roots.
-
-Manager and deputy transcript writes are not activity. Their Monitor re-arms must not keep learning from becoming due.
-The watcher resolves their Claude session IDs from the configured `sources.claude_live` root.
-A matching live record must have the exact manager name and Jeeves home cwd.
-The main `manager.json` receipt must corroborate that home. For deputies, an existing
-`deputies/<name>/manager.json` receipt must corroborate the home, and the live name must be `<manager-name>-<name>`.
-Terminal session IDs in receipts are not transcript IDs. A shared cwd or a name prefix alone does not exclude a worker.
-Matching transcript filenames and Claude live records are omitted from the quiet timer.
-Files inside an exact session-ID directory are also omitted, including Claude tool results and subagent transcripts.
-A directory name with an added prefix, suffix or file extension does not match a session ID.
-Without matching live identity evidence, files still count as activity. No additional roots are inferred.
-The watcher does not read transcript text to distinguish operator turns from Monitor re-arms.
-Operator turns within those manager transcripts do not reset the timer either.
-Manager and deputy intercom messages still reset it, as do worker session writes and Beads changes.
-This changes only quiet-time detection. Extraction still includes coordinator transcripts unless
-its existing live-session or cwd exclusions apply.
-
-The watchdog is automated output, not activity. Its hourly schedule does not change.
-`watchdog-sessions.jsonl` retains the session IDs recorded before watchdog launches.
-`watchdog.json` supplies the current launch ID too.
-The quiet timer excludes transcript filenames with those exact IDs, including Pi timestamp prefixes and Claude UUID filenames.
-It also excludes files inside directories whose names exactly match those IDs.
-It also excludes Claude live records whose `sessionId` matches a watchdog launch.
-For intercom, it excludes records from `Jeeves watchdog` or a recorded watchdog session ID.
-Other senders and separate manager responses still count. These labels are evidence, not authenticated identity.
-
-`session-learning/activity.json` stores the evidence hash, quiet start, last observation and a consumed-period flag named `dispatched`.
-No transcript or inbox text goes into that state file.
-A clock rollback restarts the quiet period. A failed evidence scan removes the observation so the next scan starts a full period.
-Inbox records use bounded JSONL reads. An oversized line fails the scan rather than treating unreadable evidence as quiet.
-After two hours, the next watcher poll can dispatch. The polling interval determines detection delay.
-One confirmed dispatch or empty-window skip consumes that unchanged quiet period. New activity starts another period.
-The watcher never dispatches repeatedly while all observed evidence stays unchanged.
-A direct check uses the same observations and guards. It cannot force an early run.
-
-Enabling this job permits a visible worker launch from the watcher after a quiet period.
-Review that approval before setting `enabled: true`. Init does not enable learning.
-Remove the obsolete `interval_days` field from reviewed job files. Do not install or enable a weekly learning LaunchAgent.
-
-After the quiet period and admission guards, a due check scans the `[since, until)` window without a model call.
-It uses the extractor's selection rules, including the workspace cwd exclusion and configured live Claude records.
-This inventory pass writes no digests. If no session needs review, the check returns `skipped` and creates no Bead or worker.
-It advances `processed.json` to `until` and records `since`, `until`, the skip reason and file, pending-review and skipped counts there.
-It also records the skip and counts in `state_dir/session-learning/skips.jsonl`.
-Skips never enter `events.jsonl`, because that stream wakes the manager and can cause a model turn.
-It consumes the quiet period, so unchanged evidence does not cause repeated scans.
-If sessions need review, the check creates an in-progress Bead with the `[since, until)` window.
-It syncs launch intent before terminal creation, then records the session ID before tab creation.
-The selected host must have a local Unix endpoint. Duplicate configured session labels fail closed.
-The tab uses the configured workspace and preserves the login environment.
-The selected worker payload clears inherited agent identity and sets the configured `REM_PERSONA`.
-It does not print or generate credentials. The prompt instructs the worker to load
-`rem_skill_path` and use stable request IDs `session-learning:<run id>:<n>`.
-The installed rem skill owns the current write, retry and summary protocol.
-
-A confirmed dispatch with one pane advances the cursor to `until`. Herdr also requires the exact launcher marker.
-For a launched run, the cursor means dispatched, not completed or reviewed. It also advances past windows with nothing to review.
-The Bead receives backend-scoped terminal IDs before the process snapshot.
-A snapshot is not proof of agent startup, memory writes or task completion.
-If tab creation is ambiguous, the Bead stays open and the cursor stays unchanged.
-If a later process read fails, the recorded dispatch cursor stays advanced.
-In either case, inspect the Bead, terminal resources, cursor and private output before retrying.
-Do not close an unresolved run merely to unblock a check.
-Beads and the cursor are not one crash transaction.
-Launch and failure events go to `state_dir/events.jsonl`.
-Repeated admission failures with the same reason produce one event across clock ticks.
+The last command is optional. Only the main watcher schedules ticks. A mutable development link cannot receive a grant.
+The plugin waits for two hours of unchanged evidence. It excludes coordinator and watchdog sessions. Missing evidence resets the quiet period.
+For an empty window, the plugin records a private skip without waking the manager. Otherwise, it freezes the window before requesting a review.
+Core records intent before it creates the Bead or terminal tab. An ambiguous result blocks a second launch. Inspect the Bead and terminal before taking action.
+The plugin advances its cursor after a launched or closed receipt. A launched receipt does not mean that a worker completed the review.
 
 ### Private extraction and review
 
@@ -1361,7 +1280,7 @@ It requires explicit roots and a start-inclusive, end-exclusive RFC3339 window.
 For example, with synthetic roots and a new private output directory:
 
 ```sh
-jeeves session-learning extract \
+jeeves plugin run session_learning extract \
   --since 2026-01-01T00:00:00Z --until 2026-01-08T00:00:00Z \
   --out /absolute/private-review-output \
   --pi-root /absolute/synthetic-pi --claude-root /absolute/synthetic-claude \
@@ -1394,26 +1313,7 @@ An output lock prevents concurrent extraction into the same directory.
 These measures do not prove that redaction removes every secret.
 The worker must review every proposed fact before writing memory.
 
-The run record includes `report_dir`: `<cwd>/.agents/plans/session-learning-<run id>/`.
-The worker writes `report.md` and `review-index.json` there, under its own working directory.
-It first checks that version control ignores the directory. If not, it asks the coordinator and stops report writing.
-It never commits these files or changes tracked ignore rules. The directory uses mode 0700 and the files use mode 0600.
-The report includes the window, file and review counts, skip reasons, malformed lines,
-truncation limits, fact sequence/request IDs and summaries.
-The worker targets missing blocks from the first `rem bootstrap` page before it takes random summary offers.
-The report gives that page's missing-row counts before and after summary work.
-The review index records the window and each reviewed or skipped session's source path, status and reason.
-Private digests and inventory stay under `<out>`. Reports do not go there.
-It sends the coordinator counts, `report_dir`, the report path and open questions, not raw transcripts.
-The coordinator reads the report and checks selected facts before closing the Bead.
-A short project note can link to private evidence without copying it.
-
-L6 tests use synthetic Pi/Claude records, real temporary jj/Beads and fake Rex.
-The static report in `cmd/jeeves/testdata/session-learning/report.md` matches the
-fixture inventory's window, counts and skips. No model or personal memory write runs.
-Tests cover policy drift, dirty/conflicted workspaces, replay after ambiguous
-launches, late process failures, redaction, large records and private permissions.
-A real session review and scheduled run remain unrun pending separate approval.
+The review worker uses the pinned extractor and private input named in its brief. Never commit private session data or inferred memories.
 
 ## Operator requirements that replace personal assumptions
 
@@ -1448,7 +1348,7 @@ Keep these choices in the Jeeves home's operator instructions unless an implemen
 | 22. Remote project mapping | Caller cwd maps relative to each machine's HOME. For different layouts, use an explicit destination-host `--project`. Never change network configuration. |
 | 23. Remote quoting | The configured remote shell must be fish or sh. Argument boundaries and stdin survive transport. No shell substitution is intended. |
 | 24. General worker memory | If workers require memory, set optional `memory.skill_path`. Follow the installed skill. Never infer credentials or change persona. |
-| 25. Learning configuration | Review every field in `session-learning.json`. The example is disabled. Source roots, persona, dates, workspace and output are Jeeves home-owned. |
+| 25. Learning configuration | Review every field in `config/plugins/session_learning.json`. The example is disabled. Source roots, persona, dates, workspace and output are Jeeves home-owned. |
 | 26. Learning permissions | The operator supplies reviewed local/global policy and the global digest. The tool detects drift but does not install, copy, or relax policy. |
 | 27. Private sessions | Use explicit roots, `--claude-live`, and `--exclude-cwd`. Preserve start-inclusive/end-exclusive windows, redaction and truncation markers. Never scan HOME. |
 | 28. Clock override | `SESSION_LEARNING_NOW` is not a runtime contract. Tests use synthetic windows relative to the process clock. |

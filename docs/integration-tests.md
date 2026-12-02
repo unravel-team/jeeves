@@ -4,7 +4,7 @@ Run `make test-integration` to build the Zig runner and exercise the CLI. Run `m
 
 The runner creates a separate home, state directory, ledger, and tool directory for each scenario. It records commands sent to fake terminal hosts and agents. It checks output, exit status, and changes on disk. Find captures under `.agents/plans/integration-tests/`. After a failure, inspect the retained fixture before rerunning the test.
 
-The scenarios cover intake, task status, manager and deputy startup, worker lifecycle, intercom, event cursors, watchdogs, and maintenance. Test-owned clocks exercise inactivity boundaries without waiting two hours. Fake terminal responses test launch and recovery decisions without controlling a real session.
+The scenarios cover intake, task status, manager and deputy startup, worker lifecycle, intercom, event cursors, watchdogs, and maintenance. Package tests feed synthetic activity snapshots to the learning hook and exercise pinned grants through the CLI. Fake terminal responses test launch and recovery decisions without controlling a real session.
 
 ## Agent selection
 

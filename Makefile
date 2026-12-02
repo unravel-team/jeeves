@@ -62,19 +62,19 @@ test: test-unit ## Run all default contracts, including Zig integration
 test-all: test ## Run all available tests (no external suites yet)
 
 .PHONY: build
-build: check-zig check test ## Wait for gates, then build release-safe binaries with commit-count version
+build: check-zig check test ## Wait for gates, then build the release-safe core with commit-count version
 	@version=$$($(VERSION_SCRIPT) build-version) || exit 2; \
 	zig build -Doptimize=ReleaseSafe -Dversion="$$version"
 	@mkdir -p bin
 	@install -m 755 zig-out/bin/jeeves bin/jeeves
 
 .PHONY: install
-install: build ## Build with gates, then install jeeves binaries to BINDIR (default ~/.local/bin)
+install: build ## Build with gates, then install jeeves to BINDIR (default ~/.local/bin)
 	@install -d "$(BINDIR)"
 	@install -m 755 bin/jeeves "$(BINDIR)/jeeves"
 
 .PHONY: uninstall
-uninstall: ## Remove installed jeeves executables without building
+uninstall: ## Remove the installed jeeves executable without building
 	@rm -f -- "$(BINDIR)/jeeves"
 
 .PHONY: ci

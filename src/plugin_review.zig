@@ -117,7 +117,9 @@ pub fn approval(i: Instance, g: auth.Grant) ![64]u8 {
     const config = try i.r.path(&.{ i.root, "config/plugins", try std.mem.concat(i.r.a, u8, &.{ g.id, ".json" }) });
     const bytes = try i.r.read(config);
     const hash = @import("skills.zig").hash;
-    return hash(try std.json.Stringify.valueAlloc(i.r.a, .{ .grant = g, .agent = @import("agents.zig").selected(i.config.agents.worker), .tools = i.config.tools, .terminal = i.config.terminal, .state = i.base_state, .identity = i.main_name, .config = if (bytes) |b| @as(?[64]u8, hash(b)) else null }, .{}));
+    var worker_grant = g;
+    worker_grant.watch_tick = false;
+    return hash(try std.json.Stringify.valueAlloc(i.r.a, .{ .grant = worker_grant, .agent = @import("agents.zig").selected(i.config.agents.worker), .tools = i.config.tools, .terminal = i.config.terminal, .state = i.base_state, .identity = i.main_name, .config = if (bytes) |b| @as(?[64]u8, hash(b)) else null }, .{}));
 }
 pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, authdir: Dir, runs: Dir, jobs: Dir, base: []const u8, req: Request, blocked: bool) !Receipt {
     const r = s.r;

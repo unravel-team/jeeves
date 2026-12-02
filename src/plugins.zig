@@ -118,7 +118,7 @@ fn listing(s: Store) ![]Info {
     return rows.items;
 }
 fn human(out: *std.Io.Writer, x: Info) !void {
-    try out.print("{s} {s} {s}\n", .{ x.receipt.id, x.receipt.version, if (x.problems.len != 0) "unavailable" else if (x.receipt.digest == null) "linked" else if (x.grant != null and x.grant.?.worker_request != null) "enabled" else "installed" });
+    try out.print("{s} {s} {s}\n", .{ x.receipt.id, x.receipt.version, if (x.problems.len != 0) "unavailable" else if (x.receipt.digest == null) "linked" else if (x.grant != null and (x.grant.?.watch_tick or x.grant.?.worker_request != null)) "enabled" else "installed" });
     for (x.problems) |p| {
         try out.writeAll("  ");
         try emit(out, p);
@@ -325,7 +325,8 @@ pub fn asset(r: *R, command: []const u8, verb: []const u8, qualified: []const u8
 }
 fn grant(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer, machine: bool) !void {
     const enable = eq(args[0], "enable");
-    if (home == null or args.len != @as(usize, if (enable) 11 else 3) or !m.name(args[1], true) or !eq(args[2], "worker.request")) return r.usage("expected explicit --home and ID worker.request", .{});
+    const tick = args.len >= 3 and eq(args[2], "watch.tick");
+    if (home == null or args.len != @as(usize, if (enable and !tick) 11 else 3) or !m.name(args[1], true) or !(tick or eq(args[2], "worker.request"))) return r.usage("expected explicit --home and ID watch.tick or worker.request", .{});
     for (@import("worker_intercom.zig").keys ++ [_][]const u8{"JEEVES_DEPUTY"}) |k| if (r.env.get(k)) |value| {
         if (value.len != 0) return r.fail("grants require the main operator", .{});
     };
@@ -341,8 +342,11 @@ fn grant(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer
     defer tree.close(r.io);
     const v = try manifest(r, tree, rc);
     const hooks = m.list(v, "hooks");
-    var g = authority.Grant{ .api = 1, .home = s.home.?, .id = rc.id, .digest = digest, .watch_tick = false, .worker_request = null };
-    if (enable) {
+    var g = (try authority.read(s, rc)) orelse authority.Grant{ .api = 1, .home = s.home.?, .id = rc.id, .digest = digest, .watch_tick = false, .worker_request = null };
+    if (tick) {
+        if (hooks.len != 1) return r.fail("undeclared watch.tick", .{});
+        g.watch_tick = enable;
+    } else if (enable) {
         if (hooks.len != 1 or m.list(hooks[0], "effects").len != 1) return r.fail("undeclared worker.request", .{});
         inline for (.{ "--workspace", "--prompt", "--coordinator", "--persona" }, 0..) |flag, n| if (!eq(args[3 + 2 * n], flag)) return r.usage("expected {s}", .{flag});
         for (m.list(v, "prompts")) |asset_| {
@@ -353,18 +357,18 @@ fn grant(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer
         if (authority.overlaps(workspace, try authority.path(s)) or authority.overlaps(workspace, s.root)) return error.ReviewWorkspaceOverlapsPluginStorage;
         if ((try Dir.cwd().statFile(r.io, workspace, .{})).kind != .directory) return error.NotDir;
         g.worker_request = .{ .workspace = workspace, .prompt = args[6], .coordinator = args[8], .persona = args[10] };
-    }
+    } else g.worker_request = null;
     var d = try authority.directory(s, rc.id, true);
     defer d.close(r.io);
-    const pin = if (enable) try @import("plugin_review.zig").approval(i, g) else null;
-    try confirm(r, .{ .worker_executable = @import("agents.zig").executable(i.config, i.config.agents.worker.program), .approval = pin, .operation = args[0], .execution_host = try @import("intake.zig").hostname(r), .source = rc.source, .version = rc.version, .capabilities = hooks, .worker = @import("agents.zig").selected(i.config.agents.worker), .prompts = m.list(v, "prompts"), .skills = m.list(v, "skills"), .grant = g });
+    const pin = if (enable and !tick) try @import("plugin_review.zig").approval(i, g) else null;
+    try confirm(r, .{ .worker_executable = @import("agents.zig").executable(i.config, i.config.agents.worker.program), .approval = pin, .operation = args[0], .permission = args[2], .execution_host = try @import("intake.zig").hostname(r), .source = rc.source, .version = rc.version, .capabilities = hooks, .worker = @import("agents.zig").selected(i.config.agents.worker), .prompts = m.list(v, "prompts"), .skills = m.list(v, "skills"), .grant = g });
     if (pin) |approved| {
         if (!eq(&approved, &try @import("plugin_review.zig").approval(try inst.resolve(r, home), g))) return error.WorkerSettingsChanged;
         try authority.write(s, d, "worker.json", @as([]const u8, &approved));
     }
     try authority.write(s, d, "grant.json", g);
     if (machine) return emit(out, g);
-    try out.print("{s} {s} worker.request {s} {s}\n", .{ rc.id, args[0], rc.version, digest });
+    try out.print("{s} {s} {s} {s} {s}\n", .{ rc.id, args[0], args[2], rc.version, digest });
 }
 fn mutation(out: *std.Io.Writer, rc: Rc, machine: bool) !void {
     if (machine) return emit(out, rc);

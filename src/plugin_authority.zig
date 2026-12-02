@@ -50,7 +50,7 @@ pub fn read(s: Store, rc: store.Receipt) !?Grant {
     var dir = directory(s, rc.id, false) catch |e| if (e == error.FileNotFound) return null else return e;
     defer dir.close(s.r.io);
     const g = (try readFile(s, dir, "grant.json", Grant)) orelse return null;
-    if (g.api != 1 or g.watch_tick or !m.eq(g.home, s.home.?) or !m.eq(g.id, rc.id) or !m.eq(g.digest, rc.digest.?)) return null;
+    if (g.api != 1 or !m.eq(g.home, s.home.?) or !m.eq(g.id, rc.id) or !m.eq(g.digest, rc.digest.?)) return null;
     return g;
 }
 pub fn readFile(s: Store, dir: Dir, name: []const u8, comptime T: type) !?T {

@@ -308,8 +308,7 @@ esac
         self.approve(
             'plugin', 'install', archive, '--sha256', hashlib.sha256(archive.read_bytes()).hexdigest()
         )
-        check = ('--home', instance, 'plugin', 'run', 'session_learning', 'check')
-        self.assertIn(b'WorkerGrantRequired', self.call(*check, code=1))
+        watch = ('--home', instance, 'watch', '--checks', '1')
         self.approve(
             '--home',
             instance,
@@ -326,9 +325,12 @@ esac
             '--persona',
             'learning',
         )
-        receipt = json.loads(self.call(*check))
+        self.approve('--home', instance, 'plugin', 'enable', 'session_learning', 'watch.tick')
+        self.call(*watch)
+        runs = self.home / '.local/state/jeeves/plugin-authority' / hashlib.sha256(os.fsencode(instance)).hexdigest() / 'session_learning/runs'
+        receipt = json.loads((runs / (key + '.json')).read_text())
         self.assertEqual(('launched', key), (receipt['phase'], receipt['run_key']))
-        self.assertEqual(idle, json.loads(self.call(*check)))
+        self.call(*watch)  # New watcher process must consume the prior receipt, not launch again.
         self.assertEqual(frozen['until'], json.loads((state / 'progress.json').read_text())['processed'])
         self.assertEqual(['bead', 'tab'], (self.home / 'effects').read_text().splitlines())
 
@@ -670,6 +672,94 @@ cat "$HOME/result"
         self.approve('plugin', 'remove', self.id)
         self.approve('plugin', 'install', *second)
         self.assertIsNone(json.loads(self.call('--home', instance, *info))['grant'])
+
+    def test_watch_isolates_ticks_and_persists_backoff(self):
+        instance, state = self.home / 'instance', self.home / 'state'
+        (instance / 'config').mkdir(parents=True)
+        br = self.home / 'br'
+        br.write_text('''#!/bin/sh
+if [ "$1" = ready ] && [ -f "$HOME/slow.calls" ]; then echo '[{"id":"ready-1","title":"ready"}]'
+elif [ "$4" = --deferred ] && [ -f "$HOME/unavailable" ]; then exit 1
+else echo '[]'; fi
+''')
+        br.chmod(0o700)
+        (instance / 'config/jeeves.json').write_text(json.dumps(dict(
+            state_dir=str(state), repositories=dict(root='repo'), terminal=dict(backend='rex'), tools=dict(br=str(br)))))
+        cli = ('--home', instance)
+        watch = (*cli, 'watch', '--checks', '1')
+        base = json.loads(self.manifest.read_text())
+        self.entry.write_text('''#!/bin/sh
+cat >/dev/null
+echo run >> "$HOME/$JEEVES_PLUGIN_ID.calls"
+case "$JEEVES_PLUGIN_ID" in
+slow) sleep 90;;
+crash) kill -TERM $$;;
+invalid) echo bad; exit;;
+large) head -c 16385 /dev/zero; exit;;
+esac
+echo '{"api":1,"status":"idle"}'
+''')
+        def grant(op, name):
+            return (*cli, 'plugin', op, name, 'watch.tick')
+
+        enabled = ('slow', 'crash', 'invalid', 'large', 'healthy')
+        for name in (*enabled, 'disabled', 'unapproved', 'no_hook', 'linked'):
+            hooks = [] if name == 'no_hook' else [dict(name='watch.tick', effects=[])]
+            commands = [dict(name='check', role='main', home='required', mode='watch.tick')] if name == 'slow' else base['commands']
+            self.manifest.write_text(json.dumps(dict(base, id=name, hooks=hooks, commands=commands)))
+            if name == 'linked':
+                self.approve('plugin', 'link', self.pkg)
+                continue
+            self.approve('plugin', 'install', *self.archive('1.0.0'))
+            if name in (*enabled, 'disabled'):
+                self.approve(*grant('enable', name))
+        self.approve(*grant('disable', 'disabled'))
+        self.assertIn(b'undeclared watch.tick', self.call(*grant('enable', 'no_hook'), code=1))
+        for k in ('JEEVES_DEPUTY', 'JEEVES_WORKER_NAME'):
+            self.env[k] = 'fixture'
+            self.assertIn(b'main operator', self.call(*grant('disable', 'healthy'), code=1))
+            if k == 'JEEVES_DEPUTY':
+                (state / 'deputies/fixture').mkdir(parents=True)
+                self.call(*watch)
+            del self.env[k]
+        self.assertFalse(list(self.home.glob('*.calls')))
+
+        with subprocess.Popen([BIN, *map(str, (*cli, 'watch', '--checks', '5', '--interval', '0.4'))],
+                              env=self.env, cwd=self.home) as p:
+            try:
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    if (state / 'heartbeat.json').exists() and json.loads((state / 'heartbeat.json').read_text())['ready'] == 1:
+                        break
+                    time.sleep(.05)
+                self.assertEqual(1, json.loads((state / 'heartbeat.json').read_text())['ready'])
+                self.assertIn('ready-1', (state / 'events.jsonl').read_text())
+                self.assertIsNone(p.poll())  # Slow tick still pending, yet task checks progressed.
+                self.assertIn(b'busy', self.call(*cli, 'plugin', 'run', 'slow', 'check', code=1))
+                self.assertEqual(0, p.wait(timeout=35))
+            finally:
+                if p.poll() is None:
+                    p.kill()
+        def history(name):
+            return json.loads(self.call(*cli, 'plugin', 'info', name, '--json'))['last_tick']
+
+        for name in ('slow', 'crash', 'invalid', 'large'):
+            self.assertEqual(['run'], (self.home / (name + '.calls')).read_text().splitlines())
+            last = history(name)
+            self.assertEqual(('failed', 1), (last['status'], last['failures']))
+        self.assertEqual('idle', history('healthy')['status'])
+        self.assertGreater(len((self.home / 'healthy.calls').read_text().splitlines()), 1)
+        self.assertEqual(set(enabled), {p.stem for p in self.home.glob('*.calls')})
+        # Projection failure must not execute a hook. A restarted watcher honors that failure.
+        before = (self.home / 'healthy.calls').read_bytes()
+        (self.home / 'unavailable').touch()
+        self.call(*watch)
+        self.assertEqual('failed', history('healthy')['status'])
+        (self.home / 'unavailable').unlink()
+        self.call(*watch)
+        self.assertEqual(before, (self.home / 'healthy.calls').read_bytes())
+        self.assertEqual(1, history('healthy')['failures'])
+        self.assertEqual(['run'], (self.home / 'slow.calls').read_text().splitlines())
 
     def test_registry_boundaries(self):
         self.approve('plugin', 'link', self.pkg)

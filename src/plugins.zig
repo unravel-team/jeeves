@@ -79,7 +79,7 @@ fn problems(r: *R, dir: Dir, v: m.V, path_env: []const u8) ![]const []const u8 {
     return result.items;
 }
 const Info = struct { receipt: Rc, manifest: ?m.V = null, grant: ?authority.Grant = null, problems: []const []const u8 = &.{}, last_tick: ?@import("plugin_tick.zig").Last = null };
-fn manifest(r: *R, dir: Dir, rc: Rc) !m.V {
+pub fn manifest(r: *R, dir: Dir, rc: Rc) !m.V {
     const v = try m.load(r, dir);
     if (!eq(m.str(v, "id"), rc.id) or (rc.digest != null and !eq(m.str(v, "version"), rc.version))) return r.fail("plugin.json identity differs from receipt", .{});
     return v;
@@ -155,13 +155,25 @@ fn execute(s: Store, home: ?[]const u8, rc: Rc, args: []const []const u8, out: *
             if (value.len != 0) return r.fail("{s} requires the main operator", .{rc.id});
         };
     }
+    const i: ?inst.Instance = if (home != null or r.env.get("JEEVES_HOME") != null or eq(m.str(cmd, "home"), "required")) try inst.resolve(r, home) else null;
+    if (tick) return @import("plugin_tick.zig").run(s, i.?, rc, v, out);
+    var env = try environment(s, i, rc, dir, v);
+    const argv = try std.mem.concat(r.a, []const u8, &.{ &.{try r.path(&.{ rc.root, m.str(v, "entry") })}, args });
+    const term = try @import("transport.zig").run(r, argv, null, &env);
+    switch (term) {
+        .exited => |code| if (code != 0) std.process.exit(code),
+        .signal => |sig| std.process.exit(128 + @as(u8, @intCast(@backingInt(sig)))),
+        else => return error.PluginTerminated,
+    }
+}
+pub fn environment(s: Store, i: ?inst.Instance, rc: Rc, dir: Dir, v: m.V) !std.process.Environ.Map {
+    const r = s.r;
     var env = std.process.Environ.Map.init(r.a);
     try env.put("HOME", r.env.get("HOME").?);
     try env.put("JEEVES_BIN", try std.process.executablePathAlloc(r.io, r.a));
     try env.put("JEEVES_PLUGIN_API", "1");
     try env.put("JEEVES_PLUGIN_ID", rc.id);
     try env.put("JEEVES_PLUGIN_ROOT", rc.root);
-    const i: ?inst.Instance = if (home != null or r.env.get("JEEVES_HOME") != null or eq(m.str(cmd, "home"), "required")) try inst.resolve(r, home) else null;
     const repo = if (i) |instance| try inst.canonicalFuture(r, try inst.resolvePath(r, instance.root, instance.config.repositories.root)) else null;
     const p = try pathEnv(r, rc.root, repo);
     try env.put("PATH", p);
@@ -189,14 +201,7 @@ fn execute(s: Store, home: ?[]const u8, rc: Rc, args: []const []const u8, out: *
             try env.put(item[0], dest);
         }
     }
-    if (tick) return @import("plugin_tick.zig").run(s, i.?, rc, v, &env, out);
-    const argv = try std.mem.concat(r.a, []const u8, &.{ &.{try r.path(&.{ rc.root, m.str(v, "entry") })}, args });
-    const term = try @import("transport.zig").run(r, argv, null, &env);
-    switch (term) {
-        .exited => |code| if (code != 0) std.process.exit(code),
-        .signal => |sig| std.process.exit(128 + @as(u8, @intCast(@backingInt(sig)))),
-        else => return error.PluginTerminated,
-    }
+    return env;
 }
 pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer) !void {
     if (args.len == 0) return r.usage("expected plugin operation", .{});

@@ -81,6 +81,8 @@ pub fn run(i: Instance, interval: f64, checks: usize, watchdog_every: f64) !usiz
     const heartbeat_path = try i.state("heartbeat.json");
     const events_path = try i.state("events.jsonl");
     var previous = if (try r.read(heartbeat_path)) |bytes| (try r.json(Heartbeat, bytes)).tasks_fingerprint else null;
+    var ticks: std.Io.Group = .init;
+    defer ticks.cancel(r.io);
     var count: usize = 0;
     while (checks == 0 or count < checks) {
         if (count > 0) try std.Io.sleep(r.io, .fromNanoseconds(@intFromFloat(interval * 1e9)), .awake);
@@ -111,10 +113,12 @@ pub fn run(i: Instance, interval: f64, checks: usize, watchdog_every: f64) !usiz
         }
         try state.atomicJSON(&poll_runtime, heartbeat_path, h);
         previous = h.tasks_fingerprint;
+        @import("plugin_schedule.zig").poll(i, &poll_runtime, &ticks) catch {};
         if (result) |_| {
             maybeWatchdog(current, watchdog_every) catch |err| try state.appendJSON(&poll_runtime, events_path, .{ .enqueued_at = r.now(), .event = "watchdog-error", .@"error" = poll_runtime.takeDiagnostic(err) });
         } else |_| {}
     }
+    try ticks.await(r.io);
     return count;
 }
 fn maybeWatchdog(i: Instance, every: f64) !void {

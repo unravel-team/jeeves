@@ -23,7 +23,7 @@ fn call(s: S.Store, i: Instance, argv: []const []const u8, env: *std.process.Env
     var select = std.Io.Select(Race).init(r.io, &buffer);
     defer select.cancelDiscard();
     try select.concurrent(.timeout, std.Io.sleep, .{ r.io, std.Io.Duration.fromSeconds(30), .awake });
-    select.async(.result, @import("child.zig").runGroup, .{ r.a, r.io, std.process.RunOptions{ .argv = argv, .cwd = .{ .path = i.root }, .environ_map = env, .stdout_limit = .limited(16384), .stderr_limit = .limited(8192) }, input });
+    try select.concurrent(.result, @import("child.zig").runGroup, .{ r.a, r.io, std.process.RunOptions{ .argv = argv, .cwd = .{ .path = i.root }, .environ_map = env, .stdout_limit = .limited(16384), .stderr_limit = .limited(8192) }, input });
     const result = switch (try select.await()) {
         .result => |res| try res,
         .timeout => return error.TickTimeout,
@@ -35,7 +35,7 @@ fn emit(out: *std.Io.Writer, value: anytype) !void {
     try std.json.Stringify.value(value, .{}, out);
     try out.writeByte('\n');
 }
-pub fn run(s: S.Store, i: Instance, rc: S.Receipt, v: m.V, env: *std.process.Environ.Map, out: *std.Io.Writer) !void {
+pub fn run(s: S.Store, i: Instance, rc: S.Receipt, v: m.V, out: *std.Io.Writer) !void {
     const r = s.r;
     if (i.deputy.len != 0) return error.MainHomeRequired;
     var ad = try auth.directory(s, rc.id, true);
@@ -43,12 +43,41 @@ pub fn run(s: S.Store, i: Instance, rc: S.Receipt, v: m.V, env: *std.process.Env
     const guard = std.Io.File{ .handle = ad.handle, .flags = .{ .nonblocking = false } };
     if (!try guard.tryLock(r.io, .exclusive)) return r.fail("plugin check busy", .{});
     defer guard.unlock(r.io);
+    return runLocked(s, i, rc, v, ad, out);
+}
+
+pub fn eligible(s: S.Store, ad: Dir, rc: S.Receipt) !bool {
+    const h = (try auth.readFile(s, ad, "tick.json", History)) orelse return true;
+    return !m.eq(h.digest, rc.digest.?) or h.last.failures == 0 or s.r.now() >= @as(f64, @floatFromInt(h.next_eligible_at));
+}
+
+fn retryDelay(failures: u32) i64 {
+    return @min(@as(i64, 30) << @intCast(@min(failures - 1, 7)), 3600);
+}
+
+test "retry delay doubles and stays capped even at a saturated failure count" {
+    for ([_]u32{ 1, 2, 7, 8, std.math.maxInt(u32) }, [_]i64{ 30, 60, 1920, 3600, 3600 }) |failures, seconds| {
+        try std.testing.expectEqual(seconds, retryDelay(failures));
+    }
+}
+
+pub fn runLocked(s: S.Store, i: Instance, rc: S.Receipt, known_manifest: ?m.V, ad: Dir, out: *std.Io.Writer) !void {
+    const r = s.r;
     const now: i64 = @intFromFloat(@floor(r.now()));
     const time = try @import("rfc3339.zig").formatTime(r, now);
     const previous = try last(s, rc);
     const failures = if (previous) |p| p.failures +| 1 else 1;
-    var h = History{ .digest = rc.digest.?, .last = .{ .observed_at = time, .status = .failed, .failures = failures }, .next_eligible_at = now + @min(@as(i64, 30) << @intCast(@min(failures - 1, 7)), 3600) };
-    errdefer auth.write(s, ad, "tick.json", h) catch {};
+    var h = History{ .digest = rc.digest.?, .last = .{ .observed_at = time, .status = .failed, .failures = failures }, .next_eligible_at = now };
+    errdefer {
+        h.next_eligible_at = @as(i64, @intFromFloat(@ceil(r.now()))) + retryDelay(failures);
+        auth.write(s, ad, "tick.json", h) catch {};
+    }
+    var dir = try s.tree(rc);
+    defer dir.close(r.io);
+    const plugins = @import("plugins.zig");
+    const v = known_manifest orelse try plugins.manifest(r, dir, rc);
+    if (m.list(v, "hooks").len == 0) return error.UndeclaredTick;
+    var env = try plugins.environment(s, i, rc, dir, v);
     var runs = try auth.private(s, ad, "runs", true);
     defer runs.close(r.io);
     var jobs = try auth.private(s, ad, "jobs", true);
@@ -72,7 +101,7 @@ pub fn run(s: S.Store, i: Instance, rc: S.Receipt, v: m.V, env: *std.process.Env
     try @import("state.zig").atomicJSON(r, activity, try @import("plugin_activity.zig").project(i));
     try env.put("JEEVES_PLUGIN_ACTIVITY", activity);
     const request = try std.json.Stringify.valueAlloc(r.a, .{ .api = 1, .id = rc.id, .hook = "watch.tick", .invocation_id = &invocation, .home = s.home.?, .observed_at = time }, .{});
-    const response = try call(s, i, &.{ try r.path(&.{ rc.root, m.str(v, "entry") }), "hook", "watch.tick" }, env, request);
+    const response = try call(s, i, &.{ try r.path(&.{ rc.root, m.str(v, "entry") }), "hook", "watch.tick" }, &env, request);
     if (!std.unicode.utf8ValidateSlice(response)) return error.InvalidHookResponse;
     const val = try std.json.parseFromSliceLeaky(m.V, r.a, response, .{});
     if (val != .object) return error.InvalidHookResponse;

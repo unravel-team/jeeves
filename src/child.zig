@@ -13,18 +13,21 @@ fn writeInput(io: std.Io, file: std.Io.File, input: []const u8) void {
     file.writeStreamingAll(io, input) catch {};
 }
 pub fn runCapturedInput(a: std.mem.Allocator, io: std.Io, options: std.process.RunOptions, input: ?[]const u8) !std.process.RunResult {
-    return capture(a, io, options, input, null);
+    return capture(a, io, options, input, null, false);
+}
+pub fn runGroup(a: std.mem.Allocator, io: std.Io, options: std.process.RunOptions, input: []const u8) !std.process.RunResult {
+    return capture(a, io, options, input, null, true);
 }
 /// Version probes retain a bounded combined prefix and drain the remaining bytes.
 pub fn runProbe(a: std.mem.Allocator, io: std.Io, options: std.process.RunOptions) !std.process.RunResult {
-    return capture(a, io, options, null, options.stdout_limit.toInt());
+    return capture(a, io, options, null, options.stdout_limit.toInt(), false);
 }
-fn capture(a: std.mem.Allocator, io: std.Io, options: std.process.RunOptions, input: ?[]const u8, truncate: ?usize) !std.process.RunResult {
-    var child = try std.process.spawn(io, .{ .argv = options.argv, .cwd = options.cwd, .environ_map = options.environ_map, .stdin = if (input != null) .pipe else .ignore, .stdout = .pipe, .stderr = .pipe });
+fn capture(a: std.mem.Allocator, io: std.Io, options: std.process.RunOptions, input: ?[]const u8, truncate: ?usize, group: bool) !std.process.RunResult {
+    var child = try std.process.spawn(io, .{ .pgid = if (group) 0 else null, .argv = options.argv, .cwd = options.cwd, .environ_map = options.environ_map, .stdin = if (input != null) .pipe else .ignore, .stdout = .pipe, .stderr = .pipe });
     const pid = child.id.?;
     var waited = false;
     defer if (!waited) {
-        std.posix.kill(pid, .KILL) catch {};
+        std.posix.kill(if (group) -pid else pid, .KILL) catch {};
         if (child.id != null) child.kill(io) else {
             // The canceled wait already closed the pipes, but did not reap.
             var status: c_int = undefined;

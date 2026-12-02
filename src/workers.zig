@@ -12,6 +12,7 @@ const table = @import("table.zig");
 const eql = std.mem.eql;
 
 pub const LaunchOptions = struct {
+    review: ?struct { persona: []const u8, coordinator: []const u8 } = null,
     title: ?[]const u8 = null,
     session: ?[]const u8 = null,
     name: []const u8 = "",
@@ -214,7 +215,7 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         .name = opts.name,
         .title = title,
         .task_id = opts.task,
-        .coordinator = i.config.identity.name,
+        .coordinator = if (opts.review) |job| job.coordinator else i.config.identity.name,
         .cwd = cwd,
         .brief = brief,
         .read_only = opts.read_only,
@@ -236,6 +237,7 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         "";
     const payload = try std.mem.concat(r.a, []const u8, &.{
         try @import("process.zig").terminalEnv(r),
+        if (opts.review) |job| &.{ try std.mem.concat(r.a, u8, &.{ "REM_PERSONA=", job.persona }), try std.mem.concat(r.a, u8, &.{ "JEEVES_BIN=", try std.process.executablePathAlloc(r.io, r.a) }) } else &.{},
         try agents.workerArgvWithRules(i, i.config.agents.worker, opts.name, agent_session_id, prompt, rules_dir),
     });
     const dispatch = @import("runtime.zig").Timer.start(r.io);

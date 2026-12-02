@@ -14,7 +14,7 @@ pub fn overlaps(a: []const u8, b: []const u8) bool {
 pub fn path(s: Store) ![]const u8 {
     return s.r.path(&.{ try s.r.realPath(s.r.env.get("HOME").?), ".local/state/jeeves/plugin-authority" });
 }
-fn private(s: Store, parent: Dir, name: []const u8, create: bool) !Dir {
+pub fn private(s: Store, parent: Dir, name: []const u8, create: bool) !Dir {
     var d = try store.sub(s.r, parent, name, create);
     errdefer d.close(s.r.io);
     if ((try d.stat(s.r.io)).permissions.toMode() & 0o777 != 0o700) return error.AuthorityNotPrivate;

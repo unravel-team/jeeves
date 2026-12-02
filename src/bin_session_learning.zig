@@ -49,6 +49,8 @@ fn run(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
     if (eql(u8, args[0], "check")) {
         if (args.len == 2 and (eql(u8, args[1], "--help") or eql(u8, args[1], "-h"))) return out.writeAll(help);
         if (args.len != 1) return r.usage("check takes no arguments", .{});
+        const exe = try std.process.executablePathAlloc(r.io, r.a);
+        r.core_bin = try r.path(&.{ std.fs.path.dirname(exe).?, "jeeves" });
         const i = try instance.resolve(r, home);
         try std.json.Stringify.value(try session_learning.run(i), .{}, out);
         return out.writeByte('\n');

@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 BIN = str(Path(sys.argv.pop(1)).resolve())
@@ -166,6 +167,68 @@ class Plugins(unittest.TestCase):
                 item.type, item.size, item.mode = kind, len(data), 0o6755
                 tar.addfile(item, io.BytesIO(data))
         return archive, '--sha256', hashlib.sha256(archive.read_bytes()).hexdigest()
+
+    def test_typed_review_receipts_and_projection(self):
+        instance, state = self.home/'instance', self.home/'state'
+        (instance/'config').mkdir(parents=True)
+        br, rex = self.home/'br', self.home/'rex'
+        br.write_text('''#!/bin/sh
+case "$1" in
+list) echo '[{"z":{"b":2,"a":1},"a":0}]';;
+show) echo '[{"id":"job-1","status":"open"}]';;
+create) echo bead >> "$HOME/effects"; echo '{"id":"job-1"}';;
+esac
+''')
+        rex.write_text('''#!/bin/sh
+case "$2" in
+whoami) echo '{"endpoint":"unix://local"}';;
+ls) echo '{"sessions":[{"label":"fixture","session_id":"sid"}]}';;
+window) printf '%s\\n' "$@" > "$HOME/argv"; echo tab >> "$HOME/effects"; echo '{"window_id":"window","block_ids":["pane"]}';;
+esac
+''')
+        for tool in (br, rex): tool.chmod(0o700)
+        (instance/'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(state), repositories=dict(root='repo'), tools=dict(br=str(br), rex=str(rex), pi='/bin/true'), terminal=dict(backend='rex'), agents=dict(worker=dict(program='pi')))))
+        manifest = json.loads(self.manifest.read_text())
+        manifest.update(prompts=[dict(name='review', file='review.md')], hooks=[dict(name='watch.tick', effects=['worker.request'])], commands=[dict(name='check', home='required', role='main', mode='watch.tick')])
+        self.manifest.write_text(json.dumps(manifest))
+        self.entry.write_text('''#!/bin/sh
+set -eu
+[ "$1 $2" = 'hook watch.tick' ]
+cat > "$HOME/invocation"
+if [ -p "$HOME/pause" ]; then touch "$HOME/entered"; read -r line < "$HOME/pause"; fi
+cp "$JEEVES_PLUGIN_ACTIVITY" "$HOME/activity"
+ls "$JEEVES_PLUGIN_RECEIPTS" > "$HOME/receipts"
+printf '%s' "$JEEVES_PLUGIN_ACTIVITY" > "$HOME/snapshot-path"
+cat "$HOME/result"
+''')
+        self.approve('plugin', 'install', *self.archive('1.0.0', [('review.md', tarfile.REGTYPE, b'Review')]))
+        check = ('--home', instance, 'plugin', 'run', self.id, 'check')
+        req = dict(api=1, status='idle'); result = self.home/'result'; result.write_text(json.dumps(req))
+        self.assertEqual(req, json.loads(self.call(*check)))
+        invocation = json.loads((self.home/'invocation').read_text()); self.assertRegex(invocation['invocation_id'], '^[0-9a-f]{32}$'); self.assertEqual(str(instance), invocation['home'])
+        self.assertFalse(Path((self.home/'snapshot-path').read_text()).exists())
+        self.assertEqual(dict(api=1, coordinator_ids=[], watchdog_ids=[], beads_digest=hashlib.sha256(b'{"a":0,"z":{"a":1,"b":2}}\n').hexdigest(), inbox_digest=hashlib.sha256(b'').hexdigest()), json.loads((self.home/'activity').read_text()))
+        pause = self.home/'pause'; os.mkfifo(pause)
+        with subprocess.Popen([BIN, *map(str, check)], env=self.env, cwd=self.home, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as running:
+            for _ in range(100):
+                if (self.home/'entered').exists(): break
+                time.sleep(0.02)
+            try:
+                self.assertTrue((self.home/'entered').exists())
+                self.assertIn(b'busy', self.call(*check, code=1))
+            finally:
+                if (self.home/'entered').exists(): pause.write_text('resume\n')
+            self.assertEqual(req, json.loads(running.communicate(timeout=5)[0]))
+        pause.unlink()
+        result.write_text('{"api":1,"status":"idle","argv":[]}'); self.call(*check, code=1)
+        key='a'*64; ref=f'runs/{key}/input.json'; path=state/'plugins'/self.id/ref; path.parent.mkdir(parents=True); path.write_text('{}'); path.chmod(0o600)
+        req.update(status='review_requested', run_key=key, workspace=str(self.pkg), prompt='review', input_ref=ref, coordinator='manager'); result.write_text(json.dumps(req))
+        self.assertIn(b'WorkerGrantRequired', self.call(*check, code=1))
+        self.approve('--home', instance, 'plugin', 'enable', self.id, 'worker.request', '--workspace', self.pkg, '--prompt', 'review', '--coordinator', 'manager', '--persona','learning')
+        receipt=json.loads(self.call(*check)); self.assertEqual('launched',receipt['phase']); self.assertEqual(receipt,json.loads(self.call(*check)))
+        self.assertEqual(key+'.json', (self.home/'receipts').read_text().strip()); self.assertIn('JEEVES_PI_BIN='+BIN,(self.home/'argv').read_text().splitlines()); self.assertIn(receipt['worker_id'],(self.home/'argv').read_text().splitlines()); self.assertEqual(['bead','tab'],(self.home/'effects').read_text().splitlines())
+        runs=self.home/'.local/state/jeeves/plugin-authority'/hashlib.sha256(os.fsencode(instance)).hexdigest()/self.id/'runs'; durable=runs/(key+'.json'); durable.write_text(json.dumps(dict(receipt,phase='intent',worker_id=None))); self.assertEqual(receipt,json.loads(self.call(*check))); self.assertEqual(1,len((state/'events.jsonl').read_text().splitlines()))
+        durable.write_text(json.dumps(dict(receipt,phase='intent',bead=None,worker_id=None))); self.assertEqual('unknown',json.loads(self.call(*check))['phase']); self.assertEqual(['bead','tab'],(self.home/'effects').read_text().splitlines())
 
     def test_immutable_upgrade_and_rollback(self):
         first = self.archive('1.0.0')

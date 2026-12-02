@@ -12,7 +12,7 @@ const Kind = enum { session, live, inbox };
 
 const strings = @import("transcript.zig");
 const IDs = std.StringHashMap(void);
-fn watchdogIDs(i: Instance) !IDs {
+pub fn watchdogIDs(i: Instance) !IDs {
     var ids: IDs = .init(i.r.a);
     if (try i.r.read(try i.state("watchdog-sessions.jsonl"))) |bytes| {
         var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
@@ -37,7 +37,7 @@ fn coordinatorName(i: Instance, names: *IDs, path: []const u8, name: []const u8)
         if (std.mem.eql(u8, strings.string(strings.field(receipt, "cwd")), i.root)) try names.put(name, {});
     }
 }
-fn coordinatorIDs(i: Instance, root: []const u8, ids: *IDs) !void {
+pub fn coordinatorIDs(i: Instance, root: []const u8, ids: *IDs) !void {
     // Also exclude explicitly recorded coordinator sessions (e.g., agy conversation IDs).
     if (try i.r.read(try i.r.path(&.{ i.base_state, "coordinator-sessions.jsonl" }))) |bytes| {
         var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
@@ -79,7 +79,7 @@ fn coordinatorIDs(i: Instance, root: []const u8, ids: *IDs) !void {
         if (id.len > 0 and names.contains(strings.string(strings.field(record, "name"))) and std.mem.eql(u8, strings.string(strings.field(record, "cwd")), i.root)) try ids.put(id, {});
     }
 }
-fn sessionPath(path: []const u8, ids: IDs) bool {
+pub fn sessionPath(path: []const u8, ids: IDs) bool {
     // Claude tool results and subagent transcripts belong to the enclosing
     // session UUID directory, even when their own filenames have unrelated IDs.
     var components = std.mem.splitScalar(u8, std.fs.path.dirname(path) orelse "", '/');
@@ -144,6 +144,13 @@ fn tree(i: Instance, root: []const u8, kind: Kind, ids: IDs, rows: *std.array_li
 }
 fn less(_: void, a: []const u8, b: []const u8) bool {
     return std.mem.lessThan(u8, a, b);
+}
+pub fn sourceRows(i: Instance, sources: Sources, ids: IDs, rows: *std.array_list.Managed([]const u8)) !void {
+    for ([_][]const u8{ sources.pi, sources.claude, sources.agy, sources.claude_live }, 0..) |root, n| {
+        if (root.len == 0) continue;
+        if ((try Dir.cwd().statFile(i.r.io, root, .{})).kind != .directory) return error.NotDir;
+        try tree(i, root, if (n == 3) .live else .session, ids, rows);
+    }
 }
 fn fingerprint(i: Instance, sources: Sources) ![]const u8 {
     var rows: std.array_list.Managed([]const u8) = .init(i.r.a);

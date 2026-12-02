@@ -217,11 +217,10 @@ fn piLaunch(i: Instance, agent: Agent, role: []const u8, name: []const u8, sessi
         if (!preview) try state.atomicBytes(r, file, ext);
         break :blk file;
     };
-    const exe = try std.process.executablePathAlloc(r.io, r.a);
-    const cli = if (std.mem.startsWith(u8, std.fs.path.basename(exe), "jeeves-session-learning")) try r.path(&.{ std.fs.path.dirname(exe).?, "jeeves" }) else exe;
+    const cli = r.core_bin orelse try std.process.executablePathAlloc(r.io, r.a);
     const args = try argv(r, i.config, agent, name, session, system, prompt);
     return std.mem.concat(r.a, []const u8, &.{
-        &.{ "/usr/bin/env", try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_EXTENSION=", path }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_HOME=", i.root }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_BIN=", cli }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_ROLE=", role }), args[0], "--extension", path },
+        &.{ "/usr/bin/env", try std.mem.concat(r.a, u8, &.{ "JEEVES_BIN=", cli }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_EXTENSION=", path }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_HOME=", i.root }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_BIN=", cli }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_ROLE=", role }), args[0], "--extension", path },
         args[1..],
     });
 }

@@ -138,7 +138,7 @@ pub fn doctor(r: *R, home: ?[]const u8, out: *std.Io.Writer) !void {
     };
     for (rows) |x| try human(out, x);
 }
-fn execute(s: Store, home: ?[]const u8, rc: Rc, args: []const []const u8) !void {
+fn execute(s: Store, home: ?[]const u8, rc: Rc, args: []const []const u8, out: *std.Io.Writer) !void {
     const r = s.r;
     var dir = try s.tree(rc);
     defer dir.close(r.io);
@@ -146,7 +146,9 @@ fn execute(s: Store, home: ?[]const u8, rc: Rc, args: []const []const u8) !void 
     const cmd = for (m.list(v, "commands")) |x| {
         if (eq(m.str(x, "name"), args[0])) break x;
     } else return r.usage("undeclared plugin verb for {s}", .{rc.id});
-    if (!eq(m.str(cmd, "mode"), "command")) return r.fail("watch.tick dispatch is not available yet", .{});
+    const tick = eq(m.str(cmd, "mode"), "watch.tick");
+    if (tick and (args.len != 1 or home == null)) return r.usage("watch.tick requires explicit --home and no command arguments", .{});
+    if (tick and rc.digest == null) return r.fail("watch.tick requires an immutable package", .{});
     if (eq(m.str(cmd, "role"), "main")) {
         for (@import("worker_intercom.zig").keys ++ [_][]const u8{"JEEVES_DEPUTY"}) |key| if (r.env.get(key)) |value| {
             if (value.len != 0) return r.fail("{s} requires the main operator", .{rc.id});
@@ -173,6 +175,7 @@ fn execute(s: Store, home: ?[]const u8, rc: Rc, args: []const []const u8) !void 
         inline for (.{ .{ "JEEVES_PLUGIN_STATE", instance.config.state_dir }, .{ "JEEVES_PLUGIN_LOG", log } }) |item| {
             const base = try inst.canonicalFuture(r, item[1]);
             const dest = try r.path(&.{ base, "plugins", rc.id });
+            if (authority.overlaps(dest, try authority.path(s))) return error.OutputOverlapsAuthority;
             if (store.within(dest, rc.root) or store.within(dest, s.root)) return r.fail("plugin output overlaps package storage", .{});
             try @import("state.zig").privateDir(r, base);
             var parent = try Dir.cwd().openDir(r.io, base, .{ .follow_symlinks = false });
@@ -185,6 +188,7 @@ fn execute(s: Store, home: ?[]const u8, rc: Rc, args: []const []const u8) !void 
             try env.put(item[0], dest);
         }
     }
+    if (tick) return @import("plugin_tick.zig").run(s, i.?, rc, v, &env, out);
     const argv = try std.mem.concat(r.a, []const u8, &.{ &.{try r.path(&.{ rc.root, m.str(v, "entry") })}, args });
     const term = try @import("transport.zig").run(r, argv, null, &env);
     switch (term) {
@@ -265,7 +269,7 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writ
         return mutation(out, rc, machine);
     }
     const rc = try s.active(a[1]);
-    if (is_run) return execute(s, home, rc, a[2..]);
+    if (is_run) return execute(s, home, rc, a[2..], out);
     const x = try info(s, rc);
     if (machine) return emit(out, x);
     try human(out, x);
@@ -351,6 +355,7 @@ fn grant(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer
     var d = try authority.directory(s, rc.id, true);
     defer d.close(r.io);
     try confirm(r, .{ .operation = args[0], .execution_host = try @import("intake.zig").hostname(r), .source = rc.source, .version = rc.version, .capabilities = hooks, .worker = @import("agents.zig").selected(i.config.agents.worker), .prompts = m.list(v, "prompts"), .skills = m.list(v, "skills"), .grant = g });
+    if (enable) try authority.write(s, d, "worker.json", try @import("plugin_review.zig").workerSettings(i));
     try authority.write(s, d, "grant.json", g);
     if (machine) return emit(out, g);
     try out.print("{s} {s} worker.request {s} {s}\n", .{ rc.id, args[0], rc.version, digest });

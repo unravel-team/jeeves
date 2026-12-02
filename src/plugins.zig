@@ -78,7 +78,7 @@ fn problems(r: *R, dir: Dir, v: m.V, path_env: []const u8) ![]const []const u8 {
     }
     return result.items;
 }
-const Info = struct { receipt: Rc, manifest: ?m.V = null, grant: ?authority.Grant = null, problems: []const []const u8 = &.{}, last_tick: ?m.V = null };
+const Info = struct { receipt: Rc, manifest: ?m.V = null, grant: ?authority.Grant = null, problems: []const []const u8 = &.{}, last_tick: ?@import("plugin_tick.zig").Last = null };
 fn manifest(r: *R, dir: Dir, rc: Rc) !m.V {
     const v = try m.load(r, dir);
     if (!eq(m.str(v, "id"), rc.id) or (rc.digest != null and !eq(m.str(v, "version"), rc.version))) return r.fail("plugin.json identity differs from receipt", .{});
@@ -90,6 +90,7 @@ fn inspect(s: Store, rc: Rc, result: *Info) !void {
     const v = try manifest(s.r, dir, rc);
     result.manifest = v;
     result.grant = try authority.read(s, rc);
+    result.last_tick = try @import("plugin_tick.zig").last(s, rc);
     result.problems = try problems(s.r, dir, v, try pathEnv(s.r, rc.root, s.project));
 }
 fn info(s: Store, rc: Rc) !Info {
@@ -347,15 +348,20 @@ fn grant(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer
         for (m.list(v, "prompts")) |asset_| {
             if (eq(m.str(asset_, "name"), args[6])) break;
         } else return r.fail("undeclared prompt: {s}", .{args[6]});
-        if (!m.name(args[8], false) or !m.name(args[10], false)) return r.usage("invalid coordinator or persona name", .{});
+        if (args[8].len == 0 or args[8].len > 240 or std.mem.indexOfScalar(u8, args[8], '/') != null or !std.unicode.utf8ValidateSlice(args[8]) or !m.name(args[10], false)) return r.usage("invalid coordinator or persona name", .{});
         const workspace = try r.realPath(args[4]);
+        if (authority.overlaps(workspace, try authority.path(s)) or authority.overlaps(workspace, s.root)) return error.ReviewWorkspaceOverlapsPluginStorage;
         if ((try Dir.cwd().statFile(r.io, workspace, .{})).kind != .directory) return error.NotDir;
         g.worker_request = .{ .workspace = workspace, .prompt = args[6], .coordinator = args[8], .persona = args[10] };
     }
     var d = try authority.directory(s, rc.id, true);
     defer d.close(r.io);
-    try confirm(r, .{ .operation = args[0], .execution_host = try @import("intake.zig").hostname(r), .source = rc.source, .version = rc.version, .capabilities = hooks, .worker = @import("agents.zig").selected(i.config.agents.worker), .prompts = m.list(v, "prompts"), .skills = m.list(v, "skills"), .grant = g });
-    if (enable) try authority.write(s, d, "worker.json", try @import("plugin_review.zig").workerSettings(i));
+    const pin = if (enable) try @import("plugin_review.zig").approval(i, g) else null;
+    try confirm(r, .{ .worker_executable = @import("agents.zig").executable(i.config, i.config.agents.worker.program), .approval = pin, .operation = args[0], .execution_host = try @import("intake.zig").hostname(r), .source = rc.source, .version = rc.version, .capabilities = hooks, .worker = @import("agents.zig").selected(i.config.agents.worker), .prompts = m.list(v, "prompts"), .skills = m.list(v, "skills"), .grant = g });
+    if (pin) |approved| {
+        if (!eq(&approved, &try @import("plugin_review.zig").approval(try inst.resolve(r, home), g))) return error.WorkerSettingsChanged;
+        try authority.write(s, d, "worker.json", @as([]const u8, &approved));
+    }
     try authority.write(s, d, "grant.json", g);
     if (machine) return emit(out, g);
     try out.print("{s} {s} worker.request {s} {s}\n", .{ rc.id, args[0], rc.version, digest });

@@ -7,6 +7,15 @@ const m = @import("plugin_manifest.zig");
 const Instance = @import("instance.zig").Instance;
 const review = @import("plugin_review.zig");
 const Dir = std.Io.Dir;
+pub const Last = struct { observed_at: []const u8, status: enum { failed, idle, review_requested }, failures: u32 };
+const History = struct { digest: []const u8, last: Last, next_eligible_at: i64 };
+pub fn last(s: S.Store, rc: S.Receipt) !?Last {
+    if (!s.explicit or rc.digest == null) return null;
+    var ad = auth.directory(s, rc.id, false) catch |e| if (e == error.FileNotFound) return null else return e;
+    defer ad.close(s.r.io);
+    const h = (try auth.readFile(s, ad, "tick.json", History)) orelse return null;
+    return if (m.eq(h.digest, rc.digest.?)) h.last else null;
+}
 fn call(s: S.Store, i: Instance, argv: []const []const u8, env: *std.process.Environ.Map, input: []const u8) ![]const u8 {
     const r = s.r;
     const Race = union(enum) { result: anyerror!std.process.RunResult, timeout: std.Io.Cancelable!void };
@@ -34,8 +43,16 @@ pub fn run(s: S.Store, i: Instance, rc: S.Receipt, v: m.V, env: *std.process.Env
     const guard = std.Io.File{ .handle = ad.handle, .flags = .{ .nonblocking = false } };
     if (!try guard.tryLock(r.io, .exclusive)) return r.fail("plugin check busy", .{});
     defer guard.unlock(r.io);
+    const now: i64 = @intFromFloat(@floor(r.now()));
+    const time = try @import("rfc3339.zig").formatTime(r, now);
+    const previous = try last(s, rc);
+    const failures = if (previous) |p| p.failures +| 1 else 1;
+    var h = History{ .digest = rc.digest.?, .last = .{ .observed_at = time, .status = .failed, .failures = failures }, .next_eligible_at = now + @min(@as(i64, 30) << @intCast(@min(failures - 1, 7)), 3600) };
+    errdefer auth.write(s, ad, "tick.json", h) catch {};
     var runs = try auth.private(s, ad, "runs", true);
     defer runs.close(r.io);
+    var jobs = try auth.private(s, ad, "jobs", true);
+    defer jobs.close(r.io);
     var random: [16]u8 = undefined;
     try r.io.randomSecure(&random);
     const invocation = std.fmt.bytesToHex(random, .lower);
@@ -47,14 +64,14 @@ pub fn run(s: S.Store, i: Instance, rc: S.Receipt, v: m.V, env: *std.process.Env
     try Dir.cwd().createDir(r.io, receipts, .fromMode(0o700));
     var snapshot = try Dir.cwd().openDir(r.io, receipts, .{ .follow_symlinks = false });
     defer snapshot.close(r.io);
-    const blocked = try review.snapshot(s, i, runs, rc.id, snapshot);
+    const blocked = try review.snapshot(s, i, runs, jobs, rc.id, snapshot);
     try snapshot.setPermissions(r.io, .fromMode(0o500));
     defer snapshot.setPermissions(r.io, .fromMode(0o700)) catch {};
     try env.put("JEEVES_PLUGIN_RECEIPTS", receipts);
     const activity = try r.path(&.{ temp, "activity.json" });
     try @import("state.zig").atomicJSON(r, activity, try @import("plugin_activity.zig").project(i));
     try env.put("JEEVES_PLUGIN_ACTIVITY", activity);
-    const request = try std.json.Stringify.valueAlloc(r.a, .{ .api = 1, .id = rc.id, .hook = "watch.tick", .invocation_id = &invocation, .home = s.home.?, .observed_at = try @import("rfc3339.zig").formatTime(r, @intFromFloat(@floor(r.now()))) }, .{});
+    const request = try std.json.Stringify.valueAlloc(r.a, .{ .api = 1, .id = rc.id, .hook = "watch.tick", .invocation_id = &invocation, .home = s.home.?, .observed_at = time }, .{});
     const response = try call(s, i, &.{ try r.path(&.{ rc.root, m.str(v, "entry") }), "hook", "watch.tick" }, env, request);
     if (!std.unicode.utf8ValidateSlice(response)) return error.InvalidHookResponse;
     const val = try std.json.parseFromSliceLeaky(m.V, r.a, response, .{});
@@ -65,9 +82,24 @@ pub fn run(s: S.Store, i: Instance, rc: S.Receipt, v: m.V, env: *std.process.Env
     if (status != .string) return error.InvalidHookResponse;
     if (m.eq(status.string, "idle")) {
         if (val.object.count() != 2) return error.InvalidHookResponse;
+        h.last.status = .idle;
+        h.last.failures = 0;
+        h.next_eligible_at = now;
+        try auth.write(s, ad, "tick.json", h);
         return emit(out, .{ .api = 1, .status = "idle" });
     }
+    for ([_][]const u8{ "run_key", "workspace", "prompt", "input_ref", "coordinator" }) |k| {
+        const field = val.object.get(k) orelse return error.InvalidHookResponse;
+        if (field != .string or std.mem.indexOfScalar(u8, field.string, 0) != null) return error.InvalidHookResponse;
+    }
+    const hooks = m.list(v, "hooks");
+    if (hooks.len != 1 or m.list(hooks[0], "effects").len != 1) return error.UndeclaredWorkerRequest;
     const req = try std.json.parseFromValueLeaky(review.Request, r.a, val, .{});
     if (!S.digest(req.run_key)) return error.InvalidRunKey;
-    try emit(out, try review.admit(s, i, rc, v, ad, runs, base, req, blocked));
+    const rec = try review.admit(s, i, rc, v, ad, runs, jobs, base, req, blocked);
+    h.last.status = .review_requested;
+    h.last.failures = 0;
+    h.next_eligible_at = now;
+    try auth.write(s, ad, "tick.json", h);
+    try emit(out, rec);
 }

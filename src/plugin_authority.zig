@@ -18,6 +18,7 @@ pub fn private(s: Store, parent: Dir, name: []const u8, create: bool) !Dir {
     var d = try store.sub(s.r, parent, name, create);
     errdefer d.close(s.r.io);
     if ((try d.stat(s.r.io)).permissions.toMode() & 0o777 != 0o700) return error.AuthorityNotPrivate;
+    if (create) try sync(s, parent);
     return d;
 }
 fn root(s: Store, create: bool) !Dir {
@@ -29,6 +30,7 @@ fn root(s: Store, create: bool) !Dir {
     defer d.close(s.r.io);
     for ([_][]const u8{ ".local", "state", "jeeves" }) |part| {
         const next = try store.sub(s.r, d, part, create);
+        if (create) try sync(s, d);
         d.close(s.r.io);
         d = next;
     }
@@ -47,16 +49,19 @@ pub fn read(s: Store, rc: store.Receipt) !?Grant {
     if (!s.explicit or rc.digest == null) return null;
     var dir = directory(s, rc.id, false) catch |e| if (e == error.FileNotFound) return null else return e;
     defer dir.close(s.r.io);
-    const f = m.file(s.r, dir, "grant.json") catch |e| if (e == error.FileNotFound) return null else return e;
+    const g = (try readFile(s, dir, "grant.json", Grant)) orelse return null;
+    if (g.api != 1 or g.watch_tick or !m.eq(g.home, s.home.?) or !m.eq(g.id, rc.id) or !m.eq(g.digest, rc.digest.?)) return null;
+    return g;
+}
+pub fn readFile(s: Store, dir: Dir, name: []const u8, comptime T: type) !?T {
+    const f = m.file(s.r, dir, name) catch |e| if (e == error.FileNotFound) return null else return e;
     defer f.close(s.r.io);
     var st: std.c.Stat = undefined;
-    if (std.c.fstat(f.handle, &st) != 0 or st.uid != std.c.getuid() or (try f.stat(s.r.io)).permissions.toMode() & 0o777 != 0o600) return error.UnsafeGrant;
+    if (std.c.fstat(f.handle, &st) != 0 or st.uid != std.c.getuid() or (try f.stat(s.r.io)).permissions.toMode() & 0o777 != 0o600) return error.UnsafeAuthorityFile;
     var buf: [4096]u8 = undefined;
     var reader = f.reader(s.r.io, &buf);
     const bytes = try reader.interface.allocRemaining(s.r.a, .limited(m.limit));
-    const g = try std.json.parseFromSliceLeaky(Grant, s.r.a, bytes, .{ .allocate = .alloc_always });
-    if (g.api != 1 or !m.eq(g.home, s.home.?) or !m.eq(g.id, rc.id) or !m.eq(g.digest, rc.digest.?)) return null;
-    return g;
+    return try std.json.parseFromSliceLeaky(T, s.r.a, bytes, .{ .allocate = .alloc_always });
 }
 pub fn sync(s: Store, d: Dir) !void {
     try (std.Io.File{ .handle = d.handle, .flags = .{ .nonblocking = false } }).sync(s.r.io);

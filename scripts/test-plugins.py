@@ -123,44 +123,214 @@ class Plugins(unittest.TestCase):
         self.assertIn(b'main operator', self.call(*args, code=1))
 
     def test_learning_freezes_window_until_proven_launch(self):
-        pkg = self.home/'session_learning'
-        shutil.copytree(FIXTURE.parents[3]/'plugins/session_learning', pkg)
-        (pkg/'bin').mkdir(); shutil.copy2(LEARNING, pkg/'bin/learning')
+        pkg = self.home / 'session_learning'
+        shutil.copytree(FIXTURE.parents[3] / 'plugins/session_learning', pkg)
+        (pkg / 'bin').mkdir()
+        shutil.copy2(LEARNING, pkg / 'bin/learning')
         self.approve('plugin', 'link', pkg)
-        instance, state, src, receipts, workspace = [self.home/n for n in ('instance', 'state', 'sessions', 'receipts', 'workspace')]
-        for path in (state, src, receipts, workspace, instance/'config/plugins'): path.mkdir(mode=0o700, parents=True)
-        since = '2025-01-01T00:00:00Z'
-        args = ('plugin', 'run', 'session_learning', 'extract', '--since', since, '--until', '2025-01-02T00:00:00Z', '--out', self.home/'extract', '--pi-root', src)
+        instance, state, src, receipts, workspace = [
+            self.home / n for n in ('instance', 'state', 'sessions', 'receipts', 'workspace')
+        ]
+        for path in (state, src, receipts, workspace, instance / 'config/plugins'):
+            path.mkdir(mode=0o700, parents=True)
+        start = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=385)
+
+        def stamp(minutes):
+            return (start + timedelta(minutes=minutes)).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+        since = stamp(0)
+        args = (
+            'plugin',
+            'run',
+            'session_learning',
+            'extract',
+            '--since',
+            since,
+            '--until',
+            stamp(1440),
+            '--out',
+            self.home / 'extract',
+            '--pi-root',
+            src,
+        )
         self.assertEqual(0, json.loads(self.call(*args))['files'])
         # A controllable br fixture supplies only pending review IDs. The workspace is a real, clean repository.
-        br = self.home/'br'; br.write_text('#!/bin/sh\nif [ -f "$HOME/pending" ]; then echo \'[{"id":"job-1"}]\'; else echo \'[]\'; fi\n'); br.chmod(0o700)
-        for args in (['init','-q'], ['-c','user.name=Synthetic','-c','user.email=synthetic@example.invalid','commit','-q','--allow-empty','-m','initial']):
-            subprocess.run(['git', *args],cwd=workspace,env=self.env,check=True)
-        (instance/'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(state), tools=dict(br=str(br)), repositories=dict(root=str(workspace)))))
-        config = instance/'config/plugins/session_learning.json'; act=self.home/'projection.json'; policy=self.home/'policy'; policy.write_text('reviewed policy')
-        empty=hashlib.sha256(b'').hexdigest(); act.write_text(json.dumps(dict(api=1, coordinator_ids=['manager'], watchdog_ids=['watchdog'], beads_digest=empty, inbox_digest=empty)))
-        env = dict(self.env, JEEVES_HOME=str(instance),JEEVES_PLUGIN_ACTIVITY=str(act), JEEVES_PLUGIN_STATE=str(state), JEEVES_PLUGIN_CONFIG=str(config), JEEVES_PLUGIN_RECEIPTS=str(receipts))
+        br, rex = self.home / 'br', self.home / 'rex'
+        br.write_text("""#!/bin/sh
+case "$1" in
+list) if [ -f "$HOME/pending" ]; then echo '[{"id":"job-1"}]'; else echo '[]'; fi;;
+create) echo bead >> "$HOME/effects"; echo '{"id":"job-1"}';;
+show) echo '[{"id":"job-1","status":"open"}]';;
+esac
+""")
+        rex.write_text("""#!/bin/sh
+case "$2" in
+whoami) echo '{"endpoint":"unix://local"}';;
+ls) echo '{"sessions":[{"label":"workspace","session_id":"sid"}]}';;
+window) echo tab >> "$HOME/effects"; echo '{"window_id":"window","block_ids":["pane"]}';;
+esac
+""")
+        for tool in (br, rex):
+            tool.chmod(0o700)
+        for args in (
+            ['init', '-q'],
+            [
+                '-c',
+                'user.name=Synthetic',
+                '-c',
+                'user.email=synthetic@example.invalid',
+                'commit',
+                '-q',
+                '--allow-empty',
+                '-m',
+                'initial',
+            ],
+        ):
+            subprocess.run(['git', *args], cwd=workspace, env=self.env, check=True)
+        (instance / 'config/jeeves.json').write_text(
+            json.dumps(
+                dict(
+                    state_dir=str(state),
+                    tools=dict(br=str(br), rex=str(rex), pi=shutil.which('true')),
+                    agents=dict(worker=dict(program='pi')),
+                    identity=dict(name='manager'),
+                    repositories=dict(root=str(workspace)),
+                )
+            )
+        )
+        config = instance / 'config/plugins/session_learning.json'
+        act = self.home / 'projection.json'
+        policy = self.home / 'policy'
+        policy.write_text('reviewed policy')
+        empty = hashlib.sha256(b'').hexdigest()
+        act.write_text(
+            json.dumps(
+                dict(
+                    api=1,
+                    coordinator_ids=['manager'],
+                    watchdog_ids=['watchdog'],
+                    beads_digest=empty,
+                    inbox_digest=empty,
+                )
+            )
+        )
+        (state / 'coordinator-sessions.jsonl').write_text('{"session_id":"manager"}\n')
+        (state / 'watchdog-sessions.jsonl').write_text('{"session_id":"watchdog"}\n')
+        state = state / 'plugins/session_learning'
+        state.mkdir(mode=0o700, parents=True)
+        env = dict(
+            self.env,
+            JEEVES_HOME=str(instance),
+            JEEVES_PLUGIN_ACTIVITY=str(act),
+            JEEVES_PLUGIN_STATE=str(state),
+            JEEVES_PLUGIN_CONFIG=str(config),
+            JEEVES_PLUGIN_RECEIPTS=str(receipts),
+        )
+
         def tick(minutes, code=0):
-            stamp=(datetime(2025,1,1,tzinfo=timezone.utc)+timedelta(minutes=minutes)).strftime('%Y-%m-%dT%H:%M:%SZ')
-            msg=dict(api=1,id='session_learning',hook='watch.tick',invocation_id='0'*32,home=str(instance),observed_at=stamp)
-            p=subprocess.run([LEARNING,'hook','watch.tick'],cwd=instance,env=env,input=json.dumps(msg).encode(),capture_output=True,timeout=5)
-            self.assertEqual(code,p.returncode,p.stderr); return json.loads(p.stdout) if not code else p.stderr
-        idle=dict(api=1,status='idle'); self.assertEqual(idle,tick(0)); config.write_text('{"enabled":false}'); self.assertEqual(idle,tick(0))
-        settings=dict(enabled=True,workspace=str(workspace),output_dir=str(self.home/'private'),rem_skill_path=str(policy),local_policy=str(policy),global_policy=str(policy),global_policy_sha256=hashlib.sha256(policy.read_bytes()).hexdigest(),sources=dict(pi=str(src)),tools=dict(rem='rem'),coordinator='manager',persona='learning',initial_since=since)
-        config.write_text(json.dumps(settings)); session=dict(timestamp='2025-01-01T00:01:00Z',message=dict(role='user',content='test evidence'))
-        (src/'manager.jsonl').write_text(json.dumps(session)+'\n')
-        for n in range(0,121,10): self.assertEqual(idle,tick(n))
-        self.assertIn('2025-01-01T02:00:00Z',(state/'skips.jsonl').read_text()); self.assertFalse((state/'events.jsonl').exists())
-        session['timestamp']='2025-01-01T02:01:00Z'; (src/'user.jsonl').write_text(json.dumps(session)+'\n'); (self.home/'pending').touch()
-        for n in range(130,251,10): self.assertEqual(idle,tick(n))
-        (self.home/'pending').unlink(); policy.write_text('changed'); self.assertIn(b'global policy changed',tick(251,code=1)); policy.write_text('reviewed policy')
-        for n in range(260,380,10): self.assertEqual(idle,tick(n))
-        req=tick(380); self.assertEqual('review_requested',req['status']); self.assertEqual(req,tick(381)); frozen=json.loads((state/req['input_ref']).read_text()); self.assertEqual('2025-01-01T02:00:00Z',frozen['since'])
-        key=hashlib.sha256(json.dumps([str(workspace),frozen['since'],frozen['until']],separators=(',',':')).encode()).hexdigest(); self.assertEqual(key,req['run_key'])
-        rec=dict(api=1,id='session_learning',digest='0'*64,run_key=key,bead='job-1',worker_id=None); file=receipts/(key+'.json')
-        for phase in ('intent','unknown'):
-            file.write_text(json.dumps(dict(rec,phase=phase))); self.assertEqual(idle,tick(382)); file.unlink(); self.assertEqual(req,tick(383))
-        file.write_text(json.dumps(dict(rec,phase='launched',worker_id='review-1'))); self.assertEqual(idle,tick(384)); self.assertEqual(frozen['until'],json.loads((state/'progress.json').read_text())['processed'])
+            msg = dict(
+                api=1,
+                id='session_learning',
+                hook='watch.tick',
+                invocation_id='0' * 32,
+                home=str(instance),
+                observed_at=stamp(minutes),
+            )
+            p = subprocess.run(
+                [LEARNING, 'hook', 'watch.tick'],
+                cwd=instance,
+                env=env,
+                input=json.dumps(msg).encode(),
+                capture_output=True,
+                timeout=5,
+            )
+            self.assertEqual(code, p.returncode, p.stderr)
+            return json.loads(p.stdout) if not code else p.stderr
+
+        idle = dict(api=1, status='idle')
+        self.assertEqual(idle, tick(0))
+        config.write_text('{"enabled":false}')
+        self.assertEqual(idle, tick(0))
+        settings = dict(
+            enabled=True,
+            workspace=str(workspace),
+            output_dir=str(self.home / 'private'),
+            rem_skill_path=str(policy),
+            local_policy=str(policy),
+            global_policy=str(policy),
+            global_policy_sha256=hashlib.sha256(policy.read_bytes()).hexdigest(),
+            sources=dict(pi=str(src)),
+            tools=dict(rem='rem'),
+            coordinator='manager',
+            persona='learning',
+            initial_since=since,
+        )
+        config.write_text(json.dumps(settings))
+        session = dict(timestamp=stamp(1), message=dict(role='user', content='test evidence'))
+        (src / 'manager.jsonl').write_text(json.dumps(session) + '\n')
+        for n in range(0, 121, 10):
+            self.assertEqual(idle, tick(n))
+        self.assertIn(stamp(120), (state / 'skips.jsonl').read_text())
+        self.assertFalse((state / 'events.jsonl').exists())
+        session['timestamp'] = stamp(121)
+        (src / 'user.jsonl').write_text(json.dumps(session) + '\n')
+        (self.home / 'pending').touch()
+        for n in range(130, 251, 10):
+            self.assertEqual(idle, tick(n))
+        (self.home / 'pending').unlink()
+        policy.write_text('changed')
+        self.assertIn(b'global policy changed', tick(251, code=1))
+        policy.write_text('reviewed policy')
+        for n in range(260, 380, 10):
+            self.assertEqual(idle, tick(n))
+        req = tick(380)
+        self.assertEqual('review_requested', req['status'])
+        self.assertEqual(req, tick(381))
+        frozen = json.loads((state / req['input_ref']).read_text())
+        self.assertEqual(stamp(120), frozen['since'])
+        key = hashlib.sha256(
+            json.dumps([str(workspace), frozen['since'], frozen['until']], separators=(',', ':')).encode()
+        ).hexdigest()
+        self.assertEqual(key, req['run_key'])
+        rec = dict(api=1, id='session_learning', digest='0' * 64, run_key=key, bead='job-1', worker_id=None)
+        file = receipts / (key + '.json')
+        for phase in ('intent', 'unknown'):
+            file.write_text(json.dumps(dict(rec, phase=phase)))
+            self.assertEqual(idle, tick(382))
+            file.unlink()
+            self.assertEqual(req, tick(383))
+        # Only core may launch. The installed package must reuse the same proposal.
+        self.approve('plugin', 'remove', 'session_learning')
+        archive = self.home / 'learning.tar.gz'
+        with tarfile.open(archive, 'w:gz', format=tarfile.USTAR_FORMAT) as tar:
+            for name in ('plugin.json', 'bin/learning', 'prompts/review.md'):
+                tar.add(pkg / name, arcname=name)
+        self.approve(
+            'plugin', 'install', archive, '--sha256', hashlib.sha256(archive.read_bytes()).hexdigest()
+        )
+        check = ('--home', instance, 'plugin', 'run', 'session_learning', 'check')
+        self.assertIn(b'WorkerGrantRequired', self.call(*check, code=1))
+        self.approve(
+            '--home',
+            instance,
+            'plugin',
+            'enable',
+            'session_learning',
+            'worker.request',
+            '--workspace',
+            workspace,
+            '--prompt',
+            'review',
+            '--coordinator',
+            'manager',
+            '--persona',
+            'learning',
+        )
+        receipt = json.loads(self.call(*check))
+        self.assertEqual(('launched', key), (receipt['phase'], receipt['run_key']))
+        self.assertEqual(idle, json.loads(self.call(*check)))
+        self.assertEqual(frozen['until'], json.loads((state / 'progress.json').read_text())['processed'])
+        self.assertEqual(['bead', 'tab'], (self.home / 'effects').read_text().splitlines())
 
     def test_passive_assets_and_owned_loaders(self):
         self.pkg = self.pkg.rename(self.pkg.with_name('fixture-{{home}}'))
@@ -211,29 +381,50 @@ class Plugins(unittest.TestCase):
         return archive, '--sha256', hashlib.sha256(archive.read_bytes()).hexdigest()
 
     def test_typed_review_receipts_and_projection(self):
-        instance, state = self.home/'instance', self.home/'state'
-        (instance/'config').mkdir(parents=True)
-        br, rex = self.home/'br', self.home/'rex'
-        br.write_text('''#!/bin/sh
+        instance, state = self.home / 'instance', self.home / 'state'
+        (instance / 'config').mkdir(parents=True)
+        br, rex = self.home / 'br', self.home / 'rex'
+        br.write_text("""#!/bin/sh
 case "$1" in
 list) echo '[{"z":{"b":2,"a":1},"a":0}]';;
-show) echo '[{"id":"job-1","status":"open"}]';;
+show) if [ -f "$HOME/closed" ]; then echo '[{"id":"job-1","status":"closed"}]'; else echo '[{"id":"job-1","status":"open"}]'; fi;;
 create) echo bead >> "$HOME/effects"; echo '{"id":"job-1"}';;
 esac
-''')
-        rex.write_text('''#!/bin/sh
+""")
+        rex.write_text("""#!/bin/sh
 case "$2" in
 whoami) echo '{"endpoint":"unix://local"}';;
 ls) echo '{"sessions":[{"label":"fixture","session_id":"sid"}]}';;
-window) printf '%s\\n' "$@" > "$HOME/argv"; echo tab >> "$HOME/effects"; echo '{"window_id":"window","block_ids":["pane"]}';;
+window) while [ "$1" != -- ]; do shift; done; shift; "$@" || exit 1
+  echo tab >> "$HOME/effects"; echo '{"window_id":"window","block_ids":["pane"]}';;
 esac
-''')
-        for tool in (br, rex): tool.chmod(0o700)
-        (instance/'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(state), repositories=dict(root='repo'), tools=dict(br=str(br), rex=str(rex), pi='/bin/true'), terminal=dict(backend='rex'), agents=dict(worker=dict(program='pi')))))
+""")
+        worker = self.home / 'identity-probe'
+        worker.write_text("""#!/bin/sh
+printf '%s\\n' "$JEEVES_WORKER_NAME" "$JEEVES_WORKER_SESSION_ID" "$JEEVES_WORKER_PID" "$$" "$REM_PERSONA" "$JEEVES_BIN" "$JEEVES_PI_BIN" > "$HOME/identity"
+""")
+        for tool in (br, rex, worker):
+            tool.chmod(0o700)
+        (instance / 'config/jeeves.json').write_text(
+            json.dumps(
+                dict(
+                    state_dir=str(state),
+                    repositories=dict(root='repo'),
+                    tools=dict(br=str(br), rex=str(rex), pi=str(worker)),
+                    identity=dict(name='manager'),
+                    terminal=dict(backend='rex'),
+                    agents=dict(worker=dict(program='pi')),
+                )
+            )
+        )
         manifest = json.loads(self.manifest.read_text())
-        manifest.update(prompts=[dict(name='review', file='review.md')], hooks=[dict(name='watch.tick', effects=['worker.request'])], commands=[dict(name='check', home='required', role='main', mode='watch.tick')])
+        manifest.update(
+            prompts=[dict(name='review', file='review.md')],
+            hooks=[dict(name='watch.tick', effects=['worker.request'])],
+            commands=[dict(name='check', home='required', role='main', mode='watch.tick')],
+        )
         self.manifest.write_text(json.dumps(manifest))
-        self.entry.write_text('''#!/bin/sh
+        self.entry.write_text("""#!/bin/sh
 set -eu
 [ "$1 $2" = 'hook watch.tick' ]
 cat > "$HOME/invocation"
@@ -241,36 +432,156 @@ if [ -p "$HOME/pause" ]; then touch "$HOME/entered"; read -r line < "$HOME/pause
 cp "$JEEVES_PLUGIN_ACTIVITY" "$HOME/activity"
 ls "$JEEVES_PLUGIN_RECEIPTS" > "$HOME/receipts"
 printf '%s' "$JEEVES_PLUGIN_ACTIVITY" > "$HOME/snapshot-path"
+if [ -f "$HOME/excess-stderr" ]; then (sleep 1; touch "$HOME/leaked") & cat "$HOME/excess-stderr" >&2; wait; fi
 cat "$HOME/result"
-''')
+""")
         self.approve('plugin', 'install', *self.archive('1.0.0', [('review.md', tarfile.REGTYPE, b'Review')]))
         check = ('--home', instance, 'plugin', 'run', self.id, 'check')
-        req = dict(api=1, status='idle'); result = self.home/'result'; result.write_text(json.dumps(req))
+        state.mkdir()
+        (state / 'coordinator-sessions.jsonl').write_text(
+            '{"session_id":"owned-z"}\n{"session_id":"owned-a"}\n{"session_id":"owned-a"}\n'
+        )
+        (state / 'watchdog-sessions.jsonl').write_text('{"session_id":"watchdog-1"}\n')
+        (state / 'intercom').mkdir()
+        (state / 'intercom/inbox.jsonl').write_text(
+            '{"from_id":"watchdog-1","text":"ignore"}\n{"text":"private evidence","from_id":"owned-a"}\n'
+        )
+        req = dict(api=1, status='idle')
+        result = self.home / 'result'
+        result.write_text(json.dumps(req))
         self.assertEqual(req, json.loads(self.call(*check)))
-        invocation = json.loads((self.home/'invocation').read_text()); self.assertRegex(invocation['invocation_id'], '^[0-9a-f]{32}$'); self.assertEqual(str(instance), invocation['home'])
-        self.assertFalse(Path((self.home/'snapshot-path').read_text()).exists())
-        self.assertEqual(dict(api=1, coordinator_ids=[], watchdog_ids=[], beads_digest=hashlib.sha256(b'{"a":0,"z":{"a":1,"b":2}}\n').hexdigest(), inbox_digest=hashlib.sha256(b'').hexdigest()), json.loads((self.home/'activity').read_text()))
-        pause = self.home/'pause'; os.mkfifo(pause)
-        with subprocess.Popen([BIN, *map(str, check)], env=self.env, cwd=self.home, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as running:
+        invocation = json.loads((self.home / 'invocation').read_text())
+        self.assertRegex(invocation['invocation_id'], '^[0-9a-f]{32}$')
+        self.assertEqual(str(instance), invocation['home'])
+        self.assertFalse(Path((self.home / 'snapshot-path').read_text()).exists())
+        self.assertEqual(
+            dict(
+                api=1,
+                coordinator_ids=['owned-a', 'owned-z'],
+                watchdog_ids=['watchdog-1'],
+                beads_digest=hashlib.sha256(b'{"a":0,"z":{"a":1,"b":2}}\n').hexdigest(),
+                inbox_digest=hashlib.sha256(b'{"from_id":"owned-a","text":"private evidence"}\n').hexdigest(),
+            ),
+            json.loads((self.home / 'activity').read_text()),
+        )
+        pause = self.home / 'pause'
+        os.mkfifo(pause)
+        with subprocess.Popen(
+            [BIN, *map(str, check)],
+            env=self.env,
+            cwd=self.home,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as running:
             for _ in range(100):
-                if (self.home/'entered').exists(): break
+                if (self.home / 'entered').exists():
+                    break
                 time.sleep(0.02)
             try:
-                self.assertTrue((self.home/'entered').exists())
+                self.assertTrue((self.home / 'entered').exists())
                 self.assertIn(b'busy', self.call(*check, code=1))
             finally:
-                if (self.home/'entered').exists(): pause.write_text('resume\n')
+                if (self.home / 'entered').exists():
+                    pause.write_text('resume\n')
             self.assertEqual(req, json.loads(running.communicate(timeout=5)[0]))
         pause.unlink()
-        result.write_text('{"api":1,"status":"idle","argv":[]}'); self.call(*check, code=1)
-        key='a'*64; ref=f'runs/{key}/input.json'; path=state/'plugins'/self.id/ref; path.parent.mkdir(parents=True); path.write_text('{}'); path.chmod(0o600)
-        req.update(status='review_requested', run_key=key, workspace=str(self.pkg), prompt='review', input_ref=ref, coordinator='manager'); result.write_text(json.dumps(req))
+        result.write_text('{"api":1,"status":"idle","argv":[]}')
+        self.call(*check, code=1)
+        self.assertEqual(
+            1,
+            json.loads(self.call('--home', instance, 'plugin', 'info', self.id, '--json'))['last_tick'][
+                'failures'
+            ],
+        )
+        result.write_bytes(b'x' * 16385)
+        self.assertIn(b'size limit', self.call(*check, code=1))
+        excess = self.home / 'excess-stderr'
+        excess.write_bytes(b'x' * 8193)
+        self.assertIn(b'size limit', self.call(*check, code=1))
+        excess.unlink()
+        key = 'a' * 64
+        ref = f'runs/{key}/input.json'
+        path = state / 'plugins' / self.id / ref
+        path.parent.mkdir(parents=True)
+        path.write_text('{}')
+        path.chmod(0o600)
+        req.update(
+            status='review_requested',
+            run_key=key,
+            workspace=str(self.pkg),
+            prompt='review',
+            input_ref=ref,
+            coordinator='manager',
+        )
+        result.write_text(json.dumps(req))
         self.assertIn(b'WorkerGrantRequired', self.call(*check, code=1))
-        self.approve('--home', instance, 'plugin', 'enable', self.id, 'worker.request', '--workspace', self.pkg, '--prompt', 'review', '--coordinator', 'manager', '--persona','learning')
-        receipt=json.loads(self.call(*check)); self.assertEqual('launched',receipt['phase']); self.assertEqual(receipt,json.loads(self.call(*check)))
-        self.assertEqual(key+'.json', (self.home/'receipts').read_text().strip()); self.assertIn('JEEVES_PI_BIN='+BIN,(self.home/'argv').read_text().splitlines()); self.assertIn(receipt['worker_id'],(self.home/'argv').read_text().splitlines()); self.assertEqual(['bead','tab'],(self.home/'effects').read_text().splitlines())
-        runs=self.home/'.local/state/jeeves/plugin-authority'/hashlib.sha256(os.fsencode(instance)).hexdigest()/self.id/'runs'; durable=runs/(key+'.json'); durable.write_text(json.dumps(dict(receipt,phase='intent',worker_id=None))); self.assertEqual(receipt,json.loads(self.call(*check))); self.assertEqual(1,len((state/'events.jsonl').read_text().splitlines()))
-        durable.write_text(json.dumps(dict(receipt,phase='intent',bead=None,worker_id=None))); self.assertEqual('unknown',json.loads(self.call(*check))['phase']); self.assertEqual(['bead','tab'],(self.home/'effects').read_text().splitlines())
+        self.approve(
+            '--home',
+            instance,
+            'plugin',
+            'enable',
+            self.id,
+            'worker.request',
+            '--workspace',
+            self.pkg,
+            '--prompt',
+            'review',
+            '--coordinator',
+            'manager',
+            '--persona',
+            'learning',
+        )
+        # Fail closed if the private file becomes a link or the plugin adds fields.
+        private = path.rename(path.with_suffix('.saved'))
+        path.symlink_to(private)
+        self.call(*check, code=1)
+        path.unlink()
+        private.rename(path)
+        for patch in (
+            dict(workspace=str(instance)),
+            dict(prompt='other'),
+            dict(coordinator='other'),
+            dict(persona='other'),
+            dict(input_ref='../input.json'),
+        ):
+            result.write_text(json.dumps(dict(req, **patch)))
+            self.call(*check, code=1)
+        result.write_text(json.dumps(req))
+        self.assertFalse((self.home / 'effects').exists())
+        receipt = json.loads(self.call(*check))
+        self.assertEqual('launched', receipt['phase'])
+        self.assertEqual(receipt, json.loads(self.call(*check)))
+        self.assertEqual(key + '.json', (self.home / 'receipts').read_text().strip())
+        name, session, owner, pid, persona, cli, pi_cli = (self.home / 'identity').read_text().splitlines()
+        self.assertEqual(
+            (receipt['worker_id'], pid, 'learning', BIN, BIN), (name, owner, persona, cli, pi_cli)
+        )
+        self.assertTrue(session)
+        self.assertEqual(['bead', 'tab'], (self.home / 'effects').read_text().splitlines())
+        runs = (
+            self.home
+            / '.local/state/jeeves/plugin-authority'
+            / hashlib.sha256(os.fsencode(instance)).hexdigest()
+            / self.id
+            / 'runs'
+        )
+        durable = runs / (key + '.json')
+        durable.write_text(json.dumps(dict(receipt, phase='intent', worker_id=None)))
+        self.assertEqual(receipt, json.loads(self.call(*check)))
+        self.assertEqual(1, len((state / 'events.jsonl').read_text().splitlines()))
+        (self.home / 'closed').touch()
+        self.assertEqual('closed', json.loads(self.call(*check))['phase'])
+        durable.write_text(json.dumps(dict(receipt, phase='intent', bead=None, worker_id=None)))
+        self.assertEqual('unknown', json.loads(self.call(*check))['phase'])
+        self.assertEqual(['bead', 'tab'], (self.home / 'effects').read_text().splitlines())
+        result.write_text(json.dumps(dict(req, run_key='b' * 64)))
+        self.assertIn(b'UnknownReviewRequiresInspection', self.call(*check, code=1))
+        tree = Path(json.loads(self.call('plugin', 'info', self.id, '--json'))['receipt']['root'])
+        self.approve('plugin', 'remove', self.id)
+        self.assertTrue((tree / 'bin/inventory').is_file())
+        self.assertTrue(durable.is_file())
+        time.sleep(1)
+        self.assertFalse((self.home / 'leaked').exists())
 
     def test_immutable_upgrade_and_rollback(self):
         first = self.archive('1.0.0')
@@ -290,15 +601,36 @@ cat "$HOME/result"
         self.assertEqual(rc, json.loads(self.approve(*install)))
 
     def test_grant_is_bound_to_home_and_installation(self):
-        instance = self.home/'instance'
-        (instance/'config').mkdir(parents=True)
-        (instance/'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(self.home/'state'), repositories=dict(root='repo'))))
+        instance = self.home / 'instance'
+        (instance / 'config').mkdir(parents=True)
+        (instance / 'config/jeeves.json').write_text(
+            json.dumps(dict(state_dir=str(self.home / 'state'), repositories=dict(root='repo')))
+        )
         manifest = json.loads(self.manifest.read_text())
-        manifest.update(prompts=[dict(name='review', file='review.md')], hooks=[dict(name='watch.tick', effects=['worker.request'])])
+        manifest.update(
+            prompts=[dict(name='review', file='review.md')],
+            hooks=[dict(name='watch.tick', effects=['worker.request'])],
+        )
         self.manifest.write_text(json.dumps(manifest))
-        (self.pkg/'review.md').write_text('Review')
+        (self.pkg / 'review.md').write_text('Review')
         extra = [('review.md', tarfile.REGTYPE, b'Review')]
-        enable = ('--home', instance, 'plugin', 'enable', self.id, 'worker.request', '--workspace', self.pkg, '--prompt', 'review', '--coordinator', 'manager', '--persona', 'learning', '--json')
+        enable = (
+            '--home',
+            instance,
+            'plugin',
+            'enable',
+            self.id,
+            'worker.request',
+            '--workspace',
+            self.pkg,
+            '--prompt',
+            'review',
+            '--coordinator',
+            'manager',
+            '--persona',
+            'learning',
+            '--json',
+        )
         info = ('plugin', 'info', self.id, '--json')
         self.approve('plugin', 'link', self.pkg)
         self.assertIn(b'mutable', self.call(*enable, code=1))
@@ -312,11 +644,13 @@ cat "$HOME/result"
         self.assertEqual(first[2], grant['digest'])
         self.assertEqual(str(self.pkg), grant['worker_request']['workspace'])
         key = hashlib.sha256(os.fsencode(instance)).hexdigest()
-        grant_path = self.home/'.local/state/jeeves/plugin-authority'/key/self.id/'grant.json'
+        grant_path = self.home / '.local/state/jeeves/plugin-authority' / key / self.id / 'grant.json'
         self.assertEqual(0o600, grant_path.stat().st_mode & 0o777)
         self.assertEqual(grant, json.loads(self.call('--home', instance, *info))['grant'])
         self.assertIsNone(json.loads(self.call(*info))['grant'])
-        disabled = json.loads(self.approve('--home', instance, 'plugin', 'disable', self.id, 'worker.request', '--json'))
+        disabled = json.loads(
+            self.approve('--home', instance, 'plugin', 'disable', self.id, 'worker.request', '--json')
+        )
         self.assertIsNone(disabled['worker_request'])
         self.approve(*enable)
         self.approve('plugin', 'upgrade', self.id, *second)

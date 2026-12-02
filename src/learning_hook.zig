@@ -39,18 +39,21 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
     if (t.api != 1 or !eq(t.home, home) or !eq(t.id, "session_learning") or !eq(t.hook, "watch.tick") or t.invocation_id.len != 32) return error.InvalidTick;
     for (t.invocation_id) |c| if (!std.ascii.isHex(c) or std.ascii.isUpper(c)) return error.InvalidTick;
     const now: i64 = @intCast(@divFloor(try @import("rfc3339.zig").timestamp(t.observed_at), 1000000000));
+    if (!eq(t.observed_at, try @import("rfc3339.zig").formatTime(r, now))) return error.InvalidTickTime;
     const base = try env(r, "JEEVES_PLUGIN_STATE");
     const progress = try r.path(&.{ base, "progress.json" });
     const clock_path = try r.path(&.{ base, "activity.json" });
     errdefer Dir.cwd().deleteFile(r.io, clock_path) catch {};
     var p: Progress = if (try r.read(progress)) |b| try json(r, Progress, b) else .{};
     if (p.frozen) |f| {
-        if (!@import("plugin_store.zig").digest(f.run_key)) return error.InvalidFrozenWindow;
+        const key = @import("skills.zig").hash(try std.json.Stringify.valueAlloc(r.a, .{ f.workspace, f.since, f.until }, .{}));
+        if (!eq(&key, f.run_key)) return error.InvalidFrozenWindow;
         if (try r.read(try r.path(&.{ try env(r, "JEEVES_PLUGIN_RECEIPTS"), try std.mem.concat(r.a, u8, &.{ f.run_key, ".json" }) }))) |b| {
             const receipt = try json(r, @import("plugin_review.zig").Receipt, b);
             if (receipt.api != 1 or !eq(receipt.run_key, f.run_key) or !eq(receipt.id, t.id)) return error.InvalidRunReceipt;
             switch (receipt.phase) {
                 .launched, .closed => {
+                    if (receipt.worker_id == null or receipt.bead == null or receipt.worker_id.?.len == 0 or receipt.bead.?.len == 0) return error.InvalidRunReceipt;
                     p.processed = f.until;
                     p.frozen = null;
                     try state.atomicJSON(r, progress, p);
@@ -89,7 +92,7 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
         if (gap >= 0 and gap <= @min(900, (i.config.watch.interval_seconds orelse 600) * 1.5 + 1) and eq(old.fingerprint, digest)) obs.quiet_since = old.quiet_since;
     }
     try state.atomicJSON(r, clock_path, obs);
-    if ((try @import("tasks.zig").br(i, &.{ "list", "--label", "job:session_learning", "--deferred", "--limit", "0" })).len != 0) return idle(out);
+    if ((try @import("tasks.zig").br(i, &.{ "list", "--label-any", "job:session_learning", "--label-any", "job:session-learning", "--deferred", "--limit", "0" })).len != 0) return idle(out);
     if (p.frozen) |f| {
         if (!eq(f.config_hash, &settings)) return error.FrozenConfigurationChanged;
         if (now - obs.quiet_since < 7200) return idle(out);
@@ -97,9 +100,11 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
         return request(r, out, f);
     }
     if (now - obs.quiet_since < 7200 or (p.consumed != null and eq(p.consumed.?, digest))) return idle(out);
-    const since = p.processed orelse c.initial_since;
+    const ns = try @import("rfc3339.zig").timestamp(p.processed orelse c.initial_since);
+    if (@mod(ns, 1000000000) != 0) return r.fail("session_learning requires an initial_since at whole seconds", .{});
+    if (ns >= @as(i128, now) * 1000000000) return idle(out);
+    const since = try @import("rfc3339.zig").formatTime(r, @intCast(@divExact(ns, 1000000000)));
     const until = t.observed_at;
-    if (try @import("rfc3339.zig").timestamp(since) >= @as(i128, now) * 1000000000) return idle(out);
     try learning.preflight(i, c);
     var excluded = [_][]const u8{c.workspace};
     const counts = try extract.inventory(r, .{ .since = since, .until = until, .pi_root = c.sources.pi, .claude_root = c.sources.claude, .claude_live = c.sources.claude_live, .agy_root = c.sources.agy, .exclude_cwd = &excluded, .exclude_sessions = exclude_sessions });
@@ -112,7 +117,14 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
     }
     const key = @import("skills.zig").hash(try std.json.Stringify.valueAlloc(r.a, .{ c.workspace, since, until }, .{}));
     const root = try r.path(&.{ base, "runs", &key });
-    try extract.privateDir(r, root);
+    var private = try Dir.cwd().openDir(r.io, base, .{ .follow_symlinks = false });
+    defer private.close(r.io);
+    for ([_][]const u8{ "runs", &key }) |component| {
+        const child = try @import("plugin_store.zig").sub(r, private, component, true);
+        private.close(r.io);
+        private = child;
+        if ((try private.stat(r.io)).permissions.toMode() & 0o077 != 0) return error.UnsafeRunDirectory;
+    }
     try state.atomicJSON(r, try r.path(&.{ root, "input.json" }), .{ .id = &key, .since = since, .until = until, .cwd = c.workspace, .sources = c.sources, .exclude_sessions = exclude_sessions, .out = try r.path(&.{ c.output_dir, &key }), .report_dir = try r.path(&.{ c.workspace, ".agents/plans", try std.mem.concat(r.a, u8, &.{ "session-learning-", &key }) }), .rem_skill_path = c.rem_skill_path, .rem = c.tools.rem });
     p.frozen = .{ .run_key = &key, .since = since, .until = until, .workspace = c.workspace, .coordinator = c.coordinator, .config_hash = &settings };
     try state.atomicJSON(r, progress, p);

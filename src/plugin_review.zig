@@ -17,14 +17,8 @@ fn filename(s: S, key: []const u8) ![]const u8 {
     return std.mem.concat(s.r.a, u8, &.{ key, ".json" });
 }
 fn load(s: S, runs: Dir, id: []const u8, key: []const u8) !?Receipt {
-    const name = try filename(s, key);
-    const f = m.file(s.r, runs, name) catch |e| if (e == error.FileNotFound) return null else return e;
-    defer f.close(s.r.io);
-    var st: std.c.Stat = undefined;
-    if (std.c.fstat(f.handle, &st) != 0 or st.uid != std.c.getuid() or (try f.stat(s.r.io)).permissions.toMode() & 0o777 != 0o600) return error.UnsafeRunReceipt;
-    var buf: [4096]u8 = undefined;
-    var reader = f.reader(s.r.io, &buf);
-    const rec = try std.json.parseFromSliceLeaky(Receipt, s.r.a, try reader.interface.allocRemaining(s.r.a, .limited(m.limit)), .{ .allocate = .alloc_always });
+    const rec = (try auth.readFile(s, runs, try filename(s, key), Receipt)) orelse return null;
+    if ((rec.phase == .launched or rec.phase == .closed) and (rec.worker_id == null or rec.bead == null)) return error.InvalidRunReceipt;
     if (rec.api != 1 or !store.digest(rec.digest) or !eq(id, rec.id) or !eq(key, rec.run_key)) return error.InvalidRunReceipt;
     return rec;
 }
@@ -35,13 +29,35 @@ fn workerName(s: S, rec: Receipt) ![]const u8 {
 fn persist(s: S, runs: Dir, rec: Receipt) !void {
     try auth.write(s, runs, try filename(s, rec.run_key), rec);
 }
-fn reconcile(s: S, i: Instance, runs: Dir, rec: *Receipt) !void {
+const Job = struct { state: []const u8, br: []const u8, events: []const u8, coordinator: []const u8, workspace: []const u8, notified: bool = false };
+fn coordinatorEvents(i: Instance, name: []const u8) ![]const u8 {
+    if (eq(name, i.main_name)) return i.state("events.jsonl");
+    const prefix = try std.mem.concat(i.r.a, u8, &.{ i.main_name, "-" });
+    if (!std.mem.startsWith(u8, name, prefix)) return error.UnknownReviewCoordinator;
+    const deputy = name[prefix.len..];
+    try @import("instance.zig").validDeputy(i.r, deputy);
+    const dir = try i.r.path(&.{ i.base_state, "deputies", deputy });
+    if ((try Dir.cwd().statFile(i.r.io, dir, .{ .follow_symlinks = false })).kind != .directory) return error.UnknownReviewCoordinator;
+    return i.r.path(&.{ dir, "events.jsonl" });
+}
+fn reconcile(s: S, instance: Instance, runs: Dir, jobs: Dir, rec: *Receipt) !void {
+    if (rec.phase == .closed) return;
+    const key = try filename(s, rec.run_key);
+    var job = (try auth.readFile(s, jobs, key, Job)) orelse {
+        if (rec.phase != .unknown) {
+            rec.phase = .unknown;
+            try persist(s, runs, rec.*);
+        }
+        return;
+    };
+    var i = instance;
+    i.base_state = job.state;
     if (rec.phase == .intent or rec.phase == .unknown) {
         const name = try workerName(s, rec.*);
         const prior = rec.phase;
         rec.phase = .unknown;
         if (rec.bead) |bead| for (try workers.loadAll(i)) |w| {
-            if (eq(w.name, name) and eq(w.task_id, bead) and w.window_id.len > 0 and w.block_id.len > 0 and w.agent_session_id.len > 0) {
+            if (eq(w.name, name) and eq(w.task_id, bead) and eq(w.coordinator, job.coordinator) and eq(w.cwd, job.workspace) and w.session_id.len != 0 and w.window_id.len > 0 and w.block_id.len > 0 and w.agent_session_id.len > 0) {
                 rec.worker_id = w.name;
                 rec.phase = .launched;
                 break;
@@ -50,8 +66,8 @@ fn reconcile(s: S, i: Instance, runs: Dir, rec: *Receipt) !void {
         if (prior != rec.phase) try persist(s, runs, rec.*);
     }
     if (rec.phase == .launched) {
-        try notify(s, i, rec.*);
-        const issues = try i.r.json(std.json.Value, try i.command(i.config.tools.br, &.{ "show", rec.bead orelse return error.InvalidRunReceipt, "--json" }));
+        try notify(s, jobs, &job, rec.*);
+        const issues = try i.r.json(std.json.Value, try i.command(job.br, &.{ "show", rec.bead orelse return error.InvalidRunReceipt, "--json" }));
         const issue = if (issues == .array and issues.array.items.len == 1) issues.array.items[0] else issues;
         const t = @import("transcript.zig");
         if (eq(t.string(t.field(issue, "id")), rec.bead.?) and eq(t.string(t.field(issue, "status")), "closed")) {
@@ -60,25 +76,35 @@ fn reconcile(s: S, i: Instance, runs: Dir, rec: *Receipt) !void {
         }
     }
 }
-fn notify(s: S, i: Instance, rec: Receipt) !void {
-    const path = try i.state("events.jsonl");
-    if (try i.r.read(path)) |bytes| {
+fn notify(s: S, jobs: Dir, job: *Job, rec: Receipt) !void {
+    if (job.notified) return;
+    const path = job.events;
+    var seen = false;
+    if (try s.r.read(path)) |bytes| {
         var iter = std.mem.tokenizeScalar(u8, bytes, '\n');
         while (iter.next()) |line| {
             const t = @import("transcript.zig");
-            const event = try i.r.json(std.json.Value, line);
-            if (eq(t.string(t.field(event, "event")), "plugin-review-launched") and eq(t.string(t.field(event, "id")), rec.id) and eq(t.string(t.field(event, "run_key")), rec.run_key)) return;
+            const event = try s.r.json(std.json.Value, line);
+            if (eq(t.string(t.field(event, "event")), "plugin-review-launched") and eq(t.string(t.field(event, "id")), rec.id) and eq(t.string(t.field(event, "run_key")), rec.run_key)) {
+                seen = true;
+                break;
+            }
         }
     }
-    try state.appendJSON(s.r, path, .{ .event = "plugin-review-launched", .id = rec.id, .run_key = rec.run_key, .bead = rec.bead, .worker_id = rec.worker_id });
+    if (!seen) try state.appendJSON(s.r, path, .{ .event = "plugin-review-launched", .coordinator = job.coordinator, .id = rec.id, .run_key = rec.run_key, .bead = rec.bead, .worker_id = rec.worker_id });
+    const file = try Dir.cwd().openFile(s.r.io, path, .{ .mode = .read_write, .follow_symlinks = false });
+    defer file.close(s.r.io);
+    try file.sync(s.r.io);
+    job.notified = true;
+    try auth.write(s, jobs, try filename(s, rec.run_key), job.*);
 }
-pub fn snapshot(s: S, i: Instance, runs: Dir, id: []const u8, dest: Dir) !bool {
+pub fn snapshot(s: S, i: Instance, runs: Dir, jobs: Dir, id: []const u8, dest: Dir) !bool {
     var blocked = false;
     var it = runs.iterate();
     while (try it.next(s.r.io)) |e| {
         if (e.kind != .file or !std.mem.endsWith(u8, e.name, ".json")) return error.InvalidRunReceipt;
         var rec = (try load(s, runs, id, e.name[0 .. e.name.len - 5])) orelse return error.InvalidRunReceipt;
-        try reconcile(s, i, runs, &rec);
+        try reconcile(s, i, runs, jobs, &rec);
         blocked = blocked or rec.phase == .unknown or rec.phase == .intent;
         const name = try filename(s, rec.run_key);
         const f = try dest.createFile(s.r.io, name, .{ .exclusive = true, .permissions = .fromMode(0o400) });
@@ -87,11 +113,13 @@ pub fn snapshot(s: S, i: Instance, runs: Dir, id: []const u8, dest: Dir) !bool {
     }
     return blocked;
 }
-pub fn workerSettings(i: Instance) ![]const u8 {
-    const agents = @import("agents.zig");
-    return std.json.Stringify.valueAlloc(i.r.a, .{ .agent = agents.selected(i.config.agents.worker), .executable = agents.executable(i.config, i.config.agents.worker.program), .tools = i.config.tools }, .{});
+pub fn approval(i: Instance, g: auth.Grant) ![64]u8 {
+    const config = try i.r.path(&.{ i.root, "config/plugins", try std.mem.concat(i.r.a, u8, &.{ g.id, ".json" }) });
+    const bytes = try i.r.read(config);
+    const hash = @import("skills.zig").hash;
+    return hash(try std.json.Stringify.valueAlloc(i.r.a, .{ .grant = g, .agent = @import("agents.zig").selected(i.config.agents.worker), .tools = i.config.tools, .terminal = i.config.terminal, .state = i.base_state, .identity = i.main_name, .config = if (bytes) |b| @as(?[64]u8, hash(b)) else null }, .{}));
 }
-pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, authdir: Dir, runs: Dir, base: []const u8, req: Request, blocked: bool) !Receipt {
+pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, authdir: Dir, runs: Dir, jobs: Dir, base: []const u8, req: Request, blocked: bool) !Receipt {
     const r = s.r;
     const lock = try s.lock(rc.id);
     defer lock.close(r.io);
@@ -103,7 +131,12 @@ pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, authdir: Dir, runs: D
     const g = grant.worker_request orelse return error.WorkerGrantRequired;
     if (!eq(g.prompt, req.prompt) or !eq(g.coordinator, req.coordinator) or !eq(g.workspace, req.workspace) or !eq(try r.realPath(g.workspace), g.workspace)) return error.RequestDiffersFromGrant;
     const fresh = try @import("instance.zig").resolve(r, i.root);
-    if (!eq(try std.json.parseFromSliceLeaky([]const u8, r.a, try m.text(r, authdir, "worker.json"), .{}), try workerSettings(fresh))) return error.WorkerSettingsChanged;
+    const pin = (try auth.readFile(s, authdir, "worker.json", []const u8)) orelse return error.WorkerGrantRequired;
+    if (!eq(pin, &try approval(fresh, grant))) return error.WorkerSettingsChanged;
+    const executable = @import("agents.zig").executable(fresh.config, fresh.config.agents.worker.program);
+    if (!std.fs.path.isAbsolute(executable)) return error.MissingWorkerExecutable;
+    try Dir.cwd().access(r.io, executable, .{ .execute = true });
+    var job = Job{ .events = try coordinatorEvents(fresh, g.coordinator), .coordinator = g.coordinator, .workspace = g.workspace, .state = fresh.base_state, .br = fresh.config.tools.br };
     const ref = try std.fmt.allocPrint(r.a, "runs/{s}/input.json", .{req.run_key});
     if (!eq(ref, req.input_ref)) return error.InvalidInputReference;
     var dir = try Dir.cwd().openDir(r.io, base, .{ .follow_symlinks = false });
@@ -122,6 +155,7 @@ pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, authdir: Dir, runs: D
     const data = try std.json.Stringify.valueAlloc(r.a, .{ .run_key = req.run_key, .workspace = g.workspace, .persona = g.persona, .coordinator = g.coordinator, .entry = try r.path(&.{ rc.root, m.str(v, "entry") }), .input = try r.path(&.{ base, ref }) }, .{});
     const prompt = try std.mem.concat(r.a, u8, &.{ try m.text(r, tree, asset), "\n\nApproved review data:\n", data, "\n" });
     var rec = Receipt{ .api = 1, .id = rc.id, .digest = rc.digest.?, .run_key = req.run_key, .phase = .intent, .bead = null, .worker_id = null };
+    try auth.write(s, jobs, try filename(s, rec.run_key), job);
     try persist(s, runs, rec);
     errdefer if (rec.phase == .intent) {
         rec.phase = .unknown;
@@ -135,6 +169,6 @@ pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, authdir: Dir, runs: D
     rec.phase = .launched;
     rec.worker_id = w.name;
     try persist(s, runs, rec);
-    try notify(s, i, rec);
+    try notify(s, jobs, &job, rec);
     return rec;
 }

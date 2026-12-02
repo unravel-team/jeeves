@@ -154,7 +154,7 @@ fn validateLabel(r: *Runtime, flag: []const u8, label: []const u8) !void {
 
 pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     const r = i.r;
-    const command = r.command_timer.?;
+    const command = r.command_timer orelse @import("runtime.zig").Timer.start(r.io);
     r.report_timing = true;
     try validName(r, opts.name);
     if (std.mem.trim(u8, opts.task, " \t\r\n").len == 0) return r.usage("--task is required", .{});
@@ -231,14 +231,16 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     const path = try receiptPath(i, opts.name);
     try state.atomicJSON(r, path, receipt);
 
+    var worker_context = i;
+    if (opts.review) |job| worker_context.config.identity.name = job.coordinator;
     const rules_dir = if (eql(u8, i.config.agents.worker.program, "agy"))
-        try agents.writeRules(r, try r.path(&.{ i.base_state, "workers", "agy", opts.name }), try agents.agyWorkerInstructions(i))
+        try agents.writeRules(r, try r.path(&.{ i.base_state, "workers", "agy", opts.name }), try agents.agyWorkerInstructions(worker_context))
     else
         "";
     const payload = try std.mem.concat(r.a, []const u8, &.{
         try @import("process.zig").terminalEnv(r),
         if (opts.review) |job| &.{ try std.mem.concat(r.a, u8, &.{ "REM_PERSONA=", job.persona }), try std.mem.concat(r.a, u8, &.{ "JEEVES_BIN=", try std.process.executablePathAlloc(r.io, r.a) }) } else &.{},
-        try agents.workerArgvWithRules(i, i.config.agents.worker, opts.name, agent_session_id, prompt, rules_dir),
+        try agents.workerArgvWithRules(worker_context, i.config.agents.worker, opts.name, agent_session_id, prompt, rules_dir),
     });
     const dispatch = @import("runtime.zig").Timer.start(r.io);
     receipt.dispatch_started_at = dispatch.started_at;

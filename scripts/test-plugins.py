@@ -591,7 +591,7 @@ cat "$HOME/result"
         first = self.archive('1.0.0')
         second = self.archive('1.1.0')
         install = ('plugin', 'install', first[0], '--json')
-        self.assertIn(b'controlling terminal', self.call(*install, code=1))
+        self.assertIn(b'controlling terminal', self.call('plugin', 'install', first[0], code=1))
         rc = json.loads(self.approve(*install, answer=b'y\n'))
         self.assertEqual(first[2], rc['digest'])
         old_tree = Path(rc['root'])

@@ -108,11 +108,51 @@ fn sortedIDs(i: Instance, map: std.StringHashMap(void)) ![]const []const u8 {
     std.mem.sort([]const u8, rows.items, {}, less);
     return rows.items;
 }
-pub fn project(i: Instance) !Projection {
+const Beads = struct { digest: []const u8, labels: []const []const u8 };
+const Cache = struct {
+    beads_key: ?[]const u8 = null,
+    beads: ?Beads = null,
+    inbox_key: []const u8 = "",
+    inbox_digest: []const u8 = "",
+};
+
+fn statRow(i: Instance, path: []const u8, rows: *Rows) !void {
+    const st = try Dir.cwd().statFile(i.r.io, path, .{});
+    try rows.append(try std.json.Stringify.valueAlloc(i.r.a, .{ path, st.inode, st.size, st.mtime.nanoseconds, st.ctime.nanoseconds }, .{}));
+}
+
+// Cache only identifiable local ledgers. If br may discover a parent ledger
+// or use an external override, ask it for the logical rows on every poll.
+fn beadsKey(i: Instance) !?[]const u8 {
     const r = i.r;
-    const watchdog = try watchdogIDs(i);
-    var coordinators = std.StringHashMap(void).init(r.a);
-    try coordinatorIDs(i, try r.path(&.{ r.env.get("HOME").?, ".claude/sessions" }), &coordinators);
+    for (r.env.keys()) |key| {
+        if (std.mem.startsWith(u8, key, "BEADS_") or std.mem.startsWith(u8, key, "BR_")) return null;
+    }
+    const root = try r.path(&.{ i.root, ".beads" });
+    var dir = Dir.cwd().openDir(r.io, root, .{ .iterate = true }) catch |err| if (err == error.FileNotFound) return null else return err;
+    defer dir.close(r.io);
+    var rows = Rows.init(r.a);
+    try statRow(i, try @import("process.zig").lookPath(r, i.config.tools.br), &rows);
+    var it = dir.iterate();
+    var evidence = false;
+    while (try it.next(r.io)) |entry| {
+        const name = entry.name;
+        if (m.eq(name, "redirect")) return null;
+        const source = std.mem.endsWith(u8, name, ".db") or std.mem.endsWith(u8, name, ".jsonl");
+        const journal = std.mem.endsWith(u8, name, ".db-journal") or std.mem.endsWith(u8, name, ".db-wal");
+        if (!source and !journal and !m.eq(name, "metadata.json") and !m.eq(name, "config.yaml")) continue;
+        if (entry.kind != .file) return null;
+        evidence = evidence or source;
+        try statRow(i, try r.path(&.{ root, name }), &rows);
+    }
+    if (try r.read(try r.path(&.{ root, "metadata.json" }))) |bytes| {
+        const meta = r.json(struct { database: []const u8 = "beads.db", jsonl_export: []const u8 = "issues.jsonl" }, bytes) catch return null;
+        if (!m.eq(meta.database, std.fs.path.basename(meta.database)) or !std.mem.endsWith(u8, meta.database, ".db") or !m.eq(meta.jsonl_export, std.fs.path.basename(meta.jsonl_export)) or !std.mem.endsWith(u8, meta.jsonl_export, ".jsonl")) return null;
+    }
+    return if (evidence) try digest(r.a, rows) else null;
+}
+fn beadsActivity(i: Instance) !Beads {
+    const r = i.r;
     const raw = try i.command(i.config.tools.br, &.{ "list", "--status", "all", "--deferred", "--limit", "0", "--json" });
     const v = try r.json(V, raw);
     const list = if (v == .object) v.object.get("issues") orelse return error.InvalidActivity else v;
@@ -128,8 +168,11 @@ pub fn project(i: Instance) !Projection {
             if (std.mem.startsWith(u8, label, "job:")) try labels.put(label, {});
         };
     }
-    const beads = try digest(r.a, rows);
-    rows.clearRetainingCapacity();
+    return .{ .digest = try digest(r.a, rows), .labels = try sortedIDs(i, labels) };
+}
+fn inboxFiles(i: Instance) !Rows {
+    const r = i.r;
+    var paths = Rows.init(r.a);
     for ([_][]const u8{ "workers", "deputies", "intercom" }) |sub| {
         var dir = std.Io.Dir.cwd().openDir(r.io, try r.path(&.{ i.base_state, sub }), .{ .iterate = true }) catch |e| if (e == error.FileNotFound) continue else return e;
         defer dir.close(r.io);
@@ -138,18 +181,67 @@ pub fn project(i: Instance) !Projection {
         while (try walk.next(r.io)) |ent| {
             if (!m.eq(ent.basename, "inbox.jsonl")) continue;
             if (ent.kind != .file) return error.InvalidInbox;
-            const f = try ent.dir.openFile(r.io, ent.basename, .{ .follow_symlinks = false });
-            defer f.close(r.io);
-            var buf: [65536]u8 = undefined;
-            var reader = f.reader(r.io, &buf);
-            while (try reader.interface.takeDelimiter('\n')) |line| {
-                if (line.len == 0) continue;
-                const record = try r.json(V, line);
-                const t = @import("transcript.zig");
-                if (m.eq(t.string(t.field(record, "from")), "Jeeves watchdog") or watchdog.contains(t.string(t.field(record, "from_id")))) continue;
-                try append(i, &rows, record);
-            }
+            try paths.append(try r.path(&.{ i.base_state, sub, ent.path }));
         }
     }
-    return .{ .api = 1, .watch_interval_seconds = i.config.watch.interval_seconds orelse 600, .open_job_labels = try sortedIDs(i, labels), .coordinator_ids = try sortedIDs(i, coordinators), .watchdog_ids = try sortedIDs(i, watchdog), .beads_digest = beads, .inbox_digest = try digest(r.a, rows) };
+    return paths;
+}
+fn inboxKey(i: Instance, paths: Rows, watchdog_ids: []const []const u8) ![]const u8 {
+    var rows = Rows.init(i.r.a);
+    try rows.append(try std.json.Stringify.valueAlloc(i.r.a, watchdog_ids, .{}));
+    for (paths.items) |path| try statRow(i, path, &rows);
+    return digest(i.r.a, rows);
+}
+fn inboxActivity(i: Instance, paths: Rows, watchdog: IDs) ![]const u8 {
+    const r = i.r;
+    var rows = Rows.init(r.a);
+    for (paths.items) |path| {
+        const f = try Dir.cwd().openFile(r.io, path, .{ .follow_symlinks = false });
+        defer f.close(r.io);
+        var buf: [65536]u8 = undefined;
+        var reader = f.reader(r.io, &buf);
+        while (try reader.interface.takeDelimiter('\n')) |line| {
+            if (line.len == 0) continue;
+            const record = try r.json(V, line);
+            const t = @import("transcript.zig");
+            if (m.eq(t.string(t.field(record, "from")), "Jeeves watchdog") or watchdog.contains(t.string(t.field(record, "from_id")))) continue;
+            try append(i, &rows, record);
+        }
+    }
+    return digest(r.a, rows);
+}
+pub fn project(i: Instance) !Projection {
+    const r = i.r;
+    const watchdog = try watchdogIDs(i);
+    var coordinators = std.StringHashMap(void).init(r.a);
+    try coordinatorIDs(i, try r.path(&.{ r.env.get("HOME").?, ".claude/sessions" }), &coordinators);
+    const watchdog_ids = try sortedIDs(i, watchdog);
+    const path = try i.state("activity-cache-v1.json");
+    const cache = blk: {
+        var guard = r.guardDiagnostic();
+        defer guard.deinit();
+        const bytes = (r.read(path) catch null) orelse break :blk Cache{};
+        break :blk r.json(Cache, bytes) catch Cache{};
+    };
+    const bk = blk: {
+        var guard = r.guardDiagnostic();
+        defer guard.deinit();
+        break :blk beadsKey(i) catch null;
+    };
+    const paths = try inboxFiles(i);
+    const ik = try inboxKey(i, paths, watchdog_ids);
+    const beads_hit = bk != null and cache.beads_key != null and cache.beads != null and m.eq(bk.?, cache.beads_key.?);
+    const inbox_hit = m.eq(ik, cache.inbox_key);
+    const beads = if (beads_hit) cache.beads.? else try beadsActivity(i);
+    const inbox = if (inbox_hit) cache.inbox_digest else try inboxActivity(i, paths, watchdog);
+    // Never stamp a calculation with metadata sampled only AFTER the read.
+    if ((!beads_hit and bk != null) or !inbox_hit) {
+        var guard = r.guardDiagnostic();
+        defer guard.deinit();
+        const stable_bk = if (bk != null and (beads_hit or m.eq(bk.?, (beadsKey(i) catch null) orelse ""))) bk else null;
+        const stable_ik = inbox_hit or m.eq(ik, inboxKey(i, paths, watchdog_ids) catch "");
+        const next: Cache = .{ .beads_key = stable_bk, .beads = if (stable_bk != null) beads else null, .inbox_key = if (stable_ik) ik else "", .inbox_digest = inbox };
+        @import("state.zig").atomicJSON(r, path, next) catch {};
+    }
+    return .{ .api = 1, .watch_interval_seconds = i.config.watch.interval_seconds orelse 600, .open_job_labels = beads.labels, .coordinator_ids = try sortedIDs(i, coordinators), .watchdog_ids = watchdog_ids, .beads_digest = beads.digest, .inbox_digest = inbox };
 }

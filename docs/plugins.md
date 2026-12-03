@@ -108,7 +108,7 @@ If the instance has no log directory, use `<instance-state>/logs` as the instanc
 
 ### Read home activity
 
-Run `"$JEEVES_BIN" --home "$JEEVES_HOME" activity --json` to read activity for one home. Version 1 returns `api: 1`, sorted lists of `coordinator_ids`, `watchdog_ids`, and `open_job_labels`, the configured `watch_interval_seconds`, and two SHA-256 digests: `beads_digest` and `inbox_digest`. Compare digests for equality. The reply contains no message bodies or credentials. Only this query reads Beads and inboxes for the activity report. Ordinary ticks do not call it.
+Run `"$JEEVES_BIN" --home "$JEEVES_HOME" activity --json` to read activity for one home. Version 1 returns `api: 1`, sorted lists of `coordinator_ids`, `watchdog_ids`, and `open_job_labels`, the configured `watch_interval_seconds`, and two SHA-256 digests: `beads_digest` and `inbox_digest`. Compare digests for equality. The reply contains no message bodies or credentials. Only this query reads Beads and inboxes for the activity report. Ordinary ticks do not call it. The query keeps a private cache of logical digests and open job labels. It checks the source paths, inodes, sizes and change times before reusing a result. A change to the watchdog session IDs also invalidates the inbox digest. If Jeeves cannot identify a local ledger, it asks Beads for fresh rows.
 
 ### Text without execution
 

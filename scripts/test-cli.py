@@ -647,6 +647,39 @@ class CLI(unittest.TestCase):
                     with (state / lock).open() as file:
                         fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
+    def test_activity_reuses_idle_history_and_invalidates_on_replacement(self):
+        ledger = self.home / ".beads/issues.jsonl"
+        ledger.parent.mkdir()
+        ledger.write_text('[{"id":"first","labels":["job:first"]}]')
+        calls = self.home / "list.calls"
+        br = self.root / "tools/br"
+        br.write_text('#!/bin/sh\nprintf x >> list.calls\ncat .beads/issues.jsonl\n')
+        inbox = self.state / "intercom/inbox.jsonl"
+        inbox.parent.mkdir()
+        inbox.write_text('{"from":"operator","text":"one"}\n')
+        def poll():
+            return json.loads(self.run_cli("activity", "--json"))
+        first = poll()
+        self.assertEqual(first, poll())
+        self.assertEqual("x", calls.read_text())
+        replacement = ledger.parent / "replacement"
+        replacement.write_text('[{"id":"other","labels":["job:other"]}]')
+        os.utime(replacement, ns=(ledger.stat().st_atime_ns, ledger.stat().st_mtime_ns))
+        replacement.replace(ledger)
+        second = poll()
+        self.assertEqual(["job:other"], second["open_job_labels"])
+        self.assertNotEqual(first["beads_digest"], second["beads_digest"])
+        self.assertEqual(first["inbox_digest"], second["inbox_digest"])
+        inbox.write_text('{"from":"operator","text":"two"}\n')
+        third = poll()
+        self.assertNotEqual(second["inbox_digest"], third["inbox_digest"])
+        # Filtering depends on the watchdog IDs as well as the inbox bytes.
+        inbox.write_text('{"from_id":"watchdog-id","text":"two"}\n')
+        before = poll()
+        (self.state / "watchdog-sessions.jsonl").write_text('{"session_id":"watchdog-id"}\n')
+        self.assertNotEqual(before["inbox_digest"], poll()["inbox_digest"])
+        self.assertEqual("xx", calls.read_text())
+
     def test_doctor_home_and_optional_rex_loader(self):
         tools = self.root / "tools"
         version = tools / "version"

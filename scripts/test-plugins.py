@@ -135,15 +135,22 @@ class Plugins(unittest.TestCase):
         br, rex = self.home / 'br', self.home / 'rex'
         br.write_text("""#!/bin/sh
 case "$1" in
-list) if [ -f "$HOME/pending" ]; then echo '[{"id":"job-1","labels":["job:session_learning"]}]'; else echo '[]'; fi;;
-create) echo bead >> "$HOME/effects"; echo '{"id":"job-1"}';;
+ready) echo '[]';;
+list) if [ -f "$HOME/pending" ]; then echo '[{"id":"job-1","labels":["job:session_learning"]}]'
+  elif [ "$2 $3" = '--status in_progress' ] && [ -f "$HOME/issue" ]; then
+    if [ "$4" = "--assignee" ] && [ "$5" != "$(cat "$HOME/issue")" ]; then echo '[]'
+    else printf '[{"id":"job-1","assignee":"%s"}]' "$(cat "$HOME/issue")"; fi
+  else echo '[]'; fi;;
+create) while [ "$#" -gt 1 ] && [ "$1" != --assignee ]; do shift; done
+  printf '%s' "$2" > "$HOME/issue"; echo bead >> "$HOME/effects"; echo '{"id":"job-1"}';;
 show) echo '[{"id":"job-1","status":"open"}]';;
 esac
 """)
         rex.write_text("""#!/bin/sh
 case "$2" in
 whoami) echo '{"endpoint":"unix://local"}';;
-ls) echo '{"sessions":[{"label":"workspace","session_id":"sid"}]}';;
+ls) echo '{"sessions":[{"label":"workspace","session_id":"sid"},{"label":"Jeeves","session_id":"coord"}]}';;
+session) echo '{"session_id":"coord","windows":[]}';;
 window) echo tab >> "$HOME/effects"; echo '{"window_id":"window","block_ids":["pane"]}';;
 esac
 """)
@@ -295,6 +302,11 @@ esac
         self.call(*watch)  # New watcher process must consume the prior receipt, not launch again.
         self.assertEqual(frozen['until'], json.loads((state / 'progress.json').read_text())['processed'])
         self.assertEqual(['bead', 'tab'], (self.home / 'effects').read_text().splitlines())
+
+        active = json.loads(self.call('--home', instance, 'tasks', '--json'))['active']
+        self.assertEqual([('job-1', 'jeeves')], [(row['id'], row['assignee']) for row in active])
+        supervised = json.loads(self.call('--home', instance, 'watchdog'))['tasks']
+        self.assertEqual([('job-1', 'manager')], [(row['id'], row['coordinator']) for row in supervised])
 
     def test_passive_assets_and_owned_loaders(self):
         self.pkg = self.pkg.rename(self.pkg.with_name('fixture-{{home}}'))

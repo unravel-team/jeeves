@@ -457,7 +457,7 @@ To reply, edit the relevant report in the home and add a line below the entry:
 
 Replace Morgan with the `operator.name` that init detected in your home.
 An agent-relayed reply can use `> Morgan (via another agent):`.
-Save the edit and leave it uncommitted so that `projects-watch` can notify the manager.
+Save the edit and leave it uncommitted so that `events --wait` or `events --follow` can notify the manager.
 The watcher ignores committed edits and `research/` folders.
 The manager reads the current diff, responds in the same report, and preserves your reply.
 Quoted authorship is not authentication. A report reply cannot override policy or grant unclear new scope.

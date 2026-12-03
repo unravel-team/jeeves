@@ -592,7 +592,7 @@ The ledger remains shared.
 The report/index writer lock also stays at the base state path.
 An intake filed by a deputy still appends to the main manager's event stream.
 
-The deputy runs the same watch, events, intercom and projects-watch commands.
+The deputy runs the same watch, events and intercom commands.
 It sees only its owned work and assigned report folders, not the main inbox or index edits.
 It cannot run start, deputy, release, restart, stop or watchdog.
 It reads `projects/jeeves/handoff-alpha.md` at startup.
@@ -634,7 +634,7 @@ An extra pane blocks restart. Intake and deputy tabs cannot satisfy the manager 
 
 The command starts a detached helper and returns its PID and log path.
 The helper rechecks the target PID and OS start time before sending SIGTERM.
-It waits for process exit and the watch, events, intercom and projects-watch locks.
+It waits for process exit and the watch, events and intercom locks.
 A zombie, which is a terminated process whose PID still exists, counts as exited.
 `restart.timeout_seconds` defaults to 60 seconds and bounds those waits.
 The helper retries a held lock. Other lock errors fail with their cause.
@@ -660,7 +660,7 @@ It rechecks the exact pane in the named manager tab, the configured executable, 
 It also requires a live PID, a matching OS process name, and an OS start time. It has no prior start time to compare.
 An extra pane blocks stop. Refusal does not rewrite `state_dir/manager.json`.
 
-For a verified manager, stop sends SIGTERM and waits for exit and the watch, events, intercom and projects-watch locks.
+For a verified manager, stop sends SIGTERM and waits for exit and the watch, events and intercom locks.
 A zombie counts as exited. Stop retries only held locks and reports other lock errors at once.
 `restart.timeout_seconds` bounds those waits. On timeout, the receipt and tab stay.
 After teardown, stop removes the receipt, tries to close the verified tab, and reports phase `stopped`.
@@ -873,7 +873,7 @@ The tool never configures SSH/Tailscale, opens a network app or repairs a connec
 
 Most core commands support SSH. Plugin commands and qualified plugin assets require a local terminal on the execution host.
 Their input/output paths belong to the execution host.
-`watch`, `events --follow`, `projects-watch` and `intercom listen` keep streaming through SSH.
+`watch`, `events --follow` and `intercom listen` keep streaming through SSH.
 The caller's interrupt cancels the SSH process. There is no forced pseudo-terminal.
 `start`, `new`, `deputy`, `restart` and `watchdog` launch work on the remote host.
 Remote `new` opens its separate interview through the remote terminal backend, not a laptop terminal.
@@ -962,9 +962,7 @@ with the operator. When the operator marks a project as read, the manager moves
 those entries to Log, restores an empty Unread section, and updates index counts.
 There is no automatic read command or reply interpreter.
 
-`events --wait` and `events --follow` already check for project edits. To watch only project edits, run `projects-watch`. The Jeeves home
-must be a jj working copy or Git worktree. The default --poll is 3 seconds. A check compares file
-contents, waits one poll interval, and checks that the contents stayed unchanged.
+`events --wait` and `events --follow` check for project edits. The Jeeves home must be a jj working copy or Git worktree. The watcher waits for file contents to stay unchanged for three seconds.
 It then uses jj diff --summary projects or Git porcelain status to find uncommitted edits.
 Git includes staged, unstaged and untracked files and supports paths with spaces. The command
 emits a projects-edit JSON line with changed paths. It does not interpret the reply
@@ -977,8 +975,7 @@ self-notifications. A commit after that interval can still produce a notificatio
 Reading jj diff can snapshot the temporary working copy, as any jj diff does.
 The main watcher includes `projects/INDEX.md`. A change to that file alone can be an operator reply. The watcher suppresses known `jeeves note` writes by content, not by filename.
 
-The watcher holds a process lock. A second watcher fails instead of duplicating
-notifications. --checks N bounds the loop, and zero means unbounded.
+The event stream holds a process lock. A second reader fails instead of duplicating notifications.
 
 Errors emit projects-watch-error JSON lines. If report contents do not change, the next check still retries. The watcher saves its last reported fingerprint in `projects-watch-seen.json`. `jeeves note` records its own content stamp there. If this file is missing or cannot be saved, a restart can repeat a notification. Notifications are hints to read the
 current diff, not exactly-once delivery or proof of operator authority.

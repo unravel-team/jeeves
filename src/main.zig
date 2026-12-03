@@ -64,7 +64,6 @@ const help =
     \\  note         PROJECT [--decision] [--title TEXT] [--whats-new TEXT]; text on stdin.
     \\  projects     List project unread, decision and needs-you counts.
     \\  unread       [PROJECT] [--decisions] [--needs-you]; print unread entries.
-    \\  projects-watch  Watch stable uncommitted report edits (--poll SECONDS --checks N).
     \\
     \\JEEVES_HOST declares remote operation for all commands except local commands. Plugin commands refuse remote operation.
     \\Set JEEVES_REMOTE_BIN and JEEVES_HOME to absolute remote-host paths.
@@ -145,7 +144,6 @@ fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
         },
         .unread => try out.writeAll(try reports.unread(i, options.project, options.decisions, options.needs_you)),
         .projects => try out.writeAll(try reports.projects(i)),
-        .@"projects-watch" => try @import("projects_watch.zig").run(i, out, options.projects_poll, options.checks),
         .deputy => try writeJSON(out, try @import("deputies.zig").appoint(i, options.name, options.epics, options.projects)),
         .release => try writeJSON(out, try @import("deputies.zig").release(i, options.name)),
         .watchdog => {

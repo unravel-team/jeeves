@@ -437,14 +437,6 @@ fn inventories(h: *Harness) !void {
     try contains(result.stdout, "\"workspaces\"");
     try equal(before, try h.effects());
 }
-fn projectsWatch(h: *Harness) !void {
-    try h.write("state/projects-watch.lock", "");
-    try h.write("home/.jj/repo-marker", "fixture repository\n");
-    try h.write("home/projects/alpha/progress.md", "# Alpha\n\n## Unread\n\n## Log\n");
-    const before = try h.effects();
-    try equal("", (try h.run(&.{ "projects-watch", "--poll", "0", "--checks", "2" }, "", 0)).stdout);
-    try equal(before, try h.effects());
-}
 fn initHome(h: *Harness) !void {
     for ([_][]const u8{ "tools/rex", "tools/pi", "tools/git", "tools/claude" }) |tool| try Dir.cwd().deleteFile(h.io, try h.path(tool));
     const target = try h.path("output/new-home");
@@ -1436,8 +1428,6 @@ fn reportsResilientAndSelfWrite(h: *Harness) !void {
     try contains((try h.run(&.{ "unread", "beta" }, "", 0)).stdout, "Star bullet entry.");
     _ = try h.run(&.{ "note", "beta", "--whats-new", "Added via note" }, "Manager self-note.\n", 0);
     try contains((try h.run(&.{ "unread", "beta" }, "", 0)).stdout, "Manager self-note.");
-    // projects-watch must not spuriously wake on the manager's own note self-write.
-    try equal("", (try h.run(&.{ "projects-watch", "--poll", "0", "--checks", "1" }, "", 0)).stdout);
 }
 
 fn expectAgyAuto(args: []const Value) !void {
@@ -1719,7 +1709,6 @@ const scenarios = [_]Scenario{
     .{ .name = "herdr-no-caller", .run = herdrRefusal },
     .{ .name = "watch-empty-heartbeat", .run = watch },
     .{ .name = "maintenance-read-only", .run = inventories },
-    .{ .name = "projects-watch-stable", .run = projectsWatch },
     .{ .name = "init-home", .run = initHome },
     .{ .name = "doctor-read-only", .run = doctor },
     .{ .name = "audit-extract-accountnozzle", .run = extractAccount },

@@ -22,7 +22,6 @@ pub const Command = enum {
     tasks,
     watch,
     events,
-    @"projects-watch",
     intercom,
     worker,
     deputy,
@@ -53,7 +52,6 @@ pub const Options = struct {
     wait: bool = false,
     include_projects: bool = true,
     poll: f64 = 1,
-    projects_poll: f64 = 3,
     interval: ?f64 = null,
     watchdog_interval: ?f64 = null,
     checks: usize = 0,
@@ -374,18 +372,6 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
                     const parsed = std.fmt.parseFloat(f64, v) catch return flagError(r, o.command, "invalid number for --{s}: {s}", .{ f.key, v });
                     if (!validSeconds(parsed)) return r.usage("interval and poll must be finite non-negative seconds; checks must not be negative", .{});
                     if (eql(u8, f.key, "interval")) o.interval = parsed else o.watchdog_interval = parsed;
-                } else return flagError(r, o.command, "unknown flag --{s}", .{f.key});
-            },
-            .@"projects-watch" => {
-                if (eql(u8, f.key, "checks")) {
-                    const v = try needValue(r, o.command, rest, &n, f.key, f.value);
-                    const parsed = std.fmt.parseInt(i64, v, 0) catch return flagError(r, o.command, "invalid integer for --checks: {s}", .{v});
-                    if (parsed < 0) return r.usage("poll must be finite non-negative seconds; checks must not be negative", .{});
-                    o.checks = @intCast(parsed);
-                } else if (eql(u8, f.key, "poll")) {
-                    const v = try needValue(r, o.command, rest, &n, f.key, f.value);
-                    o.projects_poll = std.fmt.parseFloat(f64, v) catch return flagError(r, o.command, "invalid number for --poll: {s}", .{v});
-                    if (!validSeconds(o.projects_poll)) return r.usage("poll must be finite non-negative seconds; checks must not be negative", .{});
                 } else return flagError(r, o.command, "unknown flag --{s}", .{f.key});
             },
             .note => {

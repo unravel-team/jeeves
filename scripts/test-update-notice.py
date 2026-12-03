@@ -51,7 +51,7 @@ printf '%s' '[{"tag_name":"v999.0.0","prerelease":false,"draft":false}]'
     cache = next((home / '.cache/jeeves').glob('release-check-*'))
     wait_for(lambda: cache.read_bytes() == b'v999.0.0')
     assert b'Run: jeeves update' in run('tasks').stderr
-    for args in [('tasks', '--json'), ('--version',), ('--help',), ('watch', '--help'), ('events', '--help'), ('projects-watch', '--help'), ('intercom', '--help')]:
+    for args in [('tasks', '--json'), ('--version',), ('--help',), ('watch', '--help'), ('events', '--help'), ('intercom', '--help')]:
         p = run(*args)
         assert b'Run: jeeves update' not in p.stderr + p.stdout
     assert b'Run: jeeves update' not in run('tasks', JEEVES_NO_UPDATE_CHECK='1').stderr

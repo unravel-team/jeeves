@@ -1004,14 +1004,14 @@ class CLI(unittest.TestCase):
 
     def test_command_help_needs_no_home(self):
         self.parity("--help")
-        for command in ("tasks", "status", "start", "watch", "events", "intake", "new", "skill setup", "note", "unread", "projects", "projects-watch", "restart", "watchdog", "init", "worker", "worker stop", "intercom list", "deputy", "release", "doctor", "update", "stop", "housekeeping", "local-changes", "prompt show", "version", "help"):
+        for command in ("tasks", "status", "start", "watch", "events", "intake", "new", "skill setup", "note", "unread", "projects", "restart", "watchdog", "init", "worker", "worker stop", "intercom list", "deputy", "release", "doctor", "update", "stop", "housekeeping", "local-changes", "prompt show", "version", "help"):
             args = ["--home", str(self.root / "missing"), *command.split(), "--help"]
             result = subprocess.run([BINARY, *args], env=dict(self.env, JEEVES_HOST="offline.invalid"), capture_output=True, timeout=5)
             self.assertEqual((0, b""), (result.returncode, result.stderr))
             self.assertIn(b"Usage: jeeves", result.stdout)
         env = dict(self.env, JEEVES_HOST="offline.invalid")
         self.assertEqual(self.run_cli("--version", env=env), self.run_cli("version", env=env))
-        for args in (("tasks", "--unknown"), ("tasks", "--json=wrong"), ("tasks", "--width", "wrong"), ("events", "--poll"), ("watch", "--checks", "999999999999999999999999"), ("intake", "--unknown"), ("intake", "--drive=wrong"), ("intake", "--title"), ("new", "--project"), ("skill", "setup", "--unknown"), ("skill", "setup", "--target", "--project"), ("note", "--unknown"), ("note", "alpha", "--title"), ("unread", "--decisions=wrong"), ("projects-watch", "--poll", "wrong"), ("projects-watch", "--checks", "999999999999999999999999"), ("restart", "--finish-pid", "-1"), ("worker", "unknown")):
+        for args in (("tasks", "--unknown"), ("tasks", "--json=wrong"), ("tasks", "--width", "wrong"), ("events", "--poll"), ("watch", "--checks", "999999999999999999999999"), ("intake", "--unknown"), ("intake", "--drive=wrong"), ("intake", "--title"), ("new", "--project"), ("skill", "setup", "--unknown"), ("skill", "setup", "--target", "--project"), ("note", "--unknown"), ("note", "alpha", "--title"), ("unread", "--decisions=wrong"), ("projects-watch",), ("restart", "--finish-pid", "-1"), ("worker", "unknown")):
             result = subprocess.run([BINARY, *args], env=self.env, capture_output=True, timeout=5)
             self.assertEqual(2, result.returncode)
         self.assertEqual(self.run_cli("tasks", "--json"), self.run_cli("tasks", "--json", "--"))
@@ -1071,16 +1071,12 @@ class CLI(unittest.TestCase):
         (reports / "alpha/research/ignored.md").write_text("not a reply")
         (self.state / "deputies/alpha").mkdir(parents=True)
         (self.state / "deputies/alpha/projects.json").write_text(json.dumps({"projects": ["alpha"]}))
-        self.assertEqual(b"", self.parity("projects-watch", "--poll", "0", "--checks", "1"))
         env = dict(self.env, JEEVES_DEPUTY="alpha")
-        result = self.run_cli("projects-watch", "--poll", "0", "--checks", "2", env=env)
+        result = self.run_cli("events", "--wait", "--poll", "0.05", env=env)
         row, = map(json.loads, result.splitlines())
         self.assertGreater(row.pop("enqueued_at"), 0)
         self.assertEqual(row.pop("age_ms"), 0)
         self.assertEqual({"event": "projects-edit", "changed": ["R projects/alpha/renamed reply.md"]}, row)
-        if GO:
-            reference = self.run_cli("projects-watch", "--poll", "0", "--checks", "2", env=env, binary=GO)
-            self.assertEqual([json.loads(line) for line in result.splitlines()], [json.loads(line) for line in reference.splitlines()])
 
     def test_errors_never_print_partial_results(self):
         for fixture in [dict(fail=True), dict(malformed=True),

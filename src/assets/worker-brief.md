@@ -21,7 +21,7 @@ private inbox, lock and event cursor, not the coordinator's.
 1. Start `{{.Command}} intercom listen` with Bash `run_in_background`.
 2. Start a Monitor on `{{.Command}} events --follow` with the maximum timeout.
    When it expires, re-arm it. It reads only your inbox. Interrupted checkpoints
-   can replay events. Do not start the manager's watch or projects-watch.
+   can replay events. Do not start the manager's watch.
 3. List peers with `{{.Command}} intercom list`.
 4. Send as yourself with `{{.Command}} intercom send --to '{{.Name}}' --text 'message'`.
    Use any peer's exact name or session ID to contact another Pi or Claude worker.
@@ -41,7 +41,7 @@ private inbox, lock and event cursor, not the coordinator's.
    It blocks until an event arrives for your inbox, prints JSONL, and exits 0 to wake you
    reactively. After handling the event, re-launch `{{.Command}} events --wait` before
    ending your turn. Interrupted checkpoints can replay events. Do not start the manager's
-   watch or projects-watch.
+   watch.
 3. List peers with `{{.Command}} intercom list`.
 4. Send as yourself with `{{.Command}} intercom send --to '{{.Name}}' --text 'message'`.
    Use any peer's exact name or session ID to contact another Pi, Claude or agy worker.

@@ -186,7 +186,7 @@ fn writeSeen(i: Instance, record: SeenRecord) void {
 }
 
 /// Called by `jeeves note` immediately after writing a report + index so the
-/// manager's own note does not spuriously wake projects-watch / events.
+/// manager's own note does not spuriously wake the event stream.
 /// Any subsequent operator edit changes the stamp and still wakes immediately.
 pub fn recordSelfWrite(i: Instance) void {
     const guard = i.r.guardDiagnostic();
@@ -205,8 +205,7 @@ fn emit(out: *std.Io.Writer, value: anytype) !void {
     try out.flush();
 }
 
-/// Non-blocking incremental watcher usable both by standalone `projects-watch`
-/// and by the unified `events --follow` stream without blocking event delivery.
+/// Check stable edits without blocking event delivery.
 pub const Watcher = struct {
     stabilize: f64,
     cache: StatCache,
@@ -267,58 +266,3 @@ pub const Watcher = struct {
         return emitted;
     }
 };
-
-pub fn run(i: Instance, out: *std.Io.Writer, poll: f64, checks: usize) !void {
-    const r = i.r;
-    const held = state.lock(r, try i.state("projects-watch.lock"), false) catch |err| {
-        if (err == error.Reported) return r.fail("another process holds {s}", .{try i.state("projects-watch.lock")});
-        return err;
-    };
-    defer held.close(r.io);
-    var cache = StatCache.init(std.heap.smp_allocator);
-    defer cache.deinit();
-    var last: ?[32]u8 = null;
-    var seen: ?[64]u8 = null;
-    var count: usize = 0;
-    while (checks == 0 or count < checks) : (count += 1) {
-        if (count > 0) try std.Io.sleep(r.io, .fromNanoseconds(@intFromFloat(poll * 1e9)), .awake);
-        var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
-        defer arena.deinit();
-        var scoped: Runtime = .{ .a = arena.allocator(), .io = r.io, .env = r.env };
-        var current = i;
-        current.r = &scoped;
-        check(current, out, poll, &cache, &last, &seen) catch |err| {
-            if (err == error.Canceled or err == error.WriteFailed) return err;
-            try emit(out, .{ .enqueued_at = r.now(), .age_ms = 0, .@"error" = scoped.takeDiagnostic(err), .event = "projects-watch-error" });
-        };
-    }
-}
-
-fn check(i: Instance, out: *std.Io.Writer, poll: f64, cache: *StatCache, last: *?[32]u8, seen: *?[64]u8) !void {
-    const owned = try ownedProjects(i);
-    const s = try stamp(i, owned, cache);
-    const current = s.hash;
-    if (last.*) |v| if (std.mem.eql(u8, &v, &current)) return;
-    const current_hex = std.fmt.bytesToHex(current, .lower);
-    const persisted = readSeen(i);
-    if (persisted.self_stamp.len == 64 and std.mem.eql(u8, persisted.self_stamp, &current_hex)) {
-        last.* = current;
-        return;
-    }
-    try std.Io.sleep(i.r.io, .fromNanoseconds(@intFromFloat(poll * 1e9)), .awake);
-    const stable = (try stamp(i, owned, cache)).hash;
-    if (!std.mem.eql(u8, &current, &stable)) return;
-    const changed = if (s.exists) try changes(i, owned) else &.{};
-    var hash = std.crypto.hash.sha2.Sha256.init(.{});
-    hash.update(&current);
-    hash.update(try std.mem.join(i.r.a, "\n", changed));
-    const fp_hex = std.fmt.bytesToHex(hash.finalResult(), .lower);
-    const already_seen = (seen.* != null and std.mem.eql(u8, &seen.*.?, &fp_hex)) or
-        (persisted.fingerprint.len == 64 and std.mem.eql(u8, persisted.fingerprint, &fp_hex));
-    if (changed.len > 0 and !already_seen) {
-        try emit(out, .{ .enqueued_at = i.r.now(), .age_ms = 0, .changed = changed, .event = "projects-edit" });
-        writeSeen(i, .{ .fingerprint = &fp_hex, .self_stamp = persisted.self_stamp });
-    }
-    last.* = current;
-    seen.* = fp_hex;
-}

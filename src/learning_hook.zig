@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
 const R = @import("runtime.zig").Runtime;
-const inst = @import("instance.zig");
+const Context = @import("learning_workspace.zig").Context;
 const state = @import("state.zig");
 const learning = @import("session_learning.zig");
 const activity = @import("learning_activity.zig");
@@ -11,6 +11,7 @@ const m = @import("plugin_manifest.zig");
 const eq = m.eq;
 const Dir = std.Io.Dir;
 const Tick = struct { api: u8, id: []const u8, hook: []const u8, home: []const u8, invocation_id: []const u8, observed_at: []const u8 };
+const Receipt = struct { api: u8, id: []const u8, digest: []const u8, run_key: []const u8, phase: enum { intent, launched, unknown, closed }, bead: ?[]const u8, worker_id: ?[]const u8, confirmed: bool = false };
 const Frozen = struct { run_key: []const u8, since: []const u8, until: []const u8, workspace: []const u8, config_hash: []const u8 };
 const Progress = struct { processed: ?[]const u8 = null, frozen: ?Frozen = null, consumed: ?[]const u8 = null };
 const Observation = struct { fingerprint: []const u8, quiet_since: i64, checked_at: i64 };
@@ -48,7 +49,7 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
         const key = @import("skills.zig").hash(try std.json.Stringify.valueAlloc(r.a, .{ f.workspace, f.since, f.until }, .{}));
         if (!eq(&key, f.run_key)) return error.InvalidFrozenWindow;
         if (try r.read(try r.path(&.{ try env(r, "JEEVES_PLUGIN_RECEIPTS"), try std.mem.concat(r.a, u8, &.{ f.run_key, ".json" }) }))) |b| {
-            const receipt = try json(r, @import("plugin_worker_job.zig").Receipt, b);
+            const receipt = try json(r, Receipt, b);
             if (receipt.api != 1 or !eq(receipt.run_key, f.run_key) or !eq(receipt.id, t.id)) return error.InvalidRunReceipt;
             switch (receipt.phase) {
                 .launched, .closed => {
@@ -64,7 +65,7 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
     }
     const config = try env(r, "JEEVES_PLUGIN_CONFIG");
     const bytes = (try r.read(config)) orelse return r.fail("missing session learning configuration: {s}", .{config});
-    const i = try inst.resolve(r, home);
+    const i: Context = .{ .r = r, .root = home };
     const c = try learning.loadConfig(i, bytes);
     const settings = @import("skills.zig").hash(try std.json.Stringify.valueAlloc(r.a, c, .{}));
     if (p.frozen) |f| if (!eq(f.config_hash, &settings)) {

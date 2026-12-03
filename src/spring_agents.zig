@@ -133,7 +133,7 @@ pub fn mcp(s: *spring.Scan) ![]V {
             try m.servers(wrapper, toml_path, "global");
         }
     }
-    try walk.ordinary(s, s.tree, &m, MCP.repo);
+    if (s.tree.len != 0) try walk.ordinary(s, s.tree, &m, MCP.repo);
     return m.rows.items;
 }
 const Skills = struct {
@@ -184,7 +184,7 @@ pub fn skills(s: *spring.Scan) ![]V {
     var k: Skills = .{ .s = s, .rows = .init(s.i.r.a), .seen = .init(s.i.r.a) };
     for ([_][]const u8{ ".claude/skills", ".agents/skills", ".pi/agent/skills", ".gemini/config/skills" }) |rel| try k.read(try s.path(rel));
     try walk.agents(s, &.{try s.path(".claude/plugins")}, &k, Skills.plugin);
-    try walk.ordinary(s, s.tree, &k, Skills.repo);
+    if (s.tree.len != 0) try walk.ordinary(s, s.tree, &k, Skills.repo);
     for (k.rows.items) |*row| {
         var count: usize = 0;
         const name = string(field(row.*, "name"));

@@ -52,29 +52,6 @@ const Other = struct {
         }
         return !walk.excluded(e.name);
     }
-    fn locks(o: *Other, e: spring.Entry) !bool {
-        if (e.stat.kind == .file and std.mem.endsWith(u8, e.name, ".lock")) {
-            var row = try spring.maps.value(o.s.i, .{ .kind = "jeeves_lock", .path = e.path, .flags = @as([]const []const u8, &.{}), .owner = "unknown; lock filename does not prove a stale lock" });
-            const f = std.Io.Dir.cwd().openFile(o.s.i.r.io, e.path, .{}) catch {
-                try o.s.problem(e.path, "cannot read lock owner");
-                try o.rows.append(row);
-                return true;
-            };
-            defer f.close(o.s.i.r.io);
-            var buffer: [128]u8 = undefined;
-            const n = f.readPositionalAll(o.s.i.r.io, &buffer, 0) catch 0;
-            var parts = std.mem.tokenizeAny(u8, buffer[0..n], " \t\r\n");
-            const pid = std.fmt.parseInt(i32, parts.next() orelse "", 10) catch 0;
-            if (pid > 0) {
-                const alive = @import("start.zig").alive(pid);
-                try spring.maps.put(o.s.i, &row, "pid", pid);
-                try spring.maps.put(o.s.i, &row, "pid_alive", alive);
-                if (!alive) try spring.appendFlag(o.s.i, &row, "dead_pid_evidence_not_cleanup_authority");
-            }
-            try o.rows.append(row);
-        }
-        return !walk.excluded(e.name);
-    }
 };
 const Children = struct {
     root: []const u8,
@@ -105,7 +82,7 @@ pub fn run(s: *spring.Scan) ![]V {
             try o.add("configured_cache", path);
         };
     };
-    try discover(s, s.tree, 3000000000, 20000, &o, Other.stale);
+    if (s.tree.len != 0) try discover(s, s.tree, 3000000000, 20000, &o, Other.stale);
     for ([_][]const u8{ ".claude/skills", ".agents", ".pi/agent/skills", "Library/LaunchAgents" }) |rel| try discover(s, try s.path(rel), 250000000, 5000, &o, Other.broken);
     if ((try spring.program(s, "docker")).exists) if (try s.command(&.{ "docker", "--host", "unix:///var/run/docker.sock", "image", "ls", "--format", "{{json .}}" })) |text| {
         var lines = std.mem.splitScalar(u8, text, '\n');
@@ -121,7 +98,6 @@ pub fn run(s: *spring.Scan) ![]V {
         var names = std.mem.tokenizeAny(u8, text, " \t\r\n");
         while (names.next()) |name| try o.rows.append(try spring.maps.value(s.i, .{ .kind = "brew_leaf", .name = name, .usage = "unknown; filesystem access time is not reliable usage evidence" }));
     };
-    try discover(s, s.i.base_state, 500000000, 10000, &o, Other.locks);
     if (o.partial > 0) {
         try s.problem("directory sizes", "directory sizes incomplete; bytes are lower bounds");
         s.errors.items[s.errors.items.len - 1].count = o.partial;

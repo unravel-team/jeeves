@@ -84,6 +84,12 @@ class Plugins(unittest.TestCase):
         for key, value in dict(values, PATH=f'{tools}:/bin').items():
             self.assertIn(f'{key}={value}', lines)
         self.assertFalse(any(line.startswith('SECRET_SENTINEL=') for line in lines))
+        instance = self.home / 'no-repositories'
+        (instance / 'config').mkdir(parents=True)
+        (instance / 'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(self.home/'state'), repositories=dict(root=''))))
+        lines = self.call('--home', instance, 'plugin', 'run', self.id, 'inventory').decode().splitlines()
+        self.assertIn(f'JEEVES_HOME={instance}', lines)
+        self.assertFalse(any(line.startswith('JEEVES_REPO_ROOT=') for line in lines))
 
     def test_spring_package_partial_inventory(self):
         self.approve('plugin', 'link', PACKAGES/'spring_cleaning')
@@ -99,6 +105,12 @@ class Plugins(unittest.TestCase):
         self.assertEqual('partial', report['summaries']['credentials']['read_status'])
         self.assertTrue(report['errors'])
         self.assertTrue(history.is_dir())
+        # An installed binary sees only the public environment, even without a core config.
+        (instance/'config/jeeves.json').rename(instance/'saved-config')
+        direct = subprocess.run([PACKAGES/'spring_cleaning/bin/inventory', 'inventory', '--section', 'skills'],
+                                env=dict(self.env, JEEVES_HOME=str(instance)), capture_output=True, check=True)
+        self.assertIn('skills', json.loads(direct.stdout)['sections'])
+        (instance/'saved-config').rename(instance/'config/jeeves.json')
         self.env['JEEVES_WORKER_NAME'] = 'worker'
         self.assertIn(b'main operator', self.call(*args, code=1))
 

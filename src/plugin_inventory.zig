@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
 const Runtime = @import("runtime.zig").Runtime;
-const instance = @import("instance.zig");
 const spring_clean = @import("spring_clean.zig");
 
 const eql = std.mem.eql;
@@ -51,7 +50,7 @@ fn run(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
         } else return r.usage("unknown flag --{s}", .{key});
     }
     try spring_clean.validate(r, o);
-    const i = try instance.resolve(r, null);
+    const i: spring_clean.Instance = .{ .r = r, .root = r.env.get("JEEVES_HOME") orelse return error.MissingHome };
     try std.json.Stringify.value(try spring_clean.run(i, o), .{}, out);
     try out.writeByte('\n');
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
-const Instance = @import("instance.zig").Instance;
-const vcs = @import("vcs.zig");
+const Instance = @import("learning_workspace.zig").Context;
+const vcs = @import("learning_workspace.zig");
 pub const Config = struct {
     workspace: []const u8 = "",
     persona: []const u8 = "",
@@ -47,9 +47,9 @@ pub fn preflight(i: Instance, c: Config, workspace: []const u8) !void {
     const hex = std.fmt.bytesToHex(hash, .lower);
     if (!std.mem.eql(u8, &hex, c.global_policy_sha256)) return i.r.fail("global policy changed; operator must review the workspace policy and recorded hash", .{});
     if (try vcs.useJJ(i, workspace)) {
-        _ = try i.command(i.config.tools.jj, &.{ "--repository", workspace, "status" });
-        const safe = try i.command(i.config.tools.jj, &.{ "--repository", workspace, "log", "--no-graph", "-r", "@ & empty() ~ merges()", "-T", "commit_id" });
-        const conflicts = try i.command(i.config.tools.jj, &.{ "--repository", workspace, "log", "--no-graph", "-r", "conflicts() & ancestors(@)", "-T", "commit_id" });
+        _ = try i.command("jj", &.{ "--repository", workspace, "status" });
+        const safe = try i.command("jj", &.{ "--repository", workspace, "log", "--no-graph", "-r", "@ & empty() ~ merges()", "-T", "commit_id" });
+        const conflicts = try i.command("jj", &.{ "--repository", workspace, "log", "--no-graph", "-r", "conflicts() & ancestors(@)", "-T", "commit_id" });
         if (std.mem.trim(u8, safe, " \r\n\t").len == 0 or std.mem.trim(u8, conflicts, " \r\n\t").len > 0) return i.r.fail("workspace working change must be fresh/empty and conflict-free", .{});
     } else {
         if (std.mem.trim(u8, try vcs.gitRead(i, workspace, &.{ "status", "--porcelain=v1", "--untracked-files=all" }), " \t\r\n").len > 0) return i.r.fail("workspace working tree must be clean and conflict-free", .{});
@@ -59,5 +59,4 @@ pub fn preflight(i: Instance, c: Config, workspace: []const u8) !void {
             if (vcs.exists(i, try @import("instance.zig").resolvePath(i.r, workspace, path))) return i.r.fail("workspace has an unfinished Git operation: {s}", .{marker});
         }
     }
-    if (i.config.tools.br.len == 0 or @import("agents.zig").executable(i.config, i.config.agents.worker.program).len == 0) return i.r.fail("tools.br and worker executable are required", .{});
 }

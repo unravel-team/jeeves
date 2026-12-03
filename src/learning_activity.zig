@@ -3,10 +3,8 @@
 //! File evidence with identified coordinator and watchdog output removed.
 //! Polling and a live PID are not user activity.
 const std = @import("std");
-const Instance = @import("instance.zig").Instance;
+const Instance = @import("learning_workspace.zig").Context;
 const Rows = std.array_list.Managed([]const u8);
-const V = std.json.Value;
-const m = @import("plugin_manifest.zig");
 const Dir = std.Io.Dir;
 pub const Sources = struct { pi: []const u8 = "", claude: []const u8 = "", claude_live: []const u8 = "", agy: []const u8 = "" };
 const Kind = enum { session, live };

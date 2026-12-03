@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
-pub const Instance = @import("instance.zig").Instance;
+pub const Instance = @import("spring_context.zig").Context;
 pub const V = std.json.Value;
 pub const field = @import("transcript.zig").field;
 pub const string = @import("transcript.zig").string;
-pub const maps = @import("workspaces.zig");
-pub const vcs = @import("vcs.zig");
+pub const maps = @import("spring_context.zig");
+pub const vcs = @import("spring_context.zig");
 pub const Options = struct { section: []const u8 = "", since: f64 = 7776000, credential_budget: f64 = 600 };
 pub const Problem = struct {
     section: []const u8,

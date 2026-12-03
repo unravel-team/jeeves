@@ -272,6 +272,12 @@ pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
 fn perform(r: *R, home: ?[]const u8, a: []const []const u8, machine: bool, out: *std.Io.Writer) !void {
     const op = a[0];
     const is_run = eq(op, "run");
+    if (eq(op, "gc") and a.len == 1) {
+        if (home != null) _ = try mainOperator(r, home);
+        const counts = try @import("plugin_gc.zig").run(r, home);
+        if (machine) return emit(out, counts);
+        return out.print("Removed {d} package trees, {d} staging directories, {d} snapshots and {d} closed receipts.\n", .{ counts.trees, counts.stages, counts.snapshots, counts.receipts });
+    }
     if (eq(op, "resolve")) {
         if (home == null or a.len != 4 or !m.name(a[1], true) or !store.digest(a[2]) or (!eq(a[3], "launched") and !eq(a[3], "abandoned"))) return r.usage("expected --home PATH plugin resolve ID RUN_KEY {{launched|abandoned}}", .{});
         const i = try mainOperator(r, home);

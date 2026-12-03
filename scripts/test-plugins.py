@@ -5,6 +5,7 @@ from plugin_consent_fixture import approve, github_release
 from datetime import datetime, timedelta, timezone
 import json
 import hashlib
+import fcntl
 import io
 import tarfile
 import os
@@ -593,6 +594,67 @@ cat "$HOME/result"
         asset.write_bytes(b'damaged')
         self.assertIn(b'SHA256SUMS', self.call('plugin', 'upgrade', self.id, rc['source'], code=1))
         self.assertEqual(rc, json.loads(self.call('plugin', 'info', self.id, '--json'))['receipt'])
+
+    def test_gc_keeps_busy_and_referenced_trees_across_instances(self):
+        selected = self.home/'instance'
+        (selected/'config').mkdir(parents=True)
+        state = self.home/'state'
+        (selected/'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(state))))
+        args = ('--home', selected, 'plugin', 'gc', '--json')
+        first = self.archive('1.0.0')[0]
+        old = Path(json.loads(self.approve('plugin', 'install', first, '--json'))['root'])
+        first.write_bytes(self.archive('1.1.0')[0].read_bytes())
+        active = Path(json.loads(self.approve('plugin', 'upgrade', self.id, first, '--json'))['root'])
+        registry = active.parent.parent
+        stage = registry/('.stage-' + 'a'*32)
+        stage.mkdir(mode=0o700)
+        garbage = active.parent/('b'*64)
+        shutil.copytree(old, garbage)
+        stale = time.time() - 40*86400
+        def age(path):
+            os.utime(path, (stale, stale))
+        for p in (old, active, stage, garbage):
+            age(p)
+        def record(home, phase):
+            key = hashlib.sha256(os.fsencode(home)).hexdigest()
+            base = self.home/'.local/state/jeeves/instances'/key/'plugin-jobs'/self.id
+            for path in reversed([base, *base.parents]):
+                if not path.exists():
+                    path.mkdir(mode=0o700)
+            (base/'runs').mkdir(mode=0o700)
+            (base/'jobs').mkdir(mode=0o700)
+            p = base/'runs'/(key + '.json')
+            p.write_text(json.dumps(dict(api=1, id=self.id, digest=old.name, run_key=key,
+                                         phase=phase, bead='job-1', worker_id='worker')))
+            p.chmod(0o600)
+            age(p)
+            return p
+        elsewhere = record(self.home/'other-instance', 'unknown')
+        closed = record(selected, 'closed')
+        snap = state/'plugins'/self.id/('.jeeves-tick-' + 'c'*32)
+        (snap/'receipts').mkdir(parents=True, mode=0o500)
+        for path in (snap, snap.parent, snap.parent.parent, state):
+            path.chmod(0o700)
+        age(snap)
+        stage_fd = os.open(stage, os.O_RDONLY)
+        try:
+            fcntl.flock(stage_fd, fcntl.LOCK_EX)
+            counts = json.loads(self.call(*args))
+            self.assertEqual(dict(trees=1, stages=0, receipts=1, snapshots=1), counts)
+        finally:
+            os.close(stage_fd)
+        for path in (old, active, elsewhere, stage):
+            self.assertTrue(path.exists(), path)
+        for path in (garbage, closed, snap):
+            self.assertFalse(path.exists(), path)
+        elsewhere.write_text('broken')
+        self.call(*args, code=1)
+        self.assertTrue(old.exists())
+        elsewhere.unlink()
+        self.call(*args)
+        self.assertFalse(stage.exists())
+        self.assertFalse(old.exists())
+        self.assertTrue(active.exists())
 
     def test_immutable_upgrade_and_rollback(self):
         first = self.archive('1.0.0')

@@ -5,6 +5,9 @@ const R = @import("runtime.zig").Runtime;
 const m = @import("plugin_manifest.zig");
 const Dir = std.Io.Dir;
 const eq = m.eq;
+pub fn directoryFile(d: Dir) std.Io.File {
+    return .{ .handle = d.handle, .flags = .{ .nonblocking = false } };
+}
 pub const Receipt = struct { api: u8 = 1, operation: enum { install, upgrade, link, remove }, id: []const u8, version: []const u8, source: []const u8, root: []const u8, digest: ?[]const u8 = null, previous_digest: ?[]const u8 = null, generation: ?[]const u8 = null, active: bool = true };
 pub fn within(child: []const u8, parent: []const u8) bool {
     return @import("vcs.zig").contained(parent, child);
@@ -108,7 +111,10 @@ pub const Store = struct {
         if (rc.digest) |dig| {
             var parent = try sub(s.r, s.dir, rc.id, false);
             defer parent.close(s.r.io);
-            return sub(s.r, parent, dig, false);
+            var d = try sub(s.r, parent, dig, false);
+            errdefer d.close(s.r.io);
+            try directoryFile(d).lock(s.r.io, .shared);
+            return d;
         }
         if (!eq(try s.r.realPath(rc.root), rc.root)) return error.DevelopmentLinkMoved;
         return Dir.cwd().openDir(s.r.io, rc.root, .{ .follow_symlinks = false });

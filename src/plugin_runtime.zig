@@ -18,7 +18,7 @@ pub fn private(s: Store, parent: Dir, name: []const u8, create: bool) !Dir {
     if (create) try sync(s, parent);
     return d;
 }
-fn root(s: Store, create: bool) !Dir {
+pub fn root(s: Store, create: bool) !Dir {
     const p = try path(s);
     for ([_]?[]const u8{ s.home, s.project }) |selection| if (selection) |dir| {
         if (overlaps(p, dir)) return error.PluginAuthorityOverlapsProject;

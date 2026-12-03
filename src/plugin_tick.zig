@@ -103,9 +103,12 @@ fn attempt(s: S.Store, i: Instance, rc: S.Receipt, known_manifest: ?m.V, ad: Dir
     try r.io.randomSecure(&random);
     const invocation = std.fmt.bytesToHex(random, .lower);
     const base = env.get("JEEVES_PLUGIN_STATE").?;
-    const temp = try r.path(&.{ base, &invocation });
+    const temp = try r.path(&.{ base, try std.mem.concat(r.a, u8, &.{ ".jeeves-tick-", &invocation }) });
     try Dir.cwd().createDir(r.io, temp, .fromMode(0o700));
     defer Dir.cwd().deleteTree(r.io, temp) catch {};
+    var lease = try Dir.cwd().openDir(r.io, temp, .{ .follow_symlinks = false });
+    defer lease.close(r.io);
+    try S.directoryFile(lease).lock(r.io, .exclusive);
     const receipts = try r.path(&.{ temp, "receipts" });
     try Dir.cwd().createDir(r.io, receipts, .fromMode(0o700));
     var snapshot = try Dir.cwd().openDir(r.io, receipts, .{ .follow_symlinks = false });

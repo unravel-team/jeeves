@@ -16,7 +16,7 @@ fn filename(s: S, key: []const u8) ![]const u8 {
     if (!store.digest(key)) return error.InvalidRunKey;
     return std.mem.concat(s.r.a, u8, &.{ key, ".json" });
 }
-fn load(s: S, runs: Dir, id: []const u8, key: []const u8) !?Receipt {
+pub fn load(s: S, runs: Dir, id: []const u8, key: []const u8) !?Receipt {
     const rec = (try auth.readFile(s, runs, try filename(s, key), Receipt)) orelse return null;
     if ((rec.phase == .launched or (rec.phase == .closed and !rec.confirmed)) and (rec.worker_id == null or rec.bead == null)) return error.InvalidRunReceipt;
     if (rec.api != 1 or !store.digest(rec.digest) or !eq(id, rec.id) or !eq(key, rec.run_key)) return error.InvalidRunReceipt;

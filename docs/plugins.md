@@ -77,10 +77,13 @@ jeeves plugin info ID [--json]
 jeeves plugin run ID VERB [ARG ...]
 jeeves plugin upgrade ID SOURCE [--sha256 HEX] [--json]
 jeeves plugin remove ID [--json]
+jeeves [--home PATH] plugin gc [--json]
 jeeves --home PATH plugin enable ID [--json]
 jeeves --home PATH plugin disable ID [--json]
 jeeves --home PATH plugin resolve ID RUN_KEY {launched|abandoned} [--json]
 ```
+
+Run `plugin gc` to remove unused package trees and abandoned staging directories after one day. It skips locked trees and keeps the active digest and any digest in an open or unknown job receipt, across all instances. If it cannot read the receipts for a plugin, it does not delete its trees. With explicit `--home PATH`, it also removes abandoned tick snapshots for that home after one day and closed receipts and their job records after 30 days. It leaves plugin-owned state and unmarked directories alone. Stop any processes running an older Jeeves binary before the first cleanup: they do not hold tree locks.
 
 Official installs verify the published checksum without a prompt. For third-party installs and upgrades, inspect the source, version, digest, commands, hooks and effects. Answer `y` or `yes` on the controlling terminal to continue. The default is no. JSON output does not give consent. A development link has one warning because future edits run immediately. Enable and disable return the ID and its new `enabled` value. Install, link, upgrade, and remove return the receipt. Human output names the ID, operation, version, and link or digest. `list` returns active IDs in byte order. In JSON it returns an array of the same objects as `info`:
 

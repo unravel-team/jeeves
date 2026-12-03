@@ -163,6 +163,7 @@ pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const 
     defer s.dir.deleteTree(r.io, stage) catch {};
     var d = try store.sub(r, s.dir, stage, false);
     defer d.close(r.io);
+    try store.directoryFile(d).lock(r.io, .exclusive);
     try writeTree(r, d, nodes);
     _ = try m.load(r, d);
     // Keep the switch only across a continuous series of upgrades with the same effects.

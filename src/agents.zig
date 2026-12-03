@@ -40,7 +40,7 @@ pub const Agent = struct {
         try j.endObject();
     }
     pub fn sessionID(a: Agent, r: *Runtime, id: []const u8) ![]const u8 {
-        if (!eql(u8, a.program, "claude") and !eql(u8, a.program, "agy")) return id;
+        if (!eql(u8, a.program, "claude")) return id;
         var hash: [32]u8 = undefined;
         std.crypto.hash.sha2.Sha256.hash(id, &hash, .{});
         hash[6] = (hash[6] & 0x0f) | 0x40;

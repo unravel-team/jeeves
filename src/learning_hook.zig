@@ -74,10 +74,10 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
     };
     const a = try activity.project(i);
     var ids = std.StringHashMap(void).init(r.a);
-    const exclude_sessions = try std.mem.concat(r.a, []const u8, &.{ a.coordinator_ids, a.watchdog_ids });
+    const exclude_sessions = try std.mem.concat(r.a, []const u8, &.{ a.coordinator_ids, a.watchdog_ids, try extract.automatedAgySessions(r, c.sources.agy) });
     for (exclude_sessions) |id| try ids.put(id, {});
     var rows = std.array_list.Managed([]const u8).init(r.a);
-    try rows.append(try std.json.Stringify.valueAlloc(r.a, a, .{}));
+    try rows.append(try std.json.Stringify.valueAlloc(r.a, .{ a.beads_digest, a.inbox_digest }, .{}));
     try rows.append(try r.a.dupe(u8, &settings));
     try activity.sourceRows(i, c.sources, ids, &rows);
     const digest = try activity.digest(r.a, rows);

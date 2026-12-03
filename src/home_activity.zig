@@ -24,7 +24,7 @@ pub fn watchdogIDs(i: Instance) !IDs {
     if (try i.r.read(try i.state("watchdog.json"))) |bytes| {
         const record = try i.r.json(std.json.Value, bytes);
         const id = strings.string(strings.field(record, "agent_session_id"));
-        if (id.len > 0) try ids.put(id, {});
+        if (id.len > 0 and !m.eq(strings.string(strings.field(strings.field(record, "agent"), "program")), "agy")) try ids.put(id, {});
     }
     return ids;
 }
@@ -37,17 +37,6 @@ fn coordinatorName(i: Instance, names: *IDs, path: []const u8, name: []const u8)
     }
 }
 pub fn coordinatorIDs(i: Instance, root: []const u8, ids: *IDs) !void {
-    // Also exclude explicitly recorded coordinator sessions (e.g., agy conversation IDs).
-    if (try i.r.read(try i.r.path(&.{ i.base_state, "coordinator-sessions.jsonl" }))) |bytes| {
-        var lines = std.mem.tokenizeScalar(u8, bytes, '\n');
-        while (lines.next()) |line| {
-            const record = i.r.json(std.json.Value, line) catch continue;
-            const id = strings.string(strings.field(record, "session_id"));
-            if (id.len > 0) try ids.put(id, {});
-            const conv = strings.string(strings.field(record, "conversation_id"));
-            if (conv.len > 0) try ids.put(conv, {});
-        }
-    }
     if (root.len == 0) return;
     var names: IDs = .init(i.r.a);
     try coordinatorName(i, &names, try i.r.path(&.{ i.base_state, "manager.json" }), i.main_name);

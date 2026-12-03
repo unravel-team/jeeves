@@ -211,7 +211,7 @@ pub fn startLocked(i: Instance, open_app: bool) !Receipt {
         var dirs: std.array_list.Managed([]const u8) = .init(r.a);
         try dirs.appendSlice(&.{ rules_dir, i.config.state_dir });
         if (i.config.log_dir.len != 0) try dirs.append(i.config.log_dir);
-        break :blk try agents.argvWithDirs(r, i.config, manager_agent, i.config.identity.name, "", "", startup_trigger, dirs.items);
+        break :blk try agents.argvWithDirs(r, i.config, manager_agent, i.config.identity.name, "", "", "Jeeves automated session v1: manager\n" ++ startup_trigger, dirs.items);
     } else try agents.managerArgv(i, manager_agent, i.config.identity.name, prompt, startup_trigger);
     const payload = try std.mem.concat(r.a, []const u8, &.{ try process.terminalEnv(r), agent_argv });
     var sid = live.sid;

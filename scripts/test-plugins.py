@@ -178,7 +178,8 @@ esac
         config = instance / 'config/plugins/session_learning.json'
         policy = self.home / 'policy'
         policy.write_text('reviewed policy')
-        (state / 'coordinator-sessions.jsonl').write_text('{"session_id":"manager"}\n')
+        brain = self.home / 'brain'
+        brain.mkdir()
         (state / 'watchdog-sessions.jsonl').write_text('{"session_id":"watchdog"}\n')
         state = state / 'plugins/session_learning'
         state.mkdir(mode=0o700, parents=True)
@@ -222,14 +223,21 @@ esac
             local_policy=str(policy),
             global_policy=str(policy),
             global_policy_sha256=hashlib.sha256(policy.read_bytes()).hexdigest(),
-            sources=dict(pi=str(src)),
+            sources=dict(pi=str(src), agy=str(brain)),
             tools=dict(rem='rem'),
             initial_since=since,
         )
         config.write_text(json.dumps(settings))
         session = dict(timestamp=stamp(1), message=dict(role='user', content='test evidence'))
-        (src / 'manager.jsonl').write_text(json.dumps(session) + '\n')
         for n in range(0, 121, 10):
+            # Real agy conversation IDs come from the brain directory, not the worker wrapper.
+            role = ('manager', 'deputy', 'watchdog')[(n // 10) % 3]
+            logs = brain / f'conversation-{n}' / '.system_generated/logs'
+            logs.mkdir(parents=True)
+            (logs / 'transcript.jsonl').write_text(json.dumps(dict(
+                type='USER_INPUT', timestamp=stamp(n),
+                content=f'<USER_REQUEST>Jeeves automated session v1: {role}\nFollow the brief.</USER_REQUEST>',
+            )) + '\n')
             self.assertEqual(idle, tick(n))
         self.assertIn(stamp(120), (state / 'skips.jsonl').read_text())
         self.assertFalse((state / 'events.jsonl').exists())

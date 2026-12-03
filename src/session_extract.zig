@@ -183,6 +183,40 @@ fn extractAgyUserText(raw: []const u8) []const u8 {
     }
     return raw;
 }
+// Use the initial agy user request, not a generated Jeeves worker identity.
+pub fn automatedAgySessions(r: *Runtime, root: []const u8) ![]const []const u8 {
+    var ids = std.array_list.Managed([]const u8).init(r.a);
+    if (root.len == 0) return ids.items;
+    var dir = try std.Io.Dir.cwd().openDir(r.io, root, .{ .iterate = true });
+    defer dir.close(r.io);
+    var walker = try dir.walk(r.a);
+    defer walker.deinit();
+    while (try walker.next(r.io)) |ent| {
+        if (ent.kind != .file or !std.mem.eql(u8, ent.basename, "transcript.jsonl")) continue;
+        const id = agyConversationID(ent.path) orelse continue;
+        const f = try ent.dir.openFile(r.io, ent.basename, .{ .follow_symlinks = false });
+        defer f.close(r.io);
+        var buf: [65536]u8 = undefined;
+        var reader = f.reader(r.io, &buf);
+        while (true) {
+            var line = std.Io.Writer.Allocating.init(r.a);
+            defer line.deinit();
+            _ = try reader.interface.streamDelimiterLimit(&line.writer, '\n', .limited(4 * 1024 * 1024));
+            _ = reader.interface.takeByte() catch |err| if (err == error.EndOfStream) break else return err;
+            const v = r.json(V, line.written()) catch continue;
+            if (!std.mem.eql(u8, string(field(v, "type")), "USER_INPUT")) continue;
+            const request = extractAgyUserText(string(field(v, "content")));
+            for ([_][]const u8{ "manager", "deputy", "watchdog" }) |role| {
+                if (std.mem.startsWith(u8, request, try std.mem.concat(r.a, u8, &.{ "Jeeves automated session v1: ", role, "\n" }))) {
+                    try ids.append(try r.a.dupe(u8, id));
+                    break;
+                }
+            }
+            break;
+        }
+    }
+    return ids.items;
+}
 fn agyConversationID(path: []const u8) ?[]const u8 {
     // Matches .../<conversation-id>/.system_generated/logs/transcript.jsonl
     const logs_dir = std.fs.path.dirname(path) orelse return null;
@@ -352,6 +386,7 @@ fn scan(r: *Runtime, options: Options, digests: bool) !Counts {
     var live = std.StringHashMap(void).init(r.a);
     var excluded = std.StringHashMap(void).init(r.a);
     for (o.exclude_sessions) |id| try excluded.put(id, {});
+    if (digests and o.agy_root.len != 0) for (try automatedAgySessions(r, try absolute(r, o.agy_root))) |id| try excluded.put(id, {});
     if (o.claude_live.len > 0) {
         const dirpath = try absolute(r, o.claude_live);
         var dir = std.Io.Dir.cwd().openDir(r.io, dirpath, .{ .iterate = true }) catch |err| switch (err) {

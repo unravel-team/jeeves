@@ -503,6 +503,17 @@ class CLI(unittest.TestCase):
                 self.assertEqual('ListenerNotRegistered', frame(dict(v=1, op='list', token='main'))['error'])
                 duplicate = dict(v=1, op='register', name='other', session_id='main', pid=os.getpid(), cwd=scratch, kind='worker')
                 self.assertEqual('IdentityHeld', frame(duplicate)['error'])
+                # Keep the old socket open after the recorded owner exits.
+                with subprocess.Popen(['sleep', '30']) as owner, socket.socket(socket.AF_UNIX) as stale:
+                    registration = dict(duplicate, name='ephemeral', session_id='old-session', pid=owner.pid)
+                    stale.connect(str(channel / 'broker.sock'))
+                    stale.sendall(json.dumps(registration).encode() + b'\n')
+                    with stale.makefile('rb') as response:
+                        self.assertTrue(json.loads(response.readline())['ok'])
+                        owner.terminate()
+                        owner.wait(timeout=5)
+                        self.assertTrue(frame(dict(registration, pid=os.getpid()))['ok'])
+                        self.assertEqual(b'', response.readline())
                 roster = command(manager, 'list', '--json')['sessions']
                 self.assertEqual(['deputy', 'manager', 'worker', 'worker'], sorted(p['kind'] for p in roster))
                 self.assertEqual(['manager'], [p['name'] for p in roster if p['self']])

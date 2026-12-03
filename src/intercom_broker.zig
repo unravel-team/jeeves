@@ -7,7 +7,7 @@ const state = @import("state.zig");
 const wire = @import("intercom_wire.zig");
 const heap = std.heap.smp_allocator;
 const eq = std.mem.eql;
-const Peer = struct { req: wire.Request, token: [32]u8, queue: std.Io.Queue([]const u8) };
+const Peer = struct { stream: wire.Stream, req: wire.Request, token: [32]u8, queue: std.Io.Queue([]const u8) };
 const Ask = struct { id: [32]u8, from: *Peer, to: *Peer, expires: i96 };
 const Broker = struct {
     r: *Runtime,
@@ -17,13 +17,21 @@ const Broker = struct {
     fn remove(b: *Broker, p: *Peer) void {
         b.mutex.lockUncancelable(b.r.io);
         defer b.mutex.unlock(b.r.io);
+        b.detach(p);
+        while (p.queue.getOneUncancelable(b.r.io)) |data| heap.free(data) else |_| {}
+    }
+    // Caller holds the mutex. Only the serving connection owns the peer storage.
+    fn detach(b: *Broker, p: *Peer) void {
         for (b.peers.items, 0..) |item, n| if (item == p) {
             _ = b.peers.swapRemove(n);
             break;
         };
         b.expire(p);
         p.queue.close(b.r.io);
-        while (p.queue.getOneUncancelable(b.r.io)) |data| heap.free(data) else |_| {}
+    }
+    fn evict(b: *Broker, p: *Peer) void {
+        b.detach(p);
+        p.stream.shutdown(b.r.io, .both) catch {};
     }
     fn expire(b: *Broker, p: ?*Peer) void {
         const now = std.Io.Timestamp.now(b.r.io, .awake).nanoseconds;
@@ -76,7 +84,13 @@ const Broker = struct {
         {
             errdefer heap.free(bytes);
             if (bytes.len >= wire.limit) return error.MessageTooLong;
-            if (try to.queue.put(r.io, &.{bytes}, 0) == 0) return error.PeerInboxFull;
+            if (try to.queue.put(r.io, &.{bytes}, 0) == 0) {
+                if (!@import("start.zig").alive(to.req.pid)) {
+                    b.evict(to);
+                    return error.PeerNotConnected;
+                }
+                return error.PeerInboxFull;
+            }
         }
         if (ask_index) |n| _ = b.asks.swapRemove(n);
         if (asking) b.asks.appendAssumeCapacity(.{ .id = id, .from = from, .to = to, .expires = std.Io.Timestamp.now(r.io, .awake).nanoseconds + 600 * std.time.ns_per_s });
@@ -92,7 +106,19 @@ fn output(io: std.Io, s: wire.Stream, p: *Peer) !void {
     while (true) {
         const bytes = try p.queue.getOne(io);
         defer heap.free(bytes);
-        try wire.write(s, io, bytes);
+        const Race = union(enum) { sent: anyerror!void, deadline: std.Io.Cancelable!void };
+        var results: [2]Race = undefined;
+        var race = std.Io.Select(Race).init(io, &results);
+        defer race.cancelDiscard();
+        try race.concurrent(.sent, wire.write, .{ s, io, bytes });
+        try race.concurrent(.deadline, std.Io.sleep, .{ io, .fromSeconds(5), .awake });
+        switch (try race.await()) {
+            .sent => |result| try result,
+            .deadline => |result| {
+                try result;
+                return error.Timeout;
+            },
+        }
     }
 }
 fn closed(reader: *std.Io.Reader) !void {
@@ -106,11 +132,21 @@ fn serve(b: *Broker, r: *Runtime, s: wire.Stream) !void {
     if (req.op != .register) return wire.write(s, r.io, try b.command(r, req));
     if (req.pid <= 1 or req.session_id.len == 0 or req.name.len == 0 or req.cwd.len == 0 or req.kind.len == 0) return error.InvalidRegistration;
     var storage: [16][]const u8 = undefined;
-    var peer: Peer = .{ .req = req, .token = try random(r.io), .queue = .init(&storage) };
+    var peer: Peer = .{ .stream = s, .req = req, .token = try random(r.io), .queue = .init(&storage) };
     {
         try b.mutex.lock(r.io);
         defer b.mutex.unlock(r.io);
-        for (b.peers.items) |p| for ([_][]const u8{ p.req.name, p.req.session_id }) |key| if (eq(u8, key, req.name) or eq(u8, key, req.session_id)) return error.IdentityHeld;
+        var n = b.peers.items.len;
+        while (n > 0) {
+            n -= 1;
+            const p = b.peers.items[n];
+            for ([_][]const u8{ p.req.name, p.req.session_id }) |key| {
+                if (!eq(u8, key, req.name) and !eq(u8, key, req.session_id)) continue;
+                if (@import("start.zig").alive(p.req.pid)) return error.IdentityHeld;
+                b.evict(p);
+                break;
+            }
+        }
         try b.peers.append(heap, &peer);
     }
     defer b.remove(&peer);

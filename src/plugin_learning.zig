@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
-const Runtime = @import("runtime.zig").Runtime;
+const Runtime = @import("util").Runtime;
 const session_extract = @import("session_extract.zig");
 
 const eql = std.mem.eql;
@@ -39,7 +39,7 @@ fn extract(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
         if (eql(u8, key, "help") or eql(u8, key, "h")) return out.writeAll(help);
         const value = if (at) |p| flag[p + 1 ..] else blk: {
             n += 1;
-            if (n >= args.len or @import("cli.zig").flagShaped(args[n])) return r.usage("flag --{s} requires a value", .{key});
+            if (n >= args.len or @import("util").flagShaped(args[n])) return r.usage("flag --{s} requires a value", .{key});
             break :blk args[n];
         };
         if (eql(u8, key, "exclude-cwd")) {
@@ -76,5 +76,5 @@ fn pluginRun(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
     return r.usage("expected extract or hook watch.tick", .{});
 }
 pub fn pluginMain(init: std.process.Init) void {
-    @import("entry.zig").main(init, "session_learning", pluginRun);
+    @import("util").main(init, "session_learning", pluginRun);
 }

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
-const Runtime = @import("runtime.zig").Runtime;
-const state = @import("state.zig");
-const timestamp = @import("rfc3339.zig").timestamp;
-const contained = @import("vcs.zig").contained;
+const Runtime = @import("util").Runtime;
+const state = @import("util").files;
+const timestamp = @import("util").rfc3339.timestamp;
+const contained = @import("learning_workspace.zig").contained;
 const V = std.json.Value;
-const transcript = @import("transcript.zig");
+const transcript = @import("util").transcript;
 const string = transcript.string;
 const field = transcript.field;
 const text = transcript.text;
@@ -74,7 +74,7 @@ pub fn redact(r: *Runtime, input: []const u8) ![]const u8 {
     var search: usize = 0;
     while (std.mem.indexOfPos(u8, clean, search, "-----BEGIN ")) |at| {
         search = at + 11;
-        const end = @import("private_key.zig").endAt(clean, at) orelse continue;
+        const end = @import("util").private_key.endAt(clean, at) orelse continue;
         try keyout.writer.writeAll(clean[written..at]);
         try keyout.writer.writeAll("[PRIVATE KEY REMOVED]");
         written = end;
@@ -172,7 +172,7 @@ pub fn privateDir(r: *Runtime, path: []const u8) !void {
     if (st.kind != .directory or st.permissions.toMode() & 0o077 != 0) return r.fail("extract output directory must be private (0700) and not a symlink: {s}", .{path});
 }
 fn absolute(r: *Runtime, path: []const u8) ![]const u8 {
-    return @import("instance.zig").resolvePath(r, try std.process.currentPathAlloc(r.io, r.a), path);
+    return @import("util").resolvePath(r, try std.process.currentPathAlloc(r.io, r.a), path);
 }
 fn extractAgyUserText(raw: []const u8) []const u8 {
     if (std.mem.indexOf(u8, raw, "<USER_REQUEST>")) |start| {
@@ -310,7 +310,7 @@ fn readSession(r: *Runtime, path: []const u8, source: []const u8, since: i128, u
         const truncated = pos < clean.len;
         try messages.append(.{ .line = line_no, .role = try r.a.dupe(u8, role), .timestamp = try r.a.dupe(u8, stamp), .text = if (truncated) try std.mem.concat(r.a, u8, &.{ clean[0..pos], "\n[TRUNCATED]" }) else try r.a.dupe(u8, clean), .truncated = truncated });
     }
-    for (o.exclude_cwd) |cwd| if (row.cwd.len > 0 and contained(try @import("instance.zig").canonicalFuture(r, try absolute(r, cwd)), try @import("instance.zig").canonicalFuture(r, try absolute(r, row.cwd)))) {
+    for (o.exclude_cwd) |cwd| if (row.cwd.len > 0 and contained(try @import("util").canonicalFuture(r, try absolute(r, cwd)), try @import("util").canonicalFuture(r, try absolute(r, row.cwd)))) {
         row.status = "skipped";
         row.reason = "job-generated session (excluded cwd)";
         return .{ .row = row, .messages = &.{} };
@@ -330,7 +330,7 @@ fn walk(r: *Runtime, root: []const u8, path: []const u8, source: []const u8, liv
         var it = dir.iterate();
         var entries: std.array_list.Managed([]const u8) = .init(r.a);
         while (try it.next(r.io)) |entry| try entries.append(try r.a.dupe(u8, entry.name));
-        std.mem.sort([]const u8, entries.items, {}, @import("vcs.zig").less);
+        std.mem.sort([]const u8, entries.items, {}, @import("learning_workspace.zig").less);
         for (entries.items) |name| try walk(r, root, try r.path(&.{ path, name }), source, live, excluded, o, since, until, digests, rows);
         return;
     }

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
-const R = @import("runtime.zig").Runtime;
+const R = @import("util").Runtime;
 const Context = @import("learning_workspace.zig").Context;
-const state = @import("state.zig");
+const state = @import("util").files;
 const learning = @import("session_learning.zig");
 const activity = @import("learning_activity.zig");
 const extract = @import("session_extract.zig");
-const m = @import("plugin_manifest.zig");
-const eq = m.eq;
+
+fn eq(a: []const u8, b: []const u8) bool {
+    return std.mem.eql(u8, a, b);
+}
 const Dir = std.Io.Dir;
 const Tick = struct { api: u8, id: []const u8, hook: []const u8, home: []const u8, invocation_id: []const u8, observed_at: []const u8 };
 const Receipt = struct { api: u8, id: []const u8, digest: []const u8, run_key: []const u8, phase: enum { intent, launched, unknown, closed }, bead: ?[]const u8, worker_id: ?[]const u8, confirmed: bool = false };
@@ -38,15 +40,15 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
     const home = try env(r, "JEEVES_HOME");
     if (t.api != 1 or !eq(t.home, home) or !eq(t.id, "session_learning") or !eq(t.hook, "watch.tick") or t.invocation_id.len != 32) return error.InvalidTick;
     for (t.invocation_id) |c| if (!std.ascii.isHex(c) or std.ascii.isUpper(c)) return error.InvalidTick;
-    const now: i64 = @intCast(@divFloor(try @import("rfc3339.zig").timestamp(t.observed_at), 1000000000));
-    if (!eq(t.observed_at, try @import("rfc3339.zig").formatTime(r, now))) return error.InvalidTickTime;
+    const now: i64 = @intCast(@divFloor(try @import("util").rfc3339.timestamp(t.observed_at), 1000000000));
+    if (!eq(t.observed_at, try @import("util").rfc3339.formatTime(r, now))) return error.InvalidTickTime;
     const base = try env(r, "JEEVES_PLUGIN_STATE");
     const progress = try r.path(&.{ base, "progress.json" });
     const clock_path = try r.path(&.{ base, "activity.json" });
     errdefer Dir.cwd().deleteFile(r.io, clock_path) catch {};
     var p: Progress = if (try r.read(progress)) |b| try json(r, Progress, b) else .{};
     if (p.frozen) |f| {
-        const key = @import("skills.zig").hash(try std.json.Stringify.valueAlloc(r.a, .{ f.workspace, f.since, f.until }, .{}));
+        const key = @import("learning_workspace.zig").hash(try std.json.Stringify.valueAlloc(r.a, .{ f.workspace, f.since, f.until }, .{}));
         if (!eq(&key, f.run_key)) return error.InvalidFrozenWindow;
         if (try r.read(try r.path(&.{ try env(r, "JEEVES_PLUGIN_RECEIPTS"), try std.mem.concat(r.a, u8, &.{ f.run_key, ".json" }) }))) |b| {
             const receipt = try json(r, Receipt, b);
@@ -67,7 +69,7 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
     const bytes = (try r.read(config)) orelse return r.fail("missing session learning configuration: {s}", .{config});
     const i: Context = .{ .r = r, .root = home };
     const c = try learning.loadConfig(i, bytes);
-    const settings = @import("skills.zig").hash(try std.json.Stringify.valueAlloc(r.a, c, .{}));
+    const settings = @import("learning_workspace.zig").hash(try std.json.Stringify.valueAlloc(r.a, c, .{}));
     if (p.frozen) |f| if (!eq(f.config_hash, &settings)) {
         p.frozen = null;
         p.consumed = null;
@@ -96,10 +98,10 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
         return request(out, f);
     }
     if (now - obs.quiet_since < 7200 or (p.consumed != null and eq(p.consumed.?, digest))) return idle(out);
-    const ns = try @import("rfc3339.zig").timestamp(p.processed orelse c.initial_since);
+    const ns = try @import("util").rfc3339.timestamp(p.processed orelse c.initial_since);
     if (@mod(ns, 1000000000) != 0) return r.fail("session_learning requires an initial_since at whole seconds", .{});
     if (ns >= @as(i128, now) * 1000000000) return idle(out);
-    const since = try @import("rfc3339.zig").formatTime(r, @intCast(@divExact(ns, 1000000000)));
+    const since = try @import("util").rfc3339.formatTime(r, @intCast(@divExact(ns, 1000000000)));
     const until = t.observed_at;
     try learning.preflight(i, c, c.workspace);
     var excluded = [_][]const u8{c.workspace};
@@ -111,12 +113,15 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
         try state.atomicJSON(r, progress, p);
         return idle(out);
     }
-    const key = @import("skills.zig").hash(try std.json.Stringify.valueAlloc(r.a, .{ c.workspace, since, until }, .{}));
+    const key = @import("learning_workspace.zig").hash(try std.json.Stringify.valueAlloc(r.a, .{ c.workspace, since, until }, .{}));
     const root = try r.path(&.{ base, "runs", &key });
     var private = try Dir.cwd().openDir(r.io, base, .{ .follow_symlinks = false });
     defer private.close(r.io);
     for ([_][]const u8{ "runs", &key }) |component| {
-        const child = try @import("plugin_store.zig").sub(r, private, component, true);
+        private.createDir(r.io, component, .fromMode(0o700)) catch |err| if (err != error.PathAlreadyExists) return err;
+        const child = try private.openDir(r.io, component, .{ .follow_symlinks = false });
+        var st: std.c.Stat = undefined;
+        if (std.c.fstat(child.handle, &st) != 0 or st.uid != std.c.getuid()) return error.UnsafeRunDirectory;
         private.close(r.io);
         private = child;
         if ((try private.stat(r.io)).permissions.toMode() & 0o077 != 0) return error.UnsafeRunDirectory;

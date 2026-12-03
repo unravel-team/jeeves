@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
-const Runtime = @import("runtime.zig").Runtime;
+const Runtime = @import("util").Runtime;
 const spring_clean = @import("spring_clean.zig");
 
 const eql = std.mem.eql;
@@ -38,7 +38,7 @@ fn run(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
         if (eql(u8, key, "section") or eql(u8, key, "since") or eql(u8, key, "credential-budget")) {
             if (val == null) {
                 n += 1;
-                if (n >= argv.len or @import("cli.zig").flagShaped(argv[n])) return r.usage("flag --{s} requires a value", .{key});
+                if (n >= argv.len or @import("util").flagShaped(argv[n])) return r.usage("flag --{s} requires a value", .{key});
                 val = argv[n];
             }
             if (eql(u8, key, "section")) {
@@ -61,5 +61,5 @@ fn inventory(r: *Runtime, argv: []const []const u8, out: *std.Io.Writer) !void {
     return run(r, argv[1..], out);
 }
 pub fn pluginMain(init: std.process.Init) void {
-    @import("entry.zig").main(init, "spring_cleaning inventory", inventory);
+    @import("util").main(init, "spring_cleaning inventory", inventory);
 }

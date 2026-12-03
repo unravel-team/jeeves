@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
-pub const Context = struct { r: *@import("runtime.zig").Runtime, root: []const u8 };
+pub const Context = struct { r: *@import("util").Runtime, root: []const u8 };
 const V = std.json.Value;
 pub fn value(i: Context, v: anytype) !V {
     const bytes = try std.json.Stringify.valueAlloc(i.r.a, v, .{});

@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
 const spring = @import("spring_clean.zig");
-const Runtime = @import("runtime.zig").Runtime;
+const Runtime = @import("util").Runtime;
 pub const Location = struct {
     file: []const u8,
     line: usize,
@@ -154,7 +154,7 @@ fn matches(r: *Runtime, text: []const u8, precision: bool) ![]Match {
                 if (end - pos - last - 1 >= 8) try result.append(.{ .start = pos, .end = end, .kind = "jwt" });
             }
         }
-        if (pos >= private_end) if (@import("private_key.zig").endAt(text, pos)) |end| {
+        if (pos >= private_end) if (@import("util").private_key.endAt(text, pos)) |end| {
             try result.append(.{ .start = pos, .end = end, .kind = "private_key" });
             private_end = end;
         };

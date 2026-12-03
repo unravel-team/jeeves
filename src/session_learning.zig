@@ -17,22 +17,22 @@ pub const Config = struct {
 };
 pub fn loadConfig(i: Instance, bytes: []const u8) !Config {
     var c = try i.r.json(Config, bytes);
-    if (!@import("plugin_manifest.zig").name(c.persona, false)) return i.r.fail("session-learning.persona must be a valid name", .{});
+    if (!@import("learning_workspace.zig").validName(c.persona)) return i.r.fail("session-learning.persona must be a valid name", .{});
     if (c.workspace.len == 0) return i.r.fail("session-learning.workspace is required", .{});
-    c.workspace = try i.r.realPath(try @import("instance.zig").resolvePath(i.r, i.root, c.workspace));
+    c.workspace = try i.r.realPath(try @import("util").resolvePath(i.r, i.root, c.workspace));
     inline for (.{ "output_dir", "rem_skill_path", "local_policy", "global_policy" }) |name| {
         if (@field(c, name).len == 0) return i.r.fail("session-learning.{s} is required", .{name});
-        @field(c, name) = try @import("instance.zig").resolvePath(i.r, i.root, @field(c, name));
+        @field(c, name) = try @import("util").resolvePath(i.r, i.root, @field(c, name));
     }
     inline for (.{ "pi", "claude", "claude_live", "agy" }) |name| if (@field(c.sources, name).len > 0) {
-        @field(c.sources, name) = try @import("instance.zig").resolvePath(i.r, i.root, @field(c.sources, name));
+        @field(c.sources, name) = try @import("util").resolvePath(i.r, i.root, @field(c.sources, name));
     };
     if (c.tools.rem.len == 0) return i.r.fail("session-learning.tools.rem is required", .{});
     if (c.global_policy_sha256.len == 0) return i.r.fail("session-learning.global_policy_sha256 is required", .{});
     if (c.sources.pi.len == 0 and c.sources.claude.len == 0 and c.sources.agy.len == 0) return i.r.fail("session-learning.sources requires at least one root", .{});
-    if (std.mem.indexOfScalar(u8, c.tools.rem, '/') != null) c.tools.rem = try @import("instance.zig").resolvePath(i.r, i.root, c.tools.rem);
-    _ = @import("rfc3339.zig").timestamp(c.initial_since) catch return i.r.fail("session-learning.initial_since must be RFC3339", .{});
-    c.output_dir = try @import("instance.zig").canonicalFuture(i.r, c.output_dir);
+    if (std.mem.indexOfScalar(u8, c.tools.rem, '/') != null) c.tools.rem = try @import("util").resolvePath(i.r, i.root, c.tools.rem);
+    _ = @import("util").rfc3339.timestamp(c.initial_since) catch return i.r.fail("session-learning.initial_since must be RFC3339", .{});
+    c.output_dir = try @import("util").canonicalFuture(i.r, c.output_dir);
     if (vcs.contained(i.root, c.output_dir)) return i.r.fail("session-learning.output_dir must be outside the coordination instance", .{});
     return c;
 }
@@ -56,7 +56,7 @@ pub fn preflight(i: Instance, c: Config, workspace: []const u8) !void {
         _ = try vcs.gitRead(i, workspace, &.{ "rev-parse", "--verify", "HEAD" });
         for ([_][]const u8{ "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer" }) |marker| {
             const path = std.mem.trim(u8, try vcs.gitRead(i, workspace, &.{ "rev-parse", "--git-path", marker }), " \r\n\t");
-            if (vcs.exists(i, try @import("instance.zig").resolvePath(i.r, workspace, path))) return i.r.fail("workspace has an unfinished Git operation: {s}", .{marker});
+            if (vcs.exists(i, try @import("util").resolvePath(i.r, workspace, path))) return i.r.fail("workspace has an unfinished Git operation: {s}", .{marker});
         }
     }
 }

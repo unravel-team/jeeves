@@ -12,7 +12,7 @@ fn isOpaque(key: []const u8, kind: []const u8) bool {
     if (std.mem.eql(u8, key, "signature")) return std.mem.eql(u8, kind, "thinking") or std.mem.eql(u8, kind, "reasoning") or std.mem.eql(u8, kind, "redacted_thinking");
     return std.mem.eql(u8, key, "data") and (std.mem.eql(u8, kind, "base64") or std.mem.eql(u8, kind, "image") or std.mem.eql(u8, kind, "input_image"));
 }
-fn prepare(r: *@import("runtime.zig").Runtime, v: *V, parent: []const u8) anyerror!void {
+fn prepare(r: *@import("util").Runtime, v: *V, parent: []const u8) anyerror!void {
     switch (v.*) {
         .array => |*items| for (items.items) |*child| {
             try prepare(r, child, parent);
@@ -187,7 +187,7 @@ pub fn run(s: *spring.Scan, path: []const u8, credential: bool, usage: bool) !St
                 }
             }
             if (usage) if (decoded) |record| {
-                const moment = @import("rfc3339.zig").timestamp(stamp) catch 0;
+                const moment = @import("util").rfc3339.timestamp(stamp) catch 0;
                 if (moment >= s.since) try @import("spring_usage.zig").record(s, record, stamp);
             };
         }

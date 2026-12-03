@@ -16,7 +16,7 @@ const Discovery = struct {
 };
 const Result = struct {
     arena: std.heap.ArenaAllocator,
-    runtime: @import("runtime.zig").Runtime = undefined,
+    runtime: @import("util").Runtime = undefined,
     scan: spring.Scan = undefined,
     errors: std.array_list.Managed(spring.Problem) = undefined,
     stats: ?@import("spring_transcripts.zig").Stats = null,

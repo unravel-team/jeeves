@@ -3,8 +3,8 @@
 const std = @import("std");
 pub const Instance = @import("spring_context.zig").Context;
 pub const V = std.json.Value;
-pub const field = @import("transcript.zig").field;
-pub const string = @import("transcript.zig").string;
+pub const field = @import("util").transcript.field;
+pub const string = @import("util").transcript.string;
 pub const maps = @import("spring_context.zig");
 pub const vcs = @import("spring_context.zig");
 pub const Options = struct { section: []const u8 = "", since: f64 = 7776000, credential_budget: f64 = 600 };
@@ -104,7 +104,7 @@ pub fn capture(i: Instance, args: []const []const u8, cwd: []const u8, deadline:
 }
 pub fn captureInput(i: Instance, args: []const []const u8, cwd: []const u8, deadline: i128, signing: bool, input: ?[]const u8) !std.process.RunResult {
     if (clock(i) >= deadline) return error.Timeout;
-    var env = try @import("process.zig").cleanEnv(i.r);
+    var env = try i.r.env.clone(i.r.a);
     try env.put("GOTOOLCHAIN", "local");
     try env.put("HOMEBREW_NO_AUTO_UPDATE", "1");
     try env.put("HOMEBREW_NO_ANALYTICS", "1");
@@ -115,7 +115,7 @@ pub fn captureInput(i: Instance, args: []const []const u8, cwd: []const u8, dead
     var select = std.Io.Select(Race).init(i.r.io, &buffer);
     defer select.cancelDiscard();
     try select.concurrent(.timeout, std.Io.sleep, .{ i.r.io, std.Io.Duration.fromNanoseconds(@intCast(deadline - clock(i))), .awake });
-    select.async(.result, @import("child.zig").runCapturedInput, .{ i.r.a, i.r.io, std.process.RunOptions{ .argv = args, .cwd = .{ .path = cwd }, .environ_map = &env, .stdout_limit = .limited(2 * 1024 * 1024), .stderr_limit = .limited(if (signing) 64 * 1024 else 2 * 1024 * 1024) }, input });
+    select.async(.result, @import("util").child.runCapturedInput, .{ i.r.a, i.r.io, std.process.RunOptions{ .argv = args, .cwd = .{ .path = cwd }, .environ_map = &env, .stdout_limit = .limited(2 * 1024 * 1024), .stderr_limit = .limited(if (signing) 64 * 1024 else 2 * 1024 * 1024) }, input });
     return switch (try select.await()) {
         .result => |v| try v,
         .timeout => error.Timeout,
@@ -133,12 +133,12 @@ pub fn appendFlag(i: Instance, row: *V, flag: []const u8) !void {
 }
 pub fn program(s: *Scan, command_: []const u8) !struct { path: []const u8, exists: bool } {
     if (command_.len == 0) return .{ .path = "", .exists = false };
-    const expanded = try @import("instance.zig").resolvePath(s.i.r, s.i.root, command_);
+    const expanded = try @import("util").resolvePath(s.i.r, s.i.root, command_);
     if (std.fs.path.isAbsolute(command_) or std.mem.startsWith(u8, command_, "~/")) {
         const st = std.Io.Dir.cwd().statFile(s.i.r.io, expanded, .{}) catch return .{ .path = expanded, .exists = false };
         return .{ .path = expanded, .exists = st.kind == .file };
     }
-    const p = try @import("process.zig").lookPath(s.i.r, command_);
+    const p = try @import("util").lookPath(s.i.r, command_);
     std.Io.Dir.cwd().access(s.i.r.io, p, .{ .execute = true }) catch return .{ .path = command_, .exists = false };
     return .{ .path = p, .exists = true };
 }
@@ -202,7 +202,7 @@ pub fn duration(text: []const u8) !f64 {
 }
 const sections_supported = [_][]const u8{ "processes", "mcp_servers", "skills", "credentials", "other" };
 
-pub fn validate(r: *@import("runtime.zig").Runtime, o: Options) !void {
+pub fn validate(r: *@import("util").Runtime, o: Options) !void {
     if (o.section.len > 0) {
         var valid = false;
         for (sections_supported) |n| {
@@ -251,7 +251,7 @@ pub fn run(i: Instance, o: Options) !V {
             };
         }
     }
-    const out = .{ .generated = try @import("rfc3339.zig").formatTime(i.r, @intCast(@divFloor(now, 1000000000))), .since = try @import("rfc3339.zig").formatTime(i.r, @intCast(@divFloor(since, 1000000000))), .sections = sections, .summaries = summaries, .errors = errors.items };
+    const out = .{ .generated = try @import("util").rfc3339.formatTime(i.r, @intCast(@divFloor(now, 1000000000))), .since = try @import("util").rfc3339.formatTime(i.r, @intCast(@divFloor(since, 1000000000))), .sections = sections, .summaries = summaries, .errors = errors.items };
     const encoded = try std.json.Stringify.valueAlloc(i.r.a, out, .{});
     return i.r.json(V, try @import("spring_credentials.zig").safe(i.r, encoded));
 }

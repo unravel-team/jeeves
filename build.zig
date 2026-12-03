@@ -18,6 +18,8 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    const util = b.createModule(.{ .root_source_file = b.path("plugins/common/util.zig"), .target = target, .optimize = optimize });
+    module.addImport("util", util);
     module.addOptions("build_options", options);
     const exe = b.addExecutable(.{ .name = "jeeves", .root_module = module });
     b.installArtifact(exe);
@@ -31,6 +33,7 @@ pub fn build(b: *std.Build) void {
 
     const package = b.step("spring-cleaning", "Build the linkable spring_cleaning package in zig-out/plugins");
     const package_module = b.createModule(.{ .root_source_file = b.path("plugins/spring_cleaning/main.zig"), .target = target, .optimize = optimize, .strip = strip });
+    spring_module.addImport("util", util);
     package_module.addImport("spring", spring_module);
     const inventory = b.addExecutable(.{ .name = "inventory", .root_module = package_module });
     const package_root = "plugins/spring_cleaning/";
@@ -46,6 +49,7 @@ pub fn build(b: *std.Build) void {
     const learning_package = b.step("session-learning", "Build the linkable session_learning package in zig-out/plugins");
     const learning_root = "plugins/session_learning/";
     const entry_module = b.createModule(.{ .root_source_file = b.path(learning_root ++ "main.zig"), .target = target, .optimize = optimize, .strip = strip });
+    learning_module.addImport("util", util);
     entry_module.addImport("learning", learning_module);
     const learning_entry = b.addExecutable(.{ .name = "learning", .root_module = entry_module });
     learning_package.dependOn(&b.addInstallArtifact(learning_entry, .{ .dest_dir = .{ .override = .{ .custom = learning_root ++ "bin" } } }).step);
@@ -143,6 +147,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    installed_module.addImport("util", util);
     installed_module.addOptions("build_options", installed_options);
     installer.addArtifactArg(b.addExecutable(.{ .name = "jeeves", .root_module = installed_module }));
     tests.dependOn(&installer.step);

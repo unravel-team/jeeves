@@ -9,7 +9,7 @@ const Dir = std.Io.Dir;
 pub const Sources = struct { pi: []const u8 = "", claude: []const u8 = "", claude_live: []const u8 = "", agy: []const u8 = "" };
 const Kind = enum { session, live };
 
-const strings = @import("transcript.zig");
+const strings = @import("util").transcript;
 const IDs = std.StringHashMap(void);
 pub fn sessionPath(path: []const u8, ids: IDs) bool {
     // Claude tool results and subagent transcripts belong to the enclosing

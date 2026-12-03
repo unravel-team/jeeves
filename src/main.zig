@@ -90,7 +90,7 @@ fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
         .update => return @import("update.zig").run(r, options.rest, out),
         .init => return @import("initialize.zig").run(r, options.initialize, out),
         .doctor => return @import("doctor.zig").run(r, options.home, options.json, out),
-        .plugin => return @import("plugins.zig").run(r, options.home, options.rest, out),
+        .plugin => return @import("plugins.zig").run(r, options.home, options.rest, options.json, out),
         .skill, .prompt => return @import("skills.zig").run(r, @tagName(options.command), options.rest, options.home, out),
         .intake, .new => return @import("intake.zig").run(r, @tagName(options.command), options.rest, options.home, out),
         else => {},

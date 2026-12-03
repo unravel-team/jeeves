@@ -255,9 +255,9 @@ pub fn environment(s: Store, i: ?inst.Instance, rc: Rc, dir: Dir, v: m.V) !std.p
     }
     return env;
 }
-pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer) !void {
+pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, out: *std.Io.Writer) !void {
     if (args.len == 0) return r.usage("expected plugin operation", .{});
-    perform(r, home, args, out) catch |err| {
+    perform(r, home, args, machine, out) catch |err| {
         const why = try json(r, reason(r, err));
         const op = try json(r, args[0]);
         const subject = try json(r, if (args.len > 1) args[1] else "");
@@ -265,11 +265,9 @@ pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writ
         return if (err == error.Usage) r.usage("plugin {s} {s}: {s}", parts) else r.fail("plugin {s} {s}: {s}", parts);
     };
 }
-fn perform(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer) !void {
-    const op = args[0];
+fn perform(r: *R, home: ?[]const u8, a: []const []const u8, machine: bool, out: *std.Io.Writer) !void {
+    const op = a[0];
     const is_run = eq(op, "run");
-    const machine = !is_run and eq(args[args.len - 1], "--json");
-    const a = args[0 .. args.len - @intFromBool(machine)];
     if (eq(op, "resolve")) {
         if (home == null or a.len != 4 or !m.name(a[1], true) or !store.digest(a[2]) or (!eq(a[3], "launched") and !eq(a[3], "abandoned"))) return r.usage("expected --home PATH plugin resolve ID RUN_KEY {{launched|abandoned}}", .{});
         const i = try mainOperator(r, home);

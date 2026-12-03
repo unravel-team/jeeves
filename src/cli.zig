@@ -103,12 +103,24 @@ fn needValue(r: *Runtime, command: Command, args: []const []const u8, n: *usize,
     return args[n.*];
 }
 
+// Only management flags belong to Jeeves. A run operation owns its entire tail.
+fn pluginFlagEnd(args: []const []const u8) usize {
+    var have_op = false;
+    for (args, 0..) |arg, n| {
+        if (eql(u8, arg, "--")) return n;
+        if (eql(u8, arg, "--json") or std.mem.startsWith(u8, arg, "--json=")) continue;
+        if (!have_op and eql(u8, arg, "run")) return n;
+        have_op = true;
+    }
+    return args.len;
+}
+
 pub fn wantsJson(args: []const []const u8) bool {
     var rest = args;
     if (rest.len > 2 and eql(u8, rest[0], "--home")) rest = rest[2..] else if (rest.len > 1 and std.mem.startsWith(u8, rest[0], "--home=")) rest = rest[1..];
-    if (rest.len != 0 and eql(u8, rest[0], "plugin")) return false;
+    if (rest.len != 0 and eql(u8, rest[0], "plugin")) rest = rest[1..][0..pluginFlagEnd(rest[1..])];
     var enabled = false;
-    for (args) |arg| {
+    for (rest) |arg| {
         if (eql(u8, arg, "--")) break;
         if (eql(u8, arg, "--json") or eql(u8, arg, "--json=true") or eql(u8, arg, "--json=1")) enabled = true;
         if (eql(u8, arg, "--json=false") or eql(u8, arg, "--json=0")) enabled = false;
@@ -292,7 +304,19 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
         .init => return parseInit(r, o, cmd_args),
         .deputy, .release => return parseDeputy(r, o, cmd_args),
         .worker => return parseWorker(r, o, cmd_args),
-        .plugin, .skill, .prompt, .intercom, .intake, .new, .update => {
+        .plugin => {
+            const end = pluginFlagEnd(cmd_args);
+            var operands: std.ArrayList([]const u8) = .empty;
+            for (cmd_args[0..end]) |arg| {
+                if (eql(u8, arg, "--json") or std.mem.startsWith(u8, arg, "--json=")) {
+                    o.json = try parseBool(r, .plugin, "json", splitFlag(arg).value);
+                } else try operands.append(r.a, arg);
+            }
+            try operands.appendSlice(r.a, cmd_args[end..]);
+            o.rest = operands.items;
+            return o;
+        },
+        .skill, .prompt, .intercom, .intake, .new, .update => {
             o.rest = cmd_args;
             return o;
         },

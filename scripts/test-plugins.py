@@ -42,10 +42,14 @@ class Plugins(unittest.TestCase):
         return approve(BIN, self.env, *args, **kwargs)
 
     def test_edit_loop_and_consent(self):
-        link = ('plugin', 'link', self.pkg, '--json')
-        self.assertIn(b'controlling terminal', self.call(*link, code=1))
+        link = ('plugin', 'link', '--json', self.pkg)
+        failure = subprocess.run([BIN, *link], env=self.env, cwd=self.home, capture_output=True, start_new_session=True, timeout=10)
+        self.assertEqual((1, b''), (failure.returncode, failure.stderr))
+        error = json.loads(failure.stdout)
+        self.assertEqual('runtime_error', error['status'])
+        self.assertIn('controlling terminal', error['message'])
         self.approve(*link, answer=b'no\n', code=1)
-        self.assertEqual([], json.loads(self.call('plugin', 'list', '--json')))
+        self.assertEqual([], json.loads(self.call('plugin', '--json', 'list')))
         rc = json.loads(self.approve(*link))
         self.assertIsNone(rc['digest'])
         self.assertEqual(rc, json.loads(self.call('plugin', 'info', self.id, '--json'))['receipt'])

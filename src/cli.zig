@@ -266,6 +266,7 @@ fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Option
 pub fn helpCommand(argv: []const []const u8) ?Command {
     var args = argv;
     if (args.len > 2 and eql(u8, args[0], "--home") and !flagShaped(args[1])) args = args[2..] else if (args.len > 0 and std.mem.startsWith(u8, args[0], "--home=")) args = args[1..];
+    if (args.len == 2 and eql(u8, args[0], "plugin") and eql(u8, args[1], "help")) return .plugin;
     if (args.len < 2 or !(eql(u8, args[args.len - 1], "--help") or eql(u8, args[args.len - 1], "-h"))) return null;
     const cmd = std.meta.stringToEnum(Command, args[0]) orelse return null;
     if (args.len == 2) return cmd;

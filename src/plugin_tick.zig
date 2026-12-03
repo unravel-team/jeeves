@@ -22,7 +22,8 @@ fn call(s: S.Store, i: Instance, argv: []const []const u8, env: *std.process.Env
     var buffer: [2]Race = undefined;
     var select = std.Io.Select(Race).init(r.io, &buffer);
     defer select.cancelDiscard();
-    try select.concurrent(.timeout, std.Io.sleep, .{ r.io, std.Io.Duration.fromSeconds(30), .awake });
+    const seconds = std.fmt.parseInt(u8, r.env.get("JEEVES_TEST_TICK_SECONDS") orelse "30", 10) catch 30;
+    try select.concurrent(.timeout, std.Io.sleep, .{ r.io, std.Io.Duration.fromSeconds(std.math.clamp(seconds, 1, 30)), .awake });
     try select.concurrent(.result, @import("child.zig").runGroup, .{ r.a, r.io, std.process.RunOptions{ .argv = argv, .cwd = .{ .path = i.root }, .environ_map = env, .stdout_limit = .limited(16384), .stderr_limit = .limited(8192) }, input });
     const result = switch (try select.await()) {
         .result => |res| try res,

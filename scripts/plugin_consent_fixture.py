@@ -45,12 +45,12 @@ def approve(binary, env, *args, answer=b'yes\n', code=0):
         return out.read()
 
 
-def github_release(home, env, repo, tag, archive):
+def github_release(home, env, repo, tag, archive, platform="darwin_arm64"):
     """Serve release bytes through a local gh executable, without network or credentials."""
     directory = home / 'release-fixture' / repo / tag
     directory.mkdir(parents=True)
     plugin, version = tag.rsplit('-v', 1)
-    asset = directory / f'{plugin}-{version}-darwin_arm64.tar.gz'
+    asset = directory / f'{plugin}-{version}-{platform}.tar.gz'
     shutil.copyfile(archive, asset)
     digest = hashlib.sha256(asset.read_bytes()).hexdigest()
     (directory / 'SHA256SUMS').write_text(f'{digest}  {asset.name}\n')

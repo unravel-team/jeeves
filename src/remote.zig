@@ -123,6 +123,7 @@ pub fn route(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !bo
         args = args[1..];
     }
     if (args.len == 0) return r.usage("a command is required", .{});
+    if (@import("cli.zig").helpCommand(original) == .plugin) return false;
     const asset = std.mem.eql(u8, args[0], "skill") or std.mem.eql(u8, args[0], "prompt");
     if (std.mem.eql(u8, args[0], "plugin") or (asset and args.len >= 3 and !@import("cli.zig").flagShaped(args[2]) and std.mem.indexOfScalar(u8, args[2], '/') != null)) return r.fail("plugin operations require local invocation; no local fallback", .{});
     if (!remote or @import("cli.zig").helpCommand(original) != null) return false;

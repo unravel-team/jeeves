@@ -311,6 +311,13 @@ esac
         self.call('plugin', 'install', 'session_learning')
         watch = ('--home', instance, 'watch', '--checks', '1')
         self.call('--home', instance, 'plugin', 'enable', 'session_learning')
+        config = instance / 'config/jeeves.json'
+        original = config.read_text()
+        config.write_text(json.dumps(dict(json.loads(original), watch=dict(interval_seconds=901))))
+        for extra in ([], ['--json']):
+            report = subprocess.run([BIN, '--home', instance, 'doctor', *extra], env=self.env, capture_output=True).stdout
+            self.assertIn(b'gaps over 15 minutes reset the two-hour quiet window', report)
+        config.write_text(original)
         self.call(*watch)
         runs = self.home / '.local/state/jeeves/instances' / hashlib.sha256(os.fsencode(instance)).hexdigest() / 'plugin-jobs/session_learning/runs'
         receipt = json.loads((runs / (key + '.json')).read_text())
@@ -571,10 +578,10 @@ cat "$HOME/result"
         archive, _, digest = self.archive('1.0.0')
         repo = 'example/tools'
         tag = f'{self.id}-v1.0.0'
-        asset = github_release(self.home, self.env, repo, tag, archive)
+        asset = github_release(self.home, self.env, repo, tag, archive, platform="any")
         def release(plugin):
             return dict(tag_name=f'{plugin}-v1.0.0', draft=False, prerelease=False,
-                        assets=[dict(name='SHA256SUMS'), dict(name=f'{plugin}-1.0.0-darwin_arm64.tar.gz')])
+                        assets=[dict(name='SHA256SUMS'), dict(name=f'{plugin}-1.0.0-any.tar.gz')])
         listing = self.home / 'release-list.json'
         listing.write_text(json.dumps([release('other'), release(self.id)]))
         error = self.call('plugin', 'install', repo, code=1)
@@ -665,7 +672,7 @@ else echo '[]'; fi
 cat >/dev/null
 echo run >> "$HOME/$JEEVES_PLUGIN_ID.calls"
 case "$JEEVES_PLUGIN_ID" in
-slow) sleep 90;;
+slow) sleep 90 & echo $! > "$HOME/slow.pid"; wait;;
 crash) kill -TERM $$;;
 invalid) echo bad; exit;;
 large) head -c 16385 /dev/zero; exit;;
@@ -697,6 +704,7 @@ echo '{"api":1,"status":"idle"}'
             del self.env[k]
         self.assertFalse(list(self.home.glob('*.calls')))
 
+        self.env["JEEVES_TEST_TICK_SECONDS"] = "2"
         with subprocess.Popen([BIN, *map(str, (*cli, 'watch', '--checks', '5', '--interval', '0.4'))],
                               env=self.env, cwd=self.home) as p:
             try:
@@ -709,7 +717,9 @@ echo '{"api":1,"status":"idle"}'
                 self.assertIn('ready-1', (state / 'events.jsonl').read_text())
                 self.assertIsNone(p.poll())  # Slow tick still pending, yet task checks progressed.
                 self.assertIn(b'busy', self.call(*cli, 'plugin', 'run', 'slow', 'check', code=1))
-                self.assertEqual(0, p.wait(timeout=35))
+                self.assertEqual(0, p.wait(timeout=8))
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int((self.home / "slow.pid").read_text()), 0)
             finally:
                 if p.poll() is None:
                     p.kill()
@@ -756,8 +766,11 @@ echo '{"api":1,"status":"idle"}'
         (home/'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(self.home/'state'), repositories=dict(root=str(self.home)))))
         self.assertIn(b'overlaps', self.call('--home', home, 'plugin', 'list', code=1))
         for marker in ('JEEVES_HOST', 'JEEVES_FORWARDED'):
-            self.env[marker] = 'synthetic'
-            self.assertIn(b'local invocation', self.call('plugin', '--help', code=1))
+            self.env[marker] = '1'
+            for help_arg in ('-h', '--help', 'help'):
+                self.assertIn(b'Usage: jeeves plugin', self.call('plugin', help_arg))
+            for args in [('list',), ('info', self.id), ('run', self.id, 'inventory'), ('install', self.pkg)]:
+                self.assertIn(b'local invocation', self.call('plugin', *args, code=1))
             del self.env[marker]
 
     def test_archive_limits(self):

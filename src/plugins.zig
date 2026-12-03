@@ -161,7 +161,7 @@ fn human(out: *std.Io.Writer, x: Info) !void {
         try emit(out, p);
     }
 }
-pub fn doctor(r: *R, home: ?[]const u8, out: *std.Io.Writer, report: *@import("doctor.zig").Report) !void {
+pub fn doctor(r: *R, home: ?[]const u8, interval: f64, out: *std.Io.Writer, report: *@import("doctor.zig").Report) !void {
     var s = Store.open(r, home, false) catch |err| {
         if (err != error.FileNotFound) try registryWarning(r, out, report, err);
         return;
@@ -169,6 +169,10 @@ pub fn doctor(r: *R, home: ?[]const u8, out: *std.Io.Writer, report: *@import("d
     defer s.close();
     const rows = listing(s) catch |err| return registryWarning(r, out, report, err);
     for (rows) |x| {
+        if (x.enabled and eq(x.receipt.id, "session_learning") and interval > 900) {
+            const detail = "Set watch.interval_seconds to 900 or less: gaps over 15 minutes reset the two-hour quiet window.";
+            if (report.machine) try report.entries.append(.{ .name = "session_learning watch interval", .optional = true, .status = "warn", .detail = detail }) else try out.print("warn session_learning: {s}\n", .{detail});
+        }
         if (!report.machine) try human(out, x) else try report.entries.append(.{ .name = x.receipt.id, .optional = true, .status = if (x.problems.len == 0) "ok" else "warn", .detail = if (x.problems.len == 0) x.receipt.version else try std.mem.join(r.a, "; ", x.problems) });
     }
 }

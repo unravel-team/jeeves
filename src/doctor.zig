@@ -182,7 +182,7 @@ pub fn run(r: *Runtime, home: ?[]const u8, machine: bool, out: *std.Io.Writer) !
     } else |err| check.detail = r.diagnostic orelse @import("errors.zig").reason(err);
     try emit(r, out, check, &report);
     for (try @import("doctor_permissions.zig").checks(r, selected)) |permission| try emit(r, out, permission, &report);
-    try @import("plugins.zig").doctor(r, home, out, &report);
+    try @import("plugins.zig").doctor(r, if (selected) |si| si.root else home, i.config.watch.interval_seconds orelse 600, out, &report);
     const message = "required prerequisites are missing or unusable";
     if (machine) {
         try std.json.Stringify.value(.{ .status = if (report.missing) "runtime_error" else "ok", .checks = report.entries.items, .message = if (report.missing) @as(?[]const u8, message) else null }, .{ .emit_null_optional_fields = false }, out);

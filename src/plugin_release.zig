@@ -14,8 +14,8 @@ pub const Release = struct {
     tag: []const u8,
     id: []const u8,
     version: []const u8,
-    fn asset(rel: Release, r: *R) ![]const u8 {
-        return std.fmt.allocPrint(r.a, "{s}-{s}-darwin_arm64.tar.gz", .{ rel.id, rel.version });
+    fn asset(rel: Release, r: *R, platform: []const u8) ![]const u8 {
+        return std.fmt.allocPrint(r.a, "{s}-{s}-{s}.tar.gz", .{ rel.id, rel.version, platform });
     }
 };
 fn repository(src: []const u8) bool {
@@ -61,12 +61,13 @@ pub fn resolve(r: *R, src: []const u8) ![]const u8 {
             if (row.draft or row.prerelease) continue;
             const locator = try std.mem.concat(r.a, u8, &.{ src, "@", row.tag_name });
             const rel = parse(locator) orelse continue;
-            const needed = try rel.asset(r);
+            const needed = try rel.asset(r, "darwin_arm64");
+            const generic = try rel.asset(r, "any");
             var sums = false;
             var tar = false;
             for (row.assets) |a| {
                 sums = sums or eq(a.name, "SHA256SUMS");
-                tar = tar or eq(a.name, needed);
+                tar = tar or eq(a.name, needed) or eq(a.name, generic);
             }
             if (!sums or !tar) continue;
             const slot = try choices.getOrPut(r.a, rel.id);
@@ -86,19 +87,21 @@ fn assetBytes(r: *R, rel: Release, name: []const u8, limit: usize) ![]const u8 {
     return fetch(r, url, &.{ "release", "download", rel.tag, "--repo", try std.mem.concat(r.a, u8, &.{ "github.com/", rel.repo }), "--pattern", name, "--output", "-" }, limit);
 }
 pub fn download(r: *R, rel: Release, limit: usize) ![]const u8 {
-    const asset = try rel.asset(r);
+    const names = [2][]const u8{ try rel.asset(r, "darwin_arm64"), try rel.asset(r, "any") };
     const sums = try assetBytes(r, rel, "SHA256SUMS", m.limit);
     if (!std.mem.endsWith(u8, sums, "\n")) return error.InvalidSHA256SUMS;
     var lines = std.mem.splitScalar(u8, sums[0 .. sums.len - 1], '\n');
-    var expected: ?[]const u8 = null;
+    var expected: [2]?[]const u8 = .{ null, null };
     while (lines.next()) |line| {
         if (line.len <= 66 or !@import("plugin_store.zig").digest(line[0..64]) or !eq(line[64..66], "  ") or !m.path(line[66..]) or std.mem.indexOfScalar(u8, line[66..], '/') != null) return error.InvalidSHA256SUMS;
-        if (eq(line[66..], asset)) {
-            if (expected != null) return error.InvalidSHA256SUMS;
-            expected = line[0..64];
-        }
+        for (names, &expected) |name, *slot| if (eq(line[66..], name)) {
+            if (slot.* != null) return error.InvalidSHA256SUMS;
+            slot.* = line[0..64];
+        };
     }
-    const digest = expected orelse return error.ReleaseAssetUnavailable;
+    const index: usize = if (expected[0] != null) 0 else 1;
+    const asset = names[index];
+    const digest = expected[index] orelse return error.ReleaseAssetUnavailable;
     const bytes = try assetBytes(r, rel, asset, limit);
     if (!eq(&@import("skills.zig").hash(bytes), digest)) return r.fail("release archive differs from SHA256SUMS", .{});
     return bytes;

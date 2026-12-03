@@ -341,7 +341,10 @@ esac
         br, rex = self.home / 'br', self.home / 'rex'
         br.write_text("""#!/bin/sh
 case "$1" in
-create) if [ -f "$HOME/fail-create" ]; then exit 1; fi; echo bead >> "$HOME/effects"; echo '{"id":"job-1"}';;
+create) if [ -f "$HOME/fail-create" ]; then exit 1; fi
+  while [ "$#" -gt 1 ] && [ "$1" != --assignee ]; do shift; done
+  [ "$2" = "review-owner" ] || exit 1
+  echo bead >> "$HOME/effects"; echo '{"id":"job-1"}';;
 list) exit 1;;
 show) if [ -f "$HOME/closed" ]; then echo '[{"id":"job-1","status":"closed"}]'; else echo '[{"id":"job-1","status":"open"}]'; fi;;
 esac
@@ -366,7 +369,7 @@ printf '%s\\n' "$JEEVES_WORKER_NAME" "$JEEVES_WORKER_SESSION_ID" "$JEEVES_WORKER
                     state_dir=str(state),
                     repositories=dict(root='repo'),
                     tools=dict(br=str(br), rex=str(rex), pi=str(worker)),
-                    identity=dict(name='manager'),
+                    identity=dict(name='manager', actor='review-owner'),
                     terminal=dict(backend='rex'),
                     agents=dict(worker=dict(program='pi')),
                 )

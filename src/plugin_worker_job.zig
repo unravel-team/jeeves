@@ -149,7 +149,7 @@ pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, runs: Dir, jobs: Dir,
     const executable = @import("agents.zig").executable(fresh.config, fresh.config.agents.worker.program);
     if (!std.fs.path.isAbsolute(executable)) return error.MissingWorkerExecutable;
     try Dir.cwd().access(r.io, executable, .{ .execute = true });
-    var job = Job{ .events = try fresh.state("events.jsonl"), .coordinator = fresh.main_name, .workspace = workspace, .state = fresh.base_state, .br = fresh.config.tools.br };
+    var job = Job{ .events = try fresh.state("events.jsonl"), .coordinator = fresh.config.identity.name, .workspace = workspace, .state = fresh.base_state, .br = fresh.config.tools.br };
     const ref = try std.fmt.allocPrint(r.a, "runs/{s}/input.json", .{req.run_key});
     var dir = try Dir.cwd().openDir(r.io, base, .{ .follow_symlinks = false });
     defer dir.close(r.io);
@@ -164,7 +164,7 @@ pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, runs: Dir, jobs: Dir,
     } else return error.UndeclaredPrompt;
     const endpoint = try @import("terminal_host.zig").probe(fresh, false);
     if (!std.mem.startsWith(u8, endpoint, "unix://")) return error.LocalEndpointRequired;
-    const data = try std.json.Stringify.valueAlloc(r.a, .{ .run_key = req.run_key, .workspace = workspace, .persona = g.persona, .coordinator = fresh.main_name, .entry = try r.path(&.{ rc.root, m.str(v, "entry") }), .input = try r.path(&.{ base, ref }) }, .{});
+    const data = try std.json.Stringify.valueAlloc(r.a, .{ .run_key = req.run_key, .workspace = workspace, .persona = g.persona, .coordinator = fresh.config.identity.name, .entry = try r.path(&.{ rc.root, m.str(v, "entry") }), .input = try r.path(&.{ base, ref }) }, .{});
     const prompt = try std.mem.concat(r.a, u8, &.{ try m.text(r, tree, asset), "\n\nApproved review data:\n", data, "\n" });
     var rec = Receipt{ .api = 1, .id = rc.id, .digest = rc.digest.?, .run_key = req.run_key, .phase = .intent, .bead = null, .worker_id = null };
     try auth.write(s, jobs, try filename(s, rec.run_key), job);
@@ -174,7 +174,7 @@ pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, runs: Dir, jobs: Dir,
         rec.phase = .unknown;
         persist(s, runs, rec) catch {};
     };
-    const result = try @import("process.zig").captureBounded(r, fresh.root, &.{ fresh.config.tools.br, "create", try std.mem.concat(r.a, u8, &.{ "Plugin review: ", rc.id }), "--type", "task", "--status", "in_progress", "--labels", try std.mem.concat(r.a, u8, &.{ "job:", rc.id }), "--description", data, "--json" }, 30, .limited(65536));
+    const result = try @import("process.zig").captureBounded(r, fresh.root, &.{ fresh.config.tools.br, "create", try std.mem.concat(r.a, u8, &.{ "Plugin review: ", rc.id }), "--type", "task", "--status", "in_progress", "--assignee", fresh.config.identity.actor, "--labels", try std.mem.concat(r.a, u8, &.{ "job:", rc.id }), "--description", data, "--json" }, 30, .limited(65536));
     const issue = r.json(struct { id: []const u8 }, result.stdout) catch null;
     if (result.term == .exited and result.term.exited != 0 and (issue == null or issue.?.id.len == 0)) {
         try runs.deleteFile(r.io, try filename(s, rec.run_key));
@@ -187,7 +187,7 @@ pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, runs: Dir, jobs: Dir,
     rec.bead = issue.?.id;
     try persist(s, runs, rec);
     if (!result.term.success()) return error.AmbiguousBead;
-    const w = try workers.launch(fresh, .{ .name = try workerName(s, rec), .task = issue.?.id, .cwd = workspace, .brief = try r.path(&.{ rc.root, asset }), .prompt = prompt, .review = .{ .persona = g.persona, .coordinator = fresh.main_name } });
+    const w = try workers.launch(fresh, .{ .name = try workerName(s, rec), .task = issue.?.id, .cwd = workspace, .brief = try r.path(&.{ rc.root, asset }), .prompt = prompt, .review = .{ .persona = g.persona, .coordinator = fresh.config.identity.name } });
     rec.phase = .launched;
     rec.worker_id = w.name;
     try persist(s, runs, rec);

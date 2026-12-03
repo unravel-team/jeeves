@@ -185,6 +185,66 @@ def maintenance_learning():
     return notes(s, [("Read-only has a stated exception", ["Housekeeping jj status can snapshot workspace edits. Spring-clean and local-changes do not snapshot them."]), ("Privacy and evidence limits", ["Redaction is pattern-based, not proof of no secrets. No observed usage does not prove disuse. Keep output private."]), ("Code behind this view", ["src/inventory.zig, workspaces.zig, local_changes.zig, spring_*.zig, session_learning.zig and session_extract.zig."])])
 
 
+def full_architecture():
+    s = Scene()
+    s.title("Jeeves 2.0   /   From command to visible work",
+            "Read each band from left to right. Numbered references continue a route in another band.   •   Source snapshot: 51e97d66")
+    xs = (65, 695, 1325)
+    width = 540
+
+    def band(n, heading, cards, links=()):
+        y = 130 + (n - 1) * 245
+        s.zone(f"band{n}", 40, y, 1850, 220, f"0{n}   /   {heading}")
+        for x, (key, kind, title, body) in zip(xs, cards, strict=True):
+            s.card(key, x, y + 47, width, kind, title, body=body,
+                   title_size=22, size=18, h=152, pad=17)
+        for a, b in links:
+            s.arrow(f"{a}_{b}", f"{a}.r", f"{b}.l")
+
+    band(1, "Entry   /   operator machine and execution host", [
+        ("client", "app", "Operator or remote client", "Local: invoke jeeves on the execution host.\nRemote: JEEVES_HOST selects the SSH route.\nsrc/remote.zig constructs the remote argv."),
+        ("dispatch", "engine", "Execution host  ·  jeeves", "src/cli.zig parses; src/main.zig dispatches.\nSSH sets JEEVES_FORWARDED=1. Both ends\nrefuse plugins and qualified skill/prompt calls."),
+        ("home", "engine", "Select the instance", "src/instance.zig resolves the home and reads\n<home>/config/jeeves.json. It separates the\nmain state directory from each deputy’s state.")], [("client", "dispatch"), ("dispatch", "home")])
+    # Put a machine boundary in the routing gutter, not through either endpoint.
+    s.zone("client_machine", 52, 173, 564, 161, "", boundary=False)
+    band(2, "Core lifecycle   /   commands create or inspect owned terminal sessions", [
+        ("control", "engine", "Start, stop or replace", "src/start.zig · src/stop.zig · src/restart.zig\nsrc/deputies.zig: appoint or release a deputy.\nsrc/doctor.zig checks; src/update.zig updates."),
+        ("host", "computer", "Select the terminal host", "src/terminal_host.zig prefers Rex when found;\nHerdr is also supported. Core records host\nownership before it mutates terminal state."),
+        ("tabs", "computer", "Interactive tabs on Rex", "Jeeves agent  ·  Jeeves deputy: <name>\nsrc/workers.zig launches visible workers with\nagent arguments from src/agents.zig.")], [("control", "host"), ("host", "tabs")])
+    band(3, "Coordination   /   durable wake-ups, not assignments", [
+        ("ledger", "data", "The shared Jeeves home", "<home>/.beads/ holds tasks and inbox labels.\n<home>/projects/ holds project records.\n<home>/config/ holds instance and plugin settings."),
+        ("watch", "engine", "watch polls for changes", "src/watch.zig queries Beads via src/tasks.zig.\nChanged task sets go to events.jsonl.\nheartbeat.json records each check."),
+        ("events", "computer", "events --wait wakes the manager", "src/events.zig drains the stream and also polls\nproject edits via src/projects_watch.zig.\nMain watch also schedules eligible hooks → 07.")], [("ledger", "watch"), ("watch", "events")])
+    band(4, "Runtime evidence   /   local processes outside the versioned home", [
+        ("runtime", "owned", "Private instance state", "Example: ~/.local/state/jeeves-harness/\nmanager.json · deputies/<name>/ · workers/<key>/\ninit chooses ~/.local/state/jeeves-<hash>/ instead."),
+        ("guard", "engine", "Watchdog checks active work", "src/watchdog.zig checks the active task set.\nOn the watch clock, it can open a visible\nread-only check; watchdog.json records the run."),
+        ("comms", "computer", "Intercom is a separate message path", "src/intercom_broker.zig routes over a Unix socket.\nsrc/intercom_listener.zig logs incoming messages.\nsrc/assets/jeeves-pi.ts delivers them to Pi.")])
+    band(5, "Local plugin registration   /   code shared by a login user; authority scoped to a home", [
+        ("load", "engine", "Validate the package", "src/plugin_archive.zig stages regular files.\nsrc/plugin_manifest.zig checks API 1, entry,\ncommands, text assets and declared effects."),
+        ("registry", "owned", "Publish an immutable tree", "~/.local/share/jeeves/plugins/<id>/<digest>/\nsrc/plugin_store.zig selects the active tree via\n.receipts/<id>.json. A dev link has no digest."),
+        ("grant", "owned", "Approve a capability separately", "~/.local/state/jeeves/plugin-authority/\n<home-key>/<id>/grant.json pins the digest.\nsrc/plugin_authority.zig scopes core effects.")], [("load", "registry")])
+    band(6, "Operator paths   /   run a program or read its text", [
+        ("manual", "app", "plugin run ID VERB", "src/plugins.zig checks the receipt, manifest,\nrole, home and prerequisites. Normal commands\ninherit stdio and receive a filtered environment."),
+        ("entry", "factory", "Execute the declared entry", "Core passes verb and arguments directly, with\nno shell wrapper. The child returns its exit status.\nA watch.tick verb uses the protocol below → 07."),
+        ("assets", "data", "Qualified assets need no execution", "src/skills.zig · src/skill_install.zig\nShow reads Markdown; setup tracks owned loaders.\nWorker prompts never enter the skill search path.")], [("manual", "entry")])
+    band(7, "Automatic path   /   main watcher only; a hook cannot choose the worker or its workspace", [
+        ("schedule", "engine", "Admit a tick without blocking watch", "src/plugin_schedule.zig skips links, absent grants\nand busy or ineligible packages. It hands an\nowned lock to a concurrent task."),
+        ("tick", "factory", "Bound the package call", "src/plugin_tick.zig calls the hook with a deadline\nand output limits. An idle reply ends the call.\nA review request supplies a stable run key."),
+        ("review", "engine", "Core launches the approved worker → 02", "src/plugin_review.zig checks worker authority.\nruns/<run_key>.json records intent before launch.\nAn uncertain launch needs operator resolution.")], [("schedule", "tick"), ("tick", "review")])
+    band(8, "Package processes   /   first-party Zig binaries and a language-independent contract", [
+        ("spring", "factory", "plugins/spring_cleaning/", "inventory reports cleanup candidates, not actions.\nskills/spring-clean.md guides operator review.\nmain.zig calls into src/plugin_inventory.zig."),
+        ("learning", "factory", "plugins/session_learning/", "extract · check (watch.tick) · prompts/review.md\nsrc/learning_activity.zig inventories activity.\nsrc/learning_hook.zig freezes the review window."),
+        ("third", "factory", "tests/fixtures/plugins/shell/", "plugin.json declares bin/inventory, a shell script.\nThe contract is argv, files and stdio, not a Zig ABI.\nbuild.zig builds the first-party packages apart.")])
+    s.notes(48, 2105, [
+        ("Follow ownership", ["Deputies share the ledger, not event cursors. A worker reports evidence; the coordinator reviews it."]),
+        ("Follow the digest", ["Registration selects code. A grant lets core act for that code in one home. A receipt records what happened for one run key."]),
+        ("Process isolation is not a sandbox", ["Packages run as the login user. Grants limit what core will do, not what the package can read or change itself."])], w=570, gap=55)
+    return s
+
+
+DIAGRAMS["jeeves-2.0-full-architecture"] = full_architecture
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("names", nargs="*", choices=None)

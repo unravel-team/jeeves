@@ -12,7 +12,7 @@ than checkout-dependent links, so copied pages remain readable.
 
 ## Files
 
-- `architecture.src.html`: Overview with eight diagrams and known limits.
+- `architecture.src.html`: Full Jeeves 2.0 map at `51e97d66`, with eight supporting diagrams and known limits.
 - `design.src.html`: Detailed design in reference order: summary, architecture,
   data model, component specifications, risks, and coverage.
 - `diagrams/*.excalidraw`: Editable Excalidraw scenes.
@@ -26,7 +26,7 @@ than checkout-dependent links, so copied pages remain readable.
   adapted from the Go implementation.
 
 The sources, scripts, scenes, and PNGs are tracked. Each built HTML page exceeds
-1 MB because it contains all eight PNGs. The built pages are ignored. Rebuild
+1 MB because it contains all nine PNGs. The built pages are ignored. Rebuild
 both pages before copying them for review.
 
 ## Regenerate scenes, PNGs, and pages
@@ -49,7 +49,7 @@ python3 docs/architecture/scripts/build_architecture.py
 ```
 
 To replace all generated scenes, omit the names and retain `--force`.
-Scene names are `overview`, `components`, `stored-state`, `event-flow`,
+Scene names are `jeeves-2.0-full-architecture`, `overview`, `components`, `stored-state`, `event-flow`,
 `request-to-review`, `deputies`, `recovery`, and `maintenance-learning`.
 
 Use existing Python 3, Node 22 or later with global fetch and WebSocket, and an
@@ -80,6 +80,7 @@ Escape closes the full-size view. Built pages need no checkout, server, or CDN.
 
 | Figure | What it shows |
 | --- | --- |
+| `jeeves-2.0-full-architecture` | End-to-end review map: local and remote entry, terminal sessions, events, package code, grants, and visible review workers. |
 | `overview` | Operator, Zig executable, visible agents, home, runtime state, and external tools. |
 | `components` | Zig parsing, shared Runtime/Instance, domain files, and process boundaries. |
 | `stored-state` | Ledger, reports, streams, checkpoints, receipts, locks, and namespaces. |
@@ -89,7 +90,7 @@ Escape closes the full-size view. Built pages need no checkout, server, or CDN.
 | `recovery` | Host-wide startup grace, stop and restart with shared teardown, watchdog admission, and the Herdr launch brake. |
 | `maintenance-learning` | Bounded inventories, operator review, admitted learning, and private extraction. |
 
-Related flows share figures to keep the set at eight. Solid flow arrows show
+The eight supporting figures expand individual routes from the master map. Solid flow arrows show
 CLI effects. Dashed action arrows in request/review and learning show agent
 instructions, not an automatic worker scheduler. Dashed containers show
 boundaries. Dashed state links do not imply a database transaction.

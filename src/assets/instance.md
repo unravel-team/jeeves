@@ -462,9 +462,9 @@ Without `--checks`, the watcher continues until stopped.
 `events --follow --poll 1` follows both task events and `intercom/inbox.jsonl`.
 Only one event consumer can hold each manager's event lock.
 Partial lines wait for their terminating newline. Task watcher and intercom inbox records carry `enqueued_at` (Unix seconds). For these records, `--wait` and `--follow` add `age_ms` at read time. This wall-clock estimate excludes time after the CLI emits the event and clamps negative ages to zero. Project edits go directly to the reader, so their queue age is zero. Records without an enqueue time pass through unchanged.
-Byte offsets in `events-cursor.json` survive restarts.
-If a stream shrinks below its saved offset, reading starts at zero.
-Replacement by a file of equal or greater size does not reset the offset.
+For each stream, `events-cursor.json` stores the byte offset and inode (file identity).
+If the inode changes or the file is shorter than the saved offset, reading starts at zero.
+A replacement file can have the same length but a different inode.
 
 Delivery is at least once, which means that an interrupted save can repeat output.
 The reader writes stdout before saving its cursor.
@@ -742,6 +742,7 @@ User setup also installs `~/.pi/agent/extensions/jeeves-pi/index.ts` with a SHA-
 By default, setup installs independent loaders in `~/.agents/skills` and `~/.claude/skills`.
 With `--project`, setup installs in the current directory's `.agents/skills` and creates relative links in `.claude/skills`.
 With `--target PATH`, setup installs loaders in that skills directory only.
+Setup writes `SKILL.md` and a `.jeeves-skill-setup` receipt in the loader directory. The receipt names the owner and records the content hash.
 Each loader tells the agent to read the full guide with `jeeves skill show NAME`.
 Run `jeeves skill status` or `jeeves skill remove` with the same scope.
 Setup and remove print each changed path. Neither command changes unrelated files or edited loaders.
@@ -961,14 +962,13 @@ with the operator. When the operator marks a project as read, the manager moves
 those entries to Log, restores an empty Unread section, and updates index counts.
 There is no automatic read command or reply interpreter.
 
-Run projects-watch in a separate Monitor alongside events --follow. The Jeeves home
+`events --wait` and `events --follow` already check for project edits. To watch only project edits, run `projects-watch`. The Jeeves home
 must be a jj working copy or Git worktree. The default --poll is 3 seconds. A check compares file
 contents, waits one poll interval, and checks that the contents stayed unchanged.
 It then uses jj diff --summary projects or Git porcelain status to find uncommitted edits.
 Git includes staged, unstaged and untracked files and supports paths with spaces. The command
 emits a projects-edit JSON line with changed paths. It does not interpret the reply
-or call a model. Repeated edits to the same path can emit new events. Unchanged
-contents do not emit duplicates during one process lifetime.
+or call a model. Repeated edits to the same path can emit new events. If the last reported fingerprint matches, the watcher skips the duplicate.
 
 The main watcher ignores research/ below a project folder and folders named in
 state_dir/deputies/*/projects.json. Each deputy watcher includes only its assigned folders. The main manager
@@ -980,8 +980,7 @@ The main watcher includes `projects/INDEX.md`. A change to that file alone can b
 The watcher holds a process lock. A second watcher fails instead of duplicating
 notifications. --checks N bounds the loop, and zero means unbounded.
 
-Errors emit projects-watch-error JSON lines. If report contents do not change, the next check still retries. Restarting the watcher can repeat an uncommitted
-edit because it has no durable cursor. Notifications are hints to read the
+Errors emit projects-watch-error JSON lines. If report contents do not change, the next check still retries. The watcher saves its last reported fingerprint in `projects-watch-seen.json`. `jeeves note` records its own content stamp there. If this file is missing or cannot be saved, a restart can repeat a notification. Notifications are hints to read the
 current diff, not exactly-once delivery or proof of operator authority.
 
 Note commands share a blocking lock across report and index reads and writes.

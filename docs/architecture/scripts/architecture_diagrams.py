@@ -61,12 +61,12 @@ def overview():
 def components():
     s = base("components", "One Zig executable. Source files separate parsing, domain operations, process I/O and terminal protocols.")
     s.zone("pkg", 40, 125, 1630, 720, "src/main.zig → domain files · std.Io + shared Runtime / Instance")
-    card(s, "cli", 0, 0, "CLI and presentation", ["main.zig routes remote first", "cli.zig + l3.zig parse arguments", "views.zig + table.zig render output"], "app")
+    card(s, "cli", 0, 0, "CLI and presentation", ["main.zig routes remote first", "cli.zig parses arguments", "views.zig + table.zig render output"], "app")
     card(s, "instance", 1, 0, "Home + shared boundaries", ["instance.zig resolves configuration", "state.zig: synced writes and locks", "process.zig + child.zig: owned I/O"])
     card(s, "runtime", 2, 0, "Coordination helpers", ["tasks.zig → watch.zig → events.zig", "listener → native intercom broker", "terminal_host.zig → Rex / Herdr"])
     card(s, "requests", 0, 1, "Requests and reports", ["intake.zig + intake_editor.zig", "remote.zig + transport.zig: SSH", "reports.zig + projects_watch.zig"])
-    card(s, "maintenance", 1, 1, "Maintenance evidence", ["inventory.zig + workspaces.zig", "local_changes.zig", "spring_cleaning: optional inventory"])
-    card(s, "assets", 2, 1, "Assets and learning", ["skills.zig: neutral managed guides", "plugin_review.zig: launch receipts", "session_extract.zig: private digests"], "factory")
+    card(s, "maintenance", 1, 1, "Maintenance evidence", ["inventory.zig + workspaces.zig", "local_changes.zig", "plugin dispatch: see full map, band 06"])
+    card(s, "assets", 2, 1, "Assets and learning", ["skills.zig: neutral managed guides", "plugin_worker_job.zig: launch receipts", "home_activity.zig: public snapshot"], "factory")
     s.arrow("cli_instance", "cli.r", "instance.l")
     s.arrow("instance_runtime", "instance.r", "runtime.l")
     s.arrow("cli_requests", "cli.b", "requests.t")
@@ -81,8 +81,8 @@ def stored_state():
     s.zone("durable", 40, 125, 500, 720, "Selected home · user-owned")
     s.zone("runtime", 610, 125, 1060, 720, "state_dir · private recovery state outside home")
     card(s, "beads", 0, 0, "Beads tasks and epics", ["id, title, status, assignee, labels", "ready / inbox / track / drive", "deputy labels on ancestor epics"], "data")
-    card(s, "streams", 1, 0, "Wake-up records", ["events.jsonl + intercom/inbox.jsonl", "events-cursor.json: byte offsets", "heartbeat.json: PID + fingerprints"], "owned")
-    card(s, "receipts", 2, 0, "Resource receipts", ["manager.json: launching / launched", "restart.json + watchdog.json", "Plugin receipts by run key"], "owned")
+    card(s, "streams", 1, 0, "Wake-up records", ["events.jsonl + intercom/inbox.jsonl", "events-cursor.json: inode + offset", "heartbeat.json: PID + fingerprints"], "owned")
+    card(s, "receipts", 2, 0, "Resource receipts", ["manager.json: launching / launched", "restart.json + watchdog.json", "projects-watch-seen.json: edit fingerprint"], "owned")
     card(s, "reports", 0, 1, "Reports and configuration", ["progress.md / decisions.md", "INDEX.md + committed handoffs", "config/jeeves.json and job config"], "data")
     card(s, "locks", 1, 1, "Runtime locks", ["startup / watch / events / intercom", "base ownership.lock + reports.lock"], "owned")
     card(s, "deputy", 2, 1, "Isolated session state", ["deputies/<name>: manager streams", "workers/<key>: worker inbox only", "Own locks, cursor and broker ID"], "owned")
@@ -90,14 +90,14 @@ def stored_state():
     s.arrow("streams_receipts", "streams.r", "receipts.l", dashed=True)
     s.arrow("reports_locks", "reports.r", "locks.l", both=True)
     s.arrow("locks_deputy", "locks.r", "deputy.l", dashed=True)
-    return notes(s, [("Shared versus isolated", ["Managers share the ledger and report/ownership locks. Claude workers use separate state, removed after owner exit."]), ("Recovery is not disposable", ["Deleting a cursor can replay events. Deleting launch intent can remove a duplicate-launch brake."]), ("Writers and readers", ["src/state.zig, tasks.zig, watch.zig, reports.zig, deputies.zig and plugin_review.zig."])])
+    return notes(s, [("Shared versus isolated", ["Managers share the ledger and report/ownership locks. Claude workers use separate state, removed after owner exit."]), ("Recovery is not disposable", ["Deleting a cursor can replay events. Deleting launch intent can remove a duplicate-launch brake."]), ("Writers and readers", ["src/state.zig, tasks.zig, watch.zig, reports.zig, deputies.zig and plugin_worker_job.zig."])])
 
 
 @diagram
 def event_flow():
     s = base("watcher to manager", "Deterministic checks wake an interactive manager. They do not automatically claim or launch workers.")
     card(s, "query", 0, 0, "1 · Query selected Beads", ["Unassigned, unblocked ready work", "Actor + closest-epic ownership"], "data")
-    card(s, "watch", 1, 0, "2 · Watch under watch.lock", ["Changed ready/waiting/revisit set", "Supervised active work each check", "Errors become task-check-error"])
+    card(s, "watch", 1, 0, "2 · Watch under watch.lock", ["Changed ready/active/inbox/revisit set", "Scope by actor and epic owner", "Errors become task-check-error"])
     card(s, "events", 2, 0, "3 · Save wake-up state", ["Append events.jsonl", "Replace heartbeat.json", "Persist sorted fingerprints"], "owned")
     card(s, "manager", 0, 1, "6 · Interactive manager", ["Read Bead again before claim", "Reconcile existing worker IDs", "Follow operator scope and policy"], "computer")
     card(s, "consumer", 1, 1, "5 · Events + Monitor", ["One events.lock for both streams", "Complete line → stdout → cursor", "Re-arm Monitor after expiry"])
@@ -107,7 +107,7 @@ def event_flow():
     s.arrow("e_c", "events.b", "consumer.t:0.8", via=[(1440, 470), (1008, 470)])
     s.arrow("i_c", "inbox.l", "consumer.r")
     s.arrow("c_m", "consumer.l", "manager.r")
-    return notes(s, [("At least once", ["A failed cursor save after output can replay a line. Partial lines wait. Shorter files reset the saved offset."]), ("Liveness has limits", ["running requires matching watcher PID, session and block. The code does not apply a heartbeat-age threshold."]), ("Claude worker events", ["A worker's own listener feeds its inbox-only events reader and Monitor. Separate lock/cursor; both helpers end with the owner."])])
+    return notes(s, [("At least once", ["A failed cursor save after output can replay a line. Partial lines wait. A new inode or a shorter file resets the offset."]), ("Liveness has limits", ["running requires matching watcher PID, session and block. The code does not apply a heartbeat-age threshold."]), ("Claude worker events", ["A worker's own listener feeds its inbox-only events reader and Monitor. Separate lock/cursor; both helpers end with the owner."])])
 
 
 @diagram
@@ -175,20 +175,20 @@ def maintenance_learning():
     card(s, "inventory", 0, 0, "Housekeeping / local-changes", ["Tree + referenced projects + home", "Host tabs + jj / Git workspace evidence", "Local refs, no fetch or push"])
     card(s, "spring", 1, 0, "spring_cleaning plugin", ["Processes, MCP, skills, other", "Shared bounded transcript pass", "Credential fingerprints, not values"])
     card(s, "report", 2, 0, "Operator review", ["Recommendations in home reports", "Partial evidence stays explicit", "No automatic cleanup or rotation"], "data")
-    card(s, "admit", 0, 1, "session_learning plugin", ["Enabled, due, no open run", "Clean jj / Git + reviewed policy", "Frozen window and stable run key"])
-    card(s, "learning", 1, 1, "Visible selected-worker review", ["Pinned digest and home grant", "Core records intent before launch", "Receipt lets plugin advance cursor"], "computer")
+    card(s, "admit", 0, 1, "session_learning plugin", ["Manual check or enabled watcher", "Clean jj / Git + reviewed policy", "Frozen window and stable run key"])
+    card(s, "learning", 1, 1, "Visible selected-worker review", ["Bead assigned to coordinator", "Core records intent before launch", "Receipt lets plugin advance cursor"], "computer")
     card(s, "extract", 2, 1, "Private extraction + rem skill", ["Explicit roots and [since, until)", "inventory.json + text digests", "Worker reviews facts with rem"], "owned")
     s.arrow("i_r", "inventory.r:0.3", "report.l:0.3", via=[(565, 259), (565, 155), (1185, 155), (1185, 259)])
     s.arrow("s_r", "spring.r", "report.l")
     s.arrow("a_l", "admit.r", "learning.l")
     s.arrow("l_e", "learning.r", "extract.l", dashed=True)
-    return notes(s, [("Read-only has a stated exception", ["Housekeeping jj status can snapshot workspace edits. Spring-clean and local-changes do not snapshot them."]), ("Privacy and evidence limits", ["Redaction is pattern-based, not proof of no secrets. No observed usage does not prove disuse. Keep output private."]), ("Code behind this view", ["src/inventory.zig, workspaces.zig, local_changes.zig, spring_*.zig, session_learning.zig and session_extract.zig."])])
+    return notes(s, [("Read-only has a stated exception", ["Housekeeping jj status can snapshot workspace edits. Spring-clean and local-changes do not snapshot them."]), ("Privacy and evidence limits", ["Redaction is pattern-based, not proof of no secrets. No observed usage does not prove disuse. Keep output private."]), ("Code behind this view", ["Core: src/inventory.zig. Each package owns its code in plugins/<id>/src/. Neither imports core."])])
 
 
 def full_architecture():
     s = Scene()
     s.title("Jeeves 2.0   /   From command to visible work",
-            "Read each band from left to right. Numbered references continue a route in another band.   •   Source snapshot: 51e97d66")
+            "Read each band from left to right. Numbered references continue a route in another band.   •   Source snapshot: 1077aa8f")
     xs = (65, 695, 1325)
     width = 540
 
@@ -210,35 +210,35 @@ def full_architecture():
     band(2, "Core lifecycle   /   commands create or inspect owned terminal sessions", [
         ("control", "engine", "Start, stop or replace", "src/start.zig · src/stop.zig · src/restart.zig\nsrc/deputies.zig: appoint or release a deputy.\nsrc/doctor.zig checks; src/update.zig updates."),
         ("host", "computer", "Select the terminal host", "src/terminal_host.zig prefers Rex when found;\nHerdr is also supported. Core records host\nownership before it mutates terminal state."),
-        ("tabs", "computer", "Interactive tabs on Rex", "Jeeves agent  ·  Jeeves deputy: <name>\nsrc/workers.zig launches visible workers with\nagent arguments from src/agents.zig.")], [("control", "host"), ("host", "tabs")])
+        ("tabs", "computer", "Interactive tabs on Rex", "Jeeves agent  ·  Jeeves deputy: <name>\n--read-only: Claude and agy use plan mode;\nPi gets read, grep, find and ls.")], [("control", "host"), ("host", "tabs")])
     band(3, "Coordination   /   durable wake-ups, not assignments", [
         ("ledger", "data", "The shared Jeeves home", "<home>/.beads/ holds tasks and inbox labels.\n<home>/projects/ holds project records.\n<home>/config/ holds instance and plugin settings."),
         ("watch", "engine", "watch polls for changes", "src/watch.zig queries Beads via src/tasks.zig.\nChanged task sets go to events.jsonl.\nheartbeat.json records each check."),
         ("events", "computer", "events --wait wakes the manager", "src/events.zig drains the stream and also polls\nproject edits via src/projects_watch.zig.\nMain watch also schedules eligible hooks → 07.")], [("ledger", "watch"), ("watch", "events")])
     band(4, "Runtime evidence   /   local processes outside the versioned home", [
-        ("runtime", "owned", "Private instance state", "Example: ~/.local/state/jeeves-harness/\nmanager.json · deputies/<name>/ · workers/<key>/\ninit chooses ~/.local/state/jeeves-<hash>/ instead."),
+        ("runtime", "owned", "Private instance state", "manager.json · deputies/<name>/ · workers/<key>/\nagy intake uses state/agy/intake, not manager\nrules. Core cleans up temporary rule directories."),
         ("guard", "engine", "Watchdog checks active work", "src/watchdog.zig checks the active task set.\nOn the watch clock, it can open a visible\nread-only check; watchdog.json records the run."),
         ("comms", "computer", "Intercom is a separate message path", "src/intercom_broker.zig routes over a Unix socket.\nsrc/intercom_listener.zig logs incoming messages.\nsrc/assets/jeeves-pi.ts delivers them to Pi.")])
-    band(5, "Local plugin registration   /   code shared by a login user; authority scoped to a home", [
-        ("load", "engine", "Validate the package", "src/plugin_archive.zig stages regular files.\nsrc/plugin_manifest.zig checks API 1, entry,\ncommands, text assets and declared effects."),
-        ("registry", "owned", "Publish an immutable tree", "~/.local/share/jeeves/plugins/<id>/<digest>/\nsrc/plugin_store.zig selects the active tree via\n.receipts/<id>.json. A dev link has no digest."),
-        ("grant", "owned", "Approve a capability separately", "~/.local/state/jeeves/plugin-authority/\n<home-key>/<id>/grant.json pins the digest.\nsrc/plugin_authority.zig scopes core effects.")], [("load", "registry")])
+    band(5, "Local plugin registration   /   install selects code; it does not start background work", [
+        ("catalog", "engine", "Select the release", "src/plugin_release.zig resolves official IDs.\nChecks SHA256SUMS; gh fallback for downloads.\nThird-party release or archive: one [y/N] warning."),
+        ("registry", "owned", "Validate and publish", "src/plugin_archive.zig · src/plugin_manifest.zig\n~/.local/share/jeeves/plugins/<id>/<digest>/\nsrc/plugin_store.zig selects the active tree."),
+        ("jobs", "owned", "Keep jobs outside the selected home", "~/.local/state/jeeves/instances/\n<home-hash>/plugin-jobs/<id>/\nsrc/plugin_runtime.zig reads the home switch.")], [("catalog", "registry")])
     band(6, "Operator paths   /   run a program or read its text", [
         ("manual", "app", "plugin run ID VERB", "src/plugins.zig checks the receipt, manifest,\nrole, home and prerequisites. Normal commands\ninherit stdio and receive a filtered environment."),
-        ("entry", "factory", "Execute the declared entry", "Core passes verb and arguments directly, with\nno shell wrapper. The child returns its exit status.\nA watch.tick verb uses the protocol below → 07."),
+        ("entry", "factory", "Execute the declared entry", "Core passes verb and arguments directly, with\nno shell wrapper. The child returns its exit status.\nManual session_learning check goes to tick → 07."),
         ("assets", "data", "Qualified assets need no execution", "src/skills.zig · src/skill_install.zig\nShow reads Markdown; setup tracks owned loaders.\nWorker prompts never enter the skill search path.")], [("manual", "entry")])
     band(7, "Automatic path   /   main watcher only; a hook cannot choose the worker or its workspace", [
-        ("schedule", "engine", "Admit a tick without blocking watch", "src/plugin_schedule.zig skips links, absent grants\nand busy or ineligible packages. It hands an\nowned lock to a concurrent task."),
-        ("tick", "factory", "Bound the package call", "src/plugin_tick.zig calls the hook with a deadline\nand output limits. An idle reply ends the call.\nA review request supplies a stable run key."),
-        ("review", "engine", "Core launches the approved worker → 02", "src/plugin_review.zig checks worker authority.\nruns/<run_key>.json records intent before launch.\nAn uncertain launch needs operator resolution.")], [("schedule", "tick"), ("tick", "review")])
+        ("schedule", "engine", "Admit a tick without blocking watch", "src/plugin_schedule.zig runs enabled hooks only.\nplugin enable ID selects one home. Manual\nchecks need no enable. Busy ticks do not queue."),
+        ("tick", "factory", "Bound the package call", "src/plugin_tick.zig calls the hook with a deadline\nand output limits. First scheduled failure emits\nplugin-tick-failed. Review returns a stable key."),
+        ("review", "engine", "Record intent, then launch → 02", "src/plugin_worker_job.zig saves runs/<run_key>.json.\nBead: --assignee <actor> (the coordinator).\nUncertain launch? Inspect before plugin resolve.")], [("schedule", "tick"), ("tick", "review")])
     band(8, "Package processes   /   first-party Zig binaries and a language-independent contract", [
-        ("spring", "factory", "plugins/spring_cleaning/", "inventory reports cleanup candidates, not actions.\nskills/spring-clean.md guides operator review.\nmain.zig calls into src/plugin_inventory.zig."),
-        ("learning", "factory", "plugins/session_learning/", "extract · check (watch.tick) · prompts/review.md\nsrc/learning_activity.zig inventories activity.\nsrc/learning_hook.zig freezes the review window."),
-        ("third", "factory", "tests/fixtures/plugins/shell/", "plugin.json declares bin/inventory, a shell script.\nThe contract is argv, files and stdio, not a Zig ABI.\nbuild.zig builds the first-party packages apart.")])
+        ("spring", "factory", "plugins/spring_cleaning/src/", "inventory reports cleanup candidates, not actions.\nskills/spring-clean.md guides operator review.\nplugin_inventory.zig runs the checks."),
+        ("learning", "factory", "plugins/session_learning/src/", "Via JEEVES_BIN: jeeves --home PATH activity --json\nCore: src/home_activity.zig. Learning excludes\nagy role-marked sessions before review."),
+        ("third", "factory", "plugins/common/", "Neutral utilities only. Neither package imports\ncore. Generic hooks do not read Beads or inboxes\nfor activity; only the public query does.")])
     s.notes(48, 2105, [
         ("Follow ownership", ["Deputies share the ledger, not event cursors. A worker reports evidence; the coordinator reviews it."]),
-        ("Follow the digest", ["Registration selects code. A grant lets core act for that code in one home. A receipt records what happened for one run key."]),
-        ("Process isolation is not a sandbox", ["Packages run as the login user. Grants limit what core will do, not what the package can read or change itself."])], w=570, gap=55)
+        ("Follow the digest", ["Registration selects code. One home switch enables background checks. A receipt records what happened for one run key."]),
+        ("Process isolation is not a sandbox", ["Packages run as the login user. The switch controls scheduling, not what a package can read or change."])], w=570, gap=55)
     return s
 
 

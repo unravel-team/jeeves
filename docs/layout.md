@@ -81,8 +81,8 @@ The listener waits for the event lock before removing worker state. Manager and 
 `remote.zig` refuses worker intercom or events before SSH. Pi workers use the same broker through the bundled `src/assets/jeeves-pi.ts` extension.
 
 L3 implements `reports.zig`, `projects_watch.zig`, `deputies.zig`, `restart.zig`, and `watchdog.zig`.
-`l3.zig` owns L3 argument parsing and dispatch. Its parser has no process or filesystem effects.
-`main.zig` calls that parser before the L1 parser. Remote forwarding precedes both local dispatch paths.
+`cli.zig` parses command arguments without process or filesystem effects.
+`main.zig` checks remote routing before local dispatch. `events.zig` saves each stream’s inode and byte offset. `projects_watch.zig` saves the reported edit fingerprint in `projects-watch-seen.json`.
 `startLocked` is shared by startup and restart, both under `startup.lock`.
 `stop.zig` ends the main manager without a replacement. It reuses the identity check and teardown that `restart.zig` owns.
 The projects watcher, restart, and skills share VCS selection through `vcs.zig`.
@@ -105,10 +105,10 @@ Herdr errors suppress argv and arbitrary server text because those can contain p
 ## L4 maintenance contracts
 
 `inventory.zig` owns typed tab, issue, and report evidence. `workspaces.zig` owns dynamic workspace records and both jj and Git worktree evidence.
-`vcs.zig` shares read-only commands, containment, and repository-tree validation with `local_changes.zig` and session learning.
-`plugins/` holds each package manifest, entry point, and assets. `plugin_release.zig` resolves releases and checks their digests. `plugin_archive.zig` validates and stages archives. `plugin_runtime.zig` stores the home switch and private job state. `plugin_worker_job.zig` records intent before it starts a worker. `learning_hook.zig` uses the activity snapshot to decide whether to request a review. `session_extract.zig` reads explicit transcript roots and writes private output.
+`vcs.zig` shares read-only commands, containment, and repository-tree validation with `local_changes.zig` in core.
+`plugins/<id>/src/` contains each package’s implementation. Neither package imports core. `plugins/common/` contains only neutral helpers. `plugins/` holds each package manifest, entry point, and assets. `plugin_release.zig` resolves releases and checks their digests. `plugin_archive.zig` checks and stages archives. `plugin_runtime.zig` stores the home switch and private job state. `plugin_worker_job.zig` records intent before it starts a worker. `plugins/session_learning/src/learning_hook.zig` uses the public `activity --json` command to decide whether to request a review. `session_extract.zig` reads explicit transcript roots and writes private output.
 
-`spring_clean.zig` owns deadlines, errors, section routing, and the final safe JSON encoding.
+Under `plugins/spring_cleaning/src/`, `spring_clean.zig` owns deadlines, errors, section routing, and the final safe JSON encoding.
 Go decodes the redacted report into untyped maps before output. Zig sorts every object at that final decode step, including summaries and nested item records.
 `spring_walk.zig` separates ordinary no-follow repository walks, canonicalized linked agent roots, and bounded size estimates.
 `spring_coverage.zig` discovers sources once. `spring_transcripts.zig` decodes each record once for credentials and usage.

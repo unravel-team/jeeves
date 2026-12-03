@@ -4,15 +4,15 @@ Read `architecture.html` for the diagram-led overview. Read `design.html` for
 stored fields, component interfaces, failure behavior, test owners, risks, and
 coverage. Both built pages work offline as single files.
 
-These documents describe the Zig runtime at `eb750b96`. The recovery sections
-include changes through `cb325fcf`. The plugin and release sections describe the 2.0 cutover. The pages do not describe the Go package layout
+These documents describe the Zig runtime at `1077aa8f`.
+The pages do not describe the Go package layout
 or an operator's deployment.
 Source references name files in this repository. They are printed paths rather
 than checkout-dependent links, so copied pages remain readable.
 
 ## Files
 
-- `architecture.src.html`: Full Jeeves 2.0 map at `51e97d66`, with eight supporting diagrams and known limits.
+- `architecture.src.html`: Full Jeeves 2.0 map at `1077aa8f`, with eight supporting diagrams and known limits.
 - `design.src.html`: Detailed design in reference order: summary, architecture,
   data model, component specifications, risks, and coverage.
 - `diagrams/*.excalidraw`: Editable Excalidraw scenes.
@@ -80,7 +80,7 @@ Escape closes the full-size view. Built pages need no checkout, server, or CDN.
 
 | Figure | What it shows |
 | --- | --- |
-| `jeeves-2.0-full-architecture` | End-to-end review map: local and remote entry, terminal sessions, events, package code, grants, and visible review workers. |
+| `jeeves-2.0-full-architecture` | End-to-end review map: local and remote entry, terminal sessions, events, package code, per-home scheduling, and visible review workers. |
 | `overview` | Operator, Zig executable, visible agents, home, runtime state, and external tools. |
 | `components` | Zig parsing, shared Runtime/Instance, domain files, and process boundaries. |
 | `stored-state` | Ledger, reports, streams, checkpoints, receipts, locks, and namespaces. |

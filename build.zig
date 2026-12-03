@@ -24,33 +24,18 @@ pub fn build(b: *std.Build) void {
     const exe = b.addExecutable(.{ .name = "jeeves", .root_module = module });
     b.installArtifact(exe);
 
-    const spring_module = b.createModule(.{
-        .root_source_file = b.path("src/plugin_inventory.zig"),
-        .strip = strip,
-        .target = target,
-        .optimize = optimize,
-    });
-
     const package = b.step("spring-cleaning", "Build the linkable spring_cleaning package in zig-out/plugins");
     const package_module = b.createModule(.{ .root_source_file = b.path("plugins/spring_cleaning/main.zig"), .target = target, .optimize = optimize, .strip = strip });
-    spring_module.addImport("util", util);
-    package_module.addImport("spring", spring_module);
+    package_module.addImport("util", util);
     const inventory = b.addExecutable(.{ .name = "inventory", .root_module = package_module });
     const package_root = "plugins/spring_cleaning/";
     package.dependOn(&b.addInstallArtifact(inventory, .{ .dest_dir = .{ .override = .{ .custom = package_root ++ "bin" } } }).step);
     inline for (.{ "plugin.json", "skills/spring-clean.md" }) |asset| package.dependOn(&b.addInstallFile(b.path(package_root ++ asset), package_root ++ asset).step);
 
-    const learning_module = b.createModule(.{
-        .root_source_file = b.path("src/plugin_learning.zig"),
-        .strip = strip,
-        .target = target,
-        .optimize = optimize,
-    });
     const learning_package = b.step("session-learning", "Build the linkable session_learning package in zig-out/plugins");
     const learning_root = "plugins/session_learning/";
     const entry_module = b.createModule(.{ .root_source_file = b.path(learning_root ++ "main.zig"), .target = target, .optimize = optimize, .strip = strip });
-    learning_module.addImport("util", util);
-    entry_module.addImport("learning", learning_module);
+    entry_module.addImport("util", util);
     const learning_entry = b.addExecutable(.{ .name = "learning", .root_module = entry_module });
     learning_package.dependOn(&b.addInstallArtifact(learning_entry, .{ .dest_dir = .{ .override = .{ .custom = learning_root ++ "bin" } } }).step);
     inline for (.{ "plugin.json", "prompts/review.md" }) |asset| learning_package.dependOn(&b.addInstallFile(b.path(learning_root ++ asset), learning_root ++ asset).step);

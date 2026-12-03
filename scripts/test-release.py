@@ -9,6 +9,8 @@ import json
 import os
 from pathlib import Path
 import platform
+import runpy
+import shutil
 import struct
 import subprocess
 import tarfile
@@ -17,6 +19,33 @@ import tempfile
 from plugin_consent_fixture import github_release
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def verify_version_gate(root):
+    gate = runpy.run_path(str(ROOT/'scripts/package-release.py'))['check_versions']
+    root.mkdir()
+    for path in ('src/plugin_release.zig', 'plugins/spring_cleaning/plugin.json', 'plugins/session_learning/plugin.json'):
+        (root/path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT/path, root/path)
+    def git(*args):
+        subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)
+    git('init')
+    git('add', '.')
+    git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
+        '-c', 'commit.gpgSign=false', 'commit', '-m', 'fixture')
+    plugin = 'spring_cleaning'
+    version = json.loads((root/f'plugins/{plugin}/plugin.json').read_bytes())['version']
+    git('-c', 'tag.gpgSign=false', 'tag', f'{plugin}-v{version}')
+    gate(root)
+    common = root/'plugins/common'
+    common.mkdir()
+    (common/'helper.zig').touch()
+    try:
+        gate(root)
+    except ValueError as exc:
+        assert 'tagged inputs changed' in str(exc)
+    else:
+        raise AssertionError('packaging accepted new shared code for a tagged plugin')
 
 
 def inspect(dest, name, entry, assets):
@@ -73,6 +102,7 @@ if __name__ == '__main__':
     dest = parser.parse_args().assets
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp).resolve()
+        verify_version_gate(home/'fixture')
         if dest is None:
             dest = home/'release'
             subprocess.run([ROOT/'scripts/package-release.py', '--output', dest], check=True)

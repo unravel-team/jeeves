@@ -79,7 +79,7 @@ pub fn dispatch(i: Instance) !Run {
         try agents.writeRules(r, try r.path(&.{ i.base_state, "watchdog", "agy", id }), try agents.agyWorkerInstructions(i))
     else
         "";
-    const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), try agents.workerArgvWithRules(i, i.config.agents.watchdog, tab, run.agent_session_id.?, prompt, rules_dir) });
+    const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), try agents.workerArgvWithRules(i, i.config.agents.watchdog, tab, run.agent_session_id.?, prompt, .{ .rules_dir = rules_dir }) });
     const created = try (try host.mutation(i)).launch(.{ .group = s.session_id, .label = tab, .cwd = i.root, .argv = payload });
     if (created.window_id.len == 0 or created.block_ids.len != 1) return r.fail("ambiguous watchdog launch; inspect before retrying", .{});
     run.phase = "launched";

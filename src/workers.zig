@@ -12,7 +12,7 @@ const table = @import("table.zig");
 const eql = std.mem.eql;
 
 pub const LaunchOptions = struct {
-    review: ?struct { persona: []const u8, coordinator: []const u8 } = null,
+    review: ?struct { persona: []const u8, coordinator: []const u8, dirs: []const []const u8 } = null,
     title: ?[]const u8 = null,
     session: ?[]const u8 = null,
     name: []const u8 = "",
@@ -234,13 +234,13 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     var worker_context = i;
     if (opts.review) |job| worker_context.config.identity.name = job.coordinator;
     const rules_dir = if (eql(u8, i.config.agents.worker.program, "agy"))
-        try agents.writeRules(r, try r.path(&.{ i.base_state, "workers", "agy", opts.name }), try agents.agyWorkerInstructions(worker_context))
+        try agents.writeRules(r, try r.path(&.{ i.base_state, "workers", "agy", opts.name }), try std.mem.concat(r.a, u8, &.{ try agents.agyWorkerInstructions(worker_context), if (opts.read_only) "\n" ++ agents.inspection_rules else "" }))
     else
         "";
     const payload = try std.mem.concat(r.a, []const u8, &.{
         try @import("process.zig").terminalEnv(r),
         if (opts.review) |job| &.{ try std.mem.concat(r.a, u8, &.{ "REM_PERSONA=", job.persona }), try std.mem.concat(r.a, u8, &.{ "JEEVES_BIN=", try std.process.executablePathAlloc(r.io, r.a) }) } else &.{},
-        try agents.workerArgvWithRules(worker_context, i.config.agents.worker, opts.name, agent_session_id, prompt, rules_dir),
+        try agents.workerArgvWithRules(worker_context, i.config.agents.worker, opts.name, agent_session_id, prompt, .{ .rules_dir = rules_dir, .read_only = opts.read_only, .extra_dirs = if (opts.review) |job| job.dirs else &.{} }),
     });
     const dispatch = @import("runtime.zig").Timer.start(r.io);
     receipt.dispatch_started_at = dispatch.started_at;

@@ -1096,7 +1096,9 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     const brief = (try h.run(&.{ "prompt", "show", "worker-brief" }, "", 0)).stdout;
     const model_fragment = if (worker_model_value.len == 0) "" else try std.fmt.allocPrint(h.a, " '--model' '{s}'", .{worker_model_value});
     const thinking_fragment = if (worker_thinking_value.len == 0) "" else try std.fmt.allocPrint(h.a, " '{s}' '{s}'", .{ thinkingFlag(worker), worker_thinking_value });
-    for ([_][]const u8{ instructions, brief }) |text| {
+    try contains(brief, "worker launch --name");
+    {
+        const text = instructions;
         if (std.mem.eql(u8, worker, "claude")) {
             try contains(text, "'[unique-worker-session-uuid]'");
             try contains(text, "JEEVES_WORKER_PID");
@@ -1373,6 +1375,7 @@ fn workerLifecycle(h: *Harness) !void {
         "--read-only",
     }, "", 0)).stdout);
     try equal("launched", ro.object.get("phase").?.string);
+    try contains(try std.json.Stringify.valueAlloc(h.a, try launchArgs(h, "Review storage tests"), .{}), "Read-only worker");
     try equal(project_id, ro.object.get("session_id").?.string);
     try equal("Review storage tests", ro.object.get("title").?.string);
     const transport = try json(h.a, try h.read("output/rex-state.json"));
@@ -1553,21 +1556,23 @@ fn agyManagerAndDeputy(h: *Harness) !void {
     try Dir.cwd().createDirPath(h.io, try h.path("output/repo-agy"));
     try h.write("output/brief.md", "# Agy worker brief\n");
     const w = try json(h.a, (try h.run(&.{
-        "worker",  "launch",
-        "--name",  "agy-w1",
-        "--task",  "task.1",
-        "--cwd",   try h.path("output/repo-agy"),
-        "--brief", try h.path("output/brief.md"),
+        "worker",                      "launch",
+        "--read-only",                 "--name",
+        "agy-w1",                      "--task",
+        "task.1",                      "--cwd",
+        try h.path("output/repo-agy"), "--brief",
+        try h.path("output/brief.md"),
     }, "", 0)).stdout);
     try equal("launched", w.object.get("phase").?.string);
-    try expectAgyAuto(try launchArgs(h, "agy-w1"));
+    try equal("plan", argValue(try launchArgs(h, "agy-w1"), "--mode").?);
     const worker_rules = try h.read("state/workers/agy/agy-w1/AGENTS.md");
+    try contains(worker_rules, "Read-only worker");
     try contains(worker_rules, "events --wait");
     try contains(worker_rules, "IsDaemon: true");
     const brief = (try h.run(&.{ "prompt", "show", "worker-brief" }, "", 0)).stdout;
     try contains(brief, "events --wait");
     try contains(brief, "IsDaemon: true");
-    try contains(brief, "'--mode' 'auto'");
+    try contains(brief, "worker launch --name");
 
     _ = try h.run(&.{"watchdog"}, "", 0);
     try expectAgyAuto(try launchArgs(h, "Jeeves watchdog"));

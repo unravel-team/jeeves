@@ -187,7 +187,7 @@ pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, runs: Dir, jobs: Dir,
     rec.bead = issue.?.id;
     try persist(s, runs, rec);
     if (!result.term.success()) return error.AmbiguousBead;
-    const w = try workers.launch(fresh, .{ .name = try workerName(s, rec), .task = issue.?.id, .cwd = workspace, .brief = try r.path(&.{ rc.root, asset }), .prompt = prompt, .review = .{ .persona = g.persona, .coordinator = fresh.config.identity.name } });
+    const w = try workers.launch(fresh, .{ .name = try workerName(s, rec), .task = issue.?.id, .cwd = workspace, .brief = try r.path(&.{ rc.root, asset }), .prompt = prompt, .review = .{ .persona = g.persona, .coordinator = fresh.config.identity.name, .dirs = &.{ rc.root, workspace, base } } });
     rec.phase = .launched;
     rec.worker_id = w.name;
     try persist(s, runs, rec);

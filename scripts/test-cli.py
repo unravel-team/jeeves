@@ -4,7 +4,6 @@
 """Public process and storage contracts on synthetic homes; optional Go oracle."""
 import fcntl
 import hashlib
-import shlex
 import socket
 import signal
 import datetime
@@ -1392,34 +1391,11 @@ print("agy-preserved")
         self.run_cli("start")
         self.assertEqual("agy-preserved\n", json.loads(self.rex_state.read_text())["payload_output"])
 
-    def test_worker_launch_command_execs_with_own_identity(self):
+    def test_worker_brief_uses_recorded_launch(self):
         self.runtime_fixture()
-        probe = self.root / "worker probe"
-        probe.write_text('''#!/usr/bin/env python3
-import json, os, sys
-print(json.dumps({"name": os.environ["JEEVES_WORKER_NAME"],
-                  "session": os.environ["JEEVES_WORKER_SESSION_ID"],
-                  "owner": int(os.environ["JEEVES_WORKER_PID"]), "pid": os.getpid(),
-                  "args": sys.argv[1:]}))
-''')
-        probe.chmod(0o755)
-        self.config["tools"]["claude"] = str(probe)
-        self.config["agents"] = {"worker": {"program": "claude", "model": "worker model 'quoted'"}}
-        self.save_config()
         brief = self.run_cli("prompt", "show", "worker-brief").decode()
-        command = brief.split("The coordinator launches it with:\n`", 1)[1].split("`\n", 1)[0]
-        argv = shlex.split(command)
-        argv = [a.replace("[unique-worker-name]", "Worker 'A'").replace("[unique-worker-session-uuid]", "fresh-session") for a in argv]
-        result = subprocess.run(argv, env=self.env, capture_output=True, check=True, timeout=5)
-        actual = json.loads(result.stdout)
-        self.assertEqual("Worker 'A'", actual["name"])
-        self.assertEqual("fresh-session", actual["session"])
-        self.assertEqual(actual["pid"], actual["owner"])
-        args = actual["args"]
-        self.assertEqual("worker model 'quoted'", args[args.index("--model") + 1])
-        self.assertEqual("medium", args[args.index("--effort") + 1])
-        self.assertEqual("fresh-session", args[args.index("--session-id") + 1])
-        self.assertIn("/usr/bin/env -u JEEVES_HOST", args[args.index("--append-system-prompt") + 1])
+        self.assertIn("worker launch --name NAME --task ID --cwd PATH --brief FILE", brief)
+        self.assertNotIn("uuidgen", brief)
 
     def test_worker_context_refuses_partial_and_remote_before_effects(self):
         for key in ("JEEVES_WORKER_NAME", "JEEVES_WORKER_SESSION_ID", "JEEVES_WORKER_PID"):

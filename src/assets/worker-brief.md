@@ -10,8 +10,8 @@ Working directory: [absolute path, workspace and sharing details].
 Run {{.Br}} show [task-id] from {{.Instance}} for the task.
 Do not edit that ledger.
 Worker agent: {{.WorkerProgram}}. The coordinator launches it with:
-`{{.WorkerCommand}}`
-Replace the bracketed name, session ID, and prompt. Use a fresh session ID, for example from `uuidgen`. Keep inherited identity cleanup and the selected terminal scope.
+`{{.Command}} worker launch --name NAME --task ID --cwd PATH --brief FILE`
+Use the absolute workspace and brief paths. Add `--read-only` for inspection. Jeeves creates the worker identity and records its terminal pane.
 
 ## Intercom
 {{if eq .WorkerProgram "claude"}}

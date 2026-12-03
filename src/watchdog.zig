@@ -70,6 +70,8 @@ pub fn dispatch(i: Instance) !Run {
     try values.put("TerminalGuide", host.guide(i));
     const prompt = try std.fmt.allocPrint(r.a, "{s}\n## This run\n\n```json\n{s}\n```\n", .{ try template.render(r, @embedFile("assets/watchdog.md"), values), try std.json.Stringify.valueAlloc(r.a, run, .{ .whitespace = .indent_2, .emit_null_optional_fields = false }) });
     if (close_id) |id_| try (try host.mutation(i)).closeTab(s.session_id, id_, prior.block_id orelse "");
+    // The previous pane is gone. Only this locked dispatcher creates watchdog rules.
+    try std.Io.Dir.cwd().deleteTree(r.io, try r.path(&.{ i.base_state, "watchdog/agy" }));
     // Retain launch identity across hourly replacement so its automated output
     // cannot keep the session-learning inactivity timer alive forever.
     try state.appendJSON(r, try i.state("watchdog-sessions.jsonl"), .{ .session_id = run.agent_session_id.? });

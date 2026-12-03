@@ -343,6 +343,13 @@ fn isShellProgram(program: []const u8) bool {
     return false;
 }
 
+fn clearReceipt(i: Instance, rec: Receipt, name: []const u8, path: []const u8) !void {
+    if (eql(u8, rec.agent.program, "agy")) try std.Io.Dir.cwd().deleteTree(i.r.io, try i.r.path(&.{ i.base_state, "workers/agy", name }));
+    std.Io.Dir.cwd().deleteFile(i.r.io, path) catch |err| switch (err) {
+        error.FileNotFound => {},
+        else => return i.r.failPath("remove", path, err),
+    };
+}
 pub fn stop(i: Instance, name: []const u8, keep_tab: bool) !StopResult {
     const r = i.r;
     try validName(r, name);
@@ -376,10 +383,7 @@ pub fn stop(i: Instance, name: []const u8, keep_tab: bool) !StopResult {
         }
     }
     if (!pane_found) {
-        std.Io.Dir.cwd().deleteFile(r.io, path) catch |err| switch (err) {
-            error.FileNotFound => {},
-            else => return r.failPath("remove", path, err),
-        };
+        try clearReceipt(i, rec, name, path);
         return .{
             .name = name,
             .phase = "cleared",
@@ -418,10 +422,7 @@ pub fn stop(i: Instance, name: []const u8, keep_tab: bool) !StopResult {
         };
         if (std.mem.indexOf(u8, note, "Could not close") == null) closed = true;
     }
-    std.Io.Dir.cwd().deleteFile(r.io, path) catch |err| switch (err) {
-        error.FileNotFound => {},
-        else => return r.failPath("remove", path, err),
-    };
+    try clearReceipt(i, rec, name, path);
     return .{
         .name = name,
         .phase = "stopped",

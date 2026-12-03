@@ -1550,6 +1550,7 @@ fn agyManagerAndDeputy(h: *Harness) !void {
     const interview_args = try launchArgs(h, "Jeeves intake: Agy topic");
     try equal("gemini-4-neon", argValue(interview_args, "--model") orelse return error.MissingInterviewAgyModel);
     try expectAgyAuto(interview_args);
+    try contains(try h.read("state/agy/intake/AGENTS.md"), "--home");
     for (interview_args) |arg| if (std.mem.eql(u8, arg.string, "--add-dir")) return error.InterviewLoadedManagerRules;
 
     // Worker launch writes compaction-safe worker intercom rules and uses worker wrapper.

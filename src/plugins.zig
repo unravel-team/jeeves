@@ -203,6 +203,12 @@ fn execute(s: Store, home: ?[]const u8, rc: Rc, args: []const []const u8, out: *
         else => return error.PluginTerminated,
     }
 }
+fn repositoryRoot(r: *R, selected: ?inst.Instance) !?[]const u8 {
+    const i = selected orelse return null;
+    if (i.config.repositories.root.len == 0) return null;
+    return try inst.canonicalFuture(r, try inst.resolvePath(r, i.root, i.config.repositories.root));
+}
+
 pub fn environment(s: Store, i: ?inst.Instance, rc: Rc, dir: Dir, v: m.V) !std.process.Environ.Map {
     const r = s.r;
     var env = std.process.Environ.Map.init(r.a);
@@ -211,7 +217,7 @@ pub fn environment(s: Store, i: ?inst.Instance, rc: Rc, dir: Dir, v: m.V) !std.p
     try env.put("JEEVES_PLUGIN_API", "1");
     try env.put("JEEVES_PLUGIN_ID", rc.id);
     try env.put("JEEVES_PLUGIN_ROOT", rc.root);
-    const repo = if (i) |instance| try inst.canonicalFuture(r, try inst.resolvePath(r, instance.root, instance.config.repositories.root)) else null;
+    const repo = try repositoryRoot(r, i);
     inline for (.{ "USER", "LOGNAME", "TMPDIR", "LANG", "TERM", "TZ" }) |key| {
         if (r.env.get(key)) |value| try env.put(key, value);
     }
@@ -224,9 +230,9 @@ pub fn environment(s: Store, i: ?inst.Instance, rc: Rc, dir: Dir, v: m.V) !std.p
     const missing = try problems(r, dir, v, p);
     if (missing.len != 0) return r.fail("{s}: {s}", .{ rc.id, missing[0] });
     if (i) |instance| {
-        if (store.within(s.root, instance.root) or store.within(s.root, repo.?)) return r.fail("registry overlaps selected project", .{});
+        if (store.within(s.root, instance.root) or (repo != null and store.within(s.root, repo.?))) return r.fail("registry overlaps selected project", .{});
         try env.put("JEEVES_HOME", instance.root);
-        try env.put("JEEVES_REPO_ROOT", repo.?);
+        if (repo) |path| try env.put("JEEVES_REPO_ROOT", path);
         try env.put("JEEVES_PLUGIN_CONFIG", try r.path(&.{ instance.root, "config/plugins", try std.mem.concat(r.a, u8, &.{ rc.id, ".json" }) }));
         const log = if (instance.config.log_dir.len == 0) try instance.state("logs") else try inst.resolvePath(r, instance.root, instance.config.log_dir);
         inline for (.{ .{ "JEEVES_PLUGIN_STATE", instance.config.state_dir }, .{ "JEEVES_PLUGIN_LOG", log } }) |item| {
@@ -356,7 +362,7 @@ pub fn asset(r: *R, command: []const u8, verb: []const u8, qualified: []const u8
     if (!show) return @import("skill_install.zig").plugin(r, action.?, id, name, out);
     const bytes = try m.text(r, dir, p);
     const i = if (home != null) try inst.resolve(r, home) else null;
-    const repo = if (i) |instance| try inst.canonicalFuture(r, try inst.resolvePath(r, instance.root, instance.config.repositories.root)) else "";
+    const repo = try repositoryRoot(r, i);
     var rendered: std.Io.Writer.Allocating = .init(r.a);
     var pos: usize = 0;
     while (pos < bytes.len) {
@@ -365,9 +371,9 @@ pub fn asset(r: *R, command: []const u8, verb: []const u8, qualified: []const u8
         pos = start;
         if (pos == bytes.len) break;
         const keys = [_][]const u8{ "{{plugin_id}}", "{{plugin_root}}", "{{home}}", "{{repo_root}}" };
-        const values = [_][]const u8{ id, rc.root, if (i) |instance| instance.root else "", repo };
+        const values = [_][]const u8{ id, rc.root, if (i) |instance| instance.root else "", repo orelse "" };
         for (keys, values, 0..) |key, value, n| {
-            if ((n < 2 or i != null) and std.mem.startsWith(u8, bytes[pos..], key)) {
+            if ((n < 2 or value.len != 0) and std.mem.startsWith(u8, bytes[pos..], key)) {
                 try rendered.writer.writeAll(value);
                 pos += key.len;
                 break;

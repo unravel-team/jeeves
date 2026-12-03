@@ -305,6 +305,8 @@ esac
         (home/'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(self.home/'state'), repositories=dict(root='repo'))))
         self.assertEqual(f'Brief for {home}', self.call('--home', home, 'prompt', 'show', self.id+'/brief').decode())
         self.assertEqual(f'{self.id}: {self.pkg} {home} {home}/repo', self.call('--home', home, 'skill', 'show', guide).decode())
+        (home/'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(self.home/'state'), repositories=dict(root=''))))
+        self.assertEqual(f'{self.id}: {self.pkg} {home} {{{{repo_root}}}}', self.call('--home', home, 'skill', 'show', guide).decode())
         self.call('doctor', code=1)
         self.assertFalse((self.home/'entry-ran').exists())
         canonical = self.home/'.agents/skills'/('jeeves-plugin-'+self.id+'--guide')

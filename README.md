@@ -70,7 +70,7 @@ Run `jeeves skill show NAME` to read `tell-jeeves`, `housekeeping`, or `local-ch
 
 ## Optional plugins
 
-Run `jeeves plugin install spring_cleaning` or `jeeves plugin install session_learning` to install a verified official release. See the [plugin guide](docs/plugins.md) for third-party sources and background work. Core updates do not change plugins.
+Run `jeeves plugin install spring_cleaning` or `jeeves plugin install session_learning` to install a verified official release. See the [plugin guide](docs/plugins.md) for third-party sources and background work. To build your own package, follow [Write a plugin](docs/plugin-authoring.md). Core updates do not change plugins.
 
 ## License
 

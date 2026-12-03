@@ -6,29 +6,7 @@ Install only code you trust to run as your login user. A separate process limits
 
 ## What an author ships
 
-Ship a standalone binary or a script that uses system tools. API 1 accepts ASCII filenames and at most 4,096 entries. Use only regular files and directories. Do not include symbolic links or hard links.
-
-To package the contents of `pkg`, run:
-
-```sh
-tar -czf pkg.tar.gz -C pkg .
-```
-
-Place `plugin.json` at the archive root. Paths in it start at that root. For example:
-
-```json
-{
-  "api": 1,
-  "id": "spring_cleaning",
-  "version": "1.0.0",
-  "description": "Report cleanup candidates without changing the machine",
-  "entry": "bin/inventory",
-  "commands": [{"name":"inventory","home":"required","role":"main","mode":"command"}],
-  "skills": [{"name":"spring-clean","file":"skills/spring-clean.md"}],
-  "hooks": [],
-  "prerequisites": []
-}
-```
+For a working example, see [Write a plugin](plugin-authoring.md). Place `plugin.json` at the archive root. Paths in the manifest start at that root.
 
 The following rules define the whole schema. Decode one UTF-8 JSON object. Reject trailing data, duplicate keys, unknown fields, missing required fields, nulls, and wrong types. Apply the same closed-object rules to each nested object and protocol message unless a rule names an exception.
 
@@ -53,7 +31,7 @@ Paths use `/` and ASCII letters, digits, `.`, `_`, and `-` in each component. Re
 
 ## Installations, receipts, and authority
 
-Use `~/.local/share/jeeves/plugins` as the registry. Under it, `<id>/<digest>/` holds the immutable extracted tree. A digest is the 64 lowercase hexadecimal digits of SHA-256 over the exact compressed archive. `.receipts/<id>.json` selects one active tree or development link. The registry belongs to the login user. Refuse writable-by-others roots, symlink components within the registry, and registry paths inside a selected project. Write directories privately and receipt files with mode 0600. Do not edit an installed tree. Stage a copy, validate it, and publish it before replacing the receipt. Serialize registration changes by ID. Readers see the old or new complete receipt.
+Use `~/.local/share/jeeves/plugins` as the registry. Under it, `<id>/<digest>/` holds the immutable extracted tree. A digest is the 64 lowercase hexadecimal digits of SHA-256 over the exact compressed archive. `.receipts/<id>.json` selects one active tree or development link. The registry belongs to the login user. Refuse writable-by-others roots, symlink components within the registry, and registry paths inside a selected project. Write directories privately and receipt files with mode 0600. Do not edit an installed tree. Stage a copy, check it, and publish it before replacing the receipt. Serialize registration changes by ID. Readers see the old or new complete receipt.
 
 Use this exact receipt object for disk and for successful mutation output:
 
@@ -67,7 +45,7 @@ Core keeps the home switch, tick status and worker receipts under `~/.local/stat
 
 ## Operator commands
 
-`--home PATH` is a core option before the command. Square brackets below mean optional arguments. No PATH discovery of plugins, top-level aliases, implicit installs, or automatic upgrades. If `JEEVES_HOST` is nonempty, reject the plugin envelope and qualified asset operations **before** generic SSH routing. Refuse forwarded plugin requests on the receiver too. Preserve forwarding provenance separately from `JEEVES_HOST`. Never fall back to local execution.
+`--home PATH` is a core option before the command. Square brackets below mean optional arguments. No PATH discovery of plugins, top-level aliases, implicit installs, or automatic upgrades. If `JEEVES_HOST` is nonempty, allow local plugin help but reject other plugin commands and qualified asset operations **before** generic SSH routing. Refuse forwarded plugin requests on the receiver too. Preserve forwarding provenance separately from `JEEVES_HOST`. Never fall back to local execution.
 
 ```text
 jeeves plugin install SOURCE [--sha256 HEX] [--json]
@@ -83,9 +61,9 @@ jeeves --home PATH plugin disable ID [--json]
 jeeves --home PATH plugin resolve ID RUN_KEY {launched|abandoned} [--json]
 ```
 
-Run `plugin gc` to remove unused package trees and abandoned staging directories after one day. It skips locked trees and keeps the active digest and any digest in an open or unknown job receipt, across all instances. If it cannot read the receipts for a plugin, it does not delete its trees. With explicit `--home PATH`, it also removes abandoned tick snapshots for that home after one day and closed receipts and their job records after 30 days. It leaves plugin-owned state and unmarked directories alone. Stop any processes running an older Jeeves binary before the first cleanup: they do not hold tree locks.
+Run `plugin gc` to remove unused package trees and abandoned staging directories after one day. It skips locked trees and keeps the active digest and any digest in an open or unknown job receipt, across all instances. If it cannot read the receipts for a plugin, it does not delete its trees. With explicit `--home PATH`, it removes abandoned tick snapshots for that home after one day. It removes closed receipts and their job records after 30 days. It leaves plugin-owned state and unmarked directories alone. Stop any processes running an older Jeeves binary before the first cleanup: they do not hold tree locks.
 
-Official installs verify the published checksum without a prompt. For third-party installs and upgrades, inspect the source, version, digest, commands, hooks and effects. Answer `y` or `yes` on the controlling terminal to continue. The default is no. JSON output does not give consent. A development link has one warning because future edits run immediately. Enable and disable return the ID and its new `enabled` value. Install, link, upgrade, and remove return the receipt. Human output names the ID, operation, version, and link or digest. `list` returns active IDs in byte order. In JSON it returns an array of the same objects as `info`:
+Official installs check the published checksum without a prompt. For third-party installs and upgrades, inspect the source, version, digest, commands, hooks and effects. Answer `y` or `yes` on the controlling terminal to continue. The default is no. JSON output does not give consent. A development link has one warning because future edits run immediately. Enable and disable return the ID and its new `enabled` value. Install, link, upgrade, and remove return the receipt. Human output names the ID, operation, version, and link or digest. `list` returns active IDs in byte order. In JSON it returns an array of the same objects as `info`:
 
 ```json
 {"receipt":{},"manifest":{},"enabled":false,"problems":[],"last_tick":null}
@@ -95,7 +73,7 @@ Here `{}` stands for the full object above. If the manifest is invalid, return n
 
 ### Manual execution
 
-Resolve the active receipt. Make sure that the manifest, declared verb, entry, prerequisites, home, and role remain valid. For an optional home use only an explicit `--home` or `JEEVES_HOME`. A required home uses normal core resolution. Run `[absolute_entry, verb, ...args]` in the caller's working directory. Pass every argument after the verb unchanged, including `--json` and `--`. Do not invoke a shell. Stream all three standard descriptors without capture or JSON wrapping. Return the child exit code, or 128 plus the signal number. Only `mode:watch.tick` uses the special protocol below. It accepts no arguments and prints the validated idle result or core launch receipt as JSON.
+Resolve the active receipt. Make sure that the manifest, declared verb, entry, prerequisites, home, and role remain valid. For an optional home use only an explicit `--home` or `JEEVES_HOME`. A required home uses normal core resolution. Run `[absolute_entry, verb, ...args]` in the caller's working directory. Pass every argument after the verb unchanged, including `--json` and `--`. Do not invoke a shell. Stream all three standard descriptors without capture or JSON wrapping. Return the child exit code, or 128 plus the signal number. Only `mode:watch.tick` uses the special protocol below. It accepts no arguments and prints the idle result or core launch receipt as JSON.
 
 Start with an empty environment. Supply `HOME` for the login user and `PATH` with only absolute entries from the operator PATH, in their original order. Drop empty and relative entries (including `.`). Also copy the operator's values for `USER`, `LOGNAME`, `TMPDIR`, `LANG`, `LC_*`, `TERM`, and `TZ`. Omit unset variables. Supply these additional variables:
 
@@ -146,7 +124,7 @@ Session learning reads its own Beads, inbox, and session evidence. Other plugins
 
 Before effects, core locks the private job directory and consults `runs/<run_key>.json` there. The receipt schema is `{api:1,id,digest,run_key,phase,bead,worker_id,confirmed}`. The Bead and worker IDs are strings or null. `confirmed` records whether the operator attested to the launch. Phases are `intent`, `launched`, `unknown`, and `closed`. Persist intent atomically **before** creating a Bead, group, or tab. Only one owner can dispatch that key, even across upgrades. Make sure that the endpoint is local and the configured worker, workspace, approved persona, prompt, and policy still match admission. Core creates and records the Bead, opens the visible worker through its terminal backend, and records the worker identity. Core supplies intercom and the selected worker's normal permission rules. Include the pinned entry path, private input path, approved persona, and coordinator in the brief as data. Never take a worker argv from the plugin.
 
-Record `launched` only after a durable terminal receipt identifies the worker. Notify the coordinator once by run key. Launch is not review completion. When the tracked work ends, mark `closed`. Effects can survive a failure after intent. Match existing evidence by run key on restart. If evidence does not establish the outcome, record `unknown` and block new launches for that job. Inspect the Bead and terminal. For a proven launch, use `plugin resolve ID RUN_KEY launched`. Without a recorded Bead, this closes the receipt on your confirmation. If no launch needs tracking, use `abandoned` to release the key for retry. Type `yes` at the terminal for either choice. Never replay an ambiguous effect automatically. Core retains the pinned tree through closure. Repeated requests return the recorded receipt without new effects.
+Record `launched` only after a durable terminal receipt identifies the worker. Notify the coordinator once by run key. Launch is not review completion. When the tracked work ends, mark `closed`. Effects can survive a failure after intent. Match existing evidence by run key on restart. If evidence does not establish the outcome, record `unknown` and block new launches for that job. Inspect the Bead and terminal. For a proven launch, use `plugin resolve ID RUN_KEY launched`. If the receipt has no recorded Bead, your approval closes it. If no launch needs tracking, use `abandoned` to release the key for retry. Type `yes` at the terminal for either choice. Never replay an ambiguous effect automatically. Core retains the pinned tree through closure. Repeated requests return the recorded receipt without new effects.
 
 For tick processes only, also supply `JEEVES_PLUGIN_RECEIPTS`, a private snapshot directory with one `<run_key>.json` per outstanding or completed request for this ID and home. Expose only the receipt schema above, never writable core authority paths. Refresh before each invocation. Learning reconciles its frozen window first. On `launched` or `closed`, record the window as processed once. On intent or unknown, retain the cursor and stop. No receipt means no proven launch. Retry the frozen key while the configuration matches. After a configuration change, collect a fresh quiet window. Do not count an idle response as a completed review.
 
@@ -154,7 +132,7 @@ For tick processes only, also supply `JEEVES_PLUGIN_RECEIPTS`, a private snapsho
 
 Each bundled plugin has its own Zig module root at `plugins/<id>/main.zig`. Its implementation lives in `plugins/<id>/src/`. Both packages use schema-free helpers from `plugins/common/`. Neither package imports the core runtime.
 
-Keep first-party sources under `plugins/spring_cleaning/` and `plugins/session_learning/`. Each owns its manifest, assets, entry build, and version. Shared Zig utilities remain internal. Spring declares `inventory` as in the example. Learning declares `extract` with optional home, any role, and command mode. It declares `check` with required home, main role, and `watch.tick` mode. It declares the `review` prompt and the `worker.request` effect.
+Keep first-party sources under `plugins/spring_cleaning/` and `plugins/session_learning/`. Each owns its manifest, assets, entry build, and version. Shared Zig utilities remain internal. Spring declares the `inventory` command. Learning declares `extract` with optional home, any role, and command mode. It declares `check` with required home, main role, and `watch.tick` mode. It declares the `review` prompt and the `worker.request` effect.
 
 To build spring inventory from this repository, run `zig build spring-cleaning`. From a local terminal, run `jeeves plugin link zig-out/plugins/spring_cleaning`. To inspect the package without running it, use `jeeves plugin info spring_cleaning --json`. Core does not install this package.
 
@@ -166,16 +144,7 @@ For each launch, core records the original worker state directory, ledger tool, 
 
 A gap longer than half an extra polling interval (at most 15 minutes between observations) starts a new quiet period. If a window has an ambiguous receipt, inspect the review Bead and terminal before taking further action. Core keeps old package trees even after removal. This lets a worker finish with the extractor that it started with.
 
-Keep a separate shell fixture under `tests/fixtures/plugins/` that uses only this document. For a local smoke test, use the example manifest with an optional-home, any-role command and no skills. Make `bin/inventory` executable with these contents:
-
-```sh
-#!/bin/sh
-printf '%s: %s\n' "$JEEVES_PLUGIN_ID" "$1"
-```
-
-Run `jeeves plugin link ./fixture`, inspect `jeeves plugin info spring_cleaning --json`, then run `jeeves plugin run spring_cleaning inventory`. Expect `spring_cleaning: inventory`. Edit the entry and run it again without installing. Use a synthetic home and direct fixture stdin to exercise a hook without an agent. Never grant a link access to core worker launch.
-
-Publish `<id>-<version>-<os>_<arch>.tar.gz` and `SHA256SUMS` under release tag `<id>-v<version>`. Each line of `SHA256SUMS` is `HEX`, two spaces, the exact basename, and LF. Initial target: `darwin_arm64`. Use a bare official ID, `OWNER/REPO`, `OWNER/REPO@ID-vVERSION`, or a local archive path as the source. For a repository, Jeeves selects the latest compatible published version for one plugin ID. If several IDs match, choose an explicit tag. For private releases, give `gh` access to the repository. Jeeves never passes its token to a plugin.
+For a GitHub release, Jeeves selects the latest compatible published version for one plugin ID. It prefers the platform archive over `-any.tar.gz`. If several IDs match, choose an explicit tag. For private releases, give `gh` access to the repository. Jeeves never passes its token to a plugin.
 
 Jeeves verifies the release archive against `SHA256SUMS`. This detects corruption, not publisher compromise. For a local archive, the digest identifies the bytes, not the publisher. To compare either source against an independent digest, add `--sha256 HEX`. Only catalog releases can install the official IDs. Use `link` for local development. No installation builds or runs plugin code.
 

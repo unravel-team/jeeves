@@ -8,64 +8,7 @@ const Dir = std.Io.Dir;
 const eq = m.eq;
 const compressed = 64 * 1024 * 1024;
 const expanded = 128 * 1024 * 1024;
-const Release = struct { repo: []const u8, tag: []const u8, id: []const u8, version: []const u8 };
-fn release(src: []const u8) ?Release {
-    const at = std.mem.indexOfScalar(u8, src, '@') orelse return null;
-    var parts = std.mem.splitScalar(u8, src[0..at], '/');
-    for (0..2) |_| {
-        const p = parts.next() orelse return null;
-        if (!m.path(p)) return null;
-    }
-    if (parts.next() != null) return null;
-    const tag = src[at + 1 ..];
-    const split = std.mem.indexOf(u8, tag, "-v") orelse return null;
-    const id = tag[0..split];
-    const ver = tag[split + 2 ..];
-    if (!m.name(id, true) or !m.version(ver)) return null;
-    return .{ .repo = src[0..at], .tag = tag, .id = id, .version = ver };
-}
-fn fetch(r: *R, url: []const u8, limit: usize) ![]const u8 {
-    var env = std.process.Environ.Map.init(r.a);
-    const result = try @import("child.zig").runCaptured(r.a, r.io, .{ .argv = &.{ "/usr/bin/curl", "-q", "--fail", "--silent", "--location", "--proto", "=https", "--proto-redir", "=https", "--max-time", "90", "--", url }, .environ_map = &env, .stdout_limit = .limited(limit), .stderr_limit = .limited(4096) });
-    if (!result.term.success()) return error.ReleaseAssetUnavailable;
-    return result.stdout;
-}
-fn download(r: *R, rel: Release, pin: []const u8, comptime get: anytype) ![]const u8 {
-    const base = try std.fmt.allocPrint(r.a, "https://github.com/{s}/releases/download/{s}/", .{ rel.repo, rel.tag });
-    const asset = try std.fmt.allocPrint(r.a, "{s}-{s}-darwin_arm64.tar.gz", .{ rel.id, rel.version });
-    const sums = try get(r, try std.mem.concat(r.a, u8, &.{ base, "SHA256SUMS" }), m.limit);
-    if (!std.mem.endsWith(u8, sums, "\n")) return error.InvalidSHA256SUMS;
-    var lines = std.mem.splitScalar(u8, sums[0 .. sums.len - 1], '\n');
-    var found = false;
-    while (lines.next()) |line| {
-        if (line.len <= 66 or !store.digest(line[0..64]) or !eq(line[64..66], "  ") or !m.path(line[66..]) or std.mem.indexOfScalar(u8, line[66..], '/') != null) return error.InvalidSHA256SUMS;
-        if (eq(line[66..], asset)) {
-            if (found or !eq(line[0..64], pin)) return error.ReleasePinMismatch;
-            found = true;
-        }
-    }
-    if (!found) return error.ReleaseAssetUnavailable;
-    return get(r, try std.mem.concat(r.a, u8, &.{ base, asset }), compressed);
-}
-test "release locator selects the pinned platform asset from published checksums" {
-    const fixture = struct {
-        const base = "https://github.com/example/packages/releases/download/sample-v1.2.3/";
-        const asset = "sample-1.2.3-darwin_arm64.tar.gz";
-        const pin = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        fn read(_: *R, url: []const u8, _: usize) ![]const u8 {
-            if (eq(url, base ++ "SHA256SUMS")) return pin ++ "  " ++ asset ++ "\n";
-            if (eq(url, base ++ asset)) return "archive bytes";
-            return error.UnexpectedReleaseURL;
-        }
-    };
-    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
-    defer arena.deinit();
-    var env = std.process.Environ.Map.init(arena.allocator());
-    var r = R{ .a = arena.allocator(), .io = std.testing.io, .env = &env };
-    const rel = release("example/packages@sample-v1.2.3").?;
-    try std.testing.expectEqualStrings("archive bytes", try download(&r, rel, fixture.pin, fixture.read));
-    try std.testing.expectError(error.ReleasePinMismatch, download(&r, rel, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", fixture.read));
-}
+const releases = @import("plugin_release.zig");
 const Node = struct { path: []const u8, directory: bool, explicit: bool, data: []const u8 = "", executable: bool = false };
 const Nodes = std.StringArrayHashMapUnmanaged(Node);
 /// Bound physical headers (including metadata hidden by std.tar.Iterator) before
@@ -181,12 +124,14 @@ fn sameTree(r: *R, d: Dir, nodes: Nodes) !void {
     }
     if (count != nodes.count()) return error.ExistingTreeDiffers;
 }
-pub fn register(r: *R, home: ?[]const u8, source: []const u8, pin: []const u8, upgrade: ?[]const u8) !store.Receipt {
-    if (!store.digest(pin)) return r.usage("--sha256 requires 64 lowercase hexadecimal digits", .{});
-    const rel = release(source);
+pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const u8, upgrade: ?[]const u8) !store.Receipt {
+    if (expected) |pin| if (!store.digest(pin)) return r.usage("--sha256 requires 64 lowercase hexadecimal digits", .{});
+    const source = try releases.resolve(r, input);
+    const rel = releases.parse(source);
     const src = if (rel != null) source else try r.realPath(source);
-    const bytes = if (rel) |v| try download(r, v, pin, fetch) else try Dir.cwd().readFileAlloc(r.io, src, r.a, .limited(compressed));
-    if (!eq(&@import("skills.zig").hash(bytes), pin)) return error.ArchivePinMismatch;
+    const bytes = if (rel) |v| try releases.download(r, v, compressed) else try Dir.cwd().readFileAlloc(r.io, src, r.a, .limited(compressed));
+    const pin = try r.a.dupe(u8, &@import("skills.zig").hash(bytes));
+    if (expected) |wanted| if (!eq(wanted, pin)) return error.ArchivePinMismatch;
     const nodes = try contents(r, bytes);
     const header = nodes.get("plugin.json") orelse return error.MissingManifest;
     if (!eq(header.path, "plugin.json") or header.directory) return error.MissingManifest;
@@ -194,6 +139,8 @@ pub fn register(r: *R, home: ?[]const u8, source: []const u8, pin: []const u8, u
     const id = m.str(v, "id");
     const version = m.str(v, "version");
     if (rel) |release_info| if (!eq(id, release_info.id) or !eq(version, release_info.version)) return error.ReleaseIdentityMismatch;
+    const official = releases.official(id);
+    if (official) |locator| if (!eq(src, locator)) return r.fail("plugin ID {s} is reserved for {s}", .{ id, locator });
     if (upgrade) |wanted| if (!eq(id, wanted)) return error.UpgradeIdentityMismatch;
     var s = try store.Store.open(r, home, true);
     defer s.close();
@@ -204,9 +151,8 @@ pub fn register(r: *R, home: ?[]const u8, source: []const u8, pin: []const u8, u
     if (upgrade != null) {
         if (old == null or !old.?.active) return r.fail("no active installation to upgrade", .{});
         if (old.?.digest == null) return r.fail("cannot upgrade a development link", .{});
-        if (rel) |next| if (release(old.?.source)) |prior| {
-            if (!eq(prior.repo, next.repo)) return r.fail("release repository differs from the installed release", .{});
-        };
+        const prior = releases.parse(old.?.source);
+        if (if (rel) |next| prior == null or !eq(prior.?.repo, next.repo) else !eq(src, old.?.source)) return r.fail("upgrade source differs from installed origin", .{});
         if (!m.newer(version, old.?.version)) return r.fail("version {s} must be higher than installed version {s}", .{ version, old.?.version });
         previous = old.?.digest;
     } else if (old != null and old.?.active) return error.PluginAlreadyActive;
@@ -220,7 +166,7 @@ pub fn register(r: *R, home: ?[]const u8, source: []const u8, pin: []const u8, u
     try writeTree(r, d, nodes);
     _ = try m.load(r, d);
     const rc = store.Receipt{ .id = id, .operation = if (upgrade != null) .upgrade else .install, .version = version, .source = src, .root = try r.path(&.{ s.root, id, pin }), .digest = pin, .previous_digest = previous };
-    try @import("plugins.zig").confirmPackage(r, rc, v, nodes.count());
+    if (official == null) try @import("plugins.zig").confirmPackage(r, rc, v, nodes.count());
     var parent = try store.sub(r, s.dir, id, true);
     defer parent.close(r.io);
     s.dir.renamePreserve(stage, parent, pin, r.io) catch |err| switch (err) {

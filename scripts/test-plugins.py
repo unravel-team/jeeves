@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Unravel.tech, Vedang Manerikar
-from plugin_consent_fixture import approve
+from plugin_consent_fixture import approve, github_release
 from datetime import datetime, timedelta, timezone
 import json
 import hashlib
@@ -274,9 +274,9 @@ esac
         with tarfile.open(archive, 'w:gz', format=tarfile.USTAR_FORMAT) as tar:
             for name in ('plugin.json', 'bin/learning', 'prompts/review.md'):
                 tar.add(pkg / name, arcname=name)
-        self.approve(
-            'plugin', 'install', archive, '--sha256', hashlib.sha256(archive.read_bytes()).hexdigest()
-        )
+        self.assertIn(b'reserved', self.call('plugin', 'install', archive, code=1))
+        github_release(self.home, self.env, 'unravel-team/jeeves', 'session_learning-v1.0.0', archive)
+        self.call('plugin', 'install', 'session_learning')
         watch = ('--home', instance, 'watch', '--checks', '1')
         self.approve(
             '--home',
@@ -559,25 +559,48 @@ cat "$HOME/result"
         self.approve('plugin', 'install', archive, '--sha256', pin)
         self.assertEqual(b'sample_inventory: inventory\n', self.call('plugin', 'run', self.id, 'inventory'))
 
+    def test_release_discovery_and_checksum_failure(self):
+        archive, _, digest = self.archive('1.0.0')
+        repo = 'example/tools'
+        tag = f'{self.id}-v1.0.0'
+        asset = github_release(self.home, self.env, repo, tag, archive)
+        def release(plugin):
+            return dict(tag_name=f'{plugin}-v1.0.0', draft=False, prerelease=False,
+                        assets=[dict(name='SHA256SUMS'), dict(name=f'{plugin}-1.0.0-darwin_arm64.tar.gz')])
+        listing = self.home / 'release-list.json'
+        listing.write_text(json.dumps([release('other'), release(self.id)]))
+        error = self.call('plugin', 'install', repo, code=1)
+        for name in ('other-v1.0.0', tag):
+            self.assertIn(f'{repo}@{name}'.encode(), error)
+        listing.write_text(json.dumps([release(self.id)]))
+        rc = json.loads(self.approve('plugin', 'install', repo, '--json'))
+        self.assertEqual((f'{repo}@{tag}', digest), (rc['source'], rc['digest']))
+        asset.write_bytes(b'damaged')
+        self.assertIn(b'SHA256SUMS', self.call('plugin', 'upgrade', self.id, rc['source'], code=1))
+        self.assertEqual(rc, json.loads(self.call('plugin', 'info', self.id, '--json'))['receipt'])
+
     def test_immutable_upgrade_and_rollback(self):
         first = self.archive('1.0.0')
         second = self.archive('1.1.0')
-        downloads = self.home / 'downloads'
-        downloads.mkdir()
-        second = (second[0].rename(downloads / second[0].name), *second[1:])
-        install = ('plugin', 'install', *first, '--json')
-        rc = json.loads(self.approve(*install))
+        install = ('plugin', 'install', first[0], '--json')
+        self.assertIn(b'controlling terminal', self.call(*install, code=1))
+        rc = json.loads(self.approve(*install, answer=b'y\n'))
+        self.assertEqual(first[2], rc['digest'])
         old_tree = Path(rc['root'])
         self.assertEqual(0o700, (old_tree/'bin/inventory').stat().st_mode & 0o7777)
-        upgrade = ('plugin', 'upgrade', self.id, *second, '--json')
+        self.assertIn(b'origin', self.call('plugin', 'upgrade', self.id, second[0], code=1))
+        original = first[0].read_bytes()
+        first[0].write_bytes(second[0].read_bytes())
+        upgrade = ('plugin', 'upgrade', self.id, first[0], '--json')
         self.approve(*upgrade, answer=b'no\n', code=1)
         self.assertEqual(rc, json.loads(self.call('plugin', 'info', self.id, '--json'))['receipt'])
-        self.call('plugin', 'upgrade', self.id, second[0], '--sha256', first[2], code=1)
+        self.call('plugin', 'upgrade', self.id, first[0], '--sha256', first[2], code=1)
         self.assertEqual(first[2], json.loads(self.approve(*upgrade))['previous_digest'])
         self.assertTrue(old_tree.is_dir())
         self.call('plugin', 'upgrade', self.id, *first, code=1)
         self.approve('plugin', 'remove', self.id)
-        self.assertEqual(rc, json.loads(self.approve(*install)))
+        first[0].write_bytes(original)
+        self.assertEqual(rc['digest'], json.loads(self.approve(*install))['digest'])
 
     def test_grant_is_bound_to_home_and_installation(self):
         instance = self.home / 'instance'
@@ -644,7 +667,8 @@ cat "$HOME/result"
         self.assertTrue(disabled['watch_tick'])
         self.assertIsNone(disabled['worker_request'])
         self.approve(*enable)
-        self.approve('plugin', 'upgrade', self.id, *second)
+        first[0].write_bytes(second[0].read_bytes())
+        self.approve('plugin', 'upgrade', self.id, first[0])
         self.assertFalse(grant_path.exists())
         self.approve(*tick)
         self.approve('plugin', 'remove', self.id)

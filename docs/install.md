@@ -59,7 +59,7 @@ Run `jeeves --version`, then follow the [quick start](../README.md#quick-start).
 1. Stop the 1.x watcher. Finish active reviews and reconcile outstanding Beads with their terminal receipts.
 2. Preserve the old configuration, private cursor, skip records, job evidence, and output. A poll does not prove progress.
 3. Run the 2.0 installer. Do not run `jeeves update` from 1.x. Its embedded installer expects three executables. Review any old helpers the installer reports. It does not remove them.
-4. Install each desired plugin with `jeeves plugin install SOURCE --sha256 HEX`. Use a digest you reviewed independently. Core updates leave plugins unchanged.
+4. Install the official packages you need with `jeeves plugin install spring_cleaning` or `jeeves plugin install session_learning`. Core updates leave plugins unchanged.
 5. Review `config/plugins/session_learning.json`, source roots, workspace, persona, and policy digest. Record an explicit `initial_since` from the last proven processed boundary or a deliberate operator choice. Do not copy grants or replay the old window.
 6. Run `jeeves skill status` before `jeeves skill setup`. For the spring guide, run `jeeves skill setup spring_cleaning/spring-clean`. Inspect edited or obsolete loaders separately. Do not overwrite operator prompts.
 7. Approve `worker.request` for the selected home. Run `jeeves --home HOME plugin run session_learning check` and reconcile its receipt. If you want automatic reviews, enable `watch.tick`. The running main watcher picks up the grant on its next poll.

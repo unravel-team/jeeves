@@ -58,10 +58,10 @@ Use `~/.local/share/jeeves/plugins` as the registry. Under it, `<id>/<digest>/` 
 Use this exact receipt object for disk and for successful mutation output:
 
 ```json
-{"api":1,"operation":"install","id":"spring_cleaning","version":"1.0.0","source":"acme/tools@spring_cleaning-v1.0.0","root":"/example/registry/spring_cleaning/DIGEST","digest":"DIGEST","previous_digest":null,"active":true}
+{"api":1,"operation":"install","id":"spring_cleaning","version":"1.0.0","source":"unravel-team/jeeves@spring_cleaning-v1.0.0","root":"/example/registry/spring_cleaning/DIGEST","digest":"DIGEST","previous_digest":null,"active":true}
 ```
 
-`DIGEST` stands for the archive digest. `root` is canonical and absolute. `source` is the release locator or canonical local archive path. `operation` is `install`, `upgrade`, `link`, or `remove`. Install and link require no active receipt. Link records the canonical development directory path as source and root, with null digest. Upgrade records the old digest in `previous_digest`. An upgrade needs the same ID, a strictly higher version, the new digest pin, and an active immutable package. Two release locators must name the same repository. Local archives can come from different directories. You can switch between a release locator and a local archive. Remove writes a tombstone with `active:false` and the old source, root, version, and digest. Only upgrade sets `previous_digest`. Subsequent installs ignore tombstones for ID availability. A failed operation preserves the prior selection.
+`DIGEST` stands for the archive digest. `root` is canonical and absolute. `source` is the release locator or canonical local archive path. `operation` is `install`, `upgrade`, `link`, or `remove`. Install and link require no active receipt. Link records the canonical development directory path as source and root, with null digest. Upgrade records the old digest in `previous_digest`. An upgrade needs the same ID, a higher version and an active immutable package. Keep the same repository or canonical local archive path. To switch sources, remove the old installation first. Remove writes a tombstone with `active:false` and the old source, root, version, and digest. Only upgrade sets `previous_digest`. Subsequent installs ignore tombstones for ID availability. A failed operation preserves the prior selection.
 
 The authority directory is `~/.local/state/jeeves/plugin-authority/<home-key>/<id>/`. The home key is SHA-256 of the canonical absolute home path as UTF-8, with no trailing newline. Reject overlap with the home or its repository. Never derive this directory from editable home configuration. Apply the registry ownership and private write rules here. `grant.json` has this form:
 
@@ -76,12 +76,12 @@ Without worker authority, both `worker` and `worker_request` are null. The four 
 `--home PATH` is a core option before the command. Square brackets below mean optional arguments. No PATH discovery of plugins, top-level aliases, implicit installs, or automatic upgrades. If `JEEVES_HOST` is nonempty, reject the plugin envelope and qualified asset operations **before** generic SSH routing. Refuse forwarded plugin requests on the receiver too. Preserve forwarding provenance separately from `JEEVES_HOST`. Never fall back to local execution.
 
 ```text
-jeeves plugin install SOURCE --sha256 HEX [--json]
+jeeves plugin install SOURCE [--sha256 HEX] [--json]
 jeeves plugin link DIR [--json]
 jeeves plugin list [--json]
 jeeves plugin info ID [--json]
 jeeves plugin run ID VERB [ARG ...]
-jeeves plugin upgrade ID SOURCE --sha256 HEX [--json]
+jeeves plugin upgrade ID SOURCE [--sha256 HEX] [--json]
 jeeves plugin remove ID [--json]
 jeeves --home PATH plugin enable ID worker.request --workspace DIR --prompt NAME --coordinator NAME --persona NAME [--json]
 jeeves --home PATH plugin enable ID watch.tick [--json]
@@ -89,7 +89,7 @@ jeeves --home PATH plugin disable ID {worker.request|watch.tick} [--json]
 jeeves --home PATH plugin resolve ID RUN_KEY {launched|abandoned} [--json]
 ```
 
-For a mutation, show the proposed action on the controlling terminal and require a literal `yes` line there. With no terminal, refuse. JSON mode does not mean consent. For install or upgrade, show the file count, entry, commands, hooks, effects, prerequisites, source, and digests first. For a link, show that future edits run without another install. Disable removes only the named capability. Removing worker authority leaves idle ticks possible. Enable and disable return the resulting grant. Install, link, upgrade, and remove return the receipt. Human output names the ID, operation, version, and link or digest. `list` returns active IDs in byte order. In JSON it returns an array of the same objects as `info`:
+Official installs verify the published checksum without a prompt. For third-party installs and upgrades, inspect the source, version, digest, commands, hooks and effects. Answer `y` or `yes` on the controlling terminal to continue. The default is no. JSON output does not give consent. A development link has one warning because future edits run immediately. Disable removes only the named capability. Removing worker authority leaves idle ticks possible. Enable and disable return the resulting grant. Install, link, upgrade, and remove return the receipt. Human output names the ID, operation, version, and link or digest. `list` returns active IDs in byte order. In JSON it returns an array of the same objects as `info`:
 
 ```json
 {"receipt":{},"manifest":{},"grant":null,"problems":[],"last_tick":null}
@@ -158,7 +158,7 @@ Keep first-party sources under `plugins/spring_cleaning/` and `plugins/session_l
 
 To build spring inventory from this repository, run `zig build spring-cleaning`. From a local terminal, run `jeeves plugin link zig-out/plugins/spring_cleaning`. To inspect the package without running it, use `jeeves plugin info spring_cleaning --json`. Core does not install this package.
 
-For learning, run `zig build session-learning`. The package appears in `zig-out/plugins/session_learning`. A development link supports `extract`, but not `check`. To try `check`, archive the package contents and install the archive with its SHA-256 pin. Set up `config/plugins/session_learning.json` in the selected home. Use the standalone job's source and policy fields, but choose `initial_since` explicitly. The package does not use `session_label`. Core chooses the terminal group. Use the `worker.request` grant to approve the workspace, worker prompt, coordinator, and persona. Then run `jeeves --home PATH plugin run session_learning check`. This command does not enable a watcher.
+For learning, run `zig build session-learning`. The package appears in `zig-out/plugins/session_learning`. A development link supports `extract`, but not `check`. To try `check`, install the official release with `jeeves plugin install session_learning`. Set up `config/plugins/session_learning.json` in the selected home. Use the standalone job's source and policy fields, but choose `initial_since` explicitly. The package does not use `session_label`. Core chooses the terminal group. Use the `worker.request` grant to approve the workspace, worker prompt, coordinator, and persona. Then run `jeeves --home PATH plugin run session_learning check`. This command does not enable a watcher.
 
 To schedule the hook on each main watcher poll, run `jeeves --home PATH plugin enable session_learning watch.tick`. You do not need to restart the watcher. To stop future automatic runs, use `jeeves --home PATH plugin disable session_learning watch.tick`. This does not cancel a run in progress or remove the worker grant. The retry delay starts at the end of a failed run. You can still run the hook manually during that delay.
 
@@ -175,21 +175,16 @@ printf '%s: %s\n' "$JEEVES_PLUGIN_ID" "$1"
 
 Run `jeeves plugin link ./fixture`, inspect `jeeves plugin info spring_cleaning --json`, then run `jeeves plugin run spring_cleaning inventory`. Expect `spring_cleaning: inventory`. Edit the entry and run it again without installing. Use a synthetic home and direct fixture stdin to exercise a hook without an agent. Never grant a link access to core worker launch.
 
-Publish `<id>-<version>-<os>_<arch>.tar.gz` and `SHA256SUMS` under release tag `<id>-v<version>`. Each line of `SHA256SUMS` is `HEX`, two spaces, the exact basename, and LF. Initial target: `darwin_arm64`. `SOURCE` is a local archive path or `OWNER/REPO@TAG` on GitHub. For a release derive the ID and version from the tag. Require the selected asset, manifest identity, published digest, and operator pin to agree. For a local archive require the pin and manifest. To snapshot a directory, archive it first. Use `link` for editable development. Never clone, build, install prerequisites, or run lifecycle scripts during installation. Matching digests detect corruption, not publisher compromise. Core update never changes plugins.
+Publish `<id>-<version>-<os>_<arch>.tar.gz` and `SHA256SUMS` under release tag `<id>-v<version>`. Each line of `SHA256SUMS` is `HEX`, two spaces, the exact basename, and LF. Initial target: `darwin_arm64`. Use a bare official ID, `OWNER/REPO`, `OWNER/REPO@ID-vVERSION`, or a local archive path as the source. For a repository, Jeeves selects the latest compatible published version for one plugin ID. If several IDs match, choose an explicit tag. For private releases, give `gh` access to the repository. Jeeves never passes its token to a plugin.
 
-For a private repository, download the asset with an authenticated GitHub CLI. Then install the file with the digest you verified:
-
-```sh
-gh release download "$TAG" --repo "$REPO" --pattern "$ASSET"
-jeeves plugin install "./$ASSET" --sha256 "$DIGEST"
-```
+Jeeves verifies the release archive against `SHA256SUMS`. This detects corruption, not publisher compromise. For a local archive, the digest identifies the bytes, not the publisher. To compare either source against an independent digest, add `--sha256 HEX`. Only catalog releases can install the official IDs. Use `link` for local development. No installation builds or runs plugin code.
 
 ### Breaking installer and learning cursor handoff
 
 1. Stop the 1.x watcher. Finish active reviews and reconcile outstanding Beads with their terminal receipts.
 2. Preserve the old configuration, private cursor, skip records, job evidence, and output. A poll does not prove progress.
 3. Run the 2.0 installer. Do not run `jeeves update` from 1.x. Its embedded installer expects three executables. Review any old helpers the installer reports. It does not remove them.
-4. Install each desired plugin with `jeeves plugin install SOURCE --sha256 HEX`. Use a digest you reviewed independently. Core updates leave plugins unchanged.
+4. Install the official packages you need with `jeeves plugin install spring_cleaning` or `jeeves plugin install session_learning`. Core updates leave plugins unchanged.
 5. Review `config/plugins/session_learning.json`, source roots, workspace, persona, and policy digest. Record an explicit `initial_since` from the last proven processed boundary or a deliberate operator choice. Do not copy grants or replay the old window.
 6. Run `jeeves skill status` before `jeeves skill setup`. For the spring guide, run `jeeves skill setup spring_cleaning/spring-clean`. Inspect edited or obsolete loaders separately. Do not overwrite operator prompts.
 7. Approve `worker.request` for the selected home. Run `jeeves --home HOME plugin run session_learning check` and reconcile its receipt. If you want automatic reviews, enable `watch.tick`. The running main watcher picks up the grant on its next poll.

@@ -27,7 +27,7 @@ pub fn forCommand(command: Command) []const u8 {
         .unread => "Usage: jeeves [--home PATH] unread [PROJECT] [--decisions] [--needs-you]\n",
         .housekeeping => "Usage: jeeves [--home PATH] housekeeping\n",
         .@"local-changes" => "Usage: jeeves [--home PATH] local-changes [--json] [--commits]\n",
-        .plugin => "Usage: jeeves plugin {install SOURCE --sha256 HEX | upgrade ID SOURCE --sha256 HEX | list | info ID | link DIR | remove ID} [--json]\n       jeeves [--home PATH] plugin run ID VERB [ARG ...]\n       jeeves --home PATH plugin enable ID worker.request --workspace DIR --prompt NAME --coordinator NAME --persona NAME [--json]\n       jeeves --home PATH plugin enable ID watch.tick [--json]\n       jeeves --home PATH plugin disable ID {watch.tick|worker.request} [--json]\n       jeeves --home PATH plugin resolve ID RUN_KEY {launched|abandoned} [--json]\n",
+        .plugin => "Usage: jeeves plugin {install SOURCE [--sha256 HEX] | upgrade ID SOURCE [--sha256 HEX] | list | info ID | link DIR | remove ID} [--json]\n       jeeves [--home PATH] plugin run ID VERB [ARG ...]\n       jeeves --home PATH plugin enable ID worker.request --workspace DIR --prompt NAME --coordinator NAME --persona NAME [--json]\n       jeeves --home PATH plugin enable ID watch.tick [--json]\n       jeeves --home PATH plugin disable ID {watch.tick|worker.request} [--json]\n       jeeves --home PATH plugin resolve ID RUN_KEY {launched|abandoned} [--json]\n",
         .skill => "Usage: jeeves skill show NAME (including jeeves-pi) | {show|setup|status|remove} ID/NAME | {setup|status|remove} [--project | --target PATH]\n",
         .prompt => "Usage: jeeves [--home PATH] prompt show worker-brief | ID/NAME\n",
         .help => "Usage: jeeves help\n",

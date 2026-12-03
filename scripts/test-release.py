@@ -14,7 +14,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from plugin_consent_fixture import approve
+from plugin_consent_fixture import github_release
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -62,7 +62,8 @@ def verify(dest, home):
         archive, digest, _ = inspect(dest/f'{plugin}-v{v}', f'{plugin}-{v}-darwin_arm64.tar.gz',
                                      manifest['entry'], {p: root/p for p in assets})
         if native:
-            rc = json.loads(approve(str(binary), env, 'plugin', 'install', archive.resolve(), '--sha256', digest, '--json'))
+            github_release(home, env, 'unravel-team/jeeves', f'{plugin}-v{v}', archive)
+            rc = json.loads(subprocess.check_output([binary, 'plugin', 'install', plugin, '--json'], env=env, start_new_session=True))
             assert (rc['id'], rc['version'], rc['digest']) == (plugin, v, digest)
 
 

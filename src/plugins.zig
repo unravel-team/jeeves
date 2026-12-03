@@ -46,7 +46,7 @@ fn emit(out: *std.Io.Writer, v: anytype) !void {
     try out.writeByte('\n');
 }
 pub fn confirmPackage(r: *R, rc: Rc, v: m.V, files: ?usize) !void {
-    try confirm(r, .{
+    try confirmWithWarning(r, .{
         .operation = rc.operation,
         .id = rc.id,
         .version = rc.version,
@@ -58,10 +58,12 @@ pub fn confirmPackage(r: *R, rc: Rc, v: m.V, files: ?usize) !void {
         .hooks_and_effects = m.list(v, "hooks"),
         .prerequisites = m.list(v, "prerequisites"),
         .file_count = files,
-        .warning = if (rc.digest == null) "Future edits run without another install" else null,
-    });
+    }, if (rc.digest == null) "Future edits to this linked plugin run immediately; continue? [y/N] " else "Third-party plugin runs with your user permissions; continue? [y/N] ");
 }
 pub fn confirm(r: *R, proposal: anytype) !void {
+    return confirmWithWarning(r, proposal, "Continue? [y/N] ");
+}
+fn confirmWithWarning(r: *R, proposal: anytype, warning: []const u8) !void {
     const tty = Dir.cwd().openFile(r.io, "/dev/tty", .{ .mode = .read_write }) catch return r.fail("plugin mutation requires confirmation on a controlling terminal", .{});
     defer tty.close(r.io);
     var summary: std.Io.Writer.Allocating = .init(r.a);
@@ -71,11 +73,11 @@ pub fn confirm(r: *R, proposal: anytype) !void {
         try emit(&summary.writer, value);
     }
     try tty.writeStreamingAll(r.io, summary.written());
-    try tty.writeStreamingAll(r.io, "\nType yes to confirm: ");
+    try tty.writeStreamingAll(r.io, warning);
     var buf: [64]u8 = undefined;
     var input = tty.readerStreaming(r.io, &buf);
     const answer = input.interface.takeDelimiterInclusive('\n') catch return r.fail("plugin mutation not confirmed", .{});
-    if (!eq(answer, "yes\n")) return r.fail("plugin mutation not confirmed", .{});
+    if (!std.ascii.eqlIgnoreCase(answer, "yes\n") and !std.ascii.eqlIgnoreCase(answer, "y\n")) return r.fail("plugin mutation not confirmed", .{});
 }
 fn pathEnv(r: *R) ![]const u8 {
     var paths: std.ArrayList([]const u8) = .empty;
@@ -298,9 +300,9 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writ
     }
     if (eq(op, "install") or eq(op, "upgrade")) {
         const up = eq(op, "upgrade");
-        if (a.len != @as(usize, if (up) 5 else 4) or !eq(a[a.len - 2], "--sha256") or (up and !m.name(a[1], true))) return r.usage("expected plugin install SOURCE or upgrade ID SOURCE followed by --sha256 HEX", .{});
-        const src = a[a.len - 3];
-        const rc = try @import("plugin_archive.zig").register(r, home, src, a[a.len - 1], if (up) a[1] else null);
+        const n: usize = if (up) 3 else 2;
+        if ((a.len != n and (a.len != n + 2 or !eq(a[n], "--sha256"))) or (up and !m.name(a[1], true))) return r.usage("expected install SOURCE or upgrade ID SOURCE [--sha256 HEX]", .{});
+        const rc = try @import("plugin_archive.zig").register(r, home, a[n - 1], if (a.len > n) a[n + 1] else null, if (up) a[1] else null);
         return mutation(out, rc, machine);
     }
     const is_list = eq(op, "list") and a.len == 1;
@@ -329,7 +331,6 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writ
         rc.operation = .remove;
         rc.active = false;
         rc.previous_digest = null;
-        try confirm(r, rc);
         try @import("skill_install.zig").removePluginLoaders(r, rc.id);
         try s.save(rc);
         return mutation(out, rc, machine);
@@ -469,5 +470,5 @@ fn grant(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer
 }
 fn mutation(out: *std.Io.Writer, rc: Rc, machine: bool) !void {
     if (machine) return emit(out, rc);
-    try out.print("{s} {s} {s} {s}\n", .{ rc.id, @tagName(rc.operation), rc.version, rc.digest orelse "link" });
+    try out.print("{s} {s} {s} {f} {s}\n", .{ rc.id, @tagName(rc.operation), rc.version, std.json.fmt(rc.source, .{ .escape_unicode = true }), rc.digest orelse "linked" });
 }

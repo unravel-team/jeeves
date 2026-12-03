@@ -46,6 +46,7 @@ const help =
     \\  intercom     listen | list | send | ask | reply | broker (native local messaging).
     \\
     \\Monitoring:
+    \\  activity     Print versioned home activity metadata and digests as JSON.
     \\  status       Readable live terminal, manager and watcher evidence; --json for raw output.
     \\  tasks        Readable ready, active, inbox and due tracked work; --json for raw output.
     \\  watch        Check Beads and append durable wake-up events.
@@ -106,6 +107,7 @@ fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
             const rows = try @import("local_changes.zig").run(i);
             if (options.json) try writeJSON(out, .{ .status = "ok", .repositories = rows }) else try @import("local_changes.zig").table(i, rows, options.commits, out);
         },
+        .activity => try writeJSON(out, try @import("home_activity.zig").project(i)),
         .tasks => {
             if (options.json) {
                 const result = try tasks.query(i);

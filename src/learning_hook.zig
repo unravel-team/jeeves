@@ -85,10 +85,10 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
     if (try r.read(clock_path)) |b| {
         const old = try json(r, Observation, b);
         const gap = @as(f64, @floatFromInt(now - old.checked_at));
-        if (gap >= 0 and gap <= @min(900, (i.config.watch.interval_seconds orelse 600) * 1.5 + 1) and eq(old.fingerprint, digest)) obs.quiet_since = old.quiet_since;
+        if (gap >= 0 and gap <= @min(900, (a.watch_interval_seconds) * 1.5 + 1) and eq(old.fingerprint, digest)) obs.quiet_since = old.quiet_since;
     }
     try state.atomicJSON(r, clock_path, obs);
-    if ((try @import("tasks.zig").br(i, &.{ "list", "--label-any", "job:session_learning", "--label-any", "job:session-learning", "--deferred", "--limit", "0" })).len != 0) return idle(out);
+    for (a.open_job_labels) |label| if (eq(label, "job:session_learning") or eq(label, "job:session-learning")) return idle(out);
     if (p.frozen) |f| {
         if (now - obs.quiet_since < 7200) return idle(out);
         try learning.preflight(i, c, c.workspace);

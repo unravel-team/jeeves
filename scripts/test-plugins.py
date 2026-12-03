@@ -110,7 +110,7 @@ class Plugins(unittest.TestCase):
         ]
         for path in (state, src, receipts, workspace, instance / 'config/plugins'):
             path.mkdir(mode=0o700, parents=True)
-        start = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=508)
+        start = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=638)
 
         def stamp(minutes):
             return (start + timedelta(minutes=minutes)).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -135,7 +135,7 @@ class Plugins(unittest.TestCase):
         br, rex = self.home / 'br', self.home / 'rex'
         br.write_text("""#!/bin/sh
 case "$1" in
-list) if [ "$2" = "--status" ]; then echo '[]'; elif [ -f "$HOME/pending" ]; then echo '[{"id":"job-1"}]'; else echo '[]'; fi;;
+list) if [ -f "$HOME/pending" ]; then echo '[{"id":"job-1","labels":["job:session_learning"]}]'; else echo '[]'; fi;;
 create) echo bead >> "$HOME/effects"; echo '{"id":"job-1"}';;
 show) echo '[{"id":"job-1","status":"open"}]';;
 esac
@@ -185,6 +185,7 @@ esac
         env = dict(
             self.env,
             JEEVES_HOME=str(instance),
+            JEEVES_BIN=BIN,
             JEEVES_PLUGIN_STATE=str(state),
             JEEVES_PLUGIN_CONFIG=str(config),
             JEEVES_PLUGIN_RECEIPTS=str(receipts),
@@ -238,19 +239,21 @@ esac
         for n in range(130, 251, 10):
             self.assertEqual(idle, tick(n))
         (self.home / 'pending').unlink()
-        policy.write_text('changed')
-        self.assertIn(b'global policy changed', tick(251, code=1))
-        policy.write_text('reviewed policy')
-        for n in range(260, 380, 10):
+        for n in range(251, 371, 10):
             self.assertEqual(idle, tick(n))
-        req = tick(380)
+        policy.write_text('changed')
+        self.assertIn(b'global policy changed', tick(371, code=1))
+        policy.write_text('reviewed policy')
+        for n in range(380, 500, 10):
+            self.assertEqual(idle, tick(n))
+        req = tick(500)
         self.assertEqual('review_requested', req['status'])
-        self.assertEqual(req, tick(381))
+        self.assertEqual(req, tick(501))
         settings['output_dir'] = str(self.home / 'new-private')
         config.write_text(json.dumps(settings))
-        for n in range(382, 502, 10):
+        for n in range(502, 622, 10):
             self.assertEqual(idle, tick(n))
-        replacement = tick(502)
+        replacement = tick(622)
         self.assertNotEqual(req['run_key'], replacement['run_key'])
         req = replacement
         frozen = json.loads((state / 'runs' / req['run_key'] / 'input.json').read_text())
@@ -263,9 +266,9 @@ esac
         file = receipts / (key + '.json')
         for phase in ('intent', 'unknown'):
             file.write_text(json.dumps(dict(rec, phase=phase)))
-            self.assertEqual(idle, tick(503))
+            self.assertEqual(idle, tick(623))
             file.unlink()
-            self.assertEqual(req, tick(504))
+            self.assertEqual(req, tick(624))
         # Only core may launch. The installed package must reuse the same proposal.
         self.approve('plugin', 'remove', 'session_learning')
         archive = self.home / 'learning.tar.gz'

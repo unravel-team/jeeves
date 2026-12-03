@@ -10,6 +10,7 @@ pub fn forCommand(command: Command) []const u8 {
         .start => "Usage: jeeves [--home PATH] start [--open-app]\n",
         .stop => "Usage: jeeves [--home PATH] stop\n",
         .restart => "Usage: jeeves [--home PATH] restart [--finish-pid PID --finish-start STAMP]\n",
+        .activity => "Usage: jeeves [--home PATH] activity [--json]\n",
         .status => "Usage: jeeves [--home PATH] status [--json] [--width N]\n",
         .tasks => "Usage: jeeves [--home PATH] tasks [--json] [--width N]\n",
         .watch => "Usage: jeeves [--home PATH] watch [--interval SECONDS] [--checks N] [--watchdog-interval SECONDS]\n",

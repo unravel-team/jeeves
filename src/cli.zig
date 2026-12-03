@@ -18,6 +18,7 @@ pub const Command = enum {
     stop,
     restart,
     status,
+    activity,
     tasks,
     watch,
     events,
@@ -323,6 +324,10 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
             return r.usage("help requested", .{});
         }
         switch (o.command) {
+            .activity => {
+                if (!eql(u8, f.key, "json") or f.value != null) return r.usage("activity accepts --json", .{});
+                o.json = true;
+            },
             .tasks, .status => {
                 if (eql(u8, f.key, "json")) {
                     o.json = try parseBool(r, o.command, f.key, f.value);

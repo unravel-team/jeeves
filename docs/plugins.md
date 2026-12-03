@@ -100,11 +100,15 @@ Start with an empty environment. Supply `HOME` for the login user and `PATH` wit
 |---|---|
 | `JEEVES_BIN` | Absolute path to the running core executable |
 | `JEEVES_PLUGIN_API`, `JEEVES_PLUGIN_ID`, `JEEVES_PLUGIN_ROOT` | `1`, active ID, and absolute package root |
-| `JEEVES_HOME`, `JEEVES_REPO_ROOT` | Canonical selected home and its resolved repository root |
+| `JEEVES_HOME`, `JEEVES_REPO_ROOT` | Canonical selected home and its repository root. If no root is configured, `JEEVES_REPO_ROOT` is absent and `{{repo_root}}` stays literal. |
 | `JEEVES_PLUGIN_CONFIG` | `<home>/config/plugins/<id>.json`, possibly absent |
 | `JEEVES_PLUGIN_STATE`, `JEEVES_PLUGIN_LOG` | `<instance-state>/plugins/<id>` and `<instance-log>/plugins/<id>` using the normal instance roots |
 
 If the instance has no log directory, use `<instance-state>/logs` as the instance log root. Omit the last three rows without a home. Create private state and log directories only for execution. Pass no manager credentials, intercom token, remote routing variables, or environment overlays. If a prerequisite is missing, report it in `info` and `doctor`. Refuse execution, not installation. A plugin owns its configuration schema. Spring inventory needs none.
+
+### Read home activity
+
+Run `"$JEEVES_BIN" --home "$JEEVES_HOME" activity --json` to read activity for one home. Version 1 returns `api: 1`, sorted lists of `coordinator_ids`, `watchdog_ids`, and `open_job_labels`, the configured `watch_interval_seconds`, and two SHA-256 digests: `beads_digest` and `inbox_digest`. Compare digests for equality. The reply contains no message bodies or credentials. Only this query reads Beads and inboxes for the activity report. Ordinary ticks do not call it.
 
 ### Text without execution
 

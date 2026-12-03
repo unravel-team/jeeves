@@ -651,6 +651,10 @@ class CLI(unittest.TestCase):
         self.save_config()
         env = dict(self.env, PATH=str(tools), SHELL="/bin/sh")
         files = ("AGENTS.md", "prompts/manager.md", "projects/INDEX.md")
+        report = json.loads(self.run_cli("doctor", "--json", env=env, code=1))
+        self.assertEqual("runtime_error", report["status"])
+        self.assertIn("required prerequisites", report["message"])
+        self.assertTrue(any(c["status"] == "missing" and not c["optional"] and c["detail"] for c in report["checks"]))
         first = self.run_cli("doctor", env=env, code=1)
         for name in (*files, ".beads"):
             self.assertIn(f"missing {name}:".encode(), first)
@@ -667,6 +671,7 @@ class CLI(unittest.TestCase):
         for state, expected in (("missing", b"warn"), ("current", b"ok")):
             status = {"harnesses": [{"id": "claude", "items": [{"kind": "skill", "state": state}]}]}
             (self.root / "status.json").write_text(json.dumps(status))
+            self.assertEqual("ok", json.loads(self.run_cli("doctor", "--json", env=env))["status"])
             output = self.run_cli("doctor", env=env)
             self.assertIn(expected + b" Rex skill loader for claude", output)
             if state == "missing":

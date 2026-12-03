@@ -161,20 +161,22 @@ fn human(out: *std.Io.Writer, x: Info) !void {
         try emit(out, p);
     }
 }
-pub fn doctor(r: *R, home: ?[]const u8, out: *std.Io.Writer) !void {
+pub fn doctor(r: *R, home: ?[]const u8, out: *std.Io.Writer, report: *@import("doctor.zig").Report) !void {
     var s = Store.open(r, home, false) catch |err| {
-        if (err != error.FileNotFound) {
-            try out.writeAll("warn plugin registry (optional): ");
-            try emit(out, r.takeDiagnostic(err));
-        }
+        if (err != error.FileNotFound) try registryWarning(r, out, report, err);
         return;
     };
     defer s.close();
-    const rows = listing(s) catch |err| {
-        try out.writeAll("warn plugin registry (optional): ");
-        return emit(out, r.takeDiagnostic(err));
-    };
-    for (rows) |x| try human(out, x);
+    const rows = listing(s) catch |err| return registryWarning(r, out, report, err);
+    for (rows) |x| {
+        if (!report.machine) try human(out, x) else try report.entries.append(.{ .name = x.receipt.id, .optional = true, .status = if (x.problems.len == 0) "ok" else "warn", .detail = if (x.problems.len == 0) x.receipt.version else try std.mem.join(r.a, "; ", x.problems) });
+    }
+}
+fn registryWarning(r: *R, out: *std.Io.Writer, report: *@import("doctor.zig").Report, err: anyerror) !void {
+    const why = r.takeDiagnostic(err);
+    if (report.machine) return report.entries.append(.{ .name = "plugin registry", .optional = true, .status = "warn", .detail = why });
+    try out.writeAll("warn plugin registry (optional): ");
+    try emit(out, why);
 }
 fn execute(s: Store, home: ?[]const u8, rc: Rc, args: []const []const u8, out: *std.Io.Writer) !void {
     const r = s.r;

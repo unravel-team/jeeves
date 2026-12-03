@@ -6,7 +6,7 @@ pub fn forCommand(command: Command) []const u8 {
     return switch (command) {
         .init => "Usage: jeeves init [--source-root PATH] [--start-at-login [--yes]] [PATH]\n",
         .update => "Usage: jeeves update [--check | vMAJOR.MINOR.PATCH] [--json]\nAfter installation, show release notes if available. With --json, release_notes contains the notes or null.\n",
-        .doctor => "Usage: jeeves [--home PATH] doctor\n",
+        .doctor => "Usage: jeeves [--home PATH] doctor [--json]\n",
         .start => "Usage: jeeves [--home PATH] start [--open-app]\n",
         .stop => "Usage: jeeves [--home PATH] stop\n",
         .restart => "Usage: jeeves [--home PATH] restart [--finish-pid PID --finish-start STAMP]\n",

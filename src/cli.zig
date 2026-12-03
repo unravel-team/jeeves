@@ -292,7 +292,7 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
         .init => return parseInit(r, o, cmd_args),
         .deputy, .release => return parseDeputy(r, o, cmd_args),
         .worker => return parseWorker(r, o, cmd_args),
-        .doctor, .plugin, .skill, .prompt, .intercom, .intake, .new, .update => {
+        .plugin, .skill, .prompt, .intercom, .intake, .new, .update => {
             o.rest = cmd_args;
             return o;
         },
@@ -322,6 +322,10 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
             return r.usage("help requested", .{});
         }
         switch (o.command) {
+            .doctor => {
+                if (!eql(u8, f.key, "json")) return flagError(r, o.command, "unknown flag --{s}", .{f.key});
+                o.json = try parseBool(r, o.command, f.key, f.value);
+            },
             .activity => {
                 if (!eql(u8, f.key, "json") or f.value != null) return r.usage("activity accepts --json", .{});
                 o.json = true;

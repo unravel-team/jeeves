@@ -146,6 +146,22 @@ pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, runs: Dir, jobs: Dir,
     const workspace = try r.realPath(try @import("instance.zig").resolvePath(r, i.root, g.workspace));
     if (auth.overlaps(workspace, s.root) or auth.overlaps(workspace, try auth.path(s))) return error.ReviewWorkspaceOverlapsPluginStorage;
     if ((try Dir.cwd().statFile(r.io, workspace, .{})).kind != .directory) return error.NotDir;
+    var dirs = std.array_list.Managed([]const u8).init(r.a);
+    try dirs.appendSlice(&.{ rc.root, workspace, base });
+    if (eq(fresh.config.agents.worker.program, "agy")) {
+        // Only the operator's reviewed configuration may extend sandbox access.
+        // The untrusted hook reply and frozen input cannot grant directories.
+        const declared = try r.json(struct {
+            output_dir: []const u8 = "",
+            sources: struct { pi: []const u8 = "", claude: []const u8 = "", claude_live: []const u8 = "", agy: []const u8 = "" } = .{},
+        }, config);
+        for ([_][]const u8{ declared.output_dir, declared.sources.pi, declared.sources.claude, declared.sources.claude_live, declared.sources.agy }) |value| {
+            if (value.len == 0) continue;
+            const path = try @import("instance.zig").canonicalFuture(r, try @import("instance.zig").resolvePath(r, i.root, value));
+            if (eq(path, "/") or eq(path, r.env.get("HOME") orelse "") or auth.overlaps(path, s.root) or auth.overlaps(path, try auth.path(s))) return error.UnsafeReviewDirectory;
+            try dirs.append(path);
+        }
+    }
     const executable = @import("agents.zig").executable(fresh.config, fresh.config.agents.worker.program);
     if (!std.fs.path.isAbsolute(executable)) return error.MissingWorkerExecutable;
     try Dir.cwd().access(r.io, executable, .{ .execute = true });
@@ -187,7 +203,7 @@ pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, runs: Dir, jobs: Dir,
     rec.bead = issue.?.id;
     try persist(s, runs, rec);
     if (!result.term.success()) return error.AmbiguousBead;
-    const w = try workers.launch(fresh, .{ .name = try workerName(s, rec), .task = issue.?.id, .cwd = workspace, .brief = try r.path(&.{ rc.root, asset }), .prompt = prompt, .review = .{ .persona = g.persona, .coordinator = fresh.config.identity.name, .dirs = &.{ rc.root, workspace, base } } });
+    const w = try workers.launch(fresh, .{ .name = try workerName(s, rec), .task = issue.?.id, .cwd = workspace, .brief = try r.path(&.{ rc.root, asset }), .prompt = prompt, .review = .{ .persona = g.persona, .coordinator = fresh.config.identity.name, .dirs = dirs.items } });
     rec.phase = .launched;
     rec.worker_id = w.name;
     try persist(s, runs, rec);

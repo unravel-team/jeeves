@@ -351,7 +351,7 @@ fn remote(h: *Harness) !void {
     const r = try h.run(&.{ "tasks", "--json" }, "", 1);
     try contains(r.stdout, "no local fallback");
     try equal(before, try h.effects());
-    for ([_][]const []const u8{ &.{ "plugin", "list" }, &.{ "--home=/elsewhere", "skill", "setup", "example/guide" }, &.{ "prompt", "show", "example/brief" } }) |args| try contains((try h.run(args, "", 1)).stderr, "local invocation");
+    for ([_][]const []const u8{ &.{ "plugin", "list" }, &.{ "--home=/elsewhere", "plugin", "enable", "session_learning" }, &.{ "--home=/elsewhere", "skill", "setup", "example/guide" }, &.{ "prompt", "show", "example/brief" } }) |args| try contains((try h.run(args, "", 1)).stderr, "local invocation");
     try equal(before, try h.effects());
     try h.env.put("JEEVES_REMOTE_BIN", "relative-not-allowed");
     try contains((try h.run(&.{"tasks"}, "", 1)).stderr, "absolute");

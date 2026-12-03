@@ -198,7 +198,6 @@ esac
                 invocation_id='0' * 32,
                 home=str(instance),
                 observed_at=stamp(minutes),
-                worker_request=grant,
             )
             p = subprocess.run(
                 [pkg/'bin/learning', 'hook', 'watch.tick'],
@@ -211,13 +210,12 @@ esac
             self.assertEqual(code, p.returncode, p.stderr)
             return json.loads(p.stdout) if not code else p.stderr
 
-        grant = None
         idle = dict(api=1, status='idle')
-        self.assertEqual(idle, tick(0))
+        self.assertIn(b'missing session learning configuration', tick(0, code=1))
         config.write_text('{}')
-        self.assertEqual(idle, tick(0))
-        grant = dict(workspace=str(workspace), prompt='review', coordinator='manager', persona='learning')
+        self.assertIn(b'persona', tick(0, code=1))
         settings = dict(
+            workspace=str(workspace), persona='learning',
             output_dir=str(self.home / 'private'),
             rem_skill_path=str(policy),
             local_policy=str(policy),
@@ -278,25 +276,9 @@ esac
         github_release(self.home, self.env, 'unravel-team/jeeves', 'session_learning-v1.0.0', archive)
         self.call('plugin', 'install', 'session_learning')
         watch = ('--home', instance, 'watch', '--checks', '1')
-        self.approve(
-            '--home',
-            instance,
-            'plugin',
-            'enable',
-            'session_learning',
-            'worker.request',
-            '--workspace',
-            workspace,
-            '--prompt',
-            'review',
-            '--coordinator',
-            'manager',
-            '--persona',
-            'learning',
-        )
-        self.approve('--home', instance, 'plugin', 'enable', 'session_learning', 'watch.tick')
+        self.call('--home', instance, 'plugin', 'enable', 'session_learning')
         self.call(*watch)
-        runs = self.home / '.local/state/jeeves/plugin-authority' / hashlib.sha256(os.fsencode(instance)).hexdigest() / 'session_learning/runs'
+        runs = self.home / '.local/state/jeeves/instances' / hashlib.sha256(os.fsencode(instance)).hexdigest() / 'plugin-jobs/session_learning/runs'
         receipt = json.loads((runs / (key + '.json')).read_text())
         self.assertEqual(('launched', key), (receipt['phase'], receipt['run_key']))
         self.call(*watch)  # New watcher process must consume the prior receipt, not launch again.
@@ -405,7 +387,8 @@ printf '%s' "$JEEVES_PLUGIN_RECEIPTS" > "$HOME/snapshot-path"
 if [ -f "$HOME/excess-stderr" ]; then (sleep 1; touch "$HOME/leaked") & cat "$HOME/excess-stderr" >&2; wait; fi
 cat "$HOME/result"
 """)
-        self.approve('plugin', 'install', *self.archive('1.0.0', [('review.md', tarfile.REGTYPE, b'Review')]))
+        archive = self.archive('1.0.0', [('review.md', tarfile.REGTYPE, b'Review')])
+        self.approve('plugin', 'install', *archive)
         check = ('--home', instance, 'plugin', 'run', self.id, 'check')
         state.mkdir()
         req = dict(api=1, status='idle')
@@ -416,7 +399,7 @@ cat "$HOME/result"
         self.assertRegex(invocation['invocation_id'], '^[0-9a-f]{32}$')
         self.assertEqual(str(instance), invocation['home'])
         self.assertFalse(Path((self.home / 'snapshot-path').read_text()).exists())
-        self.assertIsNone(invocation['worker_request'])
+        self.assertNotIn('worker_request', invocation)
         pause = self.home / 'pause'
         os.mkfifo(pause)
         with subprocess.Popen(
@@ -463,23 +446,10 @@ cat "$HOME/result"
             run_key=key,
         )
         result.write_text(json.dumps(req))
-        self.assertIn(b'worker.request grant required', self.call(*check, code=1))
-        self.approve(
-            '--home',
-            instance,
-            'plugin',
-            'enable',
-            self.id,
-            'worker.request',
-            '--workspace',
-            self.pkg,
-            '--prompt',
-            'review',
-            '--coordinator',
-            'manager',
-            '--persona',
-            'learning',
-        )
+        self.assertIn(b'workspace and persona required', self.call(*check, code=1))
+        config_dir = instance / 'config/plugins'
+        config_dir.mkdir()
+        (config_dir / (self.id + '.json')).write_text(json.dumps(dict(workspace=str(self.pkg), persona='learning')))
         # Fail closed if the private file becomes a link or the plugin adds fields.
         private = path.rename(path.with_suffix('.saved'))
         path.symlink_to(private)
@@ -497,16 +467,6 @@ cat "$HOME/result"
             self.call(*check, code=1)
         result.write_text(json.dumps(req))
         self.assertFalse((self.home / 'effects').exists())
-        config_dir = instance / 'config/plugins'
-        config_dir.mkdir()
-        (config_dir / (self.id + '.json')).write_text('{"sources": {}}')
-        cfg = instance / 'config/jeeves.json'
-        changed = json.loads(cfg.read_text())
-        changed['tools']['pi'] = shutil.which('true')
-        cfg.write_text(json.dumps(changed))
-        self.assertIn(b'worker program or executable changed', self.call(*check, code=1))
-        changed['tools'].update(pi=str(worker), jj='/unrelated/jj')
-        cfg.write_text(json.dumps(changed))
         fail = self.home / 'fail-create'
         fail.touch()
         self.assertIn(b'br create failed', self.call(*check, code=1))
@@ -523,8 +483,9 @@ cat "$HOME/result"
         self.assertEqual(['bead', 'tab'], (self.home / 'effects').read_text().splitlines())
         runs = (
             self.home
-            / '.local/state/jeeves/plugin-authority'
+            / '.local/state/jeeves/instances'
             / hashlib.sha256(os.fsencode(instance)).hexdigest()
+            / 'plugin-jobs'
             / self.id
             / 'runs'
         )
@@ -537,6 +498,9 @@ cat "$HOME/result"
         durable.write_text(json.dumps(dict(receipt, phase='intent', bead=None, worker_id=None)))
         self.assertEqual('unknown', json.loads(self.call(*check))['phase'])
         self.assertEqual(['bead', 'tab'], (self.home / 'effects').read_text().splitlines())
+        self.call('plugin', 'remove', self.id)
+        self.approve('plugin', 'install', *archive)
+        self.assertEqual('unknown', json.loads(self.call(*check))['phase'])
         result.write_text(json.dumps(dict(req, run_key='b' * 64)))
         self.assertIn(b'unknown review receipt', self.call(*check, code=1))
         resolve = ('--home', instance, 'plugin', 'resolve', self.id, key)
@@ -602,78 +566,41 @@ cat "$HOME/result"
         first[0].write_bytes(original)
         self.assertEqual(rc['digest'], json.loads(self.approve(*install))['digest'])
 
-    def test_grant_is_bound_to_home_and_installation(self):
-        instance = self.home / 'instance'
-        (instance / 'config').mkdir(parents=True)
-        (instance / 'config/jeeves.json').write_text(
-            json.dumps(dict(state_dir=str(self.home / 'state'), repositories=dict(root='repo')))
-        )
+    def test_background_switch_follows_home_and_effects(self):
+        home = self.home / 'instance'
+        (home / 'config').mkdir(parents=True)
+        (home / 'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(self.home/'state'))))
+        clone = self.home / 'clone'
+        shutil.copytree(home, clone)
+        def enabled(selected=home):
+            return json.loads(self.call('--home', selected, 'plugin', 'info', self.id, '--json'))['enabled']
+        enable = ('--home', home, 'plugin', 'enable', self.id)
         manifest = json.loads(self.manifest.read_text())
-        manifest.update(
-            prompts=[dict(name='review', file='review.md')],
-            hooks=[dict(name='watch.tick', effects=['worker.request'])],
-        )
+        manifest.update(prompts=[dict(name='review', file='review.md')], hooks=[dict(name='watch.tick', effects=[])])
         self.manifest.write_text(json.dumps(manifest))
-        (self.pkg / 'review.md').write_text('Review')
-        extra = [('review.md', tarfile.REGTYPE, b'Review')]
-        enable = (
-            '--home',
-            instance,
-            'plugin',
-            'enable',
-            self.id,
-            'worker.request',
-            '--persona',
-            'learning',
-            '--coordinator',
-            'manager',
-            '--workspace',
-            self.pkg,
-            '--prompt',
-            'review',
-            '--json',
-        )
-        info = ('plugin', 'info', self.id, '--json')
+        (self.pkg/'review.md').write_text('Review')
         self.approve('plugin', 'link', self.pkg)
-        tick = ('--home', instance, 'plugin', 'enable', self.id, 'watch.tick', '--json')
-        self.assertIn(b'mutable', self.call(*tick, code=1))
         self.assertIn(b'mutable', self.call(*enable, code=1))
-        self.approve('plugin', 'remove', self.id)
-        first = self.archive('1.0.0', extra)
-        second = self.archive('1.1.0', extra)
-        self.approve('plugin', 'install', *first)
-        self.assertIn(b'controlling terminal', self.call(*enable, code=1))
-        self.assertIn(b'missing --prompt', self.call(*enable[:-3], code=2))
-        self.approve(*enable, answer=b'no\n', code=1)
-        self.assertIn(b'controlling terminal', self.call(*tick, code=1))
-        self.approve(*tick, answer=b'no\n', code=1)
-        self.assertIsNone(json.loads(self.approve(*tick))['worker_request'])
-        grant = json.loads(self.approve(*enable))
-        self.assertTrue(grant['watch_tick'])
-        without_tick = json.loads(self.approve('--home', instance, 'plugin', 'disable', self.id, 'watch.tick', '--json'))
-        self.assertFalse(without_tick['watch_tick'])
-        self.assertEqual(grant['worker_request'], without_tick['worker_request'])
-        self.approve(*tick)
-        self.assertEqual(first[2], grant['digest'])
-        self.assertEqual(str(self.pkg), grant['worker_request']['workspace'])
-        key = hashlib.sha256(os.fsencode(instance)).hexdigest()
-        grant_path = self.home / '.local/state/jeeves/plugin-authority' / key / self.id / 'grant.json'
-        self.assertEqual(0o600, grant_path.stat().st_mode & 0o777)
-        self.assertEqual(grant, json.loads(self.call('--home', instance, *info))['grant'])
-        self.assertIsNone(json.loads(self.call(*info))['grant'])
-        disabled = json.loads(
-            self.approve('--home', instance, 'plugin', 'disable', self.id, 'worker.request', '--json')
-        )
-        self.assertTrue(disabled['watch_tick'])
-        self.assertIsNone(disabled['worker_request'])
-        self.approve(*enable)
-        first[0].write_bytes(second[0].read_bytes())
-        self.approve('plugin', 'upgrade', self.id, first[0])
-        self.assertFalse(grant_path.exists())
-        self.approve(*tick)
-        self.approve('plugin', 'remove', self.id)
-        self.approve('plugin', 'install', *second)
-        self.assertIsNone(json.loads(self.call('--home', instance, *info))['grant'])
+        self.call('plugin', 'remove', self.id)
+        def publish(version):
+            src, _, _ = self.archive(version, [('review.md', tarfile.REGTYPE, b'Review')])
+            return src.replace(self.home / 'release.tar.gz')
+        archive = publish('1.0.0')
+        self.approve('plugin', 'install', archive)
+        self.assertFalse(enabled())
+        self.call(*enable)
+        self.assertTrue(enabled())
+        self.assertFalse(enabled(clone))
+        self.approve('plugin', 'upgrade', self.id, publish('1.1.0'))
+        self.assertTrue(enabled())
+        manifest['hooks'][0]['effects'] = ['worker.request']
+        self.manifest.write_text(json.dumps(manifest))
+        self.approve('plugin', 'upgrade', self.id, publish('1.2.0'))
+        self.assertFalse(enabled())
+        self.call(*enable)
+        self.call('plugin', 'remove', self.id)
+        self.approve('plugin', 'install', archive)
+        self.assertFalse(enabled())
 
     def test_watch_isolates_ticks_and_persists_backoff(self):
         instance, state = self.home / 'instance', self.home / 'state'
@@ -701,8 +628,8 @@ large) head -c 16385 /dev/zero; exit;;
 esac
 echo '{"api":1,"status":"idle"}'
 ''')
-        def grant(op, name):
-            return (*cli, 'plugin', op, name, 'watch.tick')
+        def switch(op, name):
+            return (*cli, 'plugin', op, name)
 
         enabled = ('slow', 'crash', 'invalid', 'large', 'healthy')
         for name in (*enabled, 'disabled', 'unapproved', 'no_hook', 'linked'):
@@ -714,12 +641,12 @@ echo '{"api":1,"status":"idle"}'
                 continue
             self.approve('plugin', 'install', *self.archive('1.0.0'))
             if name in (*enabled, 'disabled'):
-                self.approve(*grant('enable', name))
-        self.approve(*grant('disable', 'disabled'))
-        self.assertIn(b'undeclared watch.tick', self.call(*grant('enable', 'no_hook'), code=1))
+                self.call(*switch('enable', name))
+        self.call(*switch('disable', 'disabled'))
+        self.assertIn(b'undeclared watch.tick', self.call(*switch('enable', 'no_hook'), code=1))
         for k in ('JEEVES_DEPUTY', 'JEEVES_WORKER_NAME'):
             self.env[k] = 'fixture'
-            self.assertIn(b'main operator', self.call(*grant('disable', 'healthy'), code=1))
+            self.assertIn(b'main operator', self.call(*switch('disable', 'healthy'), code=1))
             if k == 'JEEVES_DEPUTY':
                 (state / 'deputies/fixture').mkdir(parents=True)
                 self.call(*watch)
@@ -757,7 +684,7 @@ echo '{"api":1,"status":"idle"}'
             process = subprocess.run([BIN, *map(str, (*cli, *command))], env=self.env,
                                      cwd=self.home, capture_output=True, timeout=10)
             report = process.stdout.decode()
-            self.assertIn('grant: watch.tick=true', report)
+            self.assertIn('crash 1.0.0 enabled', report)
             self.assertIn('last_tick: failed', report)
             self.assertIn(why, report)
         self.assertEqual('idle', history('healthy')['status'])

@@ -106,7 +106,7 @@ Herdr errors suppress argv and arbitrary server text because those can contain p
 
 `inventory.zig` owns typed tab, issue, and report evidence. `workspaces.zig` owns dynamic workspace records and both jj and Git worktree evidence.
 `vcs.zig` shares read-only commands, containment, and repository-tree validation with `local_changes.zig` and session learning.
-`plugins/` holds each package manifest, entry point, and assets. `plugin_archive.zig` admits pinned archives. `plugin_authority.zig` stores grants for a selected home. `plugin_review.zig` records intent before terminal effects. `learning_hook.zig` uses the activity snapshot to decide whether to request a review. `session_extract.zig` reads explicit transcript roots and writes private output.
+`plugins/` holds each package manifest, entry point, and assets. `plugin_release.zig` resolves releases and checks their digests. `plugin_archive.zig` validates and stages archives. `plugin_runtime.zig` stores the home switch and private job state. `plugin_worker_job.zig` records intent before it starts a worker. `learning_hook.zig` uses the activity snapshot to decide whether to request a review. `session_extract.zig` reads explicit transcript roots and writes private output.
 
 `spring_clean.zig` owns deadlines, errors, section routing, and the final safe JSON encoding.
 Go decodes the redacted report into untyped maps before output. Zig sorts every object at that final decode step, including summaries and nested item records.

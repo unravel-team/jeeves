@@ -1217,12 +1217,14 @@ The optional `session_learning` package owns the extractor and review prompt. Co
 4. Install the official packages you need with `jeeves plugin install spring_cleaning` or `jeeves plugin install session_learning`. Core updates leave plugins unchanged.
 5. Review `config/plugins/session_learning.json`, source roots, workspace, persona, and policy digest. Record an explicit `initial_since` from the last proven processed boundary or a deliberate operator choice. Do not copy grants or replay the old window.
 6. Run `jeeves skill status` before `jeeves skill setup`. For the spring guide, run `jeeves skill setup spring_cleaning/spring-clean`. Inspect edited or obsolete loaders separately. Do not overwrite operator prompts.
-7. Approve `worker.request` for the selected home. Run `jeeves --home HOME plugin run session_learning check` and reconcile its receipt. If you want automatic reviews, enable `watch.tick`. The running main watcher picks up the grant on its next poll.
+7. Run `jeeves --home HOME plugin run session_learning check` for one check. To allow automatic reviews, run `jeeves --home HOME plugin enable session_learning`.
 
-Save the reviewed job in `<home>/config/plugins/session_learning.json`. The job needs a separate worker grant:
+Save the reviewed job in `<home>/config/plugins/session_learning.json`. Set the workspace and persona in the same file:
 
 ```json
 {
+  "workspace": "/absolute/learning-workspace",
+  "persona": "learning",
   "sources": {
     "pi": "/absolute/private-pi-records",
     "claude": "/absolute/private-claude-records",
@@ -1258,12 +1260,11 @@ The worker makes no tracked edits or commits.
 From a local terminal, run:
 
 ```sh
-jeeves --home HOME plugin enable session_learning worker.request --workspace DIR --prompt review --coordinator NAME --persona NAME
 jeeves --home HOME plugin run session_learning check
-jeeves --home HOME plugin enable session_learning watch.tick
+jeeves --home HOME plugin enable session_learning
 ```
 
-The last command is optional. Only the main watcher schedules ticks. A mutable development link cannot receive a grant.
+The last command is optional. Only the main watcher schedules ticks. Development links run manual commands only.
 The plugin waits for two hours of unchanged evidence. It excludes coordinator and watchdog sessions. Missing evidence resets the quiet period.
 For an empty window, the plugin records a private skip without waking the manager. Otherwise, it freezes the window before requesting a review.
 Core records intent before it creates the Bead or terminal tab. An ambiguous result blocks a second launch. Inspect the Bead and terminal before taking action.
@@ -1344,7 +1345,7 @@ Keep these choices in the Jeeves home's operator instructions unless an implemen
 | 22. Remote project mapping | Caller cwd maps relative to each machine's HOME. For different layouts, use an explicit destination-host `--project`. Never change network configuration. |
 | 23. Remote quoting | The configured remote shell must be fish or sh. Argument boundaries and stdin survive transport. No shell substitution is intended. |
 | 24. General worker memory | If workers require memory, set optional `memory.skill_path`. Follow the installed skill. Never infer credentials or change persona. |
-| 25. Learning configuration | Review every field in `config/plugins/session_learning.json`. The operator approves the workspace and persona separately in the worker grant. |
+| 25. Learning configuration | Review every field in `config/plugins/session_learning.json`. Set the workspace and persona there. The instance supplies the worker executable and coordinator. |
 | 26. Learning permissions | The operator supplies reviewed local/global policy and the global digest. The tool detects drift but does not install, copy, or relax policy. |
 | 27. Private sessions | Use explicit roots, `--claude-live`, and `--exclude-cwd`. Preserve start-inclusive/end-exclusive windows, redaction and truncation markers. Never scan HOME. |
 | 28. Clock override | `SESSION_LEARNING_NOW` is not a runtime contract. Tests use synthetic windows relative to the process clock. |

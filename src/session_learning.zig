@@ -4,6 +4,8 @@ const std = @import("std");
 const Instance = @import("instance.zig").Instance;
 const vcs = @import("vcs.zig");
 pub const Config = struct {
+    workspace: []const u8 = "",
+    persona: []const u8 = "",
     sources: @import("learning_activity.zig").Sources = .{},
     initial_since: []const u8 = "",
     output_dir: []const u8 = "",
@@ -15,6 +17,9 @@ pub const Config = struct {
 };
 pub fn loadConfig(i: Instance, bytes: []const u8) !Config {
     var c = try i.r.json(Config, bytes);
+    if (!@import("plugin_manifest.zig").name(c.persona, false)) return i.r.fail("session-learning.persona must be a valid name", .{});
+    if (c.workspace.len == 0) return i.r.fail("session-learning.workspace is required", .{});
+    c.workspace = try i.r.realPath(try @import("instance.zig").resolvePath(i.r, i.root, c.workspace));
     inline for (.{ "output_dir", "rem_skill_path", "local_policy", "global_policy" }) |name| {
         if (@field(c, name).len == 0) return i.r.fail("session-learning.{s} is required", .{name});
         @field(c, name) = try @import("instance.zig").resolvePath(i.r, i.root, @field(c, name));
@@ -22,7 +27,9 @@ pub fn loadConfig(i: Instance, bytes: []const u8) !Config {
     inline for (.{ "pi", "claude", "claude_live", "agy" }) |name| if (@field(c.sources, name).len > 0) {
         @field(c.sources, name) = try @import("instance.zig").resolvePath(i.r, i.root, @field(c.sources, name));
     };
-    if (c.tools.rem.len == 0 or c.global_policy_sha256.len == 0 or (c.sources.pi.len == 0 and c.sources.claude.len == 0 and c.sources.agy.len == 0)) return i.r.fail("session-learning requires tools.rem, policy hash and source roots", .{});
+    if (c.tools.rem.len == 0) return i.r.fail("session-learning.tools.rem is required", .{});
+    if (c.global_policy_sha256.len == 0) return i.r.fail("session-learning.global_policy_sha256 is required", .{});
+    if (c.sources.pi.len == 0 and c.sources.claude.len == 0 and c.sources.agy.len == 0) return i.r.fail("session-learning.sources requires at least one root", .{});
     if (std.mem.indexOfScalar(u8, c.tools.rem, '/') != null) c.tools.rem = try @import("instance.zig").resolvePath(i.r, i.root, c.tools.rem);
     _ = @import("rfc3339.zig").timestamp(c.initial_since) catch return i.r.fail("session-learning.initial_since must be RFC3339", .{});
     c.output_dir = try @import("instance.zig").canonicalFuture(i.r, c.output_dir);

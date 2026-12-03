@@ -5,7 +5,7 @@ const R = @import("runtime.zig").Runtime;
 const m = @import("plugin_manifest.zig");
 const Dir = std.Io.Dir;
 const eq = m.eq;
-pub const Receipt = struct { api: u8 = 1, operation: enum { install, upgrade, link, remove }, id: []const u8, version: []const u8, source: []const u8, root: []const u8, digest: ?[]const u8 = null, previous_digest: ?[]const u8 = null, active: bool = true };
+pub const Receipt = struct { api: u8 = 1, operation: enum { install, upgrade, link, remove }, id: []const u8, version: []const u8, source: []const u8, root: []const u8, digest: ?[]const u8 = null, previous_digest: ?[]const u8 = null, generation: ?[]const u8 = null, active: bool = true };
 pub fn within(child: []const u8, parent: []const u8) bool {
     return @import("vcs.zig").contained(parent, child);
 }
@@ -77,14 +77,15 @@ pub const Store = struct {
         };
         if (st.kind != .file or st.permissions.toMode() & 0o077 != 0) return error.UnsafeReceipt;
         const object = try std.json.parseFromSliceLeaky(m.V, s.r.a, try m.text(s.r, s.receipts, k), .{});
-        if (object != .object or object.object.count() != 9) return error.InvalidReceipt;
+        if (object != .object or object.object.count() != 10) return error.InvalidReceipt;
         inline for (.{ "operation", "id", "version", "source", "root" }) |field| if ((object.object.get(field) orelse return error.InvalidReceipt) != .string) return error.InvalidReceipt;
-        inline for (.{ "digest", "previous_digest" }) |field| {
+        inline for (.{ "digest", "previous_digest", "generation" }) |field| {
             const val = object.object.get(field) orelse return error.InvalidReceipt;
             if (val != .null and (val != .string or !digest(val.string))) return error.InvalidReceipt;
         }
         if ((object.object.get("api") orelse return error.InvalidReceipt) != .integer or (object.object.get("active") orelse return error.InvalidReceipt) != .bool) return error.InvalidReceipt;
         const rc = try std.json.parseFromValueLeaky(Receipt, s.r.a, object, .{});
+        if ((rc.generation == null) != (rc.digest == null)) return error.InvalidReceipt;
         if ((rc.operation == .upgrade) != (rc.previous_digest != null) or (rc.operation == .link and rc.digest != null)) return error.InvalidReceipt;
         if (rc.api != 1 or !eq(rc.id, id) or !m.version(rc.version) or !std.fs.path.isAbsolute(rc.root) or rc.active == (rc.operation == .remove)) return error.InvalidReceipt;
         if (rc.digest) |dig| {
@@ -101,7 +102,6 @@ pub const Store = struct {
         defer a.deinit(s.r.io);
         try a.file.writeStreamingAll(s.r.io, try std.json.Stringify.valueAlloc(s.r.a, rc, .{}));
         try a.file.sync(s.r.io);
-        try @import("plugin_authority.zig").invalidate(s, rc.id);
         try a.replace(s.r.io);
     }
     pub fn tree(s: Store, rc: Receipt) !Dir {

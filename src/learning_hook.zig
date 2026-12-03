@@ -6,12 +6,11 @@ const inst = @import("instance.zig");
 const state = @import("state.zig");
 const learning = @import("session_learning.zig");
 const activity = @import("learning_activity.zig");
-const Grant = @import("plugin_authority.zig").Request;
 const extract = @import("session_extract.zig");
 const m = @import("plugin_manifest.zig");
 const eq = m.eq;
 const Dir = std.Io.Dir;
-const Tick = struct { api: u8, id: []const u8, hook: []const u8, home: []const u8, invocation_id: []const u8, observed_at: []const u8, worker_request: ?Grant };
+const Tick = struct { api: u8, id: []const u8, hook: []const u8, home: []const u8, invocation_id: []const u8, observed_at: []const u8 };
 const Frozen = struct { run_key: []const u8, since: []const u8, until: []const u8, workspace: []const u8, config_hash: []const u8 };
 const Progress = struct { processed: ?[]const u8 = null, frozen: ?Frozen = null, consumed: ?[]const u8 = null };
 const Observation = struct { fingerprint: []const u8, quiet_since: i64, checked_at: i64 };
@@ -49,7 +48,7 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
         const key = @import("skills.zig").hash(try std.json.Stringify.valueAlloc(r.a, .{ f.workspace, f.since, f.until }, .{}));
         if (!eq(&key, f.run_key)) return error.InvalidFrozenWindow;
         if (try r.read(try r.path(&.{ try env(r, "JEEVES_PLUGIN_RECEIPTS"), try std.mem.concat(r.a, u8, &.{ f.run_key, ".json" }) }))) |b| {
-            const receipt = try json(r, @import("plugin_review.zig").Receipt, b);
+            const receipt = try json(r, @import("plugin_worker_job.zig").Receipt, b);
             if (receipt.api != 1 or !eq(receipt.run_key, f.run_key) or !eq(receipt.id, t.id)) return error.InvalidRunReceipt;
             switch (receipt.phase) {
                 .launched, .closed => {
@@ -64,17 +63,10 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
         }
     }
     const config = try env(r, "JEEVES_PLUGIN_CONFIG");
-    const bytes = (try r.read(config)) orelse {
-        Dir.cwd().deleteFile(r.io, clock_path) catch |e| if (e != error.FileNotFound) return e;
-        return idle(out);
-    };
+    const bytes = (try r.read(config)) orelse return r.fail("missing session learning configuration: {s}", .{config});
     const i = try inst.resolve(r, home);
-    const g = t.worker_request orelse {
-        Dir.cwd().deleteFile(r.io, clock_path) catch |e| if (e != error.FileNotFound) return e;
-        return idle(out);
-    };
     const c = try learning.loadConfig(i, bytes);
-    const settings = @import("skills.zig").hash(try std.json.Stringify.valueAlloc(r.a, .{ c, g }, .{}));
+    const settings = @import("skills.zig").hash(try std.json.Stringify.valueAlloc(r.a, c, .{}));
     if (p.frozen) |f| if (!eq(f.config_hash, &settings)) {
         p.frozen = null;
         p.consumed = null;
@@ -99,7 +91,7 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
     if ((try @import("tasks.zig").br(i, &.{ "list", "--label-any", "job:session_learning", "--label-any", "job:session-learning", "--deferred", "--limit", "0" })).len != 0) return idle(out);
     if (p.frozen) |f| {
         if (now - obs.quiet_since < 7200) return idle(out);
-        try learning.preflight(i, c, g.workspace);
+        try learning.preflight(i, c, c.workspace);
         return request(out, f);
     }
     if (now - obs.quiet_since < 7200 or (p.consumed != null and eq(p.consumed.?, digest))) return idle(out);
@@ -108,8 +100,8 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
     if (ns >= @as(i128, now) * 1000000000) return idle(out);
     const since = try @import("rfc3339.zig").formatTime(r, @intCast(@divExact(ns, 1000000000)));
     const until = t.observed_at;
-    try learning.preflight(i, c, g.workspace);
-    var excluded = [_][]const u8{g.workspace};
+    try learning.preflight(i, c, c.workspace);
+    var excluded = [_][]const u8{c.workspace};
     const counts = try extract.inventory(r, .{ .since = since, .until = until, .pi_root = c.sources.pi, .claude_root = c.sources.claude, .claude_live = c.sources.claude_live, .agy_root = c.sources.agy, .exclude_cwd = &excluded, .exclude_sessions = exclude_sessions });
     p.consumed = digest;
     if (counts.pending_review == 0) {
@@ -118,7 +110,7 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
         try state.atomicJSON(r, progress, p);
         return idle(out);
     }
-    const key = @import("skills.zig").hash(try std.json.Stringify.valueAlloc(r.a, .{ g.workspace, since, until }, .{}));
+    const key = @import("skills.zig").hash(try std.json.Stringify.valueAlloc(r.a, .{ c.workspace, since, until }, .{}));
     const root = try r.path(&.{ base, "runs", &key });
     var private = try Dir.cwd().openDir(r.io, base, .{ .follow_symlinks = false });
     defer private.close(r.io);
@@ -128,8 +120,8 @@ pub fn run(r: *R, out: *std.Io.Writer) !void {
         private = child;
         if ((try private.stat(r.io)).permissions.toMode() & 0o077 != 0) return error.UnsafeRunDirectory;
     }
-    try state.atomicJSON(r, try r.path(&.{ root, "input.json" }), .{ .id = &key, .since = since, .until = until, .cwd = g.workspace, .sources = c.sources, .exclude_sessions = exclude_sessions, .out = try r.path(&.{ c.output_dir, &key }), .report_dir = try r.path(&.{ g.workspace, ".agents/plans", try std.mem.concat(r.a, u8, &.{ "session-learning-", &key }) }), .rem_skill_path = c.rem_skill_path, .rem = c.tools.rem });
-    p.frozen = .{ .run_key = &key, .since = since, .until = until, .workspace = g.workspace, .config_hash = &settings };
+    try state.atomicJSON(r, try r.path(&.{ root, "input.json" }), .{ .id = &key, .since = since, .until = until, .cwd = c.workspace, .sources = c.sources, .exclude_sessions = exclude_sessions, .out = try r.path(&.{ c.output_dir, &key }), .report_dir = try r.path(&.{ c.workspace, ".agents/plans", try std.mem.concat(r.a, u8, &.{ "session-learning-", &key }) }), .rem_skill_path = c.rem_skill_path, .rem = c.tools.rem });
+    p.frozen = .{ .run_key = &key, .since = since, .until = until, .workspace = c.workspace, .config_hash = &settings };
     try state.atomicJSON(r, progress, p);
     try request(out, p.frozen.?);
 }

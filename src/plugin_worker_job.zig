@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
 const store = @import("plugin_store.zig");
-const auth = @import("plugin_authority.zig");
+const auth = @import("plugin_runtime.zig");
 const m = @import("plugin_manifest.zig");
 const workers = @import("workers.zig");
 const state = @import("state.zig");
@@ -30,16 +30,6 @@ fn persist(s: S, runs: Dir, rec: Receipt) !void {
     try auth.write(s, runs, try filename(s, rec.run_key), rec);
 }
 const Job = struct { state: []const u8, br: []const u8, events: []const u8, coordinator: []const u8, workspace: []const u8, notified: bool = false };
-pub fn coordinatorEvents(i: Instance, name: []const u8) ![]const u8 {
-    if (eq(name, i.main_name)) return i.state("events.jsonl");
-    const prefix = try std.mem.concat(i.r.a, u8, &.{ i.main_name, "-" });
-    if (!std.mem.startsWith(u8, name, prefix)) return error.UnknownReviewCoordinator;
-    const deputy = name[prefix.len..];
-    try @import("instance.zig").validDeputy(i.r, deputy);
-    const dir = try i.r.path(&.{ i.base_state, "deputies", deputy });
-    if ((try Dir.cwd().statFile(i.r.io, dir, .{ .follow_symlinks = false })).kind != .directory) return error.UnknownReviewCoordinator;
-    return i.r.path(&.{ dir, "events.jsonl" });
-}
 fn reconcile(s: S, instance: Instance, runs: Dir, jobs: Dir, rec: *Receipt) !void {
     if (rec.phase == .closed) return;
     const key = try filename(s, rec.run_key);
@@ -134,35 +124,32 @@ pub fn resolve(s: S, i: Instance, id: []const u8, key: []const u8, launched: boo
     }
     return rec;
 }
-pub fn worker(i: Instance) auth.Worker {
-    const program = i.config.agents.worker.program;
-    return .{ .program = program, .executable = @import("agents.zig").executable(i.config, program) };
+pub fn readConfig(r: *@import("runtime.zig").Runtime, path: []const u8) !?[]const u8 {
+    const dir = Dir.cwd();
+    const stat = dir.statFile(r.io, path, .{}) catch |e| if (e == error.FileNotFound) return null else return e;
+    if (stat.kind != .file) return error.InvalidPluginConfig;
+    return try dir.readFileAlloc(r.io, path, r.a, .limited(m.limit));
 }
-pub fn sameWorker(a: auth.Worker, b: auth.Worker) bool {
-    return eq(a.program, b.program) and eq(a.executable, b.executable);
-}
-pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, runs: Dir, jobs: Dir, base: []const u8, req: Request, invoked: ?auth.Request, blocked: bool) !Receipt {
+pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, runs: Dir, jobs: Dir, base: []const u8, req: Request, config_path: []const u8, initial_config: ?[]const u8, scheduled: bool, blocked: bool) !Receipt {
     const r = s.r;
     const lock = try s.lock(rc.id);
     defer lock.close(r.io);
-    const active = try s.active(rc.id);
-    if (!eq(active.digest orelse return error.PackageChanged, rc.digest.?)) return error.PackageChanged;
+    try auth.checkSelection(s, rc, scheduled);
     if (try load(s, runs, rc.id, req.run_key)) |rec| return rec;
     if (blocked) return error.UnknownReviewRequiresInspection;
-    const grant = (try auth.read(s, rc)) orelse return error.WorkerGrantRequired;
-    const g = grant.worker_request orelse return error.WorkerGrantRequired;
-    const prior = invoked orelse return error.WorkerGrantRequired;
-    inline for (.{ "workspace", "prompt", "coordinator", "persona" }) |field| {
-        if (!eq(@field(g, field), @field(prior, field))) return error.RequestDiffersFromGrant;
-    }
-    if (!eq(try r.realPath(g.workspace), g.workspace)) return error.RequestDiffersFromGrant;
     const fresh = try @import("instance.zig").resolve(r, i.root);
-    const approved = grant.worker orelse return error.WorkerGrantRequired;
-    if (!sameWorker(approved, worker(fresh))) return error.WorkerSettingsChanged;
-    const executable = approved.executable;
+    const config = (try readConfig(r, config_path)) orelse return r.fail("workspace and persona required in {s}", .{config_path});
+    if (initial_config == null or !eq(initial_config.?, config)) return error.PluginConfigChanged;
+    const g = try r.json(struct { workspace: []const u8 = "", persona: []const u8 = "" }, config);
+    if (g.workspace.len == 0) return r.fail("workspace is required in {s}", .{config_path});
+    if (!m.name(g.persona, false)) return r.fail("invalid persona in {s}", .{config_path});
+    const workspace = try r.realPath(try @import("instance.zig").resolvePath(r, i.root, g.workspace));
+    if (auth.overlaps(workspace, s.root) or auth.overlaps(workspace, try auth.path(s))) return error.ReviewWorkspaceOverlapsPluginStorage;
+    if ((try Dir.cwd().statFile(r.io, workspace, .{})).kind != .directory) return error.NotDir;
+    const executable = @import("agents.zig").executable(fresh.config, fresh.config.agents.worker.program);
     if (!std.fs.path.isAbsolute(executable)) return error.MissingWorkerExecutable;
     try Dir.cwd().access(r.io, executable, .{ .execute = true });
-    var job = Job{ .events = try coordinatorEvents(fresh, g.coordinator), .coordinator = g.coordinator, .workspace = g.workspace, .state = fresh.base_state, .br = fresh.config.tools.br };
+    var job = Job{ .events = try fresh.state("events.jsonl"), .coordinator = fresh.main_name, .workspace = workspace, .state = fresh.base_state, .br = fresh.config.tools.br };
     const ref = try std.fmt.allocPrint(r.a, "runs/{s}/input.json", .{req.run_key});
     var dir = try Dir.cwd().openDir(r.io, base, .{ .follow_symlinks = false });
     defer dir.close(r.io);
@@ -173,11 +160,11 @@ pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, runs: Dir, jobs: Dir,
     var tree = try s.tree(rc);
     defer tree.close(r.io);
     const asset = for (m.list(v, "prompts")) |p| {
-        if (eq(m.str(p, "name"), g.prompt)) break m.str(p, "file");
+        if (eq(m.str(p, "name"), "review")) break m.str(p, "file");
     } else return error.UndeclaredPrompt;
     const endpoint = try @import("terminal_host.zig").probe(fresh, false);
     if (!std.mem.startsWith(u8, endpoint, "unix://")) return error.LocalEndpointRequired;
-    const data = try std.json.Stringify.valueAlloc(r.a, .{ .run_key = req.run_key, .workspace = g.workspace, .persona = g.persona, .coordinator = g.coordinator, .entry = try r.path(&.{ rc.root, m.str(v, "entry") }), .input = try r.path(&.{ base, ref }) }, .{});
+    const data = try std.json.Stringify.valueAlloc(r.a, .{ .run_key = req.run_key, .workspace = workspace, .persona = g.persona, .coordinator = fresh.main_name, .entry = try r.path(&.{ rc.root, m.str(v, "entry") }), .input = try r.path(&.{ base, ref }) }, .{});
     const prompt = try std.mem.concat(r.a, u8, &.{ try m.text(r, tree, asset), "\n\nApproved review data:\n", data, "\n" });
     var rec = Receipt{ .api = 1, .id = rc.id, .digest = rc.digest.?, .run_key = req.run_key, .phase = .intent, .bead = null, .worker_id = null };
     try auth.write(s, jobs, try filename(s, rec.run_key), job);
@@ -200,7 +187,7 @@ pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, runs: Dir, jobs: Dir,
     rec.bead = issue.?.id;
     try persist(s, runs, rec);
     if (!result.term.success()) return error.AmbiguousBead;
-    const w = try workers.launch(fresh, .{ .name = try workerName(s, rec), .task = issue.?.id, .cwd = g.workspace, .brief = try r.path(&.{ rc.root, asset }), .prompt = prompt, .review = .{ .persona = g.persona, .coordinator = g.coordinator } });
+    const w = try workers.launch(fresh, .{ .name = try workerName(s, rec), .task = issue.?.id, .cwd = workspace, .brief = try r.path(&.{ rc.root, asset }), .prompt = prompt, .review = .{ .persona = g.persona, .coordinator = fresh.main_name } });
     rec.phase = .launched;
     rec.worker_id = w.name;
     try persist(s, runs, rec);

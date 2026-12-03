@@ -165,7 +165,19 @@ pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const 
     defer d.close(r.io);
     try writeTree(r, d, nodes);
     _ = try m.load(r, d);
-    const rc = store.Receipt{ .id = id, .operation = if (upgrade != null) .upgrade else .install, .version = version, .source = src, .root = try r.path(&.{ s.root, id, pin }), .digest = pin, .previous_digest = previous };
+    // Keep the switch only across a continuous series of upgrades with the same effects.
+    var generation = try r.a.dupe(u8, &@import("skills.zig").hash(&random));
+    if (previous != null) {
+        var tree = try s.tree(old.?);
+        defer tree.close(r.io);
+        const prior = try m.load(r, tree);
+        const hooks = m.list(v, "hooks");
+        const old_hooks = m.list(prior, "hooks");
+        // API 1 permits only watch.tick and one optional worker.request effect.
+        if (hooks.len == old_hooks.len and (hooks.len == 0 or m.list(hooks[0], "effects").len == m.list(old_hooks[0], "effects").len))
+            generation = try r.a.dupe(u8, old.?.generation.?);
+    }
+    const rc = store.Receipt{ .generation = generation, .id = id, .operation = if (upgrade != null) .upgrade else .install, .version = version, .source = src, .root = try r.path(&.{ s.root, id, pin }), .digest = pin, .previous_digest = previous };
     if (official == null) try @import("plugins.zig").confirmPackage(r, rc, v, nodes.count());
     var parent = try store.sub(r, s.dir, id, true);
     defer parent.close(r.io);

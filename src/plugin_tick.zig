@@ -2,10 +2,10 @@
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
 const S = @import("plugin_store.zig");
-const auth = @import("plugin_authority.zig");
+const auth = @import("plugin_runtime.zig");
 const m = @import("plugin_manifest.zig");
 const Instance = @import("instance.zig").Instance;
-const review = @import("plugin_review.zig");
+const review = @import("plugin_worker_job.zig");
 const Dir = std.Io.Dir;
 pub const Last = struct { observed_at: []const u8, status: enum { failed, idle, review_requested }, failures: u32, reason: ?[]const u8 = null, run_key: ?[]const u8 = null };
 const History = struct { digest: []const u8, last: Last, next_eligible_at: i64 };
@@ -28,7 +28,7 @@ fn call(s: S.Store, i: Instance, argv: []const []const u8, env: *std.process.Env
         .result => |res| try res,
         .timeout => return error.TickTimeout,
     };
-    if (result.term != .exited or result.term.exited != 0) return error.HookFailed;
+    if (result.term != .exited or result.term.exited != 0) return if (result.stderr.len != 0) r.fail("hook failed: {s}", .{std.mem.trim(u8, result.stderr, " \r\n")}) else error.HookFailed;
     return result.stdout;
 }
 fn emit(out: *std.Io.Writer, value: anytype) !void {
@@ -79,9 +79,7 @@ pub fn runLocked(s: S.Store, i: Instance, rc: S.Receipt, known_manifest: ?m.V, a
         };
         h.next_eligible_at = @as(i64, @intFromFloat(@ceil(r.now()))) + retryDelay(failures);
         if (known_manifest == null and failures == 1) {
-            const g = try auth.read(s, rc);
-            const coordinator = if (g != null and g.?.worker_request != null) g.?.worker_request.?.coordinator else i.main_name;
-            const events = review.coordinatorEvents(i, coordinator) catch try i.state("events.jsonl");
+            const events = try i.state("events.jsonl");
             try @import("state.zig").appendJSON(r, events, .{ .event = "plugin-tick-failed", .id = rc.id, .run_key = h.last.run_key, .reason = h.last.reason });
         }
         try auth.write(s, ad, "tick.json", h);
@@ -115,9 +113,14 @@ fn attempt(s: S.Store, i: Instance, rc: S.Receipt, known_manifest: ?m.V, ad: Dir
     try snapshot.setPermissions(r.io, .fromMode(0o500));
     defer snapshot.setPermissions(r.io, .fromMode(0o700)) catch {};
     try env.put("JEEVES_PLUGIN_RECEIPTS", receipts);
-    const grant = try auth.read(s, rc);
-    const approved = if (grant) |g| g.worker_request else null;
-    const request = try std.json.Stringify.valueAlloc(r.a, .{ .api = 1, .id = rc.id, .hook = "watch.tick", .invocation_id = &invocation, .home = s.home.?, .observed_at = time, .worker_request = approved }, .{});
+    const config_path = env.get("JEEVES_PLUGIN_CONFIG").?;
+    const config = if (m.list(m.list(v, "hooks")[0], "effects").len > 0) try review.readConfig(r, config_path) else null;
+    {
+        const lock = try s.lock(rc.id);
+        defer lock.close(r.io);
+        try auth.checkSelection(s, rc, known_manifest == null);
+    }
+    const request = try std.json.Stringify.valueAlloc(r.a, .{ .api = 1, .id = rc.id, .hook = "watch.tick", .invocation_id = &invocation, .home = s.home.?, .observed_at = time }, .{});
     const response = try call(s, i, &.{ try r.path(&.{ rc.root, m.str(v, "entry") }), "hook", "watch.tick" }, &env, request);
     if (!std.unicode.utf8ValidateSlice(response)) return error.InvalidHookResponse;
     const val = try std.json.parseFromSliceLeaky(m.V, r.a, response, .{});
@@ -138,7 +141,7 @@ fn attempt(s: S.Store, i: Instance, rc: S.Receipt, known_manifest: ?m.V, ad: Dir
     const req = try std.json.parseFromValueLeaky(review.Request, r.a, val, .{});
     if (!S.digest(req.run_key)) return error.InvalidRunKey;
     h.last.run_key = req.run_key;
-    const rec = try review.admit(s, i, rc, v, runs, jobs, base, req, approved, blocked);
+    const rec = try review.admit(s, i, rc, v, runs, jobs, base, req, config_path, config, known_manifest == null, blocked);
     h.last.status = .review_requested;
     h.last.failures = 0;
     try auth.write(s, ad, "tick.json", h.*);

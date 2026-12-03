@@ -5,7 +5,7 @@ const R = @import("runtime.zig").Runtime;
 const m = @import("plugin_manifest.zig");
 const store = @import("plugin_store.zig");
 const Store = store.Store;
-const authority = @import("plugin_authority.zig");
+const jobs = @import("plugin_runtime.zig");
 const Rc = store.Receipt;
 const Dir = std.Io.Dir;
 const eq = m.eq;
@@ -14,22 +14,18 @@ fn reason(r: *R, err: anyerror) []const u8 {
     if (r.diagnostic != null) return r.takeDiagnostic(err);
     return switch (err) {
         error.BeadCreateFailed => "br create failed without a Bead ID",
-        error.WorkerSettingsChanged => "worker program or executable changed; approve worker.request again",
         error.MissingManifest => "archive does not contain a regular plugin.json at its root",
         error.InvalidGzipFooter => "archive gzip checksum or size does not match",
         error.TrailingArchiveData => "unexpected bytes after the archive",
         error.InvalidTarEnd => "archive is missing its tar end marker",
         error.InvalidTarAttribute, error.UnsupportedTarSizeOverride => "unsupported or malformed tar metadata",
-        error.RequestDiffersFromGrant => "worker.request changed during the tick; retry with the current grant",
         error.AuthorityNotPrivate => "plugin authority directory must have mode 0700",
         error.UnsafeAuthorityFile => "authority file must belong to the operator and have mode 0600",
-        error.UnknownReviewCoordinator => "worker.request coordinator does not name the main manager or an existing deputy",
         error.UnsafeReviewInput => "review input must belong to the operator and have mode 0600",
-        error.MissingWorkerExecutable => "approved worker executable must be an absolute path",
+        error.MissingWorkerExecutable => "instance worker executable must be an absolute path",
         error.InvalidHookResponse => "hook response has invalid fields or values",
         error.HookFailed => "hook exited unsuccessfully",
         error.TickTimeout => "hook exceeded its time limit",
-        error.WorkerGrantRequired => "worker.request grant required",
         error.UnknownReviewRequiresInspection => "unknown review receipt requires inspection",
         error.ArchiveLimit => "archive exceeds its size or entry limit",
         error.ArchivePinMismatch, error.ReleasePinMismatch => "SHA-256 digest does not match the operator pin",
@@ -114,14 +110,14 @@ fn problems(r: *R, dir: Dir, v: m.V, path_env: []const u8) ![]const []const u8 {
     }
     return result.items;
 }
-const Info = struct { receipt: Rc, manifest: ?m.V = null, grant: ?authority.Grant = null, problems: []const []const u8 = &.{}, last_tick: ?@import("plugin_tick.zig").Last = null };
+const Info = struct { receipt: Rc, manifest: ?m.V = null, enabled: bool = false, problems: []const []const u8 = &.{}, last_tick: ?@import("plugin_tick.zig").Last = null };
 pub fn manifest(r: *R, dir: Dir, rc: Rc) !m.V {
     const v = try m.load(r, dir);
     if (!eq(m.str(v, "id"), rc.id) or (rc.digest != null and !eq(m.str(v, "version"), rc.version))) return r.fail("plugin.json identity differs from receipt", .{});
     return v;
 }
 fn inspect(s: Store, rc: Rc, result: *Info) !void {
-    result.grant = try authority.read(s, rc);
+    result.enabled = try jobs.enabled(s, rc);
     result.last_tick = try @import("plugin_tick.zig").last(s, rc);
     var dir = try s.tree(rc);
     defer dir.close(s.r.io);
@@ -154,11 +150,7 @@ fn listing(s: Store) ![]Info {
     return rows.items;
 }
 fn human(out: *std.Io.Writer, x: Info) !void {
-    try out.print("{s} {s} {s}\n", .{ x.receipt.id, x.receipt.version, if (x.problems.len != 0) "unavailable" else if (x.receipt.digest == null) "linked" else if (x.grant != null and (x.grant.?.watch_tick or x.grant.?.worker_request != null)) "enabled" else "installed" });
-    if (x.grant) |g| {
-        try out.print("  grant: watch.tick={any}, worker.request=", .{g.watch_tick});
-        try emit(out, g.worker_request);
-    }
+    try out.print("{s} {s} {s}\n", .{ x.receipt.id, x.receipt.version, if (x.problems.len != 0) "unavailable" else if (x.receipt.digest == null) "linked" else if (x.enabled) "enabled" else "installed" });
     if (x.last_tick) |last_| {
         try out.print("  last_tick: {s} at {s}", .{ @tagName(last_.status), last_.observed_at });
         if (last_.reason) |why| try out.print(" ({s})", .{why});
@@ -240,7 +232,7 @@ pub fn environment(s: Store, i: ?inst.Instance, rc: Rc, dir: Dir, v: m.V) !std.p
         inline for (.{ .{ "JEEVES_PLUGIN_STATE", instance.config.state_dir }, .{ "JEEVES_PLUGIN_LOG", log } }) |item| {
             const base = try inst.canonicalFuture(r, item[1]);
             const dest = try r.path(&.{ base, "plugins", rc.id });
-            if (authority.overlaps(dest, try authority.path(s))) return error.OutputOverlapsAuthority;
+            if (jobs.overlaps(dest, try jobs.path(s))) return error.OutputOverlapsAuthority;
             if (store.within(dest, rc.root) or store.within(dest, s.root)) return r.fail("plugin output overlaps package storage", .{});
             try @import("state.zig").privateDir(r, base);
             var parent = try Dir.cwd().openDir(r.io, base, .{ .follow_symlinks = false });
@@ -275,11 +267,11 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writ
         const i = try mainOperator(r, home);
         var s = try Store.open(r, home, false);
         defer s.close();
-        const rec = try @import("plugin_review.zig").resolve(s, i, a[1], a[2], eq(a[3], "launched"));
+        const rec = try @import("plugin_worker_job.zig").resolve(s, i, a[1], a[2], eq(a[3], "launched"));
         if (machine) return emit(out, .{ .id = rec.id, .run_key = rec.run_key, .resolution = a[3] });
         return out.print("{s} {s}: {s}\n", .{ rec.id, rec.run_key, a[3] });
     }
-    if (eq(op, "enable") or eq(op, "disable")) return grant(r, home, a, out, machine);
+    if (eq(op, "enable") or eq(op, "disable")) return setEnabled(r, home, a, out, machine);
     if (eq(op, "link") and a.len == 2) {
         const root = try r.realPath(a[1]);
         var dir = try Dir.cwd().openDir(r.io, root, .{ .follow_symlinks = false });
@@ -391,82 +383,33 @@ pub fn asset(r: *R, command: []const u8, verb: []const u8, qualified: []const u8
 }
 fn mainOperator(r: *R, home: ?[]const u8) !inst.Instance {
     for (@import("worker_intercom.zig").keys ++ [_][]const u8{"JEEVES_DEPUTY"}) |k| if (r.env.get(k)) |value| {
-        if (value.len != 0) return r.fail("grants require the main operator", .{});
+        if (value.len != 0) return r.fail("plugin operation requires the main operator", .{});
     };
     const i = try inst.resolve(r, home);
-    if (i.deputy.len != 0) return r.fail("grants require the main operator", .{});
+    if (i.deputy.len != 0) return r.fail("plugin operation requires the main operator", .{});
     return i;
 }
-fn grant(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer, machine: bool) !void {
-    const enable = eq(args[0], "enable");
-    const tick = args.len >= 3 and eq(args[2], "watch.tick");
-    if (home == null or args.len < 3 or ((!enable or tick) and args.len != 3) or !m.name(args[1], true) or !(tick or eq(args[2], "worker.request"))) return r.usage("expected explicit --home and ID watch.tick or worker.request", .{});
-    const i = try mainOperator(r, home);
+fn setEnabled(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer, machine: bool) !void {
+    if (home == null or args.len != 2 or !m.name(args[1], true)) return r.usage("expected --home PATH plugin {s} ID", .{args[0]});
+    _ = try mainOperator(r, home);
     var s = try Store.open(r, home, false);
     defer s.close();
     const lock = try s.lock(args[1]);
     defer lock.close(r.io);
     const rc = try s.active(args[1]);
-    const digest = rc.digest orelse return r.fail("mutable plugin links cannot receive grants", .{});
+    const generation = rc.generation orelse return r.fail("mutable plugin links cannot run hooks", .{});
     var tree = try s.tree(rc);
     defer tree.close(r.io);
-    const v = try manifest(r, tree, rc);
-    const hooks = m.list(v, "hooks");
-    var g = (try authority.read(s, rc)) orelse authority.Grant{ .api = 1, .home = s.home.?, .id = rc.id, .digest = digest, .watch_tick = false, .worker_request = null };
-    if (tick) {
-        if (hooks.len != 1) return r.fail("undeclared watch.tick", .{});
-        g.watch_tick = enable;
-    } else if (enable) {
-        if (hooks.len != 1 or m.list(hooks[0], "effects").len != 1) return r.fail("undeclared worker.request", .{});
-        const flags = [_][]const u8{ "--workspace", "--prompt", "--coordinator", "--persona" };
-        var values: [flags.len]?[]const u8 = @splat(null);
-        var pos: usize = 3;
-        while (pos < args.len) : (pos += 2) {
-            const n = for (flags, 0..) |flag, n| {
-                if (eq(flag, args[pos])) break n;
-            } else return r.usage("unknown worker.request flag: {s}", .{args[pos]});
-            if (values[n] != null) return r.usage("duplicate {s}", .{flags[n]});
-            if (pos + 1 == args.len or std.mem.startsWith(u8, args[pos + 1], "--")) return r.usage("missing value for {s}", .{flags[n]});
-            values[n] = args[pos + 1];
-        }
-        for (values, flags) |value, flag| if (value == null) return r.usage("missing {s}", .{flag});
-        const prompt = values[1].?;
-        const coordinator = values[2].?;
-        const persona = values[3].?;
-        for (m.list(v, "prompts")) |asset_| {
-            if (eq(m.str(asset_, "name"), prompt)) break;
-        } else return r.fail("undeclared prompt: {s}", .{prompt});
-        if (coordinator.len == 0 or coordinator.len > 240 or std.mem.indexOfScalar(u8, coordinator, '/') != null or !std.unicode.utf8ValidateSlice(coordinator)) return r.usage("invalid --coordinator name", .{});
-        if (!m.name(persona, false)) return r.usage("invalid --persona name", .{});
-        const workspace = try r.realPath(values[0].?);
-        if (authority.overlaps(workspace, try authority.path(s)) or authority.overlaps(workspace, s.root)) return error.ReviewWorkspaceOverlapsPluginStorage;
-        if ((try Dir.cwd().statFile(r.io, workspace, .{})).kind != .directory) return error.NotDir;
-        g.worker_request = .{ .workspace = workspace, .prompt = prompt, .coordinator = coordinator, .persona = persona };
-    } else g.worker_request = null;
-    var d = try authority.directory(s, rc.id, true);
-    defer d.close(r.io);
-    const review = @import("plugin_review.zig");
-    if (!tick) g.worker = if (enable) review.worker(i) else null;
-    try confirm(r, .{
-        .operation = args[0],
-        .permission = args[2],
-        .source = rc.source,
-        .version = rc.version,
-        .execution_host = try @import("intake.zig").hostname(r),
-        .id = g.id,
-        .home = g.home,
-        .digest = g.digest,
-        .watch_tick = g.watch_tick,
-        .worker = g.worker,
-        .workspace = if (g.worker_request) |w| w.workspace else null,
-        .prompt = if (g.worker_request) |w| w.prompt else null,
-        .coordinator = if (g.worker_request) |w| w.coordinator else null,
-        .persona = if (g.worker_request) |w| w.persona else null,
-    });
-    if (enable and !tick and !review.sameWorker(g.worker.?, review.worker(try inst.resolve(r, home)))) return error.WorkerSettingsChanged;
-    try authority.write(s, d, "grant.json", g);
-    if (machine) return emit(out, g);
-    try out.print("{s} {s} {s} {s} {s}\n", .{ rc.id, args[0], args[2], rc.version, digest });
+    if (m.list(try manifest(r, tree, rc), "hooks").len == 0) return r.fail("undeclared watch.tick", .{});
+    const enabled = eq(args[0], "enable");
+    var dir = try jobs.directory(s, rc.id, true);
+    defer dir.close(r.io);
+    if (enabled) try jobs.write(s, dir, "enabled.json", generation) else {
+        dir.deleteFile(r.io, "enabled.json") catch |e| if (e != error.FileNotFound) return e;
+        try jobs.sync(s, dir);
+    }
+    if (machine) return emit(out, .{ .id = rc.id, .enabled = enabled });
+    try out.print("{s}: background work {s}\n", .{ rc.id, if (enabled) "enabled" else "disabled" });
 }
 fn mutation(out: *std.Io.Writer, rc: Rc, machine: bool) !void {
     if (machine) return emit(out, rc);

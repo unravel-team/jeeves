@@ -4,7 +4,7 @@ const std = @import("std");
 const Instance = @import("instance.zig").Instance;
 const Runtime = @import("runtime.zig").Runtime;
 const Store = @import("plugin_store.zig").Store;
-const auth = @import("plugin_authority.zig");
+const auth = @import("plugin_runtime.zig");
 const tick = @import("plugin_tick.zig");
 const Dir = std.Io.Dir;
 
@@ -27,8 +27,7 @@ pub fn poll(i: Instance, scratch: *Runtime, group: *std.Io.Group) !void {
 fn schedule(i: Instance, s: Store, id: []const u8, group: *std.Io.Group) !void {
     const rc = (try s.get(id)) orelse return;
     if (!rc.active or rc.digest == null) return;
-    const grant = (try auth.read(s, rc)) orelse return;
-    if (!grant.watch_tick) return;
+    if (!try auth.enabled(s, rc)) return;
     var ad = try auth.directory(s, id, false);
     var transferred = false;
     defer if (!transferred) ad.close(s.r.io);
@@ -50,8 +49,7 @@ fn worker(i: Instance, id: []u8, ad: Dir) void {
     var s = Store.open(&r, i.root, false) catch return;
     defer s.close();
     const rc = s.active(id) catch return;
-    const grant = (auth.read(s, rc) catch return) orelse return;
-    if (!grant.watch_tick) return;
+    if (!(auth.enabled(s, rc) catch return)) return;
     var out: std.Io.Writer.Allocating = .init(r.a);
     const current = @import("instance.zig").resolve(&r, i.root) catch return;
     tick.runLocked(s, current, rc, null, ad, &out.writer) catch return;

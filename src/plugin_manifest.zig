@@ -116,6 +116,11 @@ pub fn parse(r: *R, bytes: []const u8) !V {
         if (!strings(x, &.{ "name", "file" }) or !name(str(x, "name"), false) or !path(str(x, "file"))) return bad(r, k);
         if ((try assets.getOrPut(str(x, "name"))).found_existing) return r.fail("plugin.json {s}: duplicate asset name {s}", .{ k, str(x, "name") });
     };
+    if (hooks.len == 1 and list(hooks[0], "effects").len != 0) {
+        for (list(v, "prompts")) |p| {
+            if (eq(str(p, "name"), "review")) break;
+        } else return bad(r, "worker.request requires the review prompt");
+    }
     for (list(v, "prerequisites"), 0..) |x, i| {
         if (!strings(x, &.{ "kind", "value" })) return bad(r, "prerequisites");
         const k = str(x, "kind");

@@ -4,6 +4,20 @@ Core works without packages, network access, or a plugin runtime. API 1 supports
 
 Install only code you trust to run as your login user. A separate process limits protocol failures. It does not restrict filesystem or network access. Installation does not schedule work. Only the main operator can enable background checks for a selected home. It does not confine a hostile process that runs as the same user.
 
+## Manage plugins from a session
+
+Run `jeeves skill setup` as your login user. Restart the host. Project and custom-target setup install guide loaders only.
+
+| Host | How to manage Jeeves plugins |
+|---|---|
+| Claude Code | Use `/jeeves:plugin`. Claude lists the first-party package as `jeeves@skills-dir`. Its own `/plugin` command is unchanged. |
+| Pi | Use `/jeeves:plugin` in ordinary and worker sessions. This is a registered command, not a `/skill:` alias. |
+| agy | Setup installs the skill `jeeves-plugin`. agy 1.5.25 lists it in `agy plugin list --json`. Dispatch of literal `/jeeves:plugin` or `/jeeves-plugin` has not been verified. Use `jeeves plugin` in a terminal. Keep agy's built-in `/plugin` for agy packages. |
+
+With no arguments, the menu lists installed packages and shows the default install scope and available actions. It does not fetch or run a plugin. For example, `/jeeves:plugin install OWNER/REPO` shows the terminal command to run. A handoff does **not** install the plugin. The operator reviews the proposal and answers the CLI in their own terminal. The adapters do not bypass role checks or clear `JEEVES_HOST`. Plugin operations refuse remote invocation.
+
+In fresh Claude Code and Pi sessions, Jeeves lists enabled skills as qualified `jeeves skill show ID/NAME` commands. Managed agy sessions get instructions to read the same list with `jeeves plugin discover-skills`. A disabled selection hides its guides. Private prompts are never listed. For the upgrade from 2.0, [stop, reconcile and reinstall before granting a new schedule](install.md#upgrade-from-20).
+
 ## Install a portable package
 
 Run `jeeves plugin install OWNER/REPO` or use its HTTPS GitHub repository URL. Jeeves resolves the default branch to a commit, downloads that snapshot, and asks you to review the package. Updates track the recorded branch, even after the repository chooses a different default. Jeeves does not check out a working tree or run setup scripts. A GitHub Release is not required.

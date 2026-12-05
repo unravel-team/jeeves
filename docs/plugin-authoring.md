@@ -10,23 +10,27 @@ Create `.claude-plugin/plugin.json` at the repository root:
 
 Write the guide in `skills/edit/SKILL.md`. Put supporting files beside it, for example in `skills/edit/references/`. Run `jeeves plugin validate .` to inspect the package. From a GitHub repository, an operator can install the snapshot with `jeeves plugin install OWNER/REPO` and read it with `jeeves skill show style-guide/edit`. There is no release archive, sidecar, or setup script to maintain.
 
+To offer several packages, publish a [marketplace catalog](plugins.md#use-a-marketplace). A host session uses the same CLI selection as the terminal: local, then project, then user. After installation, restart the host and check `jeeves plugin discover-skills`. Do not put a worker brief under `skills/`. Keep it under `prompts/` and declare it only in the Jeeves sidecar.
+
 ## Write an executable package
 
 This example builds `hello`, a shell plugin with a manual command and an idle watcher hook. It needs no server, agent, or Jeeves home.
 
 ## Create the package
 
-Run `mkdir -p pkg/bin`. Save this manifest as `pkg/plugin.json`:
+Run `mkdir -p pkg/bin pkg/.claude-plugin pkg/.jeeves-plugin`. Save this portable manifest as `pkg/.claude-plugin/plugin.json`:
+
+```json
+{"name":"hello","version":"1.0.0","description":"Print a greeting"}
+```
+
+Save the executable declarations as `pkg/.jeeves-plugin/plugin.json`:
 
 ```json
 {
-  "api": 1,
-  "id": "hello",
-  "version": "1.0.0",
-  "description": "Print a greeting",
+  "api": 2,
   "entry": "bin/hello",
   "commands": [{"name":"greet","home":"optional","role":"any","mode":"command"}],
-  "skills": [],
   "hooks": [{"name":"watch.tick","effects":[]}],
   "prerequisites": []
 }

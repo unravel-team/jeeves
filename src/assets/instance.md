@@ -738,6 +738,12 @@ jeeves --home /absolute/example-home prompt show worker-brief
 jeeves skill setup --target /absolute/temporary-agent-skills
 ```
 
+User setup installs the Jeeves management plugin. In Claude Code and Pi, use `/jeeves:plugin` to list packages and actions. Use `/jeeves:plugin install OWNER/REPO` to get the install command. Review and approve it in your own terminal. In agy, use `jeeves plugin` in a terminal. Setup installs the skill named `jeeves-plugin`, but its slash spelling is not verified.
+
+Use `jeeves plugin marketplace add SOURCE` to register a catalog and `jeeves plugin install ID@MARKET` to select an entry. Install defaults to user scope. Local overrides project, and project overrides user. In a fresh session, `jeeves plugin discover-skills` lists the enabled guides. It does not list worker prompts.
+
+When upgrading from 2.0, stop the watcher and reconcile outstanding jobs before you remove old selections. Preserve private cursors and worker receipts. Reinstall reviewed packages on 2.1. Only the main operator grants unattended work with `jeeves --home HOME plugin schedule enable ID`. Revoke it with `schedule disable ID`. Do not import grants from project files.
+
 User setup also installs `~/.pi/agent/extensions/jeeves-pi/index.ts` with a SHA-256 ownership receipt. Run `jeeves skill show jeeves-pi` to inspect it. Project and custom targets install only skill loaders. No setup action starts a service.
 By default, setup installs independent loaders in `~/.agents/skills` and `~/.claude/skills`.
 With `--project`, setup installs in the current directory's `.agents/skills` and creates relative links in `.claude/skills`.

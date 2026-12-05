@@ -54,6 +54,14 @@ Run `jeeves --version`, then follow the [quick start](../README.md#quick-start).
 
 `jeeves update` installs beside the running executable. Use `jeeves update --json` for machine-readable output. The `release_notes` field contains the notes or `null`. To disable the daily background check for update notices, set `JEEVES_NO_UPDATE_CHECK=1`.
 
+## Upgrade from 2.0
+
+1. While still on 2.0, stop the main watcher for each home. Stop the managed session with `jeeves --home HOME stop`. Stop any separately started watcher too.
+2. Reconcile outstanding plugin jobs with their Beads and worker receipts. Finish active reviews or resolve uncertain launches from evidence. Preserve private cursors and pinned job trees.
+3. Record the installed packages. Remove the old selection with the 2.0 command `jeeves plugin remove ID`. Install the 2.1 CLI. Reinstall each reviewed package, for example with `jeeves plugin install session_learning`. Do not copy a project setting as permission for unattended work.
+4. Run `jeeves skill status`, then `jeeves skill setup`. Inspect any edited file yourself. Restart your host. In Claude Code or Pi, use `/jeeves:plugin`. In agy, use the CLI. See [host support](plugins.md#manage-plugins-from-a-session).
+5. Check `jeeves --home HOME plugin status ID` and review the home configuration. To allow unattended work, run `jeeves --home HOME plugin schedule enable ID` as the main operator, then restart the watcher. To revoke the grant, use `schedule disable ID`. Session enablement is not a schedule grant.
+
 ## Upgrade from 1.x
 
 1. Stop the 1.x watcher. Finish active reviews and reconcile outstanding Beads with their terminal receipts.

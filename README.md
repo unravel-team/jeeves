@@ -70,6 +70,8 @@ Run `jeeves skill show NAME` to read `tell-jeeves`, `housekeeping`, or `local-ch
 
 ## Optional plugins
 
+After `jeeves skill setup`, start a fresh Claude Code or Pi session. Type `/jeeves:plugin` to see installed plugins, scopes and actions. To install from GitHub, type `/jeeves:plugin install OWNER/REPO`. Run the displayed command in your terminal and review the source before you approve it. In agy, use `jeeves plugin` in a terminal. See [host support, catalogs and scopes](docs/plugins.md#manage-plugins-from-a-session) and the [2.0 upgrade steps](docs/install.md#upgrade-from-20).
+
 Run `jeeves plugin install spring_cleaning` or `jeeves plugin install session_learning` to install a verified official release. See the [plugin guide](docs/plugins.md) for third-party sources and background work. To build your own package, follow [Write a plugin](docs/plugin-authoring.md). Core updates do not change plugins.
 
 ## License

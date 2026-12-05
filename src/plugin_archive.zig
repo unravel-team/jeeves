@@ -8,6 +8,7 @@ const Dir = std.Io.Dir;
 const eq = m.eq;
 const compressed = 64 * 1024 * 1024;
 const expanded = 128 * 1024 * 1024;
+const sources = @import("plugin_source.zig");
 const releases = @import("plugin_release.zig");
 const Node = struct { path: []const u8, directory: bool, explicit: bool, data: []const u8 = "", executable: bool = false };
 const Nodes = std.StringArrayHashMapUnmanaged(Node);
@@ -43,7 +44,7 @@ fn framing(raw: []const u8) !void {
     }
     return error.InvalidTarEnd;
 }
-fn contents(r: *R, bytes: []const u8) !Nodes {
+fn contents(r: *R, bytes: []const u8, wrapped: bool) !Nodes {
     var input: std.Io.Reader = .fixed(bytes);
     const flate = std.compress.flate;
     var window: [flate.max_window_len]u8 = undefined;
@@ -57,6 +58,7 @@ fn contents(r: *R, bytes: []const u8) !Nodes {
     var link: [1026]u8 = undefined;
     var it = std.tar.Iterator.init(&reader, .{ .file_name_buffer = &name, .link_name_buffer = &link });
     var nodes: Nodes = .empty;
+    var wrapper: ?[]const u8 = null;
     var count: usize = 0;
     while (try it.next()) |f| {
         count += 1;
@@ -66,8 +68,19 @@ fn contents(r: *R, bytes: []const u8) !Nodes {
         if (f.kind != .file and !dir or f.link_name.len != 0 or (dir and f.size != 0)) return r.fail("archive member {s}: expected a regular file or directory", .{f.name});
         if (dir and (eq(f.name, ".") or eq(f.name, "./"))) continue;
         const normalized = if (std.mem.startsWith(u8, f.name, "./")) f.name[2..] else f.name;
-        const p = if (dir and std.mem.endsWith(u8, normalized, "/")) normalized[0 .. normalized.len - 1] else normalized;
-        if (!m.path(p)) return r.fail("archive member {s}: invalid package path", .{f.name});
+        const full = if (dir and std.mem.endsWith(u8, normalized, "/")) normalized[0 .. normalized.len - 1] else normalized;
+        if (!m.path(full)) return r.fail("archive member {s}: invalid package path", .{f.name});
+        const p = if (wrapped) blk: {
+            const cut = std.mem.indexOfScalar(u8, full, '/') orelse full.len;
+            if (wrapper) |w| {
+                if (!eq(w, full[0..cut])) return error.InvalidSnapshotWrapper;
+            } else wrapper = try r.a.dupe(u8, full[0..cut]);
+            if (cut == full.len) {
+                if (!dir) return error.InvalidSnapshotWrapper;
+                continue;
+            }
+            break :blk full[cut + 1 ..];
+        } else full;
         var end: usize = 0;
         while (end < p.len) {
             end = std.mem.indexOfScalarPos(u8, p, end + 1, '/') orelse p.len;
@@ -126,13 +139,15 @@ fn sameTree(r: *R, d: Dir, nodes: Nodes) !void {
 }
 pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const u8, upgrade: ?[]const u8) !store.Receipt {
     if (expected) |pin| if (!store.digest(pin)) return r.usage("--sha256 requires 64 lowercase hexadecimal digits", .{});
-    const source = try releases.resolve(r, input);
+    const source = releases.official(input) orelse input;
     const rel = releases.parse(source);
-    const src = if (rel != null) source else try r.realPath(source);
-    const bytes = if (rel) |v| try releases.download(r, v, compressed) else try Dir.cwd().readFileAlloc(r.io, src, r.a, .limited(compressed));
+    const repo = if (rel == null) sources.repository(source) else null;
+    const src = repo orelse if (rel != null) source else try r.realPath(source);
+    const commit = if (repo) |name| try sources.commit(r, name) else null;
+    const bytes = if (commit) |sha| try sources.api(r, src, try std.mem.concat(r.a, u8, &.{ "tarball/", sha }), compressed) else if (rel) |v| try releases.download(r, v, compressed) else try Dir.cwd().readFileAlloc(r.io, src, r.a, .limited(compressed));
     const pin = try r.a.dupe(u8, &@import("skills.zig").hash(bytes));
     if (expected) |wanted| if (!eq(wanted, pin)) return error.ArchivePinMismatch;
-    const nodes = try contents(r, bytes);
+    const nodes = try contents(r, bytes, repo != null);
     if (!nodes.contains("plugin.json") and !nodes.contains(".claude-plugin/plugin.json")) return error.MissingManifest;
     var s = try store.Store.open(r, home, true);
     defer s.close();
@@ -161,7 +176,10 @@ pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const 
         if (old.?.digest == null) return r.fail("cannot upgrade a development link", .{});
         const prior = releases.parse(old.?.source);
         if (if (rel) |next| prior == null or !eq(prior.?.repo, next.repo) else !eq(src, old.?.source)) return r.fail("upgrade source differs from installed origin", .{});
-        if (!m.newer(version, old.?.version)) return r.fail("version {s} must be higher than installed version {s}", .{ version, old.?.version });
+        if (commit) |sha| {
+            if (old.?.commit == null) return error.UpgradeIdentityMismatch;
+            if (eq(sha, old.?.commit.?)) return old.?;
+        } else if (!m.newer(version, old.?.version)) return r.fail("version {s} must be higher than installed version {s}", .{ version, old.?.version });
         previous = old.?.digest;
     } else if (old != null and old.?.active) return error.PluginAlreadyActive;
     // Keep the switch only across a continuous series of upgrades with the same effects.
@@ -176,7 +194,7 @@ pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const 
         if (hooks.len == old_hooks.len and (hooks.len == 0 or m.list(hooks[0], "effects").len == m.list(old_hooks[0], "effects").len))
             generation = try r.a.dupe(u8, old.?.generation.?);
     }
-    const rc = store.Receipt{ .generation = generation, .id = id, .operation = if (upgrade != null) .upgrade else .install, .version = version, .source = src, .root = try r.path(&.{ s.root, id, pin }), .digest = pin, .previous_digest = previous, .session_enabled = if (upgrade != null) old.?.session_enabled else true };
+    const rc = store.Receipt{ .commit = commit, .generation = generation, .id = id, .operation = if (upgrade != null) .upgrade else .install, .version = version, .source = src, .root = try r.path(&.{ s.root, id, pin }), .digest = pin, .previous_digest = previous, .session_enabled = if (upgrade != null) old.?.session_enabled else true };
     if (official == null) try @import("plugins.zig").confirmPackage(r, rc, v, nodes.count());
     var parent = try store.sub(r, s.dir, id, true);
     defer parent.close(r.io);

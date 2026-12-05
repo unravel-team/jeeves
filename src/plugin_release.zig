@@ -25,13 +25,13 @@ pub fn parse(src: []const u8) ?Release {
     const at = std.mem.indexOfScalar(u8, src, '@') orelse return null;
     if (!repository(src[0..at])) return null;
     const tag = src[at + 1 ..];
-    const split = std.mem.indexOf(u8, tag, "-v") orelse return null;
+    const split = std.mem.lastIndexOf(u8, tag, "-v") orelse return null;
     const id = tag[0..split];
     const ver = tag[split + 2 ..];
     if (!m.name(id, true) or !m.version(ver)) return null;
     return .{ .repo = src[0..at], .tag = tag, .id = id, .version = ver };
 }
-fn fetch(r: *R, url: []const u8, gh_args: []const []const u8, limit: usize) ![]const u8 {
+pub fn fetch(r: *R, url: []const u8, gh_args: []const []const u8, limit: usize) ![]const u8 {
     // Public curl never reads credentials. A configured token selects gh directly.
     if (r.env.get("GH_TOKEN") == null and r.env.get("GITHUB_TOKEN") == null) {
         var env = std.process.Environ.Map.init(r.a);
@@ -48,39 +48,6 @@ fn fetch(r: *R, url: []const u8, gh_args: []const []const u8, limit: usize) ![]c
         break;
     }
     return r.fail("cannot read GitHub release: {s}; check the release and gh access", .{url});
-}
-pub fn resolve(r: *R, src: []const u8) ![]const u8 {
-    if (official(src)) |s| return s;
-    if (parse(src) != null or !repository(src) or std.mem.endsWith(u8, src, ".tar.gz")) return src;
-    var choices: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
-    for (1..101) |page| {
-        const api = try std.fmt.allocPrint(r.a, "repos/{s}/releases?per_page=50&page={d}", .{ src, page });
-        const bytes = try fetch(r, try std.mem.concat(r.a, u8, &.{ "https://api.github.com/", api }), &.{ "api", "--hostname", "github.com", api }, 8 * 1024 * 1024);
-        const rows = try std.json.parseFromSliceLeaky([]const struct { tag_name: []const u8, draft: bool, prerelease: bool, assets: []const struct { name: []const u8 } }, r.a, bytes, .{ .ignore_unknown_fields = true });
-        for (rows) |row| {
-            if (row.draft or row.prerelease) continue;
-            const locator = try std.mem.concat(r.a, u8, &.{ src, "@", row.tag_name });
-            const rel = parse(locator) orelse continue;
-            const needed = try rel.asset(r, "darwin_arm64");
-            const generic = try rel.asset(r, "any");
-            var sums = false;
-            var tar = false;
-            for (row.assets) |a| {
-                sums = sums or eq(a.name, "SHA256SUMS");
-                tar = tar or eq(a.name, needed) or eq(a.name, generic);
-            }
-            if (!sums or !tar) continue;
-            const slot = try choices.getOrPut(r.a, rel.id);
-            if (!slot.found_existing or m.newer(rel.version, parse(slot.value_ptr.*).?.version)) slot.value_ptr.* = locator;
-        }
-        if (rows.len < 50) break;
-        if (page == 100) return r.fail("too many releases; specify OWNER/REPO@TAG", .{});
-    }
-    return switch (choices.count()) {
-        0 => r.fail("no compatible plugin release in {s}", .{src}),
-        1 => choices.values()[0],
-        else => r.fail("multiple plugin IDs; choose one: {s}", .{try std.mem.join(r.a, ", ", choices.values())}),
-    };
 }
 fn assetBytes(r: *R, rel: Release, name: []const u8, limit: usize) ![]const u8 {
     const url = try std.fmt.allocPrint(r.a, "https://github.com/{s}/releases/download/{s}/{s}", .{ rel.repo, rel.tag, name });

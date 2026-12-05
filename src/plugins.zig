@@ -47,6 +47,7 @@ pub fn confirmPackage(r: *R, rc: Rc, v: m.V, files: ?usize) !void {
         .id = rc.id,
         .version = rc.version,
         .source = rc.source,
+        .commit = rc.commit,
         .digest = rc.digest,
         .previous_digest = rc.previous_digest,
         .entry = v.object.get("entry"),
@@ -329,6 +330,14 @@ fn perform(r: *R, home: ?[]const u8, a: []const []const u8, machine: bool, out: 
         if (!eq(try r.realPath(root), root) or !eq(approved, try json(r, try manifest(r, dir, rc)))) return r.fail("package changed during confirmation", .{});
         try s.save(rc);
         return mutation(out, rc, machine);
+    }
+    if (eq(op, "update") and a.len == 2) {
+        var s = try Store.open(r, home, false);
+        defer s.close();
+        const rc = try s.active(a[1]);
+        if (rc.digest == null) return r.fail("cannot update a development link", .{});
+        const next = try @import("plugin_archive.zig").register(r, home, rc.source, null, rc.id);
+        return mutation(out, next, machine);
     }
     if (eq(op, "install") or eq(op, "upgrade")) {
         const up = eq(op, "upgrade");

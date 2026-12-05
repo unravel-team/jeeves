@@ -596,21 +596,58 @@ cat "$HOME/result"
         self.approve('plugin', 'install', archive, '--sha256', pin)
         self.assertEqual(b'sample_inventory: inventory\n', self.call('plugin', 'run', self.id, 'inventory'))
 
-    def test_release_discovery_and_checksum_failure(self):
+    def snapshot_repo(self, root):
+        def git(*args):
+            return subprocess.check_output(['git', '-C', root, *args], stderr=subprocess.PIPE).strip().decode()
+        git('init', '-q')
+        git('config', 'user.name', 'Fixture')
+        git('config', 'user.email', 'fixture@example.invalid')
+        gh = self.home / 'gh'
+        gh.write_text('''#!/bin/sh
+set -eu
+[ "$1 $2 $3" = "api --hostname github.com" ]
+case "$4" in
+  repos/example/*/commits/HEAD) exec cat "$HOME/${4%/commits/HEAD}/head.json";;
+  repos/example/*/tarball/*) exec cat "$HOME/$4";;
+  *) exit 1;;
+esac
+''')
+        gh.chmod(0o700)
+        self.env.update(GH_TOKEN='fixture', PATH=f"{self.home}:/usr/bin:/bin")
+        def publish():
+            git('add', '.')
+            git('commit', '-qm', 'fixture')
+            sha = git('rev-parse', 'HEAD')
+            transport = self.home / 'repos/example' / root.name
+            (transport / 'tarball').mkdir(parents=True, exist_ok=True)
+            (transport / 'head.json').write_text(json.dumps(dict(sha=sha)))
+            git('archive', '--prefix=repo-snapshot/', '--format=tar.gz',
+                '-o', str(transport / 'tarball' / sha), sha)
+            return sha
+        return publish
+
+    def test_snapshot_same_version_update(self):
+        publish = self.snapshot_repo(self.pkg)
+        first = publish()
+        install = ('plugin','install','https://github.com/example/fixture.git','--json')
+        old = json.loads(self.approve(*install))
+        self.assertEqual(first,old['commit'])
+        (self.pkg/'notes.md').write_text('changed')
+        second = publish()
+        update = ('plugin','update',self.id)
+        self.assertIn(b'controlling terminal',self.call(*update, code=1))
+        self.approve(*update,answer=b'no\n',code=1)
+        self.assertEqual(old,json.loads(self.call('plugin','status',self.id,'--json'))['receipt'])
+        new = json.loads(self.approve(*update,'--json'))
+        self.assertEqual((second,old['version']),(new['commit'],new['version']))
+        self.assertEqual(new,json.loads(self.call(*update,'--json')))
+
+    def test_explicit_release_checksum_failure(self):
         archive, _, digest = self.archive('1.0.0')
         repo = 'example/tools'
         tag = f'{self.id}-v1.0.0'
         asset = github_release(self.home, self.env, repo, tag, archive, platform="any")
-        def release(plugin):
-            return dict(tag_name=f'{plugin}-v1.0.0', draft=False, prerelease=False,
-                        assets=[dict(name='SHA256SUMS'), dict(name=f'{plugin}-1.0.0-any.tar.gz')])
-        listing = self.home / 'release-list.json'
-        listing.write_text(json.dumps([release('other'), release(self.id)]))
-        error = self.call('plugin', 'install', repo, code=1)
-        for name in ('other-v1.0.0', tag):
-            self.assertIn(f'{repo}@{name}'.encode(), error)
-        listing.write_text(json.dumps([release(self.id)]))
-        rc = json.loads(self.approve('plugin', 'install', repo, '--json'))
+        rc = json.loads(self.approve('plugin', 'install', f'{repo}@{tag}', '--json'))
         self.assertEqual((f'{repo}@{tag}', digest), (rc['source'], rc['digest']))
         asset.write_bytes(b'damaged')
         self.assertIn(b'SHA256SUMS', self.call('plugin', 'upgrade', self.id, rc['source'], code=1))

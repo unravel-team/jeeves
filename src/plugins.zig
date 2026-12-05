@@ -282,15 +282,11 @@ pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
     };
 }
 fn perform(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, out: *std.Io.Writer) !void {
-    const op = args[0];
-    const scoped = args.len >= 3 and eq(args[args.len - 2], "--scope") and !eq(op, "run");
-    const scope: store.Scope = if (scoped) std.meta.stringToEnum(store.Scope, args[args.len - 1]) orelse return r.usage("expected scope user, project or local", .{}) else .user;
-    if (scoped) {
-        for ([_][]const u8{ "install", "upgrade", "update", "list", "status", "uninstall", "remove", "enable", "disable" }) |allowed| {
-            if (eq(op, allowed)) break;
-        } else return r.usage("unsupported --scope", .{});
-    }
-    const a = if (scoped) args[0 .. args.len - 2] else args;
+    const options = try @import("cli.zig").pluginScope(r, args);
+    const scoped = options.scope != null;
+    const scope = options.scope orelse .user;
+    const a = options.args;
+    const op = a[0];
     const is_run = eq(op, "run");
     if (eq(op, "marketplace")) return markets.run(r, home, a[1..], out, machine);
     if (eq(op, "list") and a.len == 2 and eq(a[1], "--available")) return markets.run(r, home, &.{"list"}, out, machine);
@@ -449,7 +445,7 @@ pub fn asset(r: *R, command: []const u8, verb: []const u8, qualified: []const u8
     const lock = if (!show and action.? != .status) try s.lock(id) else null;
     defer if (lock) |f| f.close(r.io);
     const rc = try s.effective(id);
-    if (!rc.session_enabled) return r.fail("plugin disabled for this session", .{});
+    if (!rc.session_enabled and (show or action.? == .setup)) return r.fail("plugin disabled for this session", .{});
     var dir = try s.tree(rc);
     defer dir.close(r.io);
     const v = try manifest(r, dir, rc);

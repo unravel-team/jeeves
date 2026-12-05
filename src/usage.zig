@@ -27,7 +27,7 @@ pub fn forCommand(command: Command) []const u8 {
         .unread => "Usage: jeeves [--home PATH] unread [PROJECT] [--decisions] [--needs-you]\n",
         .housekeeping => "Usage: jeeves [--home PATH] housekeeping\n",
         .@"local-changes" => "Usage: jeeves [--home PATH] local-changes [--json] [--commits]\n",
-        .plugin => "Usage: jeeves plugin {install SOURCE [--sha256 HEX] | upgrade ID SOURCE [--sha256 HEX] | list | gc | info ID | link DIR | remove ID} [--json]\n       jeeves [--home PATH] plugin run ID VERB [ARG ...]\n       jeeves --home PATH plugin schedule {enable|disable} ID [--json]\n       A manual check can launch a declared worker without enabling background checks.\n       jeeves --home PATH plugin resolve ID RUN_KEY {launched|abandoned} [--json]\n",
+        .plugin => "Usage: jeeves plugin {install SOURCE [--sha256 HEX] | update ID | uninstall ID | list [--available] | status [ID] | enable ID | disable ID} [--scope user|project|local] [--json]\n       jeeves plugin marketplace {add SOURCE | list | update MARKET | remove MARKET}\n       jeeves plugin {validate PATH | link DIR | gc | upgrade ID SOURCE [--sha256 HEX]}\n       jeeves [--home PATH] plugin run ID VERB [ARG ...]\n       jeeves --home PATH plugin schedule {enable|disable} ID [--json]\n       A manual check can launch a declared worker without enabling background checks.\n       jeeves --home PATH plugin resolve ID RUN_KEY {launched|abandoned} [--json]\n",
         .skill => "Usage: jeeves skill show NAME (including jeeves-pi) | {show|setup|status|remove} ID/NAME | {setup|status|remove} [--project | --target PATH]\n",
         .prompt => "Usage: jeeves [--home PATH] prompt show worker-brief | ID/NAME\n",
         .help => "Usage: jeeves help\n",

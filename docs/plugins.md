@@ -1,10 +1,39 @@
-# Jeeves 2.0 local plugin contract
+# Jeeves 2.1 plugins
 
-Jeeves 2.0 implements this local plugin contract. Core works without packages, network access, or a plugin runtime. API 1 supports manual commands, text assets, and one main watcher hook. A hook is a bounded request to a package process. There is no public Zig interface.
+Core works without packages, network access, or a plugin runtime. API 1 supports manual commands, text assets, and one main watcher hook. A hook is a bounded request to a package process. There is no public Zig interface.
 
 Install only code you trust to run as your login user. A separate process limits protocol failures. It does not restrict filesystem or network access. Installation does not schedule work. Only the main operator can enable background checks for a selected home. It does not confine a hostile process that runs as the same user.
 
-## What an author ships
+## Install a portable package
+
+Run `jeeves plugin install OWNER/REPO` or use its HTTPS GitHub repository URL. Jeeves resolves the default branch to a commit, downloads that snapshot, and asks you to review the package. It does not check out a working tree or run setup scripts. A GitHub Release is not required.
+
+A portable package declares its name, version, and description in `.claude-plugin/plugin.json`. Jeeves reads `skills/NAME/SKILL.md` and keeps sibling reference files in the package. To read a skill without a connection, run `jeeves skill show ID/NAME`. Claude hooks, commands, agents, MCP servers and language servers do not run in Jeeves. Install and status output identify unsupported components.
+
+Only packages with Jeeves contributions need `.jeeves-plugin/plugin.json`. Set `api` to `2`. The sidecar accepts the command, prompt, hook, prerequisite and configuration-example declarations below. Arrays default to empty. Only commands and hooks require an executable entry. The portable manifest supplies the ID and version.
+
+## Use a marketplace
+
+A marketplace is a catalog of package sources. If a repository contains only a catalog, install prints the choices and stops. If it also contains a root package, install selects the package. To select the catalog instead, use these commands:
+
+```sh
+jeeves plugin marketplace add example/guides
+jeeves plugin list --available
+jeeves plugin install style-guide@guides
+jeeves plugin marketplace update guides
+jeeves plugin update style-guide
+jeeves plugin marketplace remove guides
+```
+
+A relative source starts with `./` and uses the catalog snapshot. An external GitHub source uses its own commit. To register a local catalog, give its directory or its `.claude-plugin/marketplace.json` file to `marketplace add`. Jeeves saves a bounded copy identified by a content digest. Refreshing or removing a catalog leaves installed packages unchanged. If an entry changes origin, update refuses the substitution. No catalog or author field makes a package official.
+
+## Choose a scope
+
+Installation defaults to the user scope. Add `--scope project` or `--scope local` to select a revision for the current checkout. Outside a Git or jj checkout, the current directory identifies the project. Jeeves stores both selections under your login, not in the checkout. Copying a checkout grants no execution or download authority.
+
+Local takes precedence over project, then user. Run `jeeves plugin status ID` to inspect the selected source and revision. Use `plugin disable ID --scope local` to mask an inherited selection without installing a second copy. Session changes do not change background work. Reload the host session after changing a selection.
+
+## Legacy API 1 packages
 
 For a working example, see [Write a plugin](plugin-authoring.md). Place `plugin.json` at the archive root. Paths in the manifest start at that root.
 
@@ -13,7 +42,7 @@ The following rules define the whole schema. Decode one UTF-8 JSON object. Rejec
 | Field | Type and rule |
 |---|---|
 | `api` | Integer `1`. Refuse every other value. The core release number and the plugin release number do not select an API. |
-| `id` | ASCII string matching `^[a-z][a-z0-9_]*$`, at most 64 bytes. Keep `_` distinct from `-`. |
+| `id` | ASCII string matching `^[a-z][a-z0-9_-]*$`, at most 64 bytes. Keep `_` distinct from `-`. |
 | `version` | String with three decimal integers separated by periods. No leading zeros except `0`. No prefix, suffix, or build metadata in API 1. Compare components numerically. |
 | `description` | One line of plain text, 1 to 240 UTF-8 bytes. |
 | `entry` | Path to one regular executable file. Commands and hooks share it. No implicit entry or executable search. |
@@ -31,15 +60,15 @@ Paths use `/` and ASCII letters, digits, `.`, `_`, and `-` in each component. Re
 
 ## Installations, receipts, and authority
 
-Use `~/.local/share/jeeves/plugins` as the registry. Under it, `<id>/<digest>/` holds the immutable extracted tree. A digest is the 64 lowercase hexadecimal digits of SHA-256 over the exact compressed archive. `.receipts/<id>.json` selects one active tree or development link. The registry belongs to the login user. Refuse writable-by-others roots, symlink components within the registry, and registry paths inside a selected project. Write directories privately and receipt files with mode 0600. Do not edit an installed tree. Stage a copy, check it, and publish it before replacing the receipt. Serialize registration changes by ID. Readers see the old or new complete receipt.
+Use `~/.local/share/jeeves/plugins` as the registry. Under it, `<id>/<digest>/` holds the immutable extracted tree. A digest identifies the archive bytes or the selected catalog subtree by SHA-256. `.receipts/<id>.json` selects one active tree or development link. The registry belongs to the login user. Refuse writable-by-others roots, symlink components within the registry, and registry paths inside a selected project. Write directories privately and receipt files with mode 0600. Do not edit an installed tree. Stage a copy, check it, and publish it before replacing the receipt. Serialize registration changes by ID. Readers see the old or new complete receipt.
 
-Use this exact receipt object for disk and for successful mutation output:
+Install, update, and uninstall return a receipt. This example shows the original API 1 fields:
 
 ```json
 {"api":1,"operation":"install","id":"spring_cleaning","version":"1.0.0","source":"unravel-team/jeeves@spring_cleaning-v1.0.0","root":"/example/registry/spring_cleaning/DIGEST","digest":"DIGEST","previous_digest":null,"generation":"GENERATION","active":true}
 ```
 
-`DIGEST` stands for the archive digest. `root` is canonical and absolute. `source` is the release locator or canonical local archive path. `operation` is `install`, `upgrade`, `link`, or `remove`. Install and link require no active receipt. Link records the canonical development directory path as source and root, with null digest. Upgrade records the old digest in `previous_digest`. An upgrade needs the same ID, a higher version and an active immutable package. Keep the same repository or canonical local archive path. To switch sources, remove the old installation first. Remove writes a tombstone with `active:false` and the old source, root, version, and digest. Only upgrade sets `previous_digest`. Subsequent installs ignore tombstones for ID availability. A failed operation preserves the prior selection.
+`DIGEST` stands for the archive digest. `root` is canonical and absolute. `source` is the release locator or canonical local archive path. `operation` is `install`, `upgrade`, `link`, or `remove`. Install and link require no active receipt. Link records the canonical development directory path as source and root, with null digest. Upgrade records the old digest in `previous_digest`. An archive upgrade needs the same ID, a higher version and an active immutable package. Even if the display version stays the same, a new Git commit requires review. Keep the same repository or canonical local archive path. To switch sources, remove the old installation first. Remove writes a tombstone with `active:false` and the old source, root, version, and digest. Only upgrade sets `previous_digest`. Subsequent installs ignore tombstones for ID availability. A failed operation preserves the prior selection.
 
 Core keeps the home switch, tick status and worker receipts under `~/.local/state/jeeves/instances/<home-key>/plugin-jobs/<id>/`. The key is the SHA-256 digest of the canonical home path. A project checkout cannot supply these files or select their location. Only the main operator can enable an installed immutable package with a declared hook. The switch records its installation generation. If the hook and effects stay the same, a same-origin upgrade keeps this value. A change of effects or reinstallation requires a fresh enable. Disabling stops future ticks, not an active job. Removal retains package trees, job receipts and private output.
 
@@ -50,8 +79,13 @@ Core keeps the home switch, tick status and worker receipts under `~/.local/stat
 ```text
 jeeves plugin install SOURCE [--sha256 HEX] [--json]
 jeeves plugin link DIR [--json]
-jeeves plugin list [--json]
-jeeves plugin info ID [--json]
+jeeves plugin list [--available] [--scope S] [--json]
+jeeves plugin status [ID] [--json]
+jeeves plugin validate PATH [--json]
+jeeves plugin update ID [--scope S]
+jeeves plugin enable ID [--scope S]
+jeeves plugin disable ID [--scope S]
+jeeves plugin uninstall ID [--scope S]
 jeeves plugin run ID VERB [ARG ...]
 jeeves plugin upgrade ID SOURCE [--sha256 HEX] [--json]
 jeeves plugin remove ID [--json]
@@ -63,7 +97,7 @@ jeeves --home PATH plugin resolve ID RUN_KEY {launched|abandoned} [--json]
 
 Run `plugin gc` to remove unused package trees and abandoned staging directories after one day. It skips locked trees and keeps the active digest and any digest in an open or unknown job receipt, across all instances. If it cannot read the receipts for a plugin, it does not delete its trees. With explicit `--home PATH`, it removes abandoned tick snapshots for that home after one day. It removes closed receipts and their job records after 30 days. It leaves plugin-owned state and unmarked directories alone. Stop any processes running an older Jeeves binary before the first cleanup: they do not hold tree locks.
 
-Official installs check the published checksum without a prompt. For third-party installs and upgrades, inspect the source, version, digest, commands, hooks and effects. Answer `y` or `yes` on the controlling terminal to continue. The default is no. JSON output does not give consent. A development link has one warning because future edits run immediately. Enable and disable return the ID and its new `enabled` value. Install, link, upgrade, and remove return the receipt. Human output names the ID, operation, version, and link or digest. `list` returns active IDs in byte order. In JSON it returns an array of the same objects as `info`:
+Official installs check the published checksum without a prompt. For third-party installs and upgrades, inspect the source, version, digest, commands, hooks and effects. Answer `y` or `yes` on the controlling terminal to continue. The default is no. JSON output does not give consent. A development link has one warning because future edits run immediately. Schedule enable and disable return the ID and the new `enabled` value. Session enable and disable report the session override. Install, link, upgrade, and remove return the receipt. Human output names the ID, operation, version, and link or digest. `list` returns active IDs in byte order. In JSON it returns an array of the same objects as `info`:
 
 ```json
 {"receipt":{},"manifest":{},"enabled":false,"problems":[],"last_tick":null}
@@ -144,7 +178,7 @@ For each launch, core records the original worker state directory, ledger tool, 
 
 A gap longer than half an extra polling interval (at most 15 minutes between observations) starts a new quiet period. If a window has an ambiguous receipt, inspect the review Bead and terminal before taking further action. Core keeps old package trees even after removal. This lets a worker finish with the extractor that it started with.
 
-For a GitHub release, Jeeves selects the latest compatible published version for one plugin ID. It prefers the platform archive over `-any.tar.gz`. If several IDs match, choose an explicit tag. For private releases, give `gh` access to the repository. Jeeves never passes its token to a plugin.
+For a binary release, specify `OWNER/REPO@ID-vVERSION` or use an official ID. Jeeves prefers the platform archive over `-any.tar.gz`. A bare repository name never selects a release. For private releases, give `gh` access to the repository. Jeeves never passes its token to a plugin.
 
 Jeeves verifies the release archive against `SHA256SUMS`. This detects corruption, not publisher compromise. For a local archive, the digest identifies the bytes, not the publisher. To compare either source against an independent digest, add `--sha256 HEX`. Only catalog releases can install the official IDs. Use `link` for local development. No installation builds or runs plugin code.
 

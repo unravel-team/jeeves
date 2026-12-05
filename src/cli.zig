@@ -104,6 +104,16 @@ fn needValue(r: *Runtime, command: Command, args: []const []const u8, n: *usize,
 }
 
 // Only management flags belong to Jeeves. A run operation owns its entire tail.
+pub fn pluginScope(r: *Runtime, args: []const []const u8) !struct { args: []const []const u8, scope: ?@import("plugin_scope.zig").Scope } {
+    if (args.len >= 3 and eql(u8, args[args.len - 2], "--scope") and !eql(u8, args[0], "run")) {
+        for ([_][]const u8{ "install", "upgrade", "update", "list", "status", "uninstall", "remove", "enable", "disable" }) |op| {
+            if (eql(u8, args[0], op)) break;
+        } else return r.usage("unsupported --scope", .{});
+        const scope = std.meta.stringToEnum(@import("plugin_scope.zig").Scope, args[args.len - 1]) orelse return r.usage("expected scope user, project or local", .{});
+        return .{ .scope = scope, .args = args[0 .. args.len - 2] };
+    }
+    return .{ .scope = null, .args = args };
+}
 fn pluginFlagEnd(args: []const []const u8) usize {
     var have_op = false;
     for (args, 0..) |arg, n| {

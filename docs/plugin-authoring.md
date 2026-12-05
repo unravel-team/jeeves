@@ -1,5 +1,17 @@
 # Write a plugin
 
+## Write a skill without an executable
+
+Create `.claude-plugin/plugin.json` at the repository root:
+
+```json
+{"name":"style-guide","version":"1.0.0","description":"Editing guidelines"}
+```
+
+Write the guide in `skills/edit/SKILL.md`. Put supporting files beside it, for example in `skills/edit/references/`. Run `jeeves plugin validate .` to inspect the package. From a GitHub repository, an operator can install the snapshot with `jeeves plugin install OWNER/REPO` and read it with `jeeves skill show style-guide/edit`. There is no release archive, sidecar, or setup script to maintain.
+
+## Write an executable package
+
 This example builds `hello`, a shell plugin with a manual command and an idle watcher hook. It needs no server, agent, or Jeeves home.
 
 ## Create the package

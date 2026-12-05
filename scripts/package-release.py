@@ -19,8 +19,13 @@ PLUGINS = ('spring_cleaning', 'session_learning')
 
 
 def check_versions(root):
+    command = ['git', '--no-optional-locks']
+    if not (root/'.git').exists():
+        git_dir = subprocess.check_output(['jj', '--ignore-working-copy', 'git', 'root'], cwd=root, text=True).strip()
+        command += ['--git-dir', git_dir, '--work-tree', str(root)]
+
     def git(*args):
-        return subprocess.check_output(['git', *args], cwd=root)
+        return subprocess.check_output([*command, *args], cwd=root)
 
     catalog = dict(re.findall(r'\.\{ "(\w+)", "(\d+\.\d+\.\d+)" \}', (root/'src/plugin_release.zig').read_text()))
     for plugin in PLUGINS:

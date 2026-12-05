@@ -158,6 +158,7 @@ fn human(out: *std.Io.Writer, x: Info) !void {
     try out.print("{s} {s} {s}\n", .{ x.receipt.id, x.receipt.version, if (x.problems.len != 0) "unavailable" else if (x.receipt.digest == null) "linked" else if (x.enabled) "enabled" else "installed" });
     try out.print("  scope: {s}; source: {f}; commit: {s}; session: {s}; background schedule: {s}. Reload the host session after changes.\n", .{ @tagName(x.receipt.scope), std.json.fmt(x.receipt.source, .{ .escape_unicode = true }), x.receipt.commit orelse "-", if (x.receipt.session_enabled) "enabled" else "disabled", if (x.enabled) "enabled" else "disabled" });
     if (x.manifest) |v| for (m.list(v, "unsupported")) |item| try out.print("  unsupported: {f}\n", .{std.json.fmt(item, .{})});
+    if (x.receipt.session_scope) |scope| try out.print("  session override: {s}\n", .{@tagName(scope)});
     if (x.last_tick) |last_| {
         try out.print("  last_tick: {s} at {s}", .{ @tagName(last_.status), last_.observed_at });
         if (last_.reason) |why| try out.print(" ({s})", .{why});
@@ -322,12 +323,12 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
         defer s.close();
         const lock = try s.lock(a[1]);
         defer lock.close(r.io);
+        var rc = try s.atOrBelow(a[1], scope);
         try s.select(scope, true);
-        var rc = if (try s.get(a[1])) |own| if (own.active) own else try s.effective(a[1]) else try s.effective(a[1]);
-        try s.select(scope, true);
-        rc.scope = scope;
-        rc.session_enabled = eq(op, "enable");
-        try s.save(rc);
+        const enabled = eq(op, "enable");
+        try s.setMask(rc.id, enabled);
+        rc.session_enabled = enabled;
+        rc.session_scope = scope;
         if (machine) return emit(out, rc);
         return out.print("{s}: session {s}d; reload the host session\n", .{ rc.id, op });
     }
@@ -390,6 +391,11 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
             s.select(layer, false) catch |err| if (err == error.FileNotFound) continue else return err;
             for (try listing(s)) |row| if (!(try seen.getOrPut(row.receipt.id)).found_existing) try rows.append(r.a, row);
         }
+        for (rows.items) |*row| {
+            const selected = try s.atOrBelow(row.receipt.id, if (scoped) scope else .local);
+            row.receipt.session_enabled = selected.session_enabled;
+            row.receipt.session_scope = selected.session_scope;
+        }
         std.mem.sort(Info, rows.items, {}, less);
         if (machine) return emit(out, rows.items);
         for (rows.items) |x| try human(out, x);
@@ -399,17 +405,25 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
         try s.select(scope, false);
         const lock = try s.lock(a[1]);
         defer lock.close(r.io);
-        var rc = try s.active(a[1]);
+        const own = try s.get(a[1]);
+        if (own == null or !own.?.active) {
+            if (try s.mask(a[1]) == null) return r.fail("no installation or session override at this scope", .{});
+            try s.setMask(a[1], null);
+            return emit(out, .{ .id = a[1], .removed_session_override = scope });
+        }
+        var rc = own.?;
         rc.operation = .remove;
         rc.active = false;
         rc.previous_digest = null;
-        try @import("skill_install.zig").removePluginLoaders(r, rc.id);
+        if (!try s.anotherSelection(rc.id)) try @import("skill_install.zig").removePluginLoaders(r, rc.id);
+        try s.setMask(rc.id, null);
         try s.save(rc);
         return mutation(out, rc, machine);
     }
     const rc = if (scoped) blk: {
         try s.select(scope, false);
-        break :blk try s.active(a[1]);
+        _ = try s.active(a[1]);
+        break :blk try s.atOrBelow(a[1], scope);
     } else try s.effective(a[1]);
     if (is_run and !rc.session_enabled) return r.fail("plugin disabled for this session", .{});
     if (is_run) return execute(s, home, rc, a[2..], out);

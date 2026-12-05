@@ -696,7 +696,8 @@ esac
         self.assertEqual((second,'project'),(status()['commit'],status()['scope']))
         self.call('plugin','disable',self.id,'--scope','local')
         self.assertFalse(status()['session_enabled'])
-        self.assertEqual('local',status()['scope'])
+        self.assertEqual(('local','project'),(status()['session_scope'],status()['scope']))
+        self.assertEqual([],json.loads(self.call('plugin','list','--scope','local','--json')))
         self.call('plugin','uninstall',self.id,'--scope','local')
         self.assertTrue(status()['session_enabled'])
         stale = time.time() - 40*86400

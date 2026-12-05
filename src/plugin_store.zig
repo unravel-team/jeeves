@@ -9,7 +9,7 @@ pub fn directoryFile(d: Dir) std.Io.File {
     return .{ .handle = d.handle, .flags = .{ .nonblocking = false } };
 }
 pub const Scope = @import("plugin_scope.zig").Scope;
-pub const Receipt = struct { api: u8 = 1, operation: enum { install, upgrade, link, remove }, id: []const u8, version: []const u8, source: []const u8, commit: ?[]const u8 = null, root: []const u8, digest: ?[]const u8 = null, previous_digest: ?[]const u8 = null, generation: ?[]const u8 = null, active: bool = true, marketplace: ?[]const u8 = null, catalog_defaults: ?m.Defaults = null, catalog_origin: ?[]const u8 = null, catalog_revision: ?[]const u8 = null, subdir: []const u8 = "", scope: Scope = .user, session_enabled: bool = true };
+pub const Receipt = struct { api: u8 = 1, operation: enum { install, upgrade, link, remove }, id: []const u8, version: []const u8, source: []const u8, commit: ?[]const u8 = null, root: []const u8, digest: ?[]const u8 = null, previous_digest: ?[]const u8 = null, generation: ?[]const u8 = null, active: bool = true, marketplace: ?[]const u8 = null, catalog_defaults: ?m.Defaults = null, catalog_origin: ?[]const u8 = null, catalog_revision: ?[]const u8 = null, subdir: []const u8 = "", scope: Scope = .user, session_scope: ?Scope = null, session_enabled: bool = true };
 pub fn within(child: []const u8, parent: []const u8) bool {
     return @import("vcs.zig").contained(parent, child);
 }
@@ -73,11 +73,58 @@ pub const Store = struct {
         s.receipts = dir;
     }
     pub fn effective(s: *Store, id: []const u8) !Receipt {
+        return s.atOrBelow(id, .local);
+    }
+    pub fn atOrBelow(s: *Store, id: []const u8, top: Scope) !Receipt {
+        var override: ?bool = null;
+        var layer: ?Scope = null;
         for (@import("plugin_scope.zig").precedence) |scope| {
+            if (@backingInt(scope) > @backingInt(top)) continue;
             s.select(scope, false) catch |err| if (err == error.FileNotFound) continue else return err;
-            if (try s.get(id)) |rc| if (rc.active) return rc;
+            if (override == null) {
+                override = try s.mask(id);
+                if (override != null) layer = scope;
+            }
+            if (try s.get(id)) |found| if (found.active) {
+                var rc = found;
+                rc.session_scope = layer;
+                rc.session_enabled = override orelse rc.session_enabled;
+                return rc;
+            };
         }
         return s.r.fail("plugin {s} is not active", .{id});
+    }
+    pub fn mask(s: Store, id: []const u8) !?bool {
+        const file = try s.key(id, ".mask");
+        const bytes = s.receipts.readFileAlloc(s.r.io, file, s.r.a, .limited(8)) catch |err| if (err == error.FileNotFound) return null else return err;
+        if (eq(bytes, "true")) return true;
+        if (eq(bytes, "false")) return false;
+        return error.InvalidSessionMask;
+    }
+    pub fn setMask(s: Store, id: []const u8, value: ?bool) !void {
+        const k = try s.key(id, ".mask");
+        if (value) |enabled| {
+            var file = try s.receipts.createFileAtomic(s.r.io, k, .{ .replace = true, .permissions = .fromMode(0o600) });
+            defer file.deinit(s.r.io);
+            try file.file.writeStreamingAll(s.r.io, if (enabled) "true" else "false");
+            try file.replace(s.r.io);
+        } else s.receipts.deleteFile(s.r.io, k) catch |err| if (err != error.FileNotFound) return err;
+    }
+    pub fn anotherSelection(s: Store, id: []const u8) !bool {
+        var copy = s;
+        if (s.scope != .user) {
+            copy.receipts = s.global;
+            if (try copy.get(id)) |rc| if (rc.active) return true;
+        }
+        var it = s.global.iterate();
+        while (try it.next(s.r.io)) |item| {
+            if (!std.mem.startsWith(u8, item.name, ".local-") and !std.mem.startsWith(u8, item.name, ".project-")) continue;
+            if (s.scope != .user and eq(item.name, try @import("plugin_scope.zig").key(s.r, s.scope))) continue;
+            copy.receipts = try sub(s.r, s.global, item.name, false);
+            defer copy.receipts.close(s.r.io);
+            if (try copy.get(id)) |rc| if (rc.active) return true;
+        }
+        return false;
     }
     fn key(s: Store, id: []const u8, suffix: []const u8) ![]const u8 {
         if (!m.name(id, true)) return s.r.usage("invalid plugin ID", .{});

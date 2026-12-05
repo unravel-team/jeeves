@@ -358,7 +358,7 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
         if (rc.digest == null) return r.fail("cannot update a development link", .{});
         const selection = if (rc.marketplace) |name| try markets.resolve(r, home, rc.id, name) else null;
         if (selection) |sel| if (!eq(sel.entry.repo orelse sel.catalog.origin, rc.source) or !eq(sel.catalog.origin, rc.catalog_origin orelse "") or !eq(sel.entry.subdir, rc.subdir)) return r.fail("catalog entry changed origin; uninstall and review a new installation instead", .{});
-        const next = try @import("plugin_archive.zig").register(r, home, rc.source, null, rc.id, scope, selection);
+        const next = try @import("plugin_archive.zig").register(r, home, if (rc.marketplace == null and @import("plugin_release.zig").parse(rc.source) != null) @import("plugin_release.zig").official(rc.id) orelse rc.source else rc.source, null, rc.id, scope, selection, true);
         return mutation(out, next, machine);
     }
     if (eq(op, "install") or eq(op, "upgrade")) {
@@ -367,7 +367,7 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
         if ((a.len != n and (a.len != n + 2 or !eq(a[n], "--sha256"))) or (up and !m.name(a[1], true))) return r.usage("expected install SOURCE or upgrade ID SOURCE [--sha256 HEX]", .{});
         const src = a[n - 1];
         const selection = if (std.mem.indexOfScalar(u8, src, '@')) |at| if (m.name(src[0..at], true) and m.name(src[at + 1 ..], true)) try markets.resolve(r, home, src[0..at], src[at + 1 ..]) else null else null;
-        const rc = try @import("plugin_archive.zig").register(r, home, src, if (a.len > n) a[n + 1] else null, if (up) a[1] else null, scope, selection);
+        const rc = try @import("plugin_archive.zig").register(r, home, src, if (a.len > n) a[n + 1] else null, if (up) a[1] else null, scope, selection, false);
         return mutation(out, rc, machine);
     }
     const is_list = (eq(op, "list") or eq(op, "status")) and a.len == 1;

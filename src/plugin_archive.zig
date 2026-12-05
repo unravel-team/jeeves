@@ -237,7 +237,7 @@ fn sameOrigin(old: store.Receipt, src: []const u8, selection: ?markets.Selection
     if (selection) |sel| return eq(old.marketplace orelse "", sel.catalog.name) and eq(old.catalog_origin orelse "", sel.catalog.origin) and eq(old.subdir, sel.entry.subdir);
     return old.marketplace == null;
 }
-pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const u8, upgrade: ?[]const u8, scope: store.Scope, selection: ?markets.Selection) !store.Receipt {
+pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const u8, upgrade: ?[]const u8, scope: store.Scope, selection: ?markets.Selection, update: bool) !store.Receipt {
     if (expected) |pin| if (!store.digest(pin)) return r.usage("--sha256 requires 64 lowercase hexadecimal digits", .{});
     const source = if (selection) |sel| sel.entry.repo orelse sel.catalog.origin else releases.official(input) orelse input;
     const rel = if (selection == null) releases.parse(source) else null;
@@ -314,6 +314,7 @@ pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const 
         if (rel == null and !sameOrigin(old.?, src, selection)) return r.fail("upgrade source differs from installed origin", .{});
         const prior = releases.parse(old.?.source);
         if (if (rel) |next| prior == null or !eq(prior.?.repo, next.repo) else !eq(src, old.?.source)) return r.fail("upgrade source differs from installed origin", .{});
+        if (update and commit == null and eq(pin, old.?.digest.?) and eq(src, old.?.source)) return old.?;
         if (commit) |sha| {
             if (old.?.commit == null) return error.UpgradeIdentityMismatch;
             if (eq(sha, old.?.commit.?)) return old.?;

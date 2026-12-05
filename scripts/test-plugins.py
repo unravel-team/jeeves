@@ -595,6 +595,25 @@ cat "$HOME/result"
         self.assertEqual(b'Read references/note.md',self.call('skill','show','sample-guide/guide'))
         self.assertIn(b'.mcp.json',self.call('plugin','status','sample-guide'))
 
+    def test_portable_sidecar_commands(self):
+        shared=self.pkg/'.claude-plugin/plugin.json'
+        shared.parent.mkdir()
+        shared.write_text(json.dumps(dict(name='sample-inventory',version='1.0.0',description='Manual inventory')))
+        side=self.pkg/'.jeeves-plugin/plugin.json'
+        side.parent.mkdir()
+        original=json.loads(self.manifest.read_text())
+        self.manifest.unlink()
+        api=dict(api=2,commands=original['commands'])
+        side.write_text(json.dumps(api))
+        self.assertIn(b'entry',self.call('plugin','validate',self.pkg,code=1))
+        api['entry']=original['entry']
+        side.write_text(json.dumps(dict(api,name='sample_inventory')))
+        self.assertIn(b'conflicting names',self.call('plugin','validate',self.pkg,code=1))
+        side.write_text(json.dumps(api))
+        self.entry.write_text('#!/bin/sh\nprintf "%s:%s" "$JEEVES_PLUGIN_ID" "$JEEVES_PLUGIN_API"\n')
+        self.approve('plugin','link',self.pkg)
+        self.assertEqual(b'sample-inventory:2',self.call('plugin','run','sample-inventory','inventory'))
+
     def test_install_tar_directory_contents(self):
         archive = self.home / 'package.tar.gz'
         subprocess.run(['tar', '-czf', archive, '-C', self.pkg, '.'], check=True)
@@ -772,6 +791,7 @@ esac
         asset = github_release(self.home, self.env, repo, tag, archive, platform="any")
         rc = json.loads(self.approve('plugin', 'install', f'{repo}@{tag}', '--json'))
         self.assertEqual((f'{repo}@{tag}', digest), (rc['source'], rc['digest']))
+        self.assertEqual(rc,json.loads(self.call('plugin','update',self.id,'--json')))
         asset.write_bytes(b'damaged')
         self.assertIn(b'SHA256SUMS', self.call('plugin', 'upgrade', self.id, rc['source'], code=1))
         self.assertEqual(rc, json.loads(self.call('plugin', 'info', self.id, '--json'))['receipt'])

@@ -15,6 +15,9 @@ pub fn parse(r: *R, bytes: []const u8, origin: []const u8, revision: []const u8)
     const v = try r.json(m.V, bytes);
     if (!m.fields(v, &.{ "name", "owner", "plugins" }, &.{ "description", "version", "metadata", "$schema" })) return error.UnsupportedMarketplaceField;
     if (v.object.get("name").? != .string or !m.name(m.str(v, "name"), true) or v.object.get("owner").? != .object or v.object.get("plugins").? != .array) return error.InvalidMarketplace;
+    if (v.object.get("metadata")) |meta| {
+        if (!m.fields(meta, &.{}, &.{ "description", "version" })) return error.UnsupportedMarketplaceMetadata;
+    }
     const owner = v.object.get("owner").?;
     if (!m.fields(owner, &.{"name"}, &.{ "email", "url" }) or owner.object.get("name").? != .string) return error.InvalidMarketplaceOwner;
     var entries: std.ArrayList(Entry) = .empty;
@@ -36,8 +39,8 @@ pub fn parse(r: *R, bytes: []const u8, origin: []const u8, revision: []const u8)
         }
         for (entries.items) |e| if (m.eq(e.name, entry.name)) return error.DuplicateCatalogEntry;
         const src = p.object.get("source").?;
-        if (src == .string and std.mem.startsWith(u8, src.string, "./")) {
-            entry.subdir = src.string[2..];
+        if (src == .string and (m.eq(src.string, ".") or std.mem.startsWith(u8, src.string, "./"))) {
+            entry.subdir = if (src.string.len == 1) "" else src.string[2..];
             if (entry.subdir.len != 0 and !m.path(entry.subdir)) return error.InvalidCatalogPath;
         } else {
             const locator = if (src == .string) src.string else blk: {

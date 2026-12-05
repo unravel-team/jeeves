@@ -12,11 +12,19 @@ pub fn repository(input: []const u8) ?[]const u8 {
     return repo;
 }
 pub fn api(r: *R, repo: []const u8, endpoint: []const u8, limit: usize) ![]const u8 {
-    const url = try std.fmt.allocPrint(r.a, "repos/{s}/{s}", .{ repo, endpoint });
+    const url = if (endpoint.len == 0) try std.mem.concat(r.a, u8, &.{ "repos/", repo }) else try std.fmt.allocPrint(r.a, "repos/{s}/{s}", .{ repo, endpoint });
     return release.fetch(r, try std.mem.concat(r.a, u8, &.{ "https://api.github.com/", url }), &.{ "api", "--hostname", "github.com", url }, limit);
 }
-pub fn commit(r: *R, repo: []const u8) ![]const u8 {
-    const info = try std.json.parseFromSliceLeaky(struct { sha: []const u8 }, r.a, try api(r, repo, "commits/HEAD", 1024 * 1024), .{ .ignore_unknown_fields = true });
+pub fn defaultBranch(r: *R, repo: []const u8) ![]const u8 {
+    const info = try std.json.parseFromSliceLeaky(struct { default_branch: []const u8 }, r.a, try api(r, repo, "", m.limit), .{ .ignore_unknown_fields = true });
+    return info.default_branch;
+}
+pub fn commit(r: *R, repo: []const u8, branch: []const u8) ![]const u8 {
+    if (branch.len == 0 or branch.len > 1024 or m.eq(branch, ".") or m.eq(branch, "..")) return error.InvalidGitBranch;
+    var path: std.Io.Writer.Allocating = .init(r.a);
+    try path.writer.writeAll("commits/");
+    try (std.Uri.Component{ .raw = branch }).formatEscaped(&path.writer);
+    const info = try std.json.parseFromSliceLeaky(struct { sha: []const u8 }, r.a, try api(r, repo, path.written(), 1024 * 1024), .{ .ignore_unknown_fields = true });
     if (!validCommit(info.sha)) return error.InvalidGitCommit;
     return info.sha;
 }

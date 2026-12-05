@@ -7,7 +7,7 @@ const store = @import("plugin_store.zig");
 const archive = @import("plugin_archive.zig");
 const sources = @import("plugin_source.zig");
 const Dir = std.Io.Dir;
-pub const Catalog = struct { name: []const u8, origin: []const u8, revision: []const u8, plugins: []const Entry };
+pub const Catalog = struct { name: []const u8, origin: []const u8, revision: []const u8, tracking_ref: ?[]const u8 = null, plugins: []const Entry };
 pub const Entry = struct { name: []const u8, repo: ?[]const u8 = null, subdir: []const u8 = "", defaults: m.Defaults };
 pub const Selection = struct { catalog: Catalog, entry: Entry };
 pub fn parse(r: *R, bytes: []const u8, origin: []const u8, revision: []const u8) !Catalog {
@@ -116,8 +116,8 @@ pub fn run(r: *R, home: ?[]const u8, a: []const []const u8, out: *std.Io.Writer,
         if (machine) return out.print("{f}\n", .{std.json.fmt(.{ .removed = a[1], .installed_preserved = true }, .{})});
         return out.print("Removed {s}. Installed trees remain usable; restore this marketplace to update them.\n", .{a[1]});
     }
-    const origin = if (add) a[1] else (try get(s, dir, a[1])).origin;
-    const cat = try archive.catalog(s, origin);
+    const prev = if (add) null else try get(s, dir, a[1]);
+    const cat = try archive.catalog(s, if (prev) |c| c.origin else a[1], if (prev) |c| c.tracking_ref else null);
     if (!add and !m.eq(cat.name, a[1])) return error.MarketplaceIdentityChanged;
     var f = try dir.createFileAtomic(r.io, try key(r, cat.name), .{ .replace = !add, .permissions = .fromMode(0o600) });
     defer f.deinit(r.io);

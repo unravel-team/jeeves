@@ -613,8 +613,9 @@ cat "$HOME/result"
 set -eu
 [ "$1 $2 $3" = "api --hostname github.com" ]
 case "$4" in
-  repos/example/*/commits/HEAD) exec cat "$HOME/${4%/commits/HEAD}/head.json";;
+  repos/example/*/commits/trunk) exec cat "$HOME/${4%/commits/trunk}/head.json";;
   repos/example/*/tarball/*) exec cat "$HOME/$4";;
+  repos/example/*) exec cat "$HOME/$4/repo.json";;
   *) exit 1;;
 esac
 ''')
@@ -626,6 +627,7 @@ esac
             sha = git('rev-parse', 'HEAD')
             transport = self.home / 'repos/example' / root.name
             (transport / 'tarball').mkdir(parents=True, exist_ok=True)
+            (transport / 'repo.json').write_text(json.dumps(dict(default_branch='trunk')))
             (transport / 'head.json').write_text(json.dumps(dict(sha=sha)))
             git('archive', '--prefix=repo-snapshot/', '--format=tar.gz',
                 '-o', str(transport / 'tarball' / sha), sha)
@@ -640,6 +642,8 @@ esac
         self.assertEqual(first,old['commit'])
         (self.pkg/'notes.md').write_text('changed')
         second = publish()
+        (self.home/'repos/example/fixture/repo.json').write_text(json.dumps(dict(default_branch='changed-default')))
+        self.assertEqual('trunk',old['tracking_ref'])
         update = ('plugin','update',self.id)
         self.assertIn(b'controlling terminal',self.call(*update, code=1))
         self.approve(*update,answer=b'no\n',code=1)

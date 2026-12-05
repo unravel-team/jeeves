@@ -185,14 +185,15 @@ fn remoteNodes(r: *R, repo: []const u8, sha: []const u8) !Nodes {
     if (!sources.validCommit(sha)) return error.InvalidGitCommit;
     return contents(r, try sources.api(r, repo, try std.mem.concat(r.a, u8, &.{ "tarball/", sha }), compressed), true);
 }
-pub fn catalog(s: store.Store, src: []const u8) !markets.Catalog {
+pub fn catalog(s: store.Store, src: []const u8, tracking: ?[]const u8) !markets.Catalog {
     const r = s.r;
     const repo = sources.repository(src);
     var origin = repo orelse try r.realPath(src);
     var nodes: Nodes = .empty;
     var revision: []const u8 = undefined;
+    const branch = if (repo) |name| tracking orelse try sources.defaultBranch(r, name) else null;
     if (repo) |name| {
-        revision = try sources.commit(r, name);
+        revision = try sources.commit(r, name, branch.?);
         nodes = try remoteNodes(r, name, revision);
     } else {
         if (std.mem.endsWith(u8, origin, "/.claude-plugin/marketplace.json")) origin = std.fs.path.dirname(std.fs.path.dirname(origin).?).?;
@@ -203,7 +204,8 @@ pub fn catalog(s: store.Store, src: []const u8) !markets.Catalog {
         try localNodes(r, dir, "", &nodes, &total);
         revision = try treePin(r, nodes);
     }
-    const cat = try markets.parse(r, (nodes.get(".claude-plugin/marketplace.json") orelse return error.MissingMarketplaceManifest).data, origin, revision);
+    var cat = try markets.parse(r, (nodes.get(".claude-plugin/marketplace.json") orelse return error.MissingMarketplaceManifest).data, origin, revision);
+    cat.tracking_ref = branch;
     if (repo == null) {
         var cache = try store.sub(r, s.dir, ".catalog-trees", true);
         defer cache.close(r.io);
@@ -241,10 +243,13 @@ pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const 
     const rel = if (selection == null) releases.parse(source) else null;
     const repo = if (rel == null) sources.repository(source) else null;
     const src = repo orelse if (rel != null or selection != null) source else try r.realPath(source);
-    const commit = if (repo) |name| if (selection != null and selection.?.entry.repo == null) selection.?.catalog.revision else try sources.commit(r, name) else null;
     var s = try store.Store.open(r, home, true);
     defer s.close();
     try s.select(scope, true);
+    const prior_ref = if (upgrade) |id| (try s.active(id)).tracking_ref else null;
+    const relative = selection != null and selection.?.entry.repo == null;
+    const branch = if (repo) |name| if (relative) selection.?.catalog.tracking_ref else prior_ref orelse try sources.defaultBranch(r, name) else null;
+    const commit = if (repo) |name| if (relative) selection.?.catalog.revision else try sources.commit(r, name, branch.?) else null;
     if (upgrade) |id| if (commit) |sha| {
         const lock = try s.lock(id);
         defer lock.close(r.io);
@@ -337,7 +342,7 @@ pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const 
         .subdir = if (selection) |sel| sel.entry.subdir else "",
         .scope = scope,
         .commit = commit,
-        .tracking_ref = if (repo != null) "HEAD" else null,
+        .tracking_ref = branch,
         .unsupported = try m.unsupportedNames(r, v),
         .generation = generation,
         .id = id,

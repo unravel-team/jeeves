@@ -584,6 +584,12 @@ cat "$HOME/result"
         archive = self.home / 'portable.tar.gz'
         subprocess.run(['tar','-czf', archive, '-C', root, '.'],check=True)
         rc = json.loads(self.approve('plugin','install',archive,'--json'))
+        self.assertEqual(['.mcp.json'],rc['unsupported'])
+        publish=self.snapshot_repo(root)
+        sha=publish()
+        snapshot=json.loads(self.approve('plugin','install','example/portable','--scope','project','--json'))
+        self.assertEqual(sha,snapshot['commit'])
+        self.assertEqual('Offline reference',(Path(snapshot['root'])/'skills/guide/references/note.md').read_text())
         shutil.rmtree(root)
         self.assertEqual('Offline reference',(Path(rc['root'])/'skills/guide/references/note.md').read_text())
         self.assertEqual(b'Read references/note.md',self.call('skill','show','sample-guide/guide'))
@@ -640,6 +646,7 @@ esac
         self.assertEqual(old,json.loads(self.call('plugin','status',self.id,'--json'))['receipt'])
         new = json.loads(self.approve(*update,'--json'))
         self.assertEqual((second,old['version']),(new['commit'],new['version']))
+        (self.home/'repos/example/fixture/tarball'/second).unlink()
         self.assertEqual(new,json.loads(self.call(*update,'--json')))
 
     def test_snapshot_rejects_unsafe_members_before_consent(self):
@@ -735,6 +742,11 @@ esac
         def status():
             return json.loads(self.call('plugin','status',self.id,'--json'))['receipt']
         self.assertEqual((second,'project'),(status()['commit'],status()['scope']))
+        (self.pkg/'notes.md').write_text('another project revision')
+        third=publish()
+        project=json.loads(self.approve('plugin','update',self.id,'--scope','project','--json'))
+        self.assertEqual(third,project['commit'])
+        self.assertEqual(first,json.loads(self.call('plugin','status',self.id,'--scope','user','--json'))['receipt']['commit'])
         self.call('plugin','disable',self.id,'--scope','local')
         self.assertFalse(status()['session_enabled'])
         self.assertEqual(('local','project'),(status()['session_scope'],status()['scope']))

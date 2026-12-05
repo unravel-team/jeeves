@@ -55,6 +55,12 @@ pub fn fields(v: V, required: []const []const u8, optional: []const []const u8) 
 pub fn str(v: V, k: []const u8) []const u8 {
     return v.object.get(k).?.string;
 }
+pub fn unsupportedNames(r: *R, v: V) ![]const []const u8 {
+    const values = list(v, "unsupported");
+    const names = try r.a.alloc([]const u8, values.len);
+    for (values, names) |value, *n| n.* = value.string;
+    return names;
+}
 pub fn list(v: V, k: []const u8) []const V {
     return if (v.object.get(k)) |x| x.array.items else &.{};
 }

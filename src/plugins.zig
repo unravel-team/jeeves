@@ -54,6 +54,10 @@ pub fn confirmPackage(r: *R, rc: Rc, v: m.V, files: ?usize) !void {
         .previous_digest = rc.previous_digest,
         .entry = v.object.get("entry"),
         .skills = m.list(v, "skills"),
+        .prompts = m.list(v, "prompts"),
+        .marketplace = rc.marketplace,
+        .catalog_revision = rc.catalog_revision,
+        .subdir = rc.subdir,
         .unsupported = m.list(v, "unsupported"),
         .commands = m.list(v, "commands"),
         .hooks_and_effects = m.list(v, "hooks"),
@@ -337,7 +341,7 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
         var dir = try Dir.cwd().openDir(r.io, root, .{ .follow_symlinks = false });
         defer dir.close(r.io);
         const v = try m.load(r, dir);
-        const rc = Rc{ .operation = .link, .id = m.str(v, "id"), .version = m.str(v, "version"), .source = root, .root = root };
+        const rc = Rc{ .operation = .link, .id = m.str(v, "id"), .version = m.str(v, "version"), .source = root, .root = root, .unsupported = try m.unsupportedNames(r, v) };
         var s = try Store.open(r, home, true);
         defer s.close();
         const lock = try s.lock(rc.id);
@@ -512,5 +516,6 @@ fn setEnabled(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.W
 }
 fn mutation(out: *std.Io.Writer, rc: Rc, machine: bool) !void {
     if (machine) return emit(out, rc);
+    for (rc.unsupported) |component| try out.print("unsupported: {f}\n", .{std.json.fmt(component, .{ .escape_unicode = true })});
     try out.print("{s} {s} {s} {f} {s}\n", .{ rc.id, @tagName(rc.operation), rc.version, std.json.fmt(rc.source, .{ .escape_unicode = true }), rc.digest orelse "linked" });
 }

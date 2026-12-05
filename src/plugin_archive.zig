@@ -230,15 +230,27 @@ fn subtree(r: *R, nodes: Nodes, dir: []const u8) !Nodes {
     };
     return result;
 }
+fn sameOrigin(old: store.Receipt, src: []const u8, selection: ?markets.Selection) bool {
+    if (!eq(old.source, src)) return false;
+    if (selection) |sel| return eq(old.marketplace orelse "", sel.catalog.name) and eq(old.catalog_origin orelse "", sel.catalog.origin) and eq(old.subdir, sel.entry.subdir);
+    return old.marketplace == null;
+}
 pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const u8, upgrade: ?[]const u8, scope: store.Scope, selection: ?markets.Selection) !store.Receipt {
     if (expected) |pin| if (!store.digest(pin)) return r.usage("--sha256 requires 64 lowercase hexadecimal digits", .{});
     const source = if (selection) |sel| sel.entry.repo orelse sel.catalog.origin else releases.official(input) orelse input;
     const rel = if (selection == null) releases.parse(source) else null;
     const repo = if (rel == null) sources.repository(source) else null;
-    const src = repo orelse if (rel != null) source else try r.realPath(source);
+    const src = repo orelse if (rel != null or selection != null) source else try r.realPath(source);
     const commit = if (repo) |name| if (selection != null and selection.?.entry.repo == null) selection.?.catalog.revision else try sources.commit(r, name) else null;
     var s = try store.Store.open(r, home, true);
     defer s.close();
+    try s.select(scope, true);
+    if (upgrade) |id| if (commit) |sha| {
+        const lock = try s.lock(id);
+        defer lock.close(r.io);
+        const old = try s.active(id);
+        if (expected == null and old.commit != null and eq(old.commit.?, sha) and sameOrigin(old, src, selection)) return old;
+    };
     var nodes: Nodes = .empty;
     var pin: []const u8 = undefined;
     if (selection != null and repo == null) {
@@ -269,7 +281,6 @@ pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const 
         }
         return error.MissingManifest;
     }
-    try s.select(scope, true);
     var random: [16]u8 = undefined;
     try r.io.randomSecure(&random);
     const stage = try std.fmt.allocPrint(r.a, ".stage-{x}", .{&random});
@@ -295,6 +306,7 @@ pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const 
     if (upgrade != null) {
         if (old == null or !old.?.active) return r.fail("no active installation to upgrade", .{});
         if (old.?.digest == null) return r.fail("cannot upgrade a development link", .{});
+        if (rel == null and !sameOrigin(old.?, src, selection)) return r.fail("upgrade source differs from installed origin", .{});
         const prior = releases.parse(old.?.source);
         if (if (rel) |next| prior == null or !eq(prior.?.repo, next.repo) else !eq(src, old.?.source)) return r.fail("upgrade source differs from installed origin", .{});
         if (commit) |sha| {
@@ -317,7 +329,25 @@ pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const 
         if (hooks.len == old_hooks.len and (hooks.len == 0 or m.list(hooks[0], "effects").len == m.list(old_hooks[0], "effects").len))
             generation = try r.a.dupe(u8, old.?.generation.?);
     }
-    const rc = store.Receipt{ .catalog_defaults = defaults, .marketplace = if (selection) |sel| sel.catalog.name else null, .catalog_origin = if (selection) |sel| sel.catalog.origin else null, .catalog_revision = if (selection) |sel| sel.catalog.revision else null, .subdir = if (selection) |sel| sel.entry.subdir else "", .scope = scope, .commit = commit, .generation = generation, .id = id, .operation = if (upgrade != null) .upgrade else .install, .version = version, .source = src, .root = try r.path(&.{ s.root, id, pin }), .digest = pin, .previous_digest = previous, .session_enabled = if (upgrade != null) old.?.session_enabled else true };
+    const rc = store.Receipt{
+        .catalog_defaults = defaults,
+        .marketplace = if (selection) |sel| sel.catalog.name else null,
+        .catalog_origin = if (selection) |sel| sel.catalog.origin else null,
+        .catalog_revision = if (selection) |sel| sel.catalog.revision else null,
+        .subdir = if (selection) |sel| sel.entry.subdir else "",
+        .scope = scope,
+        .commit = commit,
+        .tracking_ref = if (repo != null) "HEAD" else null,
+        .unsupported = try m.unsupportedNames(r, v),
+        .generation = generation,
+        .id = id,
+        .operation = if (upgrade != null) .upgrade else .install,
+        .version = version,
+        .source = src,
+        .root = try r.path(&.{ s.root, id, pin }),
+        .digest = pin,
+        .previous_digest = previous,
+    };
     if (official == null) try @import("plugins.zig").confirmPackage(r, rc, v, nodes.count());
     var parent = try store.sub(r, s.dir, id, true);
     defer parent.close(r.io);

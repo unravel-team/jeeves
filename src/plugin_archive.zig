@@ -133,17 +133,25 @@ pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const 
     const pin = try r.a.dupe(u8, &@import("skills.zig").hash(bytes));
     if (expected) |wanted| if (!eq(wanted, pin)) return error.ArchivePinMismatch;
     const nodes = try contents(r, bytes);
-    const header = nodes.get("plugin.json") orelse return error.MissingManifest;
-    if (!eq(header.path, "plugin.json") or header.directory) return error.MissingManifest;
-    const v = try m.parse(r, header.data);
+    if (!nodes.contains("plugin.json") and !nodes.contains(".claude-plugin/plugin.json")) return error.MissingManifest;
+    var s = try store.Store.open(r, home, true);
+    defer s.close();
+    var random: [16]u8 = undefined;
+    try r.io.randomSecure(&random);
+    const stage = try std.fmt.allocPrint(r.a, ".stage-{x}", .{&random});
+    try s.dir.createDir(r.io, stage, .fromMode(0o700));
+    defer s.dir.deleteTree(r.io, stage) catch {};
+    var d = try store.sub(r, s.dir, stage, false);
+    defer d.close(r.io);
+    try store.directoryFile(d).lock(r.io, .exclusive);
+    try writeTree(r, d, nodes);
+    const v = try m.load(r, d);
     const id = m.str(v, "id");
     const version = m.str(v, "version");
     if (rel) |release_info| if (!eq(id, release_info.id) or !eq(version, release_info.version)) return error.ReleaseIdentityMismatch;
     const official = releases.official(id);
     if (official) |locator| if (!eq(src, locator)) return r.fail("plugin ID {s} is reserved for {s}", .{ id, locator });
     if (upgrade) |wanted| if (!eq(id, wanted)) return error.UpgradeIdentityMismatch;
-    var s = try store.Store.open(r, home, true);
-    defer s.close();
     const lock = try s.lock(id);
     defer lock.close(r.io);
     const old = try s.get(id);
@@ -156,16 +164,6 @@ pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const 
         if (!m.newer(version, old.?.version)) return r.fail("version {s} must be higher than installed version {s}", .{ version, old.?.version });
         previous = old.?.digest;
     } else if (old != null and old.?.active) return error.PluginAlreadyActive;
-    var random: [16]u8 = undefined;
-    try r.io.randomSecure(&random);
-    const stage = try std.fmt.allocPrint(r.a, ".stage-{x}", .{&random});
-    try s.dir.createDir(r.io, stage, .fromMode(0o700));
-    defer s.dir.deleteTree(r.io, stage) catch {};
-    var d = try store.sub(r, s.dir, stage, false);
-    defer d.close(r.io);
-    try store.directoryFile(d).lock(r.io, .exclusive);
-    try writeTree(r, d, nodes);
-    _ = try m.load(r, d);
     // Keep the switch only across a continuous series of upgrades with the same effects.
     var generation = try r.a.dupe(u8, &@import("skills.zig").hash(&random));
     if (previous != null) {

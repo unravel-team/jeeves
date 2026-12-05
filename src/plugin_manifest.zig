@@ -8,9 +8,9 @@ pub const limit = 64 * 1024;
 pub fn eq(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
 }
-pub fn name(s: []const u8, id: bool) bool {
+pub fn name(s: []const u8, _: bool) bool {
     if (s.len == 0 or s.len > 64 or !std.ascii.isLower(s[0])) return false;
-    for (s) |c| if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '_' and (id or c != '-')) return false;
+    for (s) |c| if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '_' and c != '-') return false;
     return true;
 }
 pub fn path(s: []const u8) bool {
@@ -69,6 +69,9 @@ fn bad(r: *R, field: []const u8) error{ Reported, OutOfMemory } {
 pub fn parse(r: *R, bytes: []const u8) !V {
     if (bytes.len > limit or !std.unicode.utf8ValidateSlice(bytes)) return bad(r, "size or UTF-8");
     const v = std.json.parseFromSliceLeaky(V, r.a, bytes, .{}) catch return r.fail("plugin.json: malformed JSON or duplicate key", .{});
+    return validate(r, v, 1);
+}
+fn validate(r: *R, v: V, level: u8) !V {
     const required = [_][]const u8{ "api", "id", "version", "description", "entry", "commands", "skills", "hooks", "prerequisites" };
     if (v != .object) return r.fail("plugin.json must be an object", .{});
     for (required) |key| if (!v.object.contains(key)) return r.fail("plugin.json: missing field {s}", .{key});
@@ -78,13 +81,15 @@ pub fn parse(r: *R, bytes: []const u8) !V {
         } else return r.fail("plugin.json: unknown field {s}", .{key});
     }
     const api = v.object.get("api").?;
-    if (api != .integer or api.integer != 1) return bad(r, "api");
-    for ([_][]const u8{ "id", "version", "description", "entry" }) |k| if (v.object.get(k).? != .string) return bad(r, k);
+    if (api != .integer or api.integer != level) return bad(r, "api");
+    for ([_][]const u8{ "id", "version", "description" }) |k| if (v.object.get(k).? != .string) return bad(r, k);
     if (!name(str(v, "id"), true)) return bad(r, "id");
     if (!version(str(v, "version"))) return bad(r, "version");
     const d = str(v, "description");
     if (d.len == 0 or d.len > 240 or !display(d)) return bad(r, "description");
-    if (!path(str(v, "entry"))) return bad(r, "entry");
+    const entry = v.object.get("entry").?;
+    if (entry != .string and !(level == 2 and entry == .null)) return bad(r, "entry");
+    if (entry == .string and !path(entry.string)) return bad(r, "entry");
     if (v.object.get("config_example")) |x| if (x != .string or !path(x.string)) return bad(r, "config_example");
     if (v.object.get("metadata")) |x| {
         if (x != .object) return bad(r, "metadata");
@@ -93,6 +98,7 @@ pub fn parse(r: *R, bytes: []const u8) !V {
     for ([_][]const u8{ "hooks", "commands", "skills", "prompts", "prerequisites" }) |k| if (v.object.get(k)) |x| {
         if (x != .array or x.array.items.len > 128) return bad(r, k);
     };
+    if (entry == .null and (list(v, "commands").len != 0 or list(v, "hooks").len != 0)) return bad(r, "entry required for commands or hooks");
     const hooks = list(v, "hooks");
     if (hooks.len > 1) return bad(r, "hooks");
     for (hooks) |h| {
@@ -160,12 +166,68 @@ pub fn text(r: *R, root: Dir, p: []const u8) ![]const u8 {
     if (!std.unicode.utf8ValidateSlice(bytes) or std.mem.indexOfScalar(u8, bytes, 0) != null) return r.fail("invalid UTF-8 or NUL in {s}", .{p});
     return bytes;
 }
+fn present(r: *R, root: Dir, p: []const u8) !bool {
+    const f = file(r, root, p) catch |err| switch (err) {
+        error.FileNotFound => return false,
+        else => return r.failPath("inspect component", p, err),
+    };
+    f.close(r.io);
+    return true;
+}
+fn portable(r: *R, root: Dir) !V {
+    const meta = try r.json(V, try text(r, root, ".claude-plugin/plugin.json"));
+    if (meta != .object) return bad(r, ".claude-plugin/plugin.json");
+    var v = try r.json(V, "{}");
+    for ([_][]const u8{ "name", "version", "description" }, [_][]const u8{ "id", "version", "description" }) |from, to| {
+        try v.object.put(r.a, to, meta.object.get(from) orelse return bad(r, from));
+    }
+    try v.object.put(r.a, "api", .{ .integer = 2 });
+    try v.object.put(r.a, "entry", .null);
+    for ([_][]const u8{ "commands", "skills", "hooks", "prompts", "prerequisites" }) |key| try v.object.put(r.a, key, .{ .array = std.json.Array.init(r.a) });
+    if (try present(r, root, ".jeeves-plugin/plugin.json")) {
+        const side = try r.json(V, try text(r, root, ".jeeves-plugin/plugin.json"));
+        if (!fields(side, &.{"api"}, &.{ "entry", "commands", "hooks", "prerequisites", "prompts", "config_example", "name" })) return bad(r, ".jeeves-plugin/plugin.json");
+        for (side.object.keys(), side.object.values()) |key, value| {
+            if (eq(key, "name")) {
+                if (value != .string or v.object.get("id").? != .string or !eq(value.string, str(v, "id"))) return bad(r, "conflicting names");
+            } else try v.object.put(r.a, key, value);
+        }
+    }
+    if (root.openDir(r.io, "skills", .{ .iterate = true, .follow_symlinks = false })) |dir| {
+        defer dir.close(r.io);
+        var it = dir.iterate();
+        while (try it.next(r.io)) |item| {
+            if (item.kind != .directory) continue;
+            const n = try r.a.dupe(u8, item.name);
+            const p = try r.path(&.{ "skills", n, "SKILL.md" });
+            if (!try present(r, root, p)) continue;
+            var asset = try r.json(V, "{}");
+            try asset.object.put(r.a, "name", .{ .string = n });
+            try asset.object.put(r.a, "file", .{ .string = p });
+            try v.object.getPtr("skills").?.array.append(asset);
+        }
+    } else |err| if (err != error.FileNotFound) return err;
+    _ = try validate(r, v, 2);
+    var unsupported = std.json.Array.init(r.a);
+    for ([_][]const u8{ ".mcp.json", ".lsp.json", "hooks/hooks.json" }) |p| if (try present(r, root, p)) try unsupported.append(.{ .string = p });
+    for ([_][]const u8{ "hooks", "mcpServers", "lspServers", "commands", "agents" }) |k| if (meta.object.contains(k)) try unsupported.append(.{ .string = k });
+    for ([_][]const u8{ "commands", "agents" }) |k| {
+        if (root.openDir(r.io, k, .{ .follow_symlinks = false })) |dir| {
+            dir.close(r.io);
+            try unsupported.append(.{ .string = k });
+        } else |err| if (err != error.FileNotFound) return err;
+    }
+    try v.object.put(r.a, "unsupported", .{ .array = unsupported });
+    return v;
+}
 pub fn load(r: *R, root: Dir) !V {
-    const v = try parse(r, try text(r, root, "plugin.json"));
-    const entry = str(v, "entry");
-    const f = file(r, root, entry) catch |err| return r.failPath("open entry", entry, err);
-    defer f.close(r.io);
-    if ((try f.stat(r.io)).permissions.toMode() & 0o111 == 0) return r.fail("entry is not executable: {s}", .{entry});
+    const v = if (try present(r, root, ".claude-plugin/plugin.json")) try portable(r, root) else try parse(r, try text(r, root, "plugin.json"));
+    if (v.object.get("entry").? == .string) {
+        const entry = str(v, "entry");
+        const f = file(r, root, entry) catch |err| return r.failPath("open entry", entry, err);
+        defer f.close(r.io);
+        if ((try f.stat(r.io)).permissions.toMode() & 0o111 == 0) return r.fail("entry is not executable: {s}", .{entry});
+    }
     for ([_][]const u8{ "skills", "prompts" }) |k| for (list(v, k)) |x| {
         _ = try text(r, root, str(x, "file"));
     };

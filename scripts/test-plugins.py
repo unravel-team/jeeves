@@ -568,6 +568,27 @@ cat "$HOME/result"
         time.sleep(1)
         self.assertFalse((self.home / 'leaked').exists())
 
+    def test_portable_skill_archive(self):
+        root = self.home / 'portable'
+        plugin = root / '.claude-plugin/plugin.json'
+        plugin.parent.mkdir(parents=True)
+        plugin.write_text(json.dumps(dict(name='sample-guide', version='1.0.0', description='Example guide')))
+        skill = root / 'skills/guide/SKILL.md'
+        skill.parent.mkdir(parents=True)
+        skill.write_text('Read references/note.md')
+        ref = skill.parent / 'references/note.md'
+        ref.parent.mkdir()
+        ref.write_text('Offline reference')
+        (root / '.mcp.json').write_text('{}')
+        self.assertEqual(['.mcp.json'], json.loads(self.call('plugin', 'validate', root, '--json'))['unsupported'])
+        archive = self.home / 'portable.tar.gz'
+        subprocess.run(['tar','-czf', archive, '-C', root, '.'],check=True)
+        rc = json.loads(self.approve('plugin','install',archive,'--json'))
+        shutil.rmtree(root)
+        self.assertEqual('Offline reference',(Path(rc['root'])/'skills/guide/references/note.md').read_text())
+        self.assertEqual(b'Read references/note.md',self.call('skill','show','sample-guide/guide'))
+        self.assertIn(b'.mcp.json',self.call('plugin','status','sample-guide'))
+
     def test_install_tar_directory_contents(self):
         archive = self.home / 'package.tar.gz'
         subprocess.run(['tar', '-czf', archive, '-C', self.pkg, '.'], check=True)
@@ -858,7 +879,7 @@ echo '{"api":1,"status":"idle"}'
 
     def test_bad_manifest_before_confirmation(self):
         original = self.manifest.read_text()
-        for change in ({'id': 'a-b'}, {'entry': '../run'}, {'version': '01.2.3'}, {'extra': 1}, {'prompts': None}, {'api': '1'}, {'description': '\u001b'}, {'description': [65]}, {'commands': [{'name': 'tick', 'role': 'main', 'home': 'required', 'mode': 'watch.tick'}]}, {'skills': [{'name': 'x', 'file': 'a'}] * 2}):
+        for change in ({'id': '-bad'}, {'entry': '../run'}, {'version': '01.2.3'}, {'extra': 1}, {'prompts': None}, {'api': '1'}, {'description': '\u001b'}, {'description': [65]}, {'commands': [{'name': 'tick', 'role': 'main', 'home': 'required', 'mode': 'watch.tick'}]}, {'skills': [{'name': 'x', 'file': 'a'}] * 2}):
             with self.subTest(change=change):
                 self.manifest.write_text(json.dumps(dict(json.loads(original), **change)))
                 self.assertIn(next(iter(change)).encode(), self.call('plugin', 'link', self.pkg, code=1))

@@ -49,7 +49,9 @@ pub fn confirmPackage(r: *R, rc: Rc, v: m.V, files: ?usize) !void {
         .source = rc.source,
         .digest = rc.digest,
         .previous_digest = rc.previous_digest,
-        .entry = m.str(v, "entry"),
+        .entry = v.object.get("entry"),
+        .skills = m.list(v, "skills"),
+        .unsupported = m.list(v, "unsupported"),
         .commands = m.list(v, "commands"),
         .hooks_and_effects = m.list(v, "hooks"),
         .prerequisites = m.list(v, "prerequisites"),
@@ -220,7 +222,7 @@ pub fn environment(s: Store, i: ?inst.Instance, rc: Rc, dir: Dir, v: m.V) !std.p
     var env = std.process.Environ.Map.init(r.a);
     try env.put("HOME", r.env.get("HOME").?);
     try env.put("JEEVES_BIN", try std.process.executablePathAlloc(r.io, r.a));
-    try env.put("JEEVES_PLUGIN_API", "1");
+    try env.put("JEEVES_PLUGIN_API", if (v.object.get("api").?.integer == 2) "2" else "1");
     try env.put("JEEVES_PLUGIN_ID", rc.id);
     try env.put("JEEVES_PLUGIN_ROOT", rc.root);
     const repo = try repositoryRoot(r, i);
@@ -272,6 +274,12 @@ pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
 fn perform(r: *R, home: ?[]const u8, a: []const []const u8, machine: bool, out: *std.Io.Writer) !void {
     const op = a[0];
     const is_run = eq(op, "run");
+    if (eq(op, "validate") and a.len == 2) {
+        var dir = try Dir.cwd().openDir(r.io, a[1], .{ .follow_symlinks = false });
+        defer dir.close(r.io);
+        const v = try m.load(r, dir);
+        return emit(out, v);
+    }
     if (eq(op, "gc") and a.len == 1) {
         if (home != null) _ = try mainOperator(r, home);
         const counts = try @import("plugin_gc.zig").run(r, home);
@@ -329,9 +337,9 @@ fn perform(r: *R, home: ?[]const u8, a: []const []const u8, machine: bool, out: 
         const rc = try @import("plugin_archive.zig").register(r, home, a[n - 1], if (a.len > n) a[n + 1] else null, if (up) a[1] else null);
         return mutation(out, rc, machine);
     }
-    const is_list = eq(op, "list") and a.len == 1;
-    const is_info = eq(op, "info") and a.len == 2;
-    const remove = eq(op, "remove") and a.len == 2;
+    const is_list = (eq(op, "list") or eq(op, "status")) and a.len == 1;
+    const is_info = (eq(op, "info") or eq(op, "status")) and a.len == 2;
+    const remove = (eq(op, "remove") or eq(op, "uninstall")) and a.len == 2;
     if (!is_list and !is_info and !remove and !(is_run and a.len >= 3)) return r.usage("invalid plugin operation or arguments", .{});
     if (!is_list and !m.name(a[1], true)) return r.usage("invalid plugin ID", .{});
     var s = Store.open(r, home, false) catch |err| {

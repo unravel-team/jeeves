@@ -137,7 +137,7 @@ fn sameTree(r: *R, d: Dir, nodes: Nodes) !void {
     }
     if (count != nodes.count()) return error.ExistingTreeDiffers;
 }
-pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const u8, upgrade: ?[]const u8) !store.Receipt {
+pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const u8, upgrade: ?[]const u8, scope: store.Scope) !store.Receipt {
     if (expected) |pin| if (!store.digest(pin)) return r.usage("--sha256 requires 64 lowercase hexadecimal digits", .{});
     const source = releases.official(input) orelse input;
     const rel = releases.parse(source);
@@ -151,6 +151,7 @@ pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const 
     if (!nodes.contains("plugin.json") and !nodes.contains(".claude-plugin/plugin.json")) return error.MissingManifest;
     var s = try store.Store.open(r, home, true);
     defer s.close();
+    try s.select(scope, true);
     var random: [16]u8 = undefined;
     try r.io.randomSecure(&random);
     const stage = try std.fmt.allocPrint(r.a, ".stage-{x}", .{&random});
@@ -194,7 +195,7 @@ pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const 
         if (hooks.len == old_hooks.len and (hooks.len == 0 or m.list(hooks[0], "effects").len == m.list(old_hooks[0], "effects").len))
             generation = try r.a.dupe(u8, old.?.generation.?);
     }
-    const rc = store.Receipt{ .commit = commit, .generation = generation, .id = id, .operation = if (upgrade != null) .upgrade else .install, .version = version, .source = src, .root = try r.path(&.{ s.root, id, pin }), .digest = pin, .previous_digest = previous, .session_enabled = if (upgrade != null) old.?.session_enabled else true };
+    const rc = store.Receipt{ .scope = scope, .commit = commit, .generation = generation, .id = id, .operation = if (upgrade != null) .upgrade else .install, .version = version, .source = src, .root = try r.path(&.{ s.root, id, pin }), .digest = pin, .previous_digest = previous, .session_enabled = if (upgrade != null) old.?.session_enabled else true };
     if (official == null) try @import("plugins.zig").confirmPackage(r, rc, v, nodes.count());
     var parent = try store.sub(r, s.dir, id, true);
     defer parent.close(r.io);

@@ -16,6 +16,7 @@ def approve(binary, env, *args, answer=b'yes\n', code=0):
     with tempfile.TemporaryFile() as out:
         pid, fd = pty.fork()
         if not pid:
+            os.chdir(env['HOME'])
             os.dup2(out.fileno(), 1)
             os.execve(binary, [binary, *map(str, args)], env)
         tty = b''

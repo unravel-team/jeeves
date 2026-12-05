@@ -46,6 +46,7 @@ pub fn confirmPackage(r: *R, rc: Rc, v: m.V, files: ?usize) !void {
         .operation = rc.operation,
         .id = rc.id,
         .version = rc.version,
+        .scope = rc.scope,
         .source = rc.source,
         .commit = rc.commit,
         .digest = rc.digest,
@@ -154,6 +155,8 @@ fn listing(s: Store) ![]Info {
 }
 fn human(out: *std.Io.Writer, x: Info) !void {
     try out.print("{s} {s} {s}\n", .{ x.receipt.id, x.receipt.version, if (x.problems.len != 0) "unavailable" else if (x.receipt.digest == null) "linked" else if (x.enabled) "enabled" else "installed" });
+    try out.print("  scope: {s}; source: {f}; commit: {s}; session: {s}; background schedule: {s}. Reload the host session after changes.\n", .{ @tagName(x.receipt.scope), std.json.fmt(x.receipt.source, .{ .escape_unicode = true }), x.receipt.commit orelse "-", if (x.receipt.session_enabled) "enabled" else "disabled", if (x.enabled) "enabled" else "disabled" });
+    if (x.manifest) |v| for (m.list(v, "unsupported")) |item| try out.print("  unsupported: {f}\n", .{std.json.fmt(item, .{})});
     if (x.last_tick) |last_| {
         try out.print("  last_tick: {s} at {s}", .{ @tagName(last_.status), last_.observed_at });
         if (last_.reason) |why| try out.print(" ({s})", .{why});
@@ -272,8 +275,16 @@ pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
         return if (err == error.Usage) r.usage("plugin {s} {s}: {s}", parts) else r.fail("plugin {s} {s}: {s}", parts);
     };
 }
-fn perform(r: *R, home: ?[]const u8, a: []const []const u8, machine: bool, out: *std.Io.Writer) !void {
-    const op = a[0];
+fn perform(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, out: *std.Io.Writer) !void {
+    const op = args[0];
+    const scoped = args.len >= 3 and eq(args[args.len - 2], "--scope") and !eq(op, "run");
+    const scope: store.Scope = if (scoped) std.meta.stringToEnum(store.Scope, args[args.len - 1]) orelse return r.usage("expected scope user, project or local", .{}) else .user;
+    if (scoped) {
+        for ([_][]const u8{ "install", "upgrade", "update", "list", "status", "uninstall", "remove", "enable", "disable" }) |allowed| {
+            if (eq(op, allowed)) break;
+        } else return r.usage("unsupported --scope", .{});
+    }
+    const a = if (scoped) args[0 .. args.len - 2] else args;
     const is_run = eq(op, "run");
     if (eq(op, "validate") and a.len == 2) {
         var dir = try Dir.cwd().openDir(r.io, a[1], .{ .follow_symlinks = false });
@@ -307,7 +318,10 @@ fn perform(r: *R, home: ?[]const u8, a: []const []const u8, machine: bool, out: 
         defer s.close();
         const lock = try s.lock(a[1]);
         defer lock.close(r.io);
-        var rc = try s.active(a[1]);
+        try s.select(scope, true);
+        var rc = if (try s.get(a[1])) |own| if (own.active) own else try s.effective(a[1]) else try s.effective(a[1]);
+        try s.select(scope, true);
+        rc.scope = scope;
         rc.session_enabled = eq(op, "enable");
         try s.save(rc);
         if (machine) return emit(out, rc);
@@ -334,16 +348,17 @@ fn perform(r: *R, home: ?[]const u8, a: []const []const u8, machine: bool, out: 
     if (eq(op, "update") and a.len == 2) {
         var s = try Store.open(r, home, false);
         defer s.close();
+        try s.select(scope, false);
         const rc = try s.active(a[1]);
         if (rc.digest == null) return r.fail("cannot update a development link", .{});
-        const next = try @import("plugin_archive.zig").register(r, home, rc.source, null, rc.id);
+        const next = try @import("plugin_archive.zig").register(r, home, rc.source, null, rc.id, scope);
         return mutation(out, next, machine);
     }
     if (eq(op, "install") or eq(op, "upgrade")) {
         const up = eq(op, "upgrade");
         const n: usize = if (up) 3 else 2;
         if ((a.len != n and (a.len != n + 2 or !eq(a[n], "--sha256"))) or (up and !m.name(a[1], true))) return r.usage("expected install SOURCE or upgrade ID SOURCE [--sha256 HEX]", .{});
-        const rc = try @import("plugin_archive.zig").register(r, home, a[n - 1], if (a.len > n) a[n + 1] else null, if (up) a[1] else null);
+        const rc = try @import("plugin_archive.zig").register(r, home, a[n - 1], if (a.len > n) a[n + 1] else null, if (up) a[1] else null, scope);
         return mutation(out, rc, machine);
     }
     const is_list = (eq(op, "list") or eq(op, "status")) and a.len == 1;
@@ -360,12 +375,20 @@ fn perform(r: *R, home: ?[]const u8, a: []const []const u8, machine: bool, out: 
     };
     defer s.close();
     if (is_list) {
-        const rows = try listing(s);
-        if (machine) return emit(out, rows);
-        for (rows) |x| try human(out, x);
+        var rows: std.ArrayList(Info) = .empty;
+        var seen = std.StringHashMap(void).init(r.a);
+        for (@import("plugin_scope.zig").precedence) |layer| {
+            if (scoped and scope != layer) continue;
+            s.select(layer, false) catch |err| if (err == error.FileNotFound) continue else return err;
+            for (try listing(s)) |row| if (!(try seen.getOrPut(row.receipt.id)).found_existing) try rows.append(r.a, row);
+        }
+        std.mem.sort(Info, rows.items, {}, less);
+        if (machine) return emit(out, rows.items);
+        for (rows.items) |x| try human(out, x);
         return;
     }
     if (remove) {
+        try s.select(scope, false);
         const lock = try s.lock(a[1]);
         defer lock.close(r.io);
         var rc = try s.active(a[1]);
@@ -376,7 +399,10 @@ fn perform(r: *R, home: ?[]const u8, a: []const []const u8, machine: bool, out: 
         try s.save(rc);
         return mutation(out, rc, machine);
     }
-    const rc = try s.active(a[1]);
+    const rc = if (scoped) blk: {
+        try s.select(scope, false);
+        break :blk try s.active(a[1]);
+    } else try s.effective(a[1]);
     if (is_run and !rc.session_enabled) return r.fail("plugin disabled for this session", .{});
     if (is_run) return execute(s, home, rc, a[2..], out);
     const x = try info(s, rc);
@@ -396,7 +422,7 @@ pub fn asset(r: *R, command: []const u8, verb: []const u8, qualified: []const u8
     defer s.close();
     const lock = if (!show and action.? != .status) try s.lock(id) else null;
     defer if (lock) |f| f.close(r.io);
-    const rc = try s.active(id);
+    const rc = try s.effective(id);
     if (!rc.session_enabled) return r.fail("plugin disabled for this session", .{});
     var dir = try s.tree(rc);
     defer dir.close(r.io);

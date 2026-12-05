@@ -101,9 +101,24 @@ fn packages(s: S, id: []const u8, counts: *Counts) !void {
     const io = s.r.io;
     const lock = try s.lock(id);
     defer lock.close(io);
-    const active = (try s.get(id)) orelse return; // No selection history: keep the tree.
     var kept = Digests.init(s.r.a);
-    if (active.active) if (active.digest) |digest| try kept.put(digest, {});
+    var history = false;
+    if (try s.get(id)) |rc| {
+        history = true;
+        if (rc.active) if (rc.digest) |dig| try kept.put(dig, {});
+    }
+    var dirs = s.global.iterate();
+    while (try dirs.next(io)) |item| {
+        if (!std.mem.startsWith(u8, item.name, ".project-") and !std.mem.startsWith(u8, item.name, ".local-")) continue;
+        var scoped = s;
+        scoped.receipts = try store.sub(s.r, s.global, item.name, false);
+        defer scoped.receipts.close(io);
+        if (try scoped.get(id)) |rc| {
+            history = true;
+            if (rc.active) if (rc.digest) |dig| try kept.put(dig, {});
+        }
+    }
+    if (!history) return;
     if (!try scan(s, id, &kept, counts)) return;
     var parent = try store.sub(s.r, s.dir, id, false);
     defer parent.close(io);

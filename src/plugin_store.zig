@@ -8,7 +8,8 @@ const eq = m.eq;
 pub fn directoryFile(d: Dir) std.Io.File {
     return .{ .handle = d.handle, .flags = .{ .nonblocking = false } };
 }
-pub const Receipt = struct { api: u8 = 1, operation: enum { install, upgrade, link, remove }, id: []const u8, version: []const u8, source: []const u8, commit: ?[]const u8 = null, root: []const u8, digest: ?[]const u8 = null, previous_digest: ?[]const u8 = null, generation: ?[]const u8 = null, active: bool = true, session_enabled: bool = true };
+pub const Scope = @import("plugin_scope.zig").Scope;
+pub const Receipt = struct { api: u8 = 1, operation: enum { install, upgrade, link, remove }, id: []const u8, version: []const u8, source: []const u8, commit: ?[]const u8 = null, root: []const u8, digest: ?[]const u8 = null, previous_digest: ?[]const u8 = null, generation: ?[]const u8 = null, active: bool = true, scope: Scope = .user, session_enabled: bool = true };
 pub fn within(child: []const u8, parent: []const u8) bool {
     return @import("vcs.zig").contained(parent, child);
 }
@@ -28,6 +29,8 @@ pub const Store = struct {
     root: []const u8,
     dir: Dir,
     receipts: Dir,
+    global: Dir,
+    scope: Scope = .user,
     project: ?[]const u8,
     home: ?[]const u8,
     explicit: bool,
@@ -55,11 +58,26 @@ pub const Store = struct {
             dir.close(r.io);
             dir = next;
         }
-        return .{ .r = r, .root = root, .home = selected, .explicit = home != null, .project = project, .dir = dir, .receipts = try sub(r, dir, ".receipts", create) };
+        const global = try sub(r, dir, ".receipts", create);
+        return .{ .global = global, .r = r, .root = root, .home = selected, .explicit = home != null, .project = project, .dir = dir, .receipts = global };
     }
     pub fn close(s: *Store) void {
-        s.receipts.close(s.r.io);
+        if (s.scope != .user) s.receipts.close(s.r.io);
+        s.global.close(s.r.io);
         s.dir.close(s.r.io);
+    }
+    pub fn select(s: *Store, scope: Scope, create: bool) !void {
+        const dir = if (scope == .user) s.global else try sub(s.r, s.global, try @import("plugin_scope.zig").key(s.r, scope), create);
+        if (s.scope != .user) s.receipts.close(s.r.io);
+        s.scope = scope;
+        s.receipts = dir;
+    }
+    pub fn effective(s: *Store, id: []const u8) !Receipt {
+        for (@import("plugin_scope.zig").precedence) |scope| {
+            s.select(scope, false) catch |err| if (err == error.FileNotFound) continue else return err;
+            if (try s.get(id)) |rc| if (rc.active) return rc;
+        }
+        return s.r.fail("plugin {s} is not active", .{id});
     }
     fn key(s: Store, id: []const u8, suffix: []const u8) ![]const u8 {
         if (!m.name(id, true)) return s.r.usage("invalid plugin ID", .{});
@@ -67,8 +85,8 @@ pub const Store = struct {
     }
     pub fn lock(s: Store, id: []const u8) !std.Io.File {
         const k = try s.key(id, ".lock");
-        return s.receipts.createFile(s.r.io, k, .{ .exclusive = true, .lock = .exclusive, .permissions = .fromMode(0o600) }) catch |e| switch (e) {
-            error.PathAlreadyExists => s.receipts.openFile(s.r.io, k, .{ .follow_symlinks = false, .mode = .read_write, .lock = .exclusive, .allow_directory = false }),
+        return s.global.createFile(s.r.io, k, .{ .exclusive = true, .lock = .exclusive, .permissions = .fromMode(0o600) }) catch |e| switch (e) {
+            error.PathAlreadyExists => s.global.openFile(s.r.io, k, .{ .follow_symlinks = false, .mode = .read_write, .lock = .exclusive, .allow_directory = false }),
             else => e,
         };
     }

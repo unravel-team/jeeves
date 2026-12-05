@@ -642,6 +642,31 @@ esac
         self.assertEqual((second,old['version']),(new['commit'],new['version']))
         self.assertEqual(new,json.loads(self.call(*update,'--json')))
 
+    def test_scopes_keep_distinct_snapshot_selections(self):
+        publish = self.snapshot_repo(self.pkg)
+        first = publish()
+        def install(scope):
+            return json.loads(self.approve('plugin','install','example/fixture','--scope',scope,'--json'))
+        user = install('user')
+        (self.pkg/'notes.md').write_text('project revision')
+        second = publish()
+        project = install('project')
+        def status():
+            return json.loads(self.call('plugin','status',self.id,'--json'))['receipt']
+        self.assertEqual((second,'project'),(status()['commit'],status()['scope']))
+        self.call('plugin','disable',self.id,'--scope','local')
+        self.assertFalse(status()['session_enabled'])
+        self.assertEqual('local',status()['scope'])
+        self.call('plugin','uninstall',self.id,'--scope','local')
+        self.assertTrue(status()['session_enabled'])
+        stale = time.time() - 40*86400
+        for rc in (user,project):
+            os.utime(rc['root'], (stale,stale))
+        self.call('plugin','gc')
+        self.assertTrue(Path(user['root']).is_dir())
+        self.call('plugin','uninstall',self.id,'--scope','project')
+        self.assertEqual((first,'user'),(status()['commit'],status()['scope']))
+
     def test_explicit_release_checksum_failure(self):
         archive, _, digest = self.archive('1.0.0')
         repo = 'example/tools'

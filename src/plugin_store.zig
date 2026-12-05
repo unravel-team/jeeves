@@ -9,7 +9,7 @@ pub fn directoryFile(d: Dir) std.Io.File {
     return .{ .handle = d.handle, .flags = .{ .nonblocking = false } };
 }
 pub const Scope = @import("plugin_scope.zig").Scope;
-pub const Receipt = struct { api: u8 = 1, operation: enum { install, upgrade, link, remove }, id: []const u8, version: []const u8, source: []const u8, commit: ?[]const u8 = null, root: []const u8, digest: ?[]const u8 = null, previous_digest: ?[]const u8 = null, generation: ?[]const u8 = null, active: bool = true, scope: Scope = .user, session_enabled: bool = true };
+pub const Receipt = struct { api: u8 = 1, operation: enum { install, upgrade, link, remove }, id: []const u8, version: []const u8, source: []const u8, commit: ?[]const u8 = null, root: []const u8, digest: ?[]const u8 = null, previous_digest: ?[]const u8 = null, generation: ?[]const u8 = null, active: bool = true, marketplace: ?[]const u8 = null, catalog_defaults: ?m.Defaults = null, catalog_origin: ?[]const u8 = null, catalog_revision: ?[]const u8 = null, subdir: []const u8 = "", scope: Scope = .user, session_enabled: bool = true };
 pub fn within(child: []const u8, parent: []const u8) bool {
     return @import("vcs.zig").contained(parent, child);
 }

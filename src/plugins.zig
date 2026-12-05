@@ -9,6 +9,7 @@ const jobs = @import("plugin_runtime.zig");
 const Rc = store.Receipt;
 const Dir = std.Io.Dir;
 const eq = m.eq;
+const markets = @import("plugin_marketplace.zig");
 const inst = @import("instance.zig");
 fn reason(r: *R, err: anyerror) []const u8 {
     if (r.diagnostic != null) return r.takeDiagnostic(err);
@@ -116,7 +117,7 @@ fn problems(r: *R, dir: Dir, v: m.V, path_env: []const u8) ![]const []const u8 {
 }
 const Info = struct { receipt: Rc, manifest: ?m.V = null, enabled: bool = false, problems: []const []const u8 = &.{}, last_tick: ?@import("plugin_tick.zig").Last = null };
 pub fn manifest(r: *R, dir: Dir, rc: Rc) !m.V {
-    const v = try m.load(r, dir);
+    const v = try m.loadWith(r, dir, rc.catalog_defaults);
     if (!eq(m.str(v, "id"), rc.id) or (rc.digest != null and !eq(m.str(v, "version"), rc.version))) return r.fail("plugin.json identity differs from receipt", .{});
     return v;
 }
@@ -286,9 +287,12 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
     }
     const a = if (scoped) args[0 .. args.len - 2] else args;
     const is_run = eq(op, "run");
+    if (eq(op, "marketplace")) return markets.run(r, home, a[1..], out, machine);
+    if (eq(op, "list") and a.len == 2 and eq(a[1], "--available")) return markets.run(r, home, &.{"list"}, out, machine);
     if (eq(op, "validate") and a.len == 2) {
         var dir = try Dir.cwd().openDir(r.io, a[1], .{ .follow_symlinks = false });
         defer dir.close(r.io);
+        if (!try m.present(r, dir, ".claude-plugin/plugin.json") and try m.present(r, dir, ".claude-plugin/marketplace.json")) return emit(out, try markets.parse(r, try m.text(r, dir, ".claude-plugin/marketplace.json"), a[1], ""));
         const v = try m.load(r, dir);
         return emit(out, v);
     }
@@ -351,14 +355,18 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
         try s.select(scope, false);
         const rc = try s.active(a[1]);
         if (rc.digest == null) return r.fail("cannot update a development link", .{});
-        const next = try @import("plugin_archive.zig").register(r, home, rc.source, null, rc.id, scope);
+        const selection = if (rc.marketplace) |name| try markets.resolve(r, home, rc.id, name) else null;
+        if (selection) |sel| if (!eq(sel.entry.repo orelse sel.catalog.origin, rc.source) or !eq(sel.catalog.origin, rc.catalog_origin orelse "") or !eq(sel.entry.subdir, rc.subdir)) return r.fail("catalog entry changed origin; uninstall and review a new installation instead", .{});
+        const next = try @import("plugin_archive.zig").register(r, home, rc.source, null, rc.id, scope, selection);
         return mutation(out, next, machine);
     }
     if (eq(op, "install") or eq(op, "upgrade")) {
         const up = eq(op, "upgrade");
         const n: usize = if (up) 3 else 2;
         if ((a.len != n and (a.len != n + 2 or !eq(a[n], "--sha256"))) or (up and !m.name(a[1], true))) return r.usage("expected install SOURCE or upgrade ID SOURCE [--sha256 HEX]", .{});
-        const rc = try @import("plugin_archive.zig").register(r, home, a[n - 1], if (a.len > n) a[n + 1] else null, if (up) a[1] else null, scope);
+        const src = a[n - 1];
+        const selection = if (std.mem.indexOfScalar(u8, src, '@')) |at| if (m.name(src[0..at], true) and m.name(src[at + 1 ..], true)) try markets.resolve(r, home, src[0..at], src[at + 1 ..]) else null else null;
+        const rc = try @import("plugin_archive.zig").register(r, home, src, if (a.len > n) a[n + 1] else null, if (up) a[1] else null, scope, selection);
         return mutation(out, rc, machine);
     }
     const is_list = (eq(op, "list") or eq(op, "status")) and a.len == 1;

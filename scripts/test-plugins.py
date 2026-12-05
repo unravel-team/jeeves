@@ -642,6 +642,46 @@ esac
         self.assertEqual((second,old['version']),(new['commit'],new['version']))
         self.assertEqual(new,json.loads(self.call(*update,'--json')))
 
+    def test_marketplace_is_discovery_not_authority(self):
+        root = self.home/'catalog'
+        manifest = root/'.claude-plugin/marketplace.json'
+        manifest.parent.mkdir(parents=True)
+        catalog = dict(name='examples',owner={'name':'Example'},plugins=[])
+        for name in ('guide-one','guide_two'):
+            pkg = root/name
+            (pkg/'.claude-plugin').mkdir(parents=True)
+            (pkg/'.claude-plugin/plugin.json').write_text(json.dumps(dict(name=name,version='1.0.0',description=name)))
+            skill = pkg/'skills/guide/SKILL.md'
+            skill.parent.mkdir(parents=True)
+            skill.write_text(name)
+            catalog['plugins'].append(dict(name=name,source='./'+name))
+        (root/'guide_two/.claude-plugin/plugin.json').unlink()
+        catalog['plugins'][1].update(strict=False,version='1.0.0',description='second guide')
+        manifest.write_text(json.dumps(catalog))
+        publish = self.snapshot_repo(root)
+        first = publish()
+        error = self.call('plugin','install','example/catalog',code=1)
+        for cmd in ('marketplace add example/catalog','install guide-one@examples','install guide_two@examples'):
+            self.assertIn(cmd.encode(),error)
+        self.assertEqual([],json.loads(self.call('plugin','list','--json')))
+        market = ('plugin','marketplace')
+        self.call(*market,'add','example/catalog')
+        self.assertIn(b'guide-one@examples',self.call('plugin','list','--available'))
+        rc = json.loads(self.approve('plugin','install','guide-one@examples','--json'))
+        self.assertEqual((first,'guide-one'),(rc['commit'],rc['subdir']))
+        catalog['plugins'][0]['source']=dict(source='github',repo='example/elsewhere')
+        manifest.write_text(json.dumps(catalog))
+        publish()
+        self.call(*market,'update','examples')
+        self.assertIn(b'changed origin',self.call('plugin','update','guide-one',code=1))
+        self.call(*market,'remove','examples')
+        self.assertIn(b'restore marketplace',self.call('plugin','update','guide-one',code=1))
+        self.assertEqual(b'guide-one',self.call('skill','show','guide-one/guide'))
+        self.call(*market,'add',manifest)
+        (root/'guide_two/skills/guide/SKILL.md').write_text('changed since registration')
+        self.approve('plugin','install','guide_two@examples')
+        self.assertEqual(b'guide_two',self.call('skill','show','guide_two/guide'))
+
     def test_scopes_keep_distinct_snapshot_selections(self):
         publish = self.snapshot_repo(self.pkg)
         first = publish()

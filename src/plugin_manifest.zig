@@ -38,7 +38,7 @@ fn display(s: []const u8) bool {
     while (it.nextCodepoint()) |c| if (c < 32 or (c >= 127 and c <= 159) or c == 0x2028 or c == 0x2029) return false;
     return true;
 }
-fn fields(v: V, required: []const []const u8, optional: []const []const u8) bool {
+pub fn fields(v: V, required: []const []const u8, optional: []const []const u8) bool {
     if (v != .object) return false;
     for (required) |k| if (!v.object.contains(k)) return false;
     for (v.object.keys()) |k| {
@@ -166,7 +166,7 @@ pub fn text(r: *R, root: Dir, p: []const u8) ![]const u8 {
     if (!std.unicode.utf8ValidateSlice(bytes) or std.mem.indexOfScalar(u8, bytes, 0) != null) return r.fail("invalid UTF-8 or NUL in {s}", .{p});
     return bytes;
 }
-fn present(r: *R, root: Dir, p: []const u8) !bool {
+pub fn present(r: *R, root: Dir, p: []const u8) !bool {
     const f = file(r, root, p) catch |err| switch (err) {
         error.FileNotFound => return false,
         else => return r.failPath("inspect component", p, err),
@@ -174,9 +174,15 @@ fn present(r: *R, root: Dir, p: []const u8) !bool {
     f.close(r.io);
     return true;
 }
-fn portable(r: *R, root: Dir) !V {
-    const meta = try r.json(V, try text(r, root, ".claude-plugin/plugin.json"));
+pub const Defaults = struct { name: []const u8, version: ?[]const u8 = null, description: ?[]const u8 = null, optional_manifest: bool = false };
+fn portable(r: *R, root: Dir, exists: bool, defaults: ?Defaults) !V {
+    var meta = if (exists) try r.json(V, try text(r, root, ".claude-plugin/plugin.json")) else try r.json(V, "{}");
     if (meta != .object) return bad(r, ".claude-plugin/plugin.json");
+    if (defaults) |d| {
+        if (!meta.object.contains("name")) try meta.object.put(r.a, "name", .{ .string = d.name });
+        if (!meta.object.contains("version")) if (d.version) |v| try meta.object.put(r.a, "version", .{ .string = v });
+        if (!meta.object.contains("description")) if (d.description) |v| try meta.object.put(r.a, "description", .{ .string = v });
+    }
     var v = try r.json(V, "{}");
     for ([_][]const u8{ "name", "version", "description" }, [_][]const u8{ "id", "version", "description" }) |from, to| {
         try v.object.put(r.a, to, meta.object.get(from) orelse return bad(r, from));
@@ -221,7 +227,11 @@ fn portable(r: *R, root: Dir) !V {
     return v;
 }
 pub fn load(r: *R, root: Dir) !V {
-    const v = if (try present(r, root, ".claude-plugin/plugin.json")) try portable(r, root) else try parse(r, try text(r, root, "plugin.json"));
+    return loadWith(r, root, null);
+}
+pub fn loadWith(r: *R, root: Dir, defaults: ?Defaults) !V {
+    const exists = try present(r, root, ".claude-plugin/plugin.json");
+    const v = if (exists or (defaults != null and defaults.?.optional_manifest and !try present(r, root, "plugin.json"))) try portable(r, root, exists, defaults) else try parse(r, try text(r, root, "plugin.json"));
     if (v.object.get("entry").? == .string) {
         const entry = str(v, "entry");
         const f = file(r, root, entry) catch |err| return r.failPath("open entry", entry, err);

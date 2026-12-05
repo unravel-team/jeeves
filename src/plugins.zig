@@ -287,7 +287,23 @@ fn perform(r: *R, home: ?[]const u8, a: []const []const u8, machine: bool, out: 
         if (machine) return emit(out, .{ .id = rec.id, .run_key = rec.run_key, .resolution = a[3] });
         return out.print("{s} {s}: {s}\n", .{ rec.id, rec.run_key, a[3] });
     }
-    if (eq(op, "enable") or eq(op, "disable")) return setEnabled(r, home, a, out, machine);
+    if (eq(op, "schedule")) {
+        if (a.len != 3 or !(eq(a[1], "enable") or eq(a[1], "disable"))) return r.usage("expected --home PATH plugin schedule enable|disable ID", .{});
+        return setEnabled(r, home, a[1..], out, machine);
+    }
+    if (eq(op, "enable") or eq(op, "disable")) {
+        if (home != null) return r.usage("use jeeves --home {s} plugin schedule {s} {s} for background work", .{ home.?, op, if (a.len > 1) a[1] else "ID" });
+        if (a.len != 2) return r.usage("expected plugin {s} ID", .{op});
+        var s = try Store.open(r, null, false);
+        defer s.close();
+        const lock = try s.lock(a[1]);
+        defer lock.close(r.io);
+        var rc = try s.active(a[1]);
+        rc.session_enabled = eq(op, "enable");
+        try s.save(rc);
+        if (machine) return emit(out, rc);
+        return out.print("{s}: session {s}d; reload the host session\n", .{ rc.id, op });
+    }
     if (eq(op, "link") and a.len == 2) {
         const root = try r.realPath(a[1]);
         var dir = try Dir.cwd().openDir(r.io, root, .{ .follow_symlinks = false });
@@ -344,6 +360,7 @@ fn perform(r: *R, home: ?[]const u8, a: []const []const u8, machine: bool, out: 
         return mutation(out, rc, machine);
     }
     const rc = try s.active(a[1]);
+    if (is_run and !rc.session_enabled) return r.fail("plugin disabled for this session", .{});
     if (is_run) return execute(s, home, rc, a[2..], out);
     const x = try info(s, rc);
     if (machine) return emit(out, x);
@@ -363,6 +380,7 @@ pub fn asset(r: *R, command: []const u8, verb: []const u8, qualified: []const u8
     const lock = if (!show and action.? != .status) try s.lock(id) else null;
     defer if (lock) |f| f.close(r.io);
     const rc = try s.active(id);
+    if (!rc.session_enabled) return r.fail("plugin disabled for this session", .{});
     var dir = try s.tree(rc);
     defer dir.close(r.io);
     const v = try manifest(r, dir, rc);
@@ -406,7 +424,7 @@ fn mainOperator(r: *R, home: ?[]const u8) !inst.Instance {
     return i;
 }
 fn setEnabled(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer, machine: bool) !void {
-    if (home == null or args.len != 2 or !m.name(args[1], true)) return r.usage("expected --home PATH plugin {s} ID", .{args[0]});
+    if (home == null or args.len != 2 or !m.name(args[1], true)) return r.usage("expected --home PATH plugin schedule {s} ID", .{args[0]});
     _ = try mainOperator(r, home);
     var s = try Store.open(r, home, false);
     defer s.close();

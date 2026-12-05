@@ -62,4 +62,4 @@ Run `jeeves --version`, then follow the [quick start](../README.md#quick-start).
 4. Install the official packages you need with `jeeves plugin install spring_cleaning` or `jeeves plugin install session_learning`. Core updates leave plugins unchanged.
 5. Review `config/plugins/session_learning.json`, source roots, workspace, persona, and policy digest. Record an explicit `initial_since` from the last proven processed boundary or a deliberate operator choice. Do not copy grants or replay the old window.
 6. Run `jeeves skill status` before `jeeves skill setup`. For the spring guide, run `jeeves skill setup spring_cleaning/spring-clean`. Inspect edited or obsolete loaders separately. Do not overwrite operator prompts.
-7. Run `jeeves --home HOME plugin run session_learning check` for one check. To allow automatic reviews, run `jeeves --home HOME plugin enable session_learning`.
+7. Run `jeeves --home HOME plugin run session_learning check` for one check. To allow automatic reviews, run `jeeves --home HOME plugin schedule enable session_learning`.

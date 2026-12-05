@@ -8,7 +8,7 @@ const eq = m.eq;
 pub fn directoryFile(d: Dir) std.Io.File {
     return .{ .handle = d.handle, .flags = .{ .nonblocking = false } };
 }
-pub const Receipt = struct { api: u8 = 1, operation: enum { install, upgrade, link, remove }, id: []const u8, version: []const u8, source: []const u8, root: []const u8, digest: ?[]const u8 = null, previous_digest: ?[]const u8 = null, generation: ?[]const u8 = null, active: bool = true };
+pub const Receipt = struct { api: u8 = 1, operation: enum { install, upgrade, link, remove }, id: []const u8, version: []const u8, source: []const u8, root: []const u8, digest: ?[]const u8 = null, previous_digest: ?[]const u8 = null, generation: ?[]const u8 = null, active: bool = true, session_enabled: bool = true };
 pub fn within(child: []const u8, parent: []const u8) bool {
     return @import("vcs.zig").contained(parent, child);
 }
@@ -80,7 +80,7 @@ pub const Store = struct {
         };
         if (st.kind != .file or st.permissions.toMode() & 0o077 != 0) return error.UnsafeReceipt;
         const object = try std.json.parseFromSliceLeaky(m.V, s.r.a, try m.text(s.r, s.receipts, k), .{});
-        if (object != .object or object.object.count() != 10) return error.InvalidReceipt;
+        if (object != .object) return error.InvalidReceipt;
         inline for (.{ "operation", "id", "version", "source", "root" }) |field| if ((object.object.get(field) orelse return error.InvalidReceipt) != .string) return error.InvalidReceipt;
         inline for (.{ "digest", "previous_digest", "generation" }) |field| {
             const val = object.object.get(field) orelse return error.InvalidReceipt;

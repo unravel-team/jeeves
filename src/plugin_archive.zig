@@ -178,7 +178,7 @@ pub fn register(r: *R, home: ?[]const u8, input: []const u8, expected: ?[]const 
         if (hooks.len == old_hooks.len and (hooks.len == 0 or m.list(hooks[0], "effects").len == m.list(old_hooks[0], "effects").len))
             generation = try r.a.dupe(u8, old.?.generation.?);
     }
-    const rc = store.Receipt{ .generation = generation, .id = id, .operation = if (upgrade != null) .upgrade else .install, .version = version, .source = src, .root = try r.path(&.{ s.root, id, pin }), .digest = pin, .previous_digest = previous };
+    const rc = store.Receipt{ .generation = generation, .id = id, .operation = if (upgrade != null) .upgrade else .install, .version = version, .source = src, .root = try r.path(&.{ s.root, id, pin }), .digest = pin, .previous_digest = previous, .session_enabled = if (upgrade != null) old.?.session_enabled else true };
     if (official == null) try @import("plugins.zig").confirmPackage(r, rc, v, nodes.count());
     var parent = try store.sub(r, s.dir, id, true);
     defer parent.close(r.io);

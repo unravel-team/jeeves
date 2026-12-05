@@ -56,8 +56,8 @@ jeeves plugin run ID VERB [ARG ...]
 jeeves plugin upgrade ID SOURCE [--sha256 HEX] [--json]
 jeeves plugin remove ID [--json]
 jeeves [--home PATH] plugin gc [--json]
-jeeves --home PATH plugin enable ID [--json]
-jeeves --home PATH plugin disable ID [--json]
+jeeves --home PATH plugin schedule enable ID [--json]
+jeeves --home PATH plugin schedule disable ID [--json]
 jeeves --home PATH plugin resolve ID RUN_KEY {launched|abandoned} [--json]
 ```
 
@@ -138,7 +138,7 @@ To build spring inventory from this repository, run `zig build spring-cleaning`.
 
 For learning, run `zig build session-learning`. The package appears in `zig-out/plugins/session_learning`. A development link supports `extract`, but not `check`. To try `check`, install the official release with `jeeves plugin install session_learning`. Set up `config/plugins/session_learning.json` in the selected home. Use the standalone job's source and policy fields, but choose `initial_since` explicitly. The package does not use `session_label`. Core chooses the terminal group. Set `workspace` and `persona` in the learning configuration. Core uses the instance worker and main coordinator with the declared `review` prompt. Then run `jeeves --home PATH plugin run session_learning check`. This command does not enable a watcher.
 
-To schedule the hook on each main watcher poll, run `jeeves --home PATH plugin enable session_learning`. You do not need to restart the watcher. To stop future automatic runs, use `jeeves --home PATH plugin disable session_learning`. This does not cancel a run in progress. The retry delay starts at the end of a failed run. You can still run the hook manually during that delay.
+To schedule the hook on each main watcher poll, run `jeeves --home PATH plugin schedule enable session_learning`. You do not need to restart the watcher. To stop future automatic runs, use `jeeves --home PATH plugin schedule disable session_learning`. This does not cancel a run in progress. The retry delay starts at the end of a failed run. You can still run the hook manually during that delay.
 
 For each launch, core records the original worker state directory, ledger tool, and coordinator event path outside the plugin's receipt snapshot. It adds one `plugin-review-launched` event per run key. On restart, core uses the original paths instead of a new home configuration.
 
@@ -156,4 +156,4 @@ Jeeves verifies the release archive against `SHA256SUMS`. This detects corruptio
 4. Install the official packages you need with `jeeves plugin install spring_cleaning` or `jeeves plugin install session_learning`. Core updates leave plugins unchanged.
 5. Review `config/plugins/session_learning.json`, source roots, workspace, persona, and policy digest. Record an explicit `initial_since` from the last proven processed boundary or a deliberate operator choice. Do not copy grants or replay the old window.
 6. Run `jeeves skill status` before `jeeves skill setup`. For the spring guide, run `jeeves skill setup spring_cleaning/spring-clean`. Inspect edited or obsolete loaders separately. Do not overwrite operator prompts.
-7. Run `jeeves --home HOME plugin run session_learning check` for one check. To allow automatic reviews, run `jeeves --home HOME plugin enable session_learning`.
+7. Run `jeeves --home HOME plugin run session_learning check` for one check. To allow automatic reviews, run `jeeves --home HOME plugin schedule enable session_learning`.

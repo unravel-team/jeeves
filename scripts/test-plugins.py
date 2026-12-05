@@ -311,7 +311,7 @@ esac
         github_release(self.home, self.env, 'unravel-team/jeeves', 'session_learning-v1.0.0', archive)
         self.call('plugin', 'install', 'session_learning')
         watch = ('--home', instance, 'watch', '--checks', '1')
-        self.call('--home', instance, 'plugin', 'enable', 'session_learning')
+        self.call('--home', instance, 'plugin', 'schedule', 'enable', 'session_learning')
         config = instance / 'config/jeeves.json'
         original = config.read_text()
         config.write_text(json.dumps(dict(json.loads(original), watch=dict(interval_seconds=901))))
@@ -687,7 +687,8 @@ cat "$HOME/result"
         shutil.copytree(home, clone)
         def enabled(selected=home):
             return json.loads(self.call('--home', selected, 'plugin', 'info', self.id, '--json'))['enabled']
-        enable = ('--home', home, 'plugin', 'enable', self.id)
+        enable = ('--home', home, 'plugin', 'schedule', 'enable', self.id)
+        self.assertIn(b'plugin schedule enable', self.call('--home', home, 'plugin', 'enable', self.id, code=2))
         manifest = json.loads(self.manifest.read_text())
         manifest.update(prompts=[dict(name='review', file='review.md')], hooks=[dict(name='watch.tick', effects=[])])
         self.manifest.write_text(json.dumps(manifest))
@@ -704,6 +705,8 @@ cat "$HOME/result"
         self.call(*enable)
         self.assertTrue(enabled())
         self.assertFalse(enabled(clone))
+        self.call('plugin', 'disable', self.id)
+        self.assertTrue(enabled())
         self.approve('plugin', 'upgrade', self.id, publish('1.1.0'))
         self.assertTrue(enabled())
         manifest['hooks'][0]['effects'] = ['worker.request']
@@ -742,7 +745,7 @@ esac
 echo '{"api":1,"status":"idle"}'
 ''')
         def switch(op, name):
-            return (*cli, 'plugin', op, name)
+            return (*cli, 'plugin', 'schedule', op, name)
 
         enabled = ('slow', 'crash', 'invalid', 'large', 'healthy')
         for name in (*enabled, 'disabled', 'unapproved', 'no_hook', 'linked'):

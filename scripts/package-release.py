@@ -25,9 +25,9 @@ def check_versions(root):
     catalog = dict(re.findall(r'\.\{ "(\w+)", "(\d+\.\d+\.\d+)" \}', (root/'src/plugin_release.zig').read_text()))
     for plugin in PLUGINS:
         directory = f'plugins/{plugin}'
-        manifest = json.loads((root/directory/'plugin.json').read_bytes())
+        manifest = json.loads((root/directory/'.claude-plugin/plugin.json').read_bytes())
         version = manifest['version']
-        if manifest['id'] != plugin or catalog.get(plugin) != version:
+        if manifest['name'] != plugin or catalog.get(plugin) != version:
             raise ValueError(f'{plugin}: manifest and official catalog must agree')
         tag = f'{plugin}-v{version}'
         if tag.encode() not in git('tag', '--list', tag).splitlines():
@@ -81,7 +81,7 @@ def main(dest):
                                            (ROOT/'LICENSE', 'LICENSE', 0o644), (ROOT/'NOTICE', 'NOTICE', 0o644)])
         for plugin in PLUGINS:
             root = prefix / 'plugins' / plugin
-            manifest = json.loads((root/'plugin.json').read_bytes())
+            manifest = json.loads((root/'.claude-plugin/plugin.json').read_bytes())
             version = manifest['version']
             package(dest / f'{plugin}-v{version}', plugin, version,
                     [(p, p.relative_to(root).as_posix(), 0o755 if os.access(p, os.X_OK) else 0o644)

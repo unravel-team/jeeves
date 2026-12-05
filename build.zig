@@ -30,7 +30,7 @@ pub fn build(b: *std.Build) void {
     const inventory = b.addExecutable(.{ .name = "inventory", .root_module = package_module });
     const package_root = "plugins/spring_cleaning/";
     package.dependOn(&b.addInstallArtifact(inventory, .{ .dest_dir = .{ .override = .{ .custom = package_root ++ "bin" } } }).step);
-    inline for (.{ "plugin.json", "skills/spring-clean.md" }) |asset| package.dependOn(&b.addInstallFile(b.path(package_root ++ asset), package_root ++ asset).step);
+    inline for (.{ ".claude-plugin/plugin.json", ".jeeves-plugin/plugin.json", "skills/spring-clean/SKILL.md" }) |asset| package.dependOn(&b.addInstallFile(b.path(package_root ++ asset), package_root ++ asset).step);
 
     const learning_package = b.step("session-learning", "Build the linkable session_learning package in zig-out/plugins");
     const learning_root = "plugins/session_learning/";
@@ -38,7 +38,7 @@ pub fn build(b: *std.Build) void {
     entry_module.addImport("util", util);
     const learning_entry = b.addExecutable(.{ .name = "learning", .root_module = entry_module });
     learning_package.dependOn(&b.addInstallArtifact(learning_entry, .{ .dest_dir = .{ .override = .{ .custom = learning_root ++ "bin" } } }).step);
-    inline for (.{ "plugin.json", "prompts/review.md" }) |asset| learning_package.dependOn(&b.addInstallFile(b.path(learning_root ++ asset), learning_root ++ asset).step);
+    inline for (.{ ".claude-plugin/plugin.json", ".jeeves-plugin/plugin.json", "prompts/review.md" }) |asset| learning_package.dependOn(&b.addInstallFile(b.path(learning_root ++ asset), learning_root ++ asset).step);
 
     // Zig's unused-variable, type, and other static diagnostics are errors.
     // Compile without installing an artifact during normal checks.

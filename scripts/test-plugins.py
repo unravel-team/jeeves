@@ -305,10 +305,10 @@ esac
         self.approve('plugin', 'remove', 'session_learning')
         archive = self.home / 'learning.tar.gz'
         with tarfile.open(archive, 'w:gz', format=tarfile.USTAR_FORMAT) as tar:
-            for name in ('plugin.json', 'bin/learning', 'prompts/review.md'):
+            for name in ('.claude-plugin/plugin.json', '.jeeves-plugin/plugin.json', 'bin/learning', 'prompts/review.md'):
                 tar.add(pkg / name, arcname=name)
         self.assertIn(b'reserved', self.call('plugin', 'install', archive, code=1))
-        github_release(self.home, self.env, 'unravel-team/jeeves', 'session_learning-v1.0.0', archive)
+        github_release(self.home, self.env, 'unravel-team/jeeves', 'session_learning-v1.1.0', archive)
         self.call('plugin', 'install', 'session_learning')
         watch = ('--home', instance, 'watch', '--checks', '1')
         self.call('--home', instance, 'plugin', 'schedule', 'enable', 'session_learning')

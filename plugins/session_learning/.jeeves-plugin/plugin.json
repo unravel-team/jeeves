@@ -1,0 +1,33 @@
+{
+  "api": 2,
+  "entry": "bin/learning",
+  "commands": [
+    {
+      "name": "extract",
+      "home": "optional",
+      "role": "any",
+      "mode": "command"
+    },
+    {
+      "name": "check",
+      "home": "required",
+      "role": "main",
+      "mode": "watch.tick"
+    }
+  ],
+  "prompts": [
+    {
+      "name": "review",
+      "file": "prompts/review.md"
+    }
+  ],
+  "hooks": [
+    {
+      "name": "watch.tick",
+      "effects": [
+        "worker.request"
+      ]
+    }
+  ],
+  "prerequisites": []
+}

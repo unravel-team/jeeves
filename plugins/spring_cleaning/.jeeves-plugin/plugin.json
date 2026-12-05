@@ -1,0 +1,14 @@
+{
+  "api": 2,
+  "entry": "bin/inventory",
+  "commands": [
+    {
+      "name": "inventory",
+      "home": "required",
+      "role": "main",
+      "mode": "command"
+    }
+  ],
+  "hooks": [],
+  "prerequisites": []
+}

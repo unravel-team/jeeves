@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def verify_version_gate(root):
     gate = runpy.run_path(str(ROOT/'scripts/package-release.py'))['check_versions']
     root.mkdir()
-    for path in ('src/plugin_release.zig', 'plugins/spring_cleaning/plugin.json', 'plugins/session_learning/plugin.json'):
+    for path in ('src/plugin_release.zig', 'plugins/spring_cleaning/.claude-plugin/plugin.json', 'plugins/session_learning/.claude-plugin/plugin.json'):
         (root/path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT/path, root/path)
     def git(*args):
@@ -34,7 +34,7 @@ def verify_version_gate(root):
     git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
         '-c', 'commit.gpgSign=false', 'commit', '-m', 'fixture')
     plugin = 'spring_cleaning'
-    version = json.loads((root/f'plugins/{plugin}/plugin.json').read_bytes())['version']
+    version = json.loads((root/f'plugins/{plugin}/.claude-plugin/plugin.json').read_bytes())['version']
     git('-c', 'tag.gpgSign=false', 'tag', f'{plugin}-v{version}')
     gate(root)
     common = root/'plugins/common'
@@ -85,11 +85,13 @@ def verify(dest, home):
         assert b'Run Jeeves with a selected home' in subprocess.check_output([binary, 'skill', 'show', 'instance-guide'], env=env)
     for plugin in ('spring_cleaning', 'session_learning'):
         root = ROOT/'plugins'/plugin
-        manifest = json.loads((root/'plugin.json').read_bytes())
+        manifest = json.loads((root/'.claude-plugin/plugin.json').read_bytes())
         v = manifest['version']
-        assets = ['plugin.json', *(a['file'] for k in ('skills', 'prompts') for a in manifest.get(k, []))]
+        side = json.loads((root/'.jeeves-plugin/plugin.json').read_bytes())
+        assets = ['.claude-plugin/plugin.json', '.jeeves-plugin/plugin.json',
+                  'skills/spring-clean/SKILL.md' if plugin == 'spring_cleaning' else 'prompts/review.md']
         archive, digest, _ = inspect(dest/f'{plugin}-v{v}', f'{plugin}-{v}-darwin_arm64.tar.gz',
-                                     manifest['entry'], {p: root/p for p in assets})
+                                     side['entry'], {p: root/p for p in assets})
         if native:
             github_release(home, env, 'unravel-team/jeeves', f'{plugin}-v{v}', archive)
             rc = json.loads(subprocess.check_output([binary, 'plugin', 'install', plugin, '--json'], env=env, start_new_session=True))

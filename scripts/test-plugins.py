@@ -642,6 +642,39 @@ esac
         self.assertEqual((second,old['version']),(new['commit'],new['version']))
         self.assertEqual(new,json.loads(self.call(*update,'--json')))
 
+    def test_snapshot_rejects_unsafe_members_before_consent(self):
+        sha = self.snapshot_repo(self.pkg)()
+        tarball = self.home/'repos/example/fixture/tarball'/sha
+        for names,kind,count in ((['../out'],tarfile.REGTYPE,1),
+                                 (['link'],tarfile.SYMTYPE,1),
+                                 (['a','A'],tarfile.REGTYPE,1),
+                                 ([],tarfile.REGTYPE,4097)):
+            with self.subTest(names=names,count=count):
+                with tarfile.open(tarball,'w:gz') as tar:
+                    tar.add(self.manifest,arcname='wrapper/plugin.json')
+                    for path in (names or map(str,range(count))):
+                        member = tarfile.TarInfo('wrapper/'+path)
+                        member.type=kind
+                        if kind==tarfile.SYMTYPE:
+                            member.linkname='../outside'
+                        tar.addfile(member)
+                error=self.call('plugin','install','example/fixture',code=1)
+                self.assertNotIn(b'controlling terminal',error)
+                self.assertEqual([],json.loads(self.call('plugin','list','--json')))
+
+    def test_catalog_rejects_unsafe_sources(self):
+        root = self.home/'catalog'
+        manifest = root/'.claude-plugin/marketplace.json'
+        manifest.parent.mkdir(parents=True)
+        for src in ('./../outside','/absolute',{'source':'command','command':'setup'},
+                    {'source':'url','url':'https://github.com/example/tools','headersHelper':'setup'}):
+            with self.subTest(source=src):
+                manifest.write_text(json.dumps(dict(name='examples',owner={'name':'Example'},
+                                      plugins=[dict(name='guide',source=src)])))
+                self.call('plugin','validate',root,code=1)
+                self.call('plugin','marketplace','add',root,code=1)
+                self.assertEqual([],json.loads(self.call('plugin','marketplace','list','--json')))
+
     def test_marketplace_is_discovery_not_authority(self):
         root = self.home/'catalog'
         manifest = root/'.claude-plugin/marketplace.json'
@@ -669,10 +702,18 @@ esac
         self.assertIn(b'guide-one@examples',self.call('plugin','list','--available'))
         rc = json.loads(self.approve('plugin','install','guide-one@examples','--json'))
         self.assertEqual((first,'guide-one'),(rc['commit'],rc['subdir']))
+        external = self.home/'external'
+        shutil.copytree(root/'guide-one',external)
+        meta = external/'.claude-plugin/plugin.json'
+        meta.write_text(json.dumps(dict(name='external',version='1.0.0',description='External guide')))
+        external_sha = self.snapshot_repo(external)()
+        catalog['plugins'].append(dict(name='external',source=dict(source='github',repo='example/external')))
         catalog['plugins'][0]['source']=dict(source='github',repo='example/elsewhere')
         manifest.write_text(json.dumps(catalog))
         publish()
         self.call(*market,'update','examples')
+        external_rc=json.loads(self.approve('plugin','install','external@examples','--json'))
+        self.assertEqual(('example/external',external_sha),(external_rc['source'],external_rc['commit']))
         self.assertIn(b'changed origin',self.call('plugin','update','guide-one',code=1))
         self.call(*market,'remove','examples')
         self.assertIn(b'restore marketplace',self.call('plugin','update','guide-one',code=1))

@@ -143,7 +143,8 @@ pub fn executable(c: Config, program: []const u8) []const u8 {
 pub fn writeRules(r: *Runtime, dir: []const u8, content: []const u8) ![]const u8 {
     try state.privateDir(r, dir);
     const path = try r.path(&.{ dir, "AGENTS.md" });
-    try state.atomicBytes(r, path, content);
+    const discovery = "\n\nAt session start, run `jeeves plugin discover-skills` in the session working directory. It lists read commands for enabled Jeeves skills. For plugin management use `jeeves plugin`; changes require the operator\x27s terminal. Preserve JEEVES_HOST.\n";
+    try state.atomicBytes(r, path, try std.mem.concat(r.a, u8, &.{ content, discovery }));
     return dir;
 }
 

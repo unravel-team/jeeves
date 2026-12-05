@@ -98,6 +98,7 @@ class Plugins(unittest.TestCase):
 
     def test_spring_package_partial_inventory(self):
         self.approve('plugin', 'link', PACKAGES/'spring_cleaning')
+        self.assertIn(b'spring-clean', self.call('skill', 'show', 'spring_cleaning/spring-clean'))
         instance = self.home/'instance'
         (instance/'config').mkdir(parents=True)
         (instance/'repo').mkdir()
@@ -310,6 +311,7 @@ esac
         self.assertIn(b'reserved', self.call('plugin', 'install', archive, code=1))
         github_release(self.home, self.env, 'unravel-team/jeeves', 'session_learning-v1.1.0', archive)
         self.call('plugin', 'install', 'session_learning')
+        self.assertNotIn(b'review', self.call('plugin', 'discover-skills'))
         watch = ('--home', instance, 'watch', '--checks', '1')
         self.call('--home', instance, 'plugin', 'schedule', 'enable', 'session_learning')
         config = instance / 'config/jeeves.json'
@@ -568,6 +570,28 @@ cat "$HOME/result"
         time.sleep(1)
         self.assertFalse((self.home / 'leaked').exists())
 
+    @unittest.skipUnless(shutil.which('node'), 'Node not installed')
+    def test_pi_management(self):
+        self.call('skill', 'setup')
+        entry = self.home/'.pi/agent/extensions/jeeves-management/index.ts'
+        runner = FIXTURE.parents[2]/'pi-management.mjs'
+        for role in ({}, {'JEEVES_WORKER_NAME': 'example-worker'}):
+            subprocess.run([shutil.which('node'), runner, entry, BIN], check=True,
+                           env=dict(self.env, **role), cwd=self.home, timeout=15)
+
+    def test_management_setup(self):
+        catalog = FIXTURE.parents[3]
+        self.assertEqual('jeeves', json.loads(self.call('plugin', 'validate', catalog))['plugins'][0]['name'])
+        self.call('skill', 'setup')
+        plugin = self.home/'.claude/skills/jeeves'
+        manifest = json.loads(self.call('plugin', 'validate', plugin))
+        self.assertEqual(('jeeves', ['plugin']), (manifest['id'], [s['name'] for s in manifest['skills']]))
+        guide = plugin/'skills/plugin/SKILL.md'
+        guide.write_text('operator edit')
+        self.assertIn(b'unmanaged', self.call('skill', 'status'))
+        self.call('skill', 'remove', code=1)
+        self.assertEqual('operator edit', guide.read_text())
+
     def test_portable_skill_archive(self):
         root = self.home / 'portable'
         plugin = root / '.claude-plugin/plugin.json'
@@ -593,7 +617,15 @@ cat "$HOME/result"
         shutil.rmtree(root)
         self.assertEqual('Offline reference',(Path(rc['root'])/'skills/guide/references/note.md').read_text())
         self.assertEqual(b'Read references/note.md',self.call('skill','show','sample-guide/guide'))
-        self.assertIn(b'.mcp.json',self.call('plugin','status','sample-guide'))
+        discover = ('plugin', 'discover-skills')
+        self.assertIn(b'jeeves skill show sample-guide/guide', self.call(*discover))
+        self.call('plugin', 'disable', 'sample-guide', '--scope', 'local')
+        self.assertNotIn(b'sample-guide', self.call(*discover))
+        self.call('plugin', 'uninstall', 'sample-guide', '--scope', 'local')
+        self.assertIn(b'sample-guide/guide', self.call(*discover))
+        for layer in ('project', 'user'):
+            self.call('plugin', 'uninstall', 'sample-guide', '--scope', layer)
+        self.assertNotIn(b'sample-guide', self.call(*discover))
 
     def test_portable_sidecar_commands(self):
         shared=self.pkg/'.claude-plugin/plugin.json'

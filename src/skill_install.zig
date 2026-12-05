@@ -6,6 +6,12 @@ const skills = @import("skills.zig");
 const Dir = std.Io.Dir;
 const eq = std.mem.eql;
 pub const extension = @embedFile("assets/jeeves-pi.ts");
+const management = @embedFile("assets/jeeves-management.ts");
+fn extensionFor(name: []const u8) ?[]const u8 {
+    if (eq(u8, name, "jeeves-pi")) return extension;
+    if (eq(u8, name, "jeeves-management")) return management;
+    return null;
+}
 const marker = ".jeeves-skill-setup";
 pub const Action = enum { setup, status, remove };
 const State = enum { missing, installed, outdated, unmanaged };
@@ -51,7 +57,7 @@ const Place = struct {
     name: []const u8,
     fn init(r: *Runtime, root: []const u8, name: []const u8) !Place {
         const path = try r.path(&.{ root, name });
-        const filename = if (eq(u8, name, "jeeves-pi")) "index.ts" else "SKILL.md";
+        const filename = if (extensionFor(name) != null) "index.ts" else "SKILL.md";
         return .{ .path = path, .filename = filename, .guide = try r.path(&.{ path, filename }), .proof = try r.path(&.{ path, marker }), .name = name };
     }
     fn inspect(p: Place, r: *Runtime, link: ?[]const u8) !State {
@@ -81,7 +87,7 @@ const Place = struct {
             else => return err,
         };
         if (!eq(u8, proof, try receipt(r, p.name, bytes))) return .unmanaged;
-        if (eq(u8, p.name, "jeeves-pi") and !eq(u8, bytes, extension)) return .outdated;
+        if (extensionFor(p.name)) |expected| if (!eq(u8, bytes, expected)) return .outdated;
         return .installed;
     }
 };
@@ -183,7 +189,7 @@ fn location(r: *Runtime, action: Action, base: []const u8, rel: []const u8, lega
             }
         } else if (action == .setup and !legacy) try mkdir(r, root, out);
     }
-    const names: []const []const u8 = if (ext) &.{"jeeves-pi"} else &skills.names;
+    const names: []const []const u8 = if (ext) &.{ "jeeves-pi", "jeeves-management" } else &skills.names;
     for (names) |name| {
         const p = try Place.init(r, root, name);
         const link = if (links) try std.fmt.allocPrint(r.a, "../../.agents/skills/{s}", .{name}) else null;
@@ -199,8 +205,8 @@ fn location(r: *Runtime, action: Action, base: []const u8, rel: []const u8, lega
             continue;
         }
         if (state == .outdated and action == .setup) {
-            try @import("state.zig").atomicBytes(r, p.guide, extension);
-            try @import("state.zig").atomicBytes(r, p.proof, try receipt(r, p.name, extension));
+            try @import("state.zig").atomicBytes(r, p.guide, extensionFor(name).?);
+            try @import("state.zig").atomicBytes(r, p.proof, try receipt(r, p.name, extensionFor(name).?));
             try report(out, "updated", p.path);
         } else if (action == .remove or legacy) {
             if (state == .missing) continue;
@@ -217,7 +223,7 @@ fn location(r: *Runtime, action: Action, base: []const u8, rel: []const u8, lega
                 try Dir.cwd().symLink(r.io, dest, p.path, .{ .is_directory = true });
                 try report(out, "created", p.path);
             } else {
-                const bytes = if (ext) extension else try loader(r, name);
+                const bytes = if (ext) extensionFor(name).? else try loader(r, name);
                 try mkdir(r, p.path, out);
                 try write(r, p.guide, bytes, out);
                 try write(r, p.proof, try receipt(r, name, bytes), out);
@@ -252,6 +258,7 @@ pub fn run(r: *Runtime, action: Action, args: []const []const u8, out: *std.Io.W
     try location(r, action, base, ".agents/skills", false, false, false, out);
     if (!(project and action == .remove)) try location(r, action, base, ".claude/skills", false, project, false, out);
     if (!project) {
+        try @import("management_install.zig").run(r, base, action, out);
         try location(r, action, base, ".pi/agent/skills", true, false, false, out);
         try location(r, action, base, ".pi/agent/extensions", false, false, true, out);
     }

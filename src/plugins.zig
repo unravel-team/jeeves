@@ -272,7 +272,10 @@ pub fn environment(s: Store, i: ?inst.Instance, rc: Rc, dir: Dir, v: m.V) !std.p
     return env;
 }
 pub fn run(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, out: *std.Io.Writer) !void {
-    if (args.len == 0) return r.usage("expected plugin operation", .{});
+    if (args.len == 0) {
+        if (!machine) try out.writeAll(comptime "Default install scope: user. Selection: local > project > user.\n" ++ @import("usage.zig").forCommand(.plugin) ++ "Installed plugins:\n");
+        return run(r, home, &.{"list"}, machine, out);
+    }
     perform(r, home, args, machine, out) catch |err| {
         const why = try json(r, reason(r, err));
         const op = try json(r, args[0]);
@@ -370,7 +373,8 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
         const rc = try @import("plugin_archive.zig").register(r, home, src, if (a.len > n) a[n + 1] else null, if (up) a[1] else null, scope, selection, false);
         return mutation(out, rc, machine);
     }
-    const is_list = (eq(op, "list") or eq(op, "status")) and a.len == 1;
+    const discover = eq(op, "discover-skills") and a.len == 1;
+    const is_list = discover or (eq(op, "list") or eq(op, "status")) and a.len == 1;
     const is_info = (eq(op, "info") or eq(op, "status")) and a.len == 2;
     const remove = (eq(op, "remove") or eq(op, "uninstall")) and a.len == 2;
     if (!is_list and !is_info and !remove and !(is_run and a.len >= 3)) return r.usage("invalid plugin operation or arguments", .{});
@@ -397,6 +401,15 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
             row.receipt.session_scope = selected.session_scope;
         }
         std.mem.sort(Info, rows.items, {}, less);
+        if (discover) {
+            for (rows.items) |row| {
+                if (!row.receipt.session_enabled or row.problems.len != 0) continue;
+                if (row.manifest) |v| for (m.list(v, "skills")) |item| {
+                    try out.print("Available Jeeves skill: `jeeves skill show {s}/{s}`\n", .{ row.receipt.id, m.str(item, "name") });
+                };
+            }
+            return;
+        }
         if (machine) return emit(out, rows.items);
         for (rows.items) |x| try human(out, x);
         return;

@@ -1,0 +1,10 @@
+{
+  "name": "jeeves",
+  "version": "1.0.0",
+  "author": {"name": "Unravel.tech"},
+  "license": "GPL-3.0-or-later",
+  "description": "Manage Jeeves plugins with the Jeeves CLI.",
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "jeeves plugin discover-skills"}]}]
+  }
+}

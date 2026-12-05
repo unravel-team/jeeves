@@ -1,0 +1,13 @@
+{
+  "name": "jeeves-tools",
+  "description": "First-party tools for Jeeves operators.",
+  "owner": {
+    "name": "Unravel.tech"
+  },
+  "plugins": [
+    {
+      "name": "jeeves",
+      "source": "./src/assets/management/jeeves"
+    }
+  ]
+}

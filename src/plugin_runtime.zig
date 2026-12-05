@@ -35,14 +35,17 @@ pub fn root(s: Store, create: bool) !Dir {
 }
 pub fn directory(s: Store, id: []const u8, create: bool) !Dir {
     if (!m.name(id, true)) return error.InvalidPluginID;
+    var jobs = try jobRoot(s, create);
+    defer jobs.close(s.r.io);
+    return private(s, jobs, id, create);
+}
+pub fn jobRoot(s: Store, create: bool) !Dir {
     const home = s.home orelse return error.ExplicitHomeRequired;
     var base = try root(s, create);
     defer base.close(s.r.io);
     var selected = try private(s, base, &@import("skills.zig").hash(home), create);
     defer selected.close(s.r.io);
-    var jobs = try private(s, selected, "plugin-jobs", create);
-    defer jobs.close(s.r.io);
-    return private(s, jobs, id, create);
+    return private(s, selected, "plugin-jobs", create);
 }
 pub fn enabled(s: Store, rc: store.Receipt) !bool {
     if (!s.explicit or !rc.active or rc.generation == null) return false;
@@ -50,6 +53,31 @@ pub fn enabled(s: Store, rc: store.Receipt) !bool {
     defer dir.close(s.r.io);
     const token = (try readFile(s, dir, "enabled.json", []const u8)) orelse return false;
     return m.eq(token, rc.generation.?);
+}
+/// A home authorizes an installation generation, not the watcher's current checkout.
+pub fn scheduledSelection(s: *Store, id: []const u8, dir: Dir) !?store.Receipt {
+    const token = (try readFile(s.*, dir, "enabled.json", []const u8)) orelse return null;
+    if (!store.digest(token)) return error.InvalidScheduleGeneration;
+    try s.select(.user, false);
+    if (try s.get(id)) |rc| if (rc.active and m.eq(rc.generation orelse "", token)) return rc;
+    var it = s.global.iterate();
+    while (try it.next(s.r.io)) |entry| {
+        const scope: store.Scope = if (std.mem.startsWith(u8, entry.name, ".local-")) .local else if (std.mem.startsWith(u8, entry.name, ".project-")) .project else continue;
+        var child = try store.sub(s.r, s.global, entry.name, false);
+        var scoped = s.*;
+        scoped.scope = scope;
+        scoped.receipts = child;
+        const rc = scoped.get(id) catch |err| {
+            child.close(s.r.io);
+            return err;
+        };
+        if (rc) |selected| if (selected.active and m.eq(selected.generation orelse "", token)) {
+            s.* = scoped;
+            return selected;
+        };
+        child.close(s.r.io);
+    }
+    return null;
 }
 /// Caller holds the registry lock. Reinstallation of identical bytes is still a new selection.
 pub fn checkSelection(s: Store, rc: store.Receipt, scheduled: bool) !void {

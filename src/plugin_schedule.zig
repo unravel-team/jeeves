@@ -17,22 +17,22 @@ pub fn poll(i: Instance, scratch: *Runtime, group: *std.Io.Group) !void {
     defer diagnostic.deinit();
     var s = try Store.open(scratch, i.root, false);
     defer s.close();
-    var it = s.receipts.iterate();
+    var jobs = auth.jobRoot(s, false) catch |err| if (err == error.FileNotFound) return else return err;
+    defer jobs.close(scratch.io);
+    var it = jobs.iterate();
     while (try it.next(scratch.io)) |entry| {
-        if (!std.mem.endsWith(u8, entry.name, ".json")) continue;
-        schedule(i, s, entry.name[0 .. entry.name.len - 5], group) catch continue;
+        if (entry.kind != .directory) continue;
+        schedule(i, &s, entry.name, group) catch continue;
     }
 }
 
-fn schedule(i: Instance, s: Store, id: []const u8, group: *std.Io.Group) !void {
-    const rc = (try s.get(id)) orelse return;
-    if (!rc.active or rc.digest == null) return;
-    if (!try auth.enabled(s, rc)) return;
-    var ad = try auth.directory(s, id, false);
+fn schedule(i: Instance, s: *Store, id: []const u8, group: *std.Io.Group) !void {
+    var ad = try auth.directory(s.*, id, false);
     var transferred = false;
     defer if (!transferred) ad.close(s.r.io);
+    const rc = (try auth.scheduledSelection(s, id, ad)) orelse return;
     const guard = std.Io.File{ .handle = ad.handle, .flags = .{ .nonblocking = false } };
-    if (!try guard.tryLock(s.r.io, .exclusive) or !try tick.eligible(s, ad, rc)) return;
+    if (!try guard.tryLock(s.r.io, .exclusive) or !try tick.eligible(s.*, ad, rc)) return;
     // Only immutable watcher-lifetime data and the owned lock cross the poll boundary.
     const owned = try std.heap.smp_allocator.dupe(u8, id);
     errdefer std.heap.smp_allocator.free(owned);
@@ -48,7 +48,7 @@ fn worker(i: Instance, id: []u8, ad: Dir) void {
     var r: Runtime = .{ .a = arena.allocator(), .io = i.r.io, .env = i.r.env };
     var s = Store.open(&r, i.root, false) catch return;
     defer s.close();
-    const rc = s.active(id) catch return;
+    const rc = (auth.scheduledSelection(&s, id, ad) catch return) orelse return;
     if (!(auth.enabled(s, rc) catch return)) return;
     var out: std.Io.Writer.Allocating = .init(r.a);
     const current = @import("instance.zig").resolve(&r, i.root) catch return;

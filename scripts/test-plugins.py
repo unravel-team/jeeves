@@ -932,9 +932,11 @@ echo '{"api":1,"status":"idle"}'
             if name == 'linked':
                 self.approve('plugin', 'link', self.pkg)
                 continue
-            self.approve('plugin', 'install', *self.archive('1.0.0'))
+            scope='project' if name=='healthy' else 'user'
+            self.approve('plugin', 'install', *self.archive('1.0.0'), '--scope',scope)
             if name in (*enabled, 'disabled'):
                 self.call(*switch('enable', name))
+        self.call('plugin','disable','healthy','--scope','local')
         self.call(*switch('disable', 'disabled'))
         self.assertIn(b'undeclared watch.tick', self.call(*switch('enable', 'no_hook'), code=1))
         for k in ('JEEVES_DEPUTY', 'JEEVES_WORKER_NAME'):
@@ -948,7 +950,7 @@ echo '{"api":1,"status":"idle"}'
 
         self.env["JEEVES_TEST_TICK_SECONDS"] = "2"
         with subprocess.Popen([BIN, *map(str, (*cli, 'watch', '--checks', '5', '--interval', '0.4'))],
-                              env=self.env, cwd=self.home) as p:
+                              env=self.env, cwd=instance) as p:
             try:
                 deadline = time.monotonic() + 8
                 while time.monotonic() < deadline:

@@ -495,20 +495,22 @@ fn setEnabled(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.W
     defer s.close();
     const lock = try s.lock(args[1]);
     defer lock.close(r.io);
-    const rc = try s.active(args[1]);
-    const generation = rc.generation orelse return r.fail("mutable plugin links cannot run hooks", .{});
-    var tree = try s.tree(rc);
-    defer tree.close(r.io);
-    if (m.list(try manifest(r, tree, rc), "hooks").len == 0) return r.fail("undeclared watch.tick", .{});
     const enabled = eq(args[0], "enable");
-    var dir = try jobs.directory(s, rc.id, true);
+    var dir = try jobs.directory(s, args[1], true);
     defer dir.close(r.io);
-    if (enabled) try jobs.write(s, dir, "enabled.json", generation) else {
+    if (enabled) {
+        const rc = try s.effective(args[1]);
+        const generation = rc.generation orelse return r.fail("mutable plugin links cannot run hooks", .{});
+        var tree = try s.tree(rc);
+        defer tree.close(r.io);
+        if (m.list(try manifest(r, tree, rc), "hooks").len == 0) return r.fail("undeclared watch.tick", .{});
+        try jobs.write(s, dir, "enabled.json", generation);
+    } else {
         dir.deleteFile(r.io, "enabled.json") catch |e| if (e != error.FileNotFound) return e;
         try jobs.sync(s, dir);
     }
-    if (machine) return emit(out, .{ .id = rc.id, .enabled = enabled });
-    try out.print("{s}: background work {s}\n", .{ rc.id, if (enabled) "enabled" else "disabled" });
+    if (machine) return emit(out, .{ .id = args[1], .enabled = enabled });
+    try out.print("{s}: background work {s}\n", .{ args[1], if (enabled) "enabled" else "disabled" });
 }
 fn mutation(out: *std.Io.Writer, rc: Rc, machine: bool) !void {
     if (machine) return emit(out, rc);

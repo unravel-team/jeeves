@@ -1036,7 +1036,7 @@ class CLI(unittest.TestCase):
         scoped = json.loads(self.run_cli("tasks", "--json"))
         self.assertEqual([], scoped["active"], "human inventory leaked into dispatch JSON")
 
-    def test_remote_json_failure_is_one_object(self):
+    def test_remote_json_uses_process_exit_before_reading_envelope(self):
         ssh = self.root / "ssh"
         env = dict(self.env, JEEVES_HOST="offline.invalid", JEEVES_REMOTE_BIN="/fixture/jeeves", JEEVES_SSH=str(ssh))
         ssh.write_text("#!/bin/sh\nprintf '%s\\n' '{\"status\":\"usage_error\",\"message\":\"bad width\"}'\nexit 2\n")
@@ -1044,6 +1044,15 @@ class CLI(unittest.TestCase):
         result = subprocess.run([BINARY, "tasks", "--json"], env=env, capture_output=True, timeout=5)
         self.assertEqual((2, b""), (result.returncode, result.stderr))
         self.assertEqual([("status", "usage_error"), ("message", "bad width")], list(json.loads(result.stdout).items()))
+        projection = '{ "api": 1, "watch_interval_seconds": 123 }\n\n'
+        ssh.write_text(f"#!/bin/sh\nprintf '%s' '{projection}'\n")
+        self.assertEqual(projection.encode(), self.run_cli("activity", "--json", env=env))
+        ssh.write_text("#!/bin/sh\nprintf '%s' '{\"status\":\"error\",\"message\":\"not authoritative\"}'\n"
+                       "echo 'connection lost' >&2\nexit 255\n")
+        message = json.loads(self.run_cli("activity", "--json", env=env, code=1))["message"]
+        for evidence in ("255", "connection lost", "no local fallback"):
+            self.assertIn(evidence, message)
+        self.assertFalse((self.state / "activity-cache-v1.json").exists())
 
     def test_option_values_and_json_failures(self):
         for args, flag in [(("tasks", "--width", "--json"), "width"),

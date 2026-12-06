@@ -70,16 +70,16 @@ fn forwardInput(r: *Runtime, d: Destination, args: []const []const u8, input: ?s
     var environ = try process.cleanEnv(r);
     const ssh_args = &.{ d.ssh, "--", d.host, command.written() };
     if (json_out) |out| {
-        const result = try @import("child.zig").runCaptured(r.a, r.io, .{ .argv = ssh_args, .environ_map = &environ, .stdout_limit = .unlimited, .stderr_limit = .unlimited });
+        const result = @import("child.zig").runCaptured(r.a, r.io, .{ .argv = ssh_args, .environ_map = &environ, .stdout_limit = .unlimited, .stderr_limit = .unlimited }) catch |err| return r.fail("SSH transport failed: {s}; no local fallback", .{@import("errors.zig").reason(err)});
         const code = switch (result.term) {
             .exited => |code| code,
-            else => 1,
+            else => 255,
         };
-        const response = std.json.parseFromSlice(struct { status: []const u8 }, r.a, result.stdout, .{ .ignore_unknown_fields = true }) catch
-            return r.fail("remote command failed: exit status {d}: {s}; no local fallback", .{ code, result.stderr });
         if (code == 0) return out.writeAll(result.stdout);
-        const failure = std.json.parseFromSlice(struct { message: []const u8 }, r.a, result.stdout, .{ .ignore_unknown_fields = true }) catch return r.fail("invalid remote error; no local fallback", .{});
-        if (code == 2 and std.mem.eql(u8, response.value.status, "usage_error")) return r.usage("{s}", .{failure.value.message});
+        if (code == 255) return r.fail("SSH transport failed: exit status 255: {s}; no local fallback", .{result.stderr});
+        const failure = std.json.parseFromSlice(struct { status: []const u8, message: []const u8 }, r.a, result.stdout, .{ .ignore_unknown_fields = true }) catch
+            return r.fail("remote command failed: exit status {d}: {s}; no local fallback", .{ code, result.stderr });
+        if (code == 2 and std.mem.eql(u8, failure.value.status, "usage_error")) return r.usage("{s}", .{failure.value.message});
         return r.fail("{s}", .{failure.value.message});
     }
     const term = @import("transport.zig").runStreams(r, ssh_args, null, &environ, input, false) catch |err| {

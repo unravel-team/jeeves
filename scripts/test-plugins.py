@@ -408,6 +408,10 @@ esac
 """)
         worker = self.home / 'identity-probe'
         worker.write_text("""#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --add-dir ]; then shift; echo "$1" >> "$HOME/granted"; fi
+  shift
+done
 printf '%s\\n' "$JEEVES_WORKER_NAME" "$JEEVES_WORKER_SESSION_ID" "$JEEVES_WORKER_PID" "$$" "$REM_PERSONA" "$JEEVES_BIN" "$JEEVES_PI_BIN" > "$HOME/identity"
 """)
         for tool in (br, rex, worker):
@@ -516,6 +520,7 @@ cat "$HOME/result"
             dict(coordinator='other'),
             dict(persona='other'),
             dict(input_ref='../input.json'),
+            dict(review_dirs=[str(self.home / 'unapproved')]),
         ):
             result.write_text(json.dumps(dict(req, **patch)))
             self.call(*check, code=1)
@@ -564,6 +569,33 @@ cat "$HOME/result"
         durable.write_text(json.dumps(dict(receipt, phase='unknown', bead=None, worker_id=None)))
         self.assertEqual('abandoned', json.loads(self.approve(*resolve, 'abandoned', '--json'))['resolution'])
         self.assertFalse(durable.exists())
+
+        # Exercise agy's actual directory grants, not just the hook decoder.
+        instance_config = instance / 'config/jeeves.json'
+        settings = json.loads(instance_config.read_text())
+        settings['agents']['worker']['program'] = 'agy'
+        settings['tools']['agy'] = str(worker)
+        instance_config.write_text(json.dumps(settings))
+        cfg = config_dir / (self.id + '.json')
+        approved = self.home / 'approved'
+        unapproved = self.home / 'unapproved'
+        workspace = instance / 'fixture'
+        workspace.mkdir()
+        operator = dict(workspace=str(workspace), persona='learning', sources=dict(pi=str(unapproved)))
+        cfg.write_text(json.dumps(dict(operator, review_dirs=['/'])))
+        new_key = 'c' * 64
+        frozen = path.parents[1] / new_key / 'input.json'
+        frozen.parent.mkdir()
+        frozen.write_text(json.dumps(dict(review_dirs=[str(unapproved)])))
+        frozen.chmod(0o600)
+        result.write_text(json.dumps(dict(req, run_key=new_key)))
+        self.assertIn(b'unsafe review directory', self.call(*check, code=1))
+        self.assertEqual(['bead', 'tab'], (self.home / 'effects').read_text().splitlines())
+        cfg.write_text(json.dumps(dict(operator, review_dirs=[str(approved)])))
+        self.assertEqual('launched', json.loads(self.call(*check))['phase'])
+        granted = (self.home / 'granted').read_text().splitlines()
+        self.assertIn(str(approved), granted)
+        self.assertNotIn(str(unapproved), granted)
         tree = Path(json.loads(self.call('plugin', 'info', self.id, '--json'))['receipt']['root'])
         self.approve('plugin', 'remove', self.id)
         self.assertTrue((tree / 'bin/inventory').is_file())

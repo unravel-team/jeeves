@@ -190,6 +190,8 @@ For learning, run `zig build session-learning`. The package appears in `zig-out/
 
 To schedule the hook on each main watcher poll, run `jeeves --home PATH plugin schedule enable session_learning`. You do not need to restart the watcher. To stop future automatic runs, use `jeeves --home PATH plugin schedule disable session_learning`. This does not cancel a run in progress. The retry delay starts at the end of a failed run. You can still run the hook manually during that delay.
 
+For an agy review worker, the operator can list extra directories in `review_dirs` in the home's `config/plugins/ID.json`. Relative paths start at the selected home. An explicit list replaces the defaults. Use `[]` for no extra grants. If the list is absent, only `session_learning` gets extra grants from its existing `output_dir` and named source paths. Core checks these paths before creating a Bead or tab. Neither the hook reply nor the contents of `input.json` grant access.
+
 For each launch, core records the original worker state directory, ledger tool, and coordinator event path outside the plugin's receipt snapshot. It adds one `plugin-review-launched` event per run key. On restart, core uses the original paths instead of a new home configuration.
 
 A gap longer than half an extra polling interval (at most 15 minutes between observations) starts a new quiet period. If a window has an ambiguous receipt, inspect the review Bead and terminal before taking further action. Core keeps old package trees even after removal. This lets a worker finish with the extractor that it started with.

@@ -51,7 +51,7 @@ elif command == "new":
     sid = f"session:{len(sessions) + 1}"
     sessions[sid] = dict(label=args[1], windows=[])
     wid, bid = create(sid, value("--window"))
-    out = dict(session_id=sid, initial_windows=[dict(block_ids=[bid])])
+    out = dict(session_id=sid, initial_windows=[dict(block_ids=[bid, "block:unexpected"] if s.get("extra_pane") else [bid])])
 elif command == "window":
     wid, bid = create(value("-s"), args[4])
     out = dict(window_id=wid, block_ids=[bid])

@@ -24,7 +24,7 @@ pub const Location = struct { terminal: Ownership = .{}, group: []const u8 = "",
 pub const Process = struct { name: []const u8 = "", pid: i32 = 0, argv0: []const u8 = "", cwd: []const u8 = "" };
 pub const Snapshot = struct { location: Location = .{}, foreground: Process = .{}, raw: std.json.Value = .null, is_pane_shell: ?bool = null };
 pub const Launch = struct { group: []const u8 = "", group_label: []const u8 = "", label: []const u8, cwd: []const u8, argv: []const []const u8 };
-pub const Created = struct { session_id: []const u8 = "", window_id: []const u8 = "", block_ids: [][]const u8 = &.{}, initial_windows: []struct { block_ids: [][]const u8 = &.{} } = &.{}, raw: std.json.Value = .null };
+pub const Created = struct { location: Location, raw: std.json.Value };
 pub fn detect(i: Instance) !Selection {
     const choice = i.config.terminal.backend;
     if (choice.len != 0 and !eql(u8, choice, "rex") and !eql(u8, choice, "herdr")) return i.r.fail("terminal.backend must be rex or herdr", .{});
@@ -105,9 +105,34 @@ pub const Host = struct {
         if (h.socket) |s| return @import("terminal_herdr_launch.zig").launch(h.i, s, spec);
         const prefix: []const []const u8 = if (spec.group.len == 0) &.{ "new", spec.group_label, "-c", spec.cwd, "--window", spec.label, "--keep-open", "--json", "--" } else &.{ "window", "new", "-s", spec.group, spec.label, "-c", spec.cwd, "--focus=false", "--keep-open", "--json", "--" };
         const raw = try rex(h.i, std.json.Value, false, try std.mem.concat(h.i.r.a, []const u8, &.{ prefix, spec.argv }));
-        var c = try h.i.r.json(Created, try std.json.Stringify.valueAlloc(h.i.r.a, raw, .{}));
-        c.raw = raw;
-        return c;
+        const Tab = struct { window_id: []const u8 = "", block_ids: []const []const u8 = &.{} };
+        const Response = struct { session_id: []const u8 = "", window_id: []const u8 = "", block_ids: []const []const u8 = &.{}, initial_windows: []const Tab = &.{} };
+        const c = try h.i.r.json(Response, try std.json.Stringify.valueAlloc(h.i.r.a, raw, .{}));
+        const new = spec.group.len == 0;
+        if (new and (c.session_id.len == 0 or c.initial_windows.len != 1)) return h.ambiguous();
+        const group = if (new) c.session_id else spec.group;
+        if (!new and c.session_id.len != 0 and !eql(u8, c.session_id, group)) return h.ambiguous();
+        const blocks = if (new) c.initial_windows[0].block_ids else c.block_ids;
+        if (blocks.len != 1 or blocks[0].len == 0) return h.ambiguous();
+        var tab = c.window_id;
+        if (new) {
+            tab = "";
+            const session = try h.snapshot(group);
+            if (session.session_id.len != 0 and !eql(u8, session.session_id, group)) return h.ambiguous();
+            for (session.windows) |w| for (w.layers) |layer| for (layer.blocks) |b| {
+                if (eql(u8, b.block_id, blocks[0])) {
+                    if (tab.len != 0 or w.window_id.len == 0) return h.ambiguous();
+                    tab = w.window_id;
+                }
+            };
+            const reported = c.initial_windows[0].window_id;
+            if (reported.len != 0 and !eql(u8, reported, tab)) return h.ambiguous();
+        }
+        if (tab.len == 0) return h.ambiguous();
+        return .{ .location = .{ .terminal = h.owned, .group = group, .tab = tab, .pane = blocks[0] }, .raw = raw };
+    }
+    fn ambiguous(h: Host) error{ Reported, OutOfMemory } {
+        return h.i.r.fail("terminal host created an ambiguous location; inspect before retrying", .{});
     }
     pub fn createGroup(h: Host, label: []const u8, cwd: []const u8) ![]const u8 {
         if (h.socket) |s| return @import("terminal_herdr.zig").createGroup(h.i, s, label, cwd);

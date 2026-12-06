@@ -94,6 +94,7 @@ Keep tests at observable CLI, filesystem and process boundaries. Shared fixture 
 
 `terminal.zig` still owns output width, not terminal host control.
 `terminal_host.zig` owns the fixed two-host boundary, normalized topology, selection, ownership pin, Rex transport, and backend-specific guidance.
+A launch returns one group, tab and pane. If the adapter cannot identify all three, the launch intent stays open. Rex resolves the pane of a new session against its session snapshot. Herdr uses its verified launcher record. The host keeps the provider payload separate for interview output.
 `terminal_herdr.zig` owns public CLI envelopes, a bounded Unix-socket ping, socket-qualified group IDs, and strict process evidence.
 `terminal_herdr_launch.zig` owns login-shell admission, private launchers, dispatch markers, and the shared unresolved-launch brake.
 `terminal_inventory.zig` discovers running local Herdr servers for read-only inventory. It cannot retarget lifecycle mutations.

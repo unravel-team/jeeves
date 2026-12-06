@@ -145,11 +145,8 @@ pub fn launch(i: Instance, socket: []const u8, spec: host.Launch) !host.Created 
     }
     record.phase = "dispatched";
     try persist(i, record, path);
-    var created: host.Created = .{ .session_id = record.group, .window_id = record.tab, .block_ids = try r.a.dupe([]const u8, &.{record.pane}) };
-    if (spec.group.len == 0) {
-        created.initial_windows = try r.a.alloc(@typeInfo(@TypeOf(created.initial_windows)).pointer.child, 1);
-        created.initial_windows[0] = .{ .block_ids = created.block_ids };
-    }
-    created.raw = try r.json(std.json.Value, try std.json.Stringify.valueAlloc(r.a, .{ .terminal = record.terminal, .session_id = record.group, .window_id = record.tab, .block_ids = created.block_ids, .phase = "dispatched" }, .{}));
-    return created;
+    return .{
+        .location = .{ .terminal = record.terminal, .group = record.group, .tab = record.tab, .pane = record.pane },
+        .raw = try r.json(std.json.Value, try std.json.Stringify.valueAlloc(r.a, .{ .terminal = record.terminal, .session_id = record.group, .window_id = record.tab, .block_ids = .{record.pane}, .phase = "dispatched" }, .{})),
+    };
 }

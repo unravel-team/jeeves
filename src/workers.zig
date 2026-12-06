@@ -244,24 +244,13 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     });
     const dispatch = @import("runtime.zig").Timer.start(r.io);
     receipt.dispatch_started_at = dispatch.started_at;
-    var created = try terminal.launch(.{ .group = sid, .group_label = label, .label = title, .cwd = cwd, .argv = payload });
+    const created = try terminal.launch(.{ .group = sid, .group_label = label, .label = title, .cwd = cwd, .argv = payload });
     receipt.dispatch_elapsed_ms = dispatch.elapsed(r.io);
     receipt.dispatch_finished_at = r.now();
-    if (sid.len == 0) {
-        if (created.session_id.len == 0 or created.initial_windows.len != 1) return r.fail("ambiguous new worker session; inspect before retrying", .{});
-        receipt.session_id = created.session_id;
-        created.block_ids = created.initial_windows[0].block_ids;
-        if (created.block_ids.len == 1 and created.block_ids[0].len > 0) {
-            const snapshot = try terminal.snapshot(created.session_id);
-            created.window_id = windowForPane(snapshot, created.block_ids[0]) orelse "";
-        }
-    }
-    if (created.window_id.len == 0 or created.block_ids.len != 1 or created.block_ids[0].len == 0) {
-        return r.fail("ambiguous worker launch for {s}; inspect before retrying", .{opts.name});
-    }
     receipt.phase = "launched";
-    receipt.window_id = created.window_id;
-    receipt.block_id = created.block_ids[0];
+    receipt.session_id = created.location.group;
+    receipt.window_id = created.location.tab;
+    receipt.block_id = created.location.pane;
     receipt.note = "Terminal host confirmed worker dispatch; inspect worker output and commits before accepting work.";
     receipt.receipt_published_at = r.now();
     receipt.command_finished_at = receipt.receipt_published_at;

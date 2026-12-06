@@ -214,25 +214,12 @@ pub fn startLocked(i: Instance, open_app: bool) !Receipt {
         break :blk try agents.argvWithDirs(r, i.config, manager_agent, i.config.identity.name, "", "", "Jeeves automated session v1: manager\n" ++ startup_trigger, dirs.items);
     } else try agents.managerArgv(i, manager_agent, i.config.identity.name, prompt, startup_trigger);
     const payload = try std.mem.concat(r.a, []const u8, &.{ try process.terminalEnv(r), agent_argv });
-    var sid = live.sid;
-    if (sid.len != 0) {
-        const created = try (try host.mutation(i)).launch(.{ .group = sid, .label = i.config.rex.manager_tab, .cwd = i.root, .argv = payload });
-        if (created.block_ids.len == 0 or created.window_id.len == 0) return r.fail("terminal host created an ambiguous tab; inspect before retrying", .{});
-        intent.block_id = created.block_ids[0];
-        intent.window_id = created.window_id;
-    } else {
-        const created = try (try host.mutation(i)).launch(.{ .group_label = i.config.rex.session_label, .label = i.config.rex.manager_tab, .cwd = i.root, .argv = payload });
-        if (created.session_id.len == 0 or created.initial_windows.len == 0 or created.initial_windows[0].block_ids.len == 0) return r.fail("terminal host created an ambiguous session; inspect before retrying", .{});
-        sid = created.session_id;
-        intent.block_id = created.initial_windows[0].block_ids[0];
-        const s = try terminal.snapshot(sid);
-        for (s.windows) |w| for (w.layers) |layer| for (layer.blocks) |block| {
-            if (std.mem.eql(u8, block.block_id, intent.block_id)) intent.window_id = w.window_id;
-        };
-        if (intent.window_id.len == 0) return r.fail("created block not visible; inspect before retrying", .{});
-    }
+    const created = try (try host.mutation(i)).launch(.{ .group = live.sid, .group_label = i.config.rex.session_label, .label = i.config.rex.manager_tab, .cwd = i.root, .argv = payload });
     intent.phase = "launched";
-    intent.session_id = sid;
+    intent.terminal = created.location.terminal;
+    intent.session_id = created.location.group;
+    intent.window_id = created.location.tab;
+    intent.block_id = created.location.pane;
     intent.note = "Terminal host confirmed dispatch. Verify manager startup and its watcher heartbeat.";
     try state.atomicJSON(r, path, intent);
     return intent;

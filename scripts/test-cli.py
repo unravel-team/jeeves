@@ -5,6 +5,9 @@
 import fcntl
 import hashlib
 import socket
+import socketserver
+import threading
+from urllib.parse import quote_plus
 import signal
 import datetime
 import shutil
@@ -1312,6 +1315,52 @@ class CLI(unittest.TestCase):
         calls = json.loads(self.rex_state.read_text())["calls"]
         self.assertEqual(1, sum(c[0] == "new" for c in calls))
 
+    @unittest.skipUnless(Path("/usr/sbin/lsof").exists(), "Herdr shell admission requires lsof")
+    def test_herdr_launch_receipts_use_created_locations(self):
+        class Pong(socketserver.StreamRequestHandler):
+            def handle(self):
+                ping = json.loads(self.rfile.readline())
+                self.wfile.write(json.dumps(dict(id=ping["id"], result=dict(type="pong", version="0.9.5", protocol=22))).encode() + b"\n")
+
+        self.config.update(terminal={"backend": "herdr"}, tools={"claude": "/usr/bin/true"},
+                           operator={"name": "Operator"}, log_dir="logs", identity={"session_id": "synthetic"})
+        self.save_config()
+        fixture = self.root / "tools/herdr"
+        fixture.symlink_to(ROOT / "scripts/fixtures/herdr.py")
+        dscl = self.root / "tools/dscl"
+        dscl.write_text("#!/bin/sh\necho 'UserShell: /bin/bash'\n")
+        dscl.chmod(0o755)
+        tabs = self.root / "tabs.json"
+        tabs.write_text("[]")
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp, subprocess.Popen(
+                ["/bin/bash", "--noprofile", "--norc", "-l"], stdin=subprocess.PIPE) as shell:
+            sock = tmp + "/socket"
+            with socketserver.UnixStreamServer(sock, Pong) as server:
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    owned = dict(backend="herdr", server="unix://" + sock)
+                    (self.state / "terminal.json").write_text(json.dumps(owned))
+                    env = dict(self.env, JEEVES_TEST_TABS=str(tabs), JEEVES_TEST_SHELL_PID=str(shell.pid), SHELL="/bin/bash")
+                    self.run_cli("start", env=env)
+                    self.run_cli("worker", "launch", "--name", "review", "--task", "job.1", "--cwd", str(self.root),
+                                 "--brief", str(tabs), env=env)
+                    for path, tab in (("manager.json", "T1"), ("workers/runs/review.json", "T2")):
+                        receipt = json.loads((self.state / path).read_text())
+                        self.assertEqual(("launched", owned, "herdr:" + quote_plus(sock) + ":ws-A", tab, "pane-" + tab),
+                                         tuple(receipt[k] for k in ("phase", "terminal", "session_id", "window_id", "block_id")))
+                    uncertain = ("worker", "launch", "--read-only", "--name", "uncertain", "--task", "job.2",
+                                 "--cwd", str(self.root), "--brief", str(tabs))
+                    for _ in range(2):
+                        self.run_cli(*uncertain, env=dict(env, JEEVES_TEST_MOVED_PANE="1"), code=1)
+                    self.assertEqual("launching", json.loads((self.state / "workers/runs/uncertain.json").read_text())["phase"])
+                    self.assertEqual("dispatch-unconfirmed", json.loads((self.state / "terminal-pending.json").read_text())["phase"])
+                    self.assertEqual(["T1", "T2", "T3"], json.loads(tabs.read_text()))
+                finally:
+                    server.shutdown()
+                    thread.join()
+                    shell.stdin.close()
+
     def test_herdr_bootstrap_refuses_before_host_effects(self):
         # Herdr has no outside-pane bootstrap. Never exercise --open-app on a
         # pre-port binary: that would reach the real absolute application opener.
@@ -1335,6 +1384,14 @@ class CLI(unittest.TestCase):
             result = subprocess.run([binary, "status", "--json"], env=self.env, capture_output=True, timeout=10)
             self.assertEqual((1, b""), (result.returncode, result.stderr))
             self.assertEqual('multiple Rex sessions named "Test coordination"; ask the operator which to use', json.loads(result.stdout)["message"])
+
+    def test_start_does_not_confirm_a_multi_pane_creation(self):
+        self.runtime_fixture()
+        self.rex_state.write_text(json.dumps(dict(extra_pane=True)))
+        self.run_cli("start", code=1)
+        self.assertEqual("launching", json.loads((self.state / "manager.json").read_text())["phase"])
+        self.run_cli("start")  # Discover the live manager rather than launching another.
+        self.assertEqual(1, sum(c[0] == "new" for c in json.loads(self.rex_state.read_text())["calls"]))
 
     def test_start_recovery_ambiguity_and_identity_refusals(self):
         self.runtime_fixture()

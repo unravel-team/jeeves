@@ -83,10 +83,9 @@ pub fn dispatch(i: Instance) !Run {
         "";
     const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), try agents.workerArgvWithRules(i, i.config.agents.watchdog, tab, run.agent_session_id.?, if (rules_dir.len != 0) try std.mem.concat(r.a, u8, &.{ "Jeeves automated session v1: watchdog\n", prompt }) else prompt, .{ .rules_dir = rules_dir }) });
     const created = try (try host.mutation(i)).launch(.{ .group = s.session_id, .label = tab, .cwd = i.root, .argv = payload });
-    if (created.window_id.len == 0 or created.block_ids.len != 1) return r.fail("ambiguous watchdog launch; inspect before retrying", .{});
     run.phase = "launched";
-    run.window_id = created.window_id;
-    run.block_id = created.block_ids[0];
+    run.window_id = created.location.tab;
+    run.block_id = created.location.pane;
     try state.atomicJSON(r, path, run);
     return run;
 }

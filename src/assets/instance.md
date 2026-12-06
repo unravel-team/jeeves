@@ -446,7 +446,7 @@ It ignores row order and edits that affect only fields the event does not show.
 When all four lists are empty, the watcher saves their fingerprint without adding an event. If the same work returns, it emits a new event.
 Each manager's heartbeat preserves the last comparison across watcher restarts.
 The first check without a saved comparison reports any existing work.
-The watchdog still checks for stalled active work.
+The watchdog still checks active work.
 Task-query errors append `task-check-error`, and later checks continue.
 Only one watcher can hold each manager's watch lock.
 
@@ -699,9 +699,13 @@ Active dispatch requires the selected worker executable and the existing coordin
 
 A dispatch opens a background tab labeled `Jeeves watchdog` with the selected watchdog agent.
 Its embedded brief names each task's coordinator and intercom inbox.
-It reads briefs, process evidence, recent commits and messages.
-It reports stalls or work outside the brief to the owning coordinator, not the worker.
-Healthy tasks produce no coordinator message. The watchdog cannot approve new scope.
+It checks the Bead, brief, decisions, worker pane, commits, diff and recent intercom messages. Only the owning coordinator receives an alert:
+
+- `stall-or-drift`: inspect and steer or recover.
+- `over-engineering`: consider the simpler alternative within drive authority.
+- `under-specified-major-call`: record an in-scope decision in `projects/<project>/decisions.md`. Otherwise park only that task with `jeeves:needs-you` and ask the operator.
+
+The watchdog skips healthy work, settled choices and questions the worker already raised. Each task gets up to 12 distinct delivered revision/category pairs from the last 64 KiB of its coordinator inbox. Older alerts can age out. The watchdog does not message workers or approve new scope.
 
 The tool replaces only the tab identified by its saved `watchdog.json` receipt.
 Its session, window, block, label and single-pane layout must match.

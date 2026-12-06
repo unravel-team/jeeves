@@ -46,21 +46,18 @@ fn reconcile(s: S, instance: Instance, runs: Dir, jobs: Dir, rec: *Receipt) !voi
         const name = try workerName(s, rec.*);
         const prior = rec.phase;
         rec.phase = .unknown;
-        if (rec.bead) |bead| for (try workers.loadAll(i)) |w| {
-            if (eq(w.name, name) and eq(w.task_id, bead) and eq(w.coordinator, job.coordinator) and eq(w.cwd, job.workspace) and w.session_id.len != 0 and w.window_id.len > 0 and w.block_id.len > 0 and w.agent_session_id.len > 0) {
-                rec.worker_id = w.name;
+        if (rec.bead) |bead| {
+            if (try workers.hasLaunch(i, .{ .name = name, .task = bead, .coordinator = job.coordinator, .cwd = job.workspace })) {
+                rec.worker_id = name;
                 rec.phase = .launched;
-                break;
             }
-        };
+        }
         if (prior != rec.phase) try persist(s, runs, rec.*);
     }
     if (rec.phase == .launched) {
         try notify(s, jobs, &job, rec.*);
-        const issues = try i.r.json(std.json.Value, try i.command(job.br, &.{ "show", rec.bead orelse return error.InvalidRunReceipt, "--json" }));
-        const issue = if (issues == .array and issues.array.items.len == 1) issues.array.items[0] else issues;
-        const t = @import("transcript.zig");
-        if (eq(t.string(t.field(issue, "id")), rec.bead.?) and eq(t.string(t.field(issue, "status")), "closed")) {
+        const issue = (try @import("tasks.zig").show(i, job.br, rec.bead orelse return error.InvalidRunReceipt)) orelse return;
+        if (eq(issue.status, "closed")) {
             rec.phase = .closed;
             try persist(s, runs, rec.*);
         }

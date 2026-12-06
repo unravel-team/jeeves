@@ -121,6 +121,17 @@ pub fn loadAll(i: Instance) ![]Receipt {
     return result.items;
 }
 
+pub const LaunchIdentity = struct { name: []const u8, task: []const u8, coordinator: []const u8, cwd: []const u8 };
+
+pub fn hasLaunch(i: Instance, expected: LaunchIdentity) !bool {
+    for (try loadAll(i)) |w| {
+        if (eql(u8, w.name, expected.name) and eql(u8, w.task_id, expected.task) and
+            eql(u8, w.coordinator, expected.coordinator) and eql(u8, w.cwd, expected.cwd) and
+            w.session_id.len > 0 and w.window_id.len > 0 and w.block_id.len > 0 and w.agent_session_id.len > 0) return true;
+    }
+    return false;
+}
+
 fn windowForPane(session: host.Session, block_id: []const u8) ?[]const u8 {
     for (session.windows) |w| {
         for (w.layers) |layer| for (layer.blocks) |b| {

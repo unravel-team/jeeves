@@ -36,6 +36,19 @@ pub const Issue = struct {
 };
 pub const Tasks = struct { ready: []Issue, active: []Issue, inbox: []Issue, revisit: []Issue };
 
+pub const Detail = struct { id: []const u8 = "", description: []const u8 = "", parent: []const u8 = "", issue_type: []const u8 = "", status: []const u8 = "" };
+
+// A successful command need not have returned the one requested issue.
+pub fn show(i: Instance, ledger: []const u8, id: []const u8) !?Detail {
+    const json = std.mem.trim(u8, try i.command(ledger, &.{ "show", id, "--json" }), " \t\r\n");
+    const issue = if (json.len > 0 and json[0] == '{') try i.r.json(Detail, json) else blk: {
+        const rows = try i.r.json([]Detail, json);
+        if (rows.len != 1) return null;
+        break :blk rows[0];
+    };
+    return if (id.len > 0 and std.mem.eql(u8, id, issue.id)) issue else null;
+}
+
 pub fn br(i: Instance, args: []const []const u8) ![]Issue {
     const a = i.r.a;
     const argv = try std.mem.concat(a, []const u8, &.{ args, &.{"--json"} });

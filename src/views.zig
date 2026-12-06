@@ -5,13 +5,12 @@ const Instance = @import("instance.zig").Instance;
 const tasks = @import("tasks.zig");
 const table = @import("table.zig");
 
-const Detail = struct { id: []const u8 = "", description: []const u8 = "", parent: []const u8 = "", issue_type: []const u8 = "" };
+const Detail = tasks.Detail;
 fn detail(i: Instance, cache: *std.StringHashMap(Detail), id: []const u8) !Detail {
     if (cache.get(id)) |d| return d;
-    const shown = try i.r.json([]Detail, try i.command(i.config.tools.br, &.{ "show", id, "--json" }));
-    if (shown.len != 1 or !std.mem.eql(u8, shown[0].id, id)) return i.r.fail("unexpected Beads show response for {s}", .{id});
-    try cache.put(id, shown[0]);
-    return shown[0];
+    const shown = (try tasks.show(i, i.config.tools.br, id)) orelse return i.r.fail("unexpected Beads show response for {s}", .{id});
+    try cache.put(id, shown);
+    return shown;
 }
 fn projectLine(i: Instance, description: []const u8) !?[]const u8 {
     var lines = std.mem.splitScalar(u8, description, '\n');

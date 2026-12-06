@@ -395,7 +395,7 @@ create) if [ -f "$HOME/fail-create" ]; then exit 1; fi
   [ "$2" = "review-owner" ] || exit 1
   echo bead >> "$HOME/effects"; echo '{"id":"job-1"}';;
 list) exit 1;;
-show) if [ -f "$HOME/closed" ]; then echo '[{"id":"job-1","status":"closed"}]'; else echo '[{"id":"job-1","status":"open"}]'; fi;;
+show) if [ -f "$HOME/shown" ]; then cat "$HOME/shown"; else echo '[{"id":"job-1","status":"open"}]'; fi;;
 esac
 """)
         rex.write_text("""#!/bin/sh
@@ -550,10 +550,35 @@ cat "$HOME/result"
         )
         durable = runs / (key + '.json')
         durable.write_text(json.dumps(dict(receipt, phase='intent', worker_id=None)))
+        instance_config = instance / 'config/jeeves.json'
+        original_config = instance_config.read_text()
+        moved = json.loads(original_config)
+        moved['tools']['br'] = '/usr/bin/false'
+        moved['state_dir'] = str(self.home / 'new-state')
+        instance_config.write_text(json.dumps(moved))
+        evidence = state / 'workers/runs' / (receipt['worker_id'] + '.json')
+        complete = evidence.read_text()
+        evidence.write_text(json.dumps(dict(json.loads(complete), block_id='')))
+        self.assertEqual('unknown', json.loads(self.call(*check))['phase'])
+        evidence.write_text(complete)
+        job_file = runs.parent / 'jobs' / durable.name
+        pending = json.dumps(dict(json.loads(job_file.read_text()), notified=False))
+        job_file.write_text(pending)
+        events = state / 'events.jsonl'
+        original_event = events.read_text()
+        events.unlink()
         self.assertEqual(receipt, json.loads(self.call(*check)))
-        self.assertEqual(1, len((state / 'events.jsonl').read_text().splitlines()))
-        (self.home / 'closed').touch()
+        self.assertEqual(original_event, events.read_text())
+        # Crash after appending the event but before recording notification.
+        job_file.write_text(pending)
+        shown = self.home / 'shown'
+        shown.write_text(json.dumps(dict(id='other-job', status='closed')))
+        self.assertEqual(receipt, json.loads(self.call(*check)))
+        self.assertEqual(original_event, events.read_text())
+        self.assertFalse((Path(moved['state_dir']) / 'events.jsonl').exists())
+        shown.write_text(json.dumps(dict(id='job-1', status='closed')))
         self.assertEqual('closed', json.loads(self.call(*check))['phase'])
+        instance_config.write_text(original_config)
         durable.write_text(json.dumps(dict(receipt, phase='intent', bead=None, worker_id=None)))
         self.assertEqual('unknown', json.loads(self.call(*check))['phase'])
         self.assertEqual(['bead', 'tab'], (self.home / 'effects').read_text().splitlines())
@@ -571,7 +596,6 @@ cat "$HOME/result"
         self.assertFalse(durable.exists())
 
         # Exercise agy's actual directory grants, not just the hook decoder.
-        instance_config = instance / 'config/jeeves.json'
         settings = json.loads(instance_config.read_text())
         settings['agents']['worker']['program'] = 'agy'
         settings['tools']['agy'] = str(worker)

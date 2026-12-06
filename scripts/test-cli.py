@@ -573,10 +573,21 @@ class CLI(unittest.TestCase):
     def test_pi_wake_and_correlated_reply_over_native_broker(self):
         with tempfile.TemporaryDirectory(prefix="jv-", dir="/tmp") as short:
             state = Path(short)
-            self.config.update(state_dir=short, identity=dict(name="manager", session_id="main"))
+            self.runtime_fixture()
+            self.config.update(state_dir=short, identity=dict(name="manager", session_id="main"),
+                               agents={"worker": {"program": "pi"}})
             self.save_config()
+            brief = self.root / "brief.md"
+            brief.write_text("Inspect only.")
+            self.env["JEEVES_TEST_RECEIPT"] = str(state / "workers/runs/pi-review.json")
+            self.run_cli("worker", "launch", "--read-only", "--name", "pi-review", "--task", "review.1",
+                         "--cwd", str(self.root), "--brief", str(brief))
+            argv = next(c for c in json.loads(self.rex_state.read_text())["calls"] if c[0] == "new")
+            allowed = argv[argv.index("--tools") + 1].split(",")
+            self.assertEqual(set(allowed), {"read", "grep", "find", "ls", "jeeves_list", "jeeves_send", "jeeves_ask", "jeeves_reply"})
+            self.assertIn("--no-mcp", argv)
             ext = self.root / "extension.mjs"
-            ext.write_bytes(self.run_cli("skill", "show", "jeeves-pi"))
+            ext.write_bytes(Path(argv[argv.index("--extension") + 1]).read_bytes())
             env = dict(self.env, JEEVES_PI_EXTENSION=str(ext), JEEVES_PI_HOME=str(self.home),
                        JEEVES_PI_ROLE="worker", JEEVES_PI_BIN=BINARY,
                        JEEVES_WORKER_NAME="pi-review", JEEVES_WORKER_SESSION_ID="review")
@@ -585,7 +596,7 @@ class CLI(unittest.TestCase):
                 try:
                     self.assertTrue(select.select([manager.stdout], [], [], 8)[0])
                     self.assertEqual("connected", json.loads(manager.stdout.readline())["event"])
-                    with subprocess.Popen(["node", ROOT / "tests/pi-extension.mjs"], env=env, stdin=subprocess.PIPE,
+                    with subprocess.Popen(["node", ROOT / "tests/pi-extension.mjs", *allowed], env=env, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, bufsize=0) as worker:
                         def read():
                             self.assertTrue(select.select([worker.stdout], [], [], 8)[0], "missing Pi event")

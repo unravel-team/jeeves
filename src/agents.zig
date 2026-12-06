@@ -175,7 +175,7 @@ fn launchArgv(r: *Runtime, c: Config, a: Agent, name: []const u8, session_id: []
         if (prompt.len != 0) try args.appendSlice(&.{ "-i", prompt });
         return args.items;
     }
-    if (read_only) try args.appendSlice(if (eql(u8, a.program, "pi")) &.{ "--tools", "read,grep,find,ls" } else &.{ "--permission-mode", "plan" });
+    if (read_only) try args.appendSlice(if (eql(u8, a.program, "pi")) &.{ "--no-mcp", "--tools", "read,grep,find,ls,jeeves_list,jeeves_send,jeeves_ask,jeeves_reply" } else &.{ "--permission-mode", "plan" });
     for ([_][]const u8{ "--session-id", "--name", "--append-system-prompt" }, [_][]const u8{ session_id, name, system }) |flag, value| {
         if (value.len != 0) try args.appendSlice(&.{ flag, value });
     }
@@ -240,7 +240,7 @@ pub fn workerArgvWithRules(i: Instance, agent: Agent, name: []const u8, session_
     return workerArgs(i, agent, name, session_id, prompt, options, false);
 }
 pub const WorkerOptions = struct { rules_dir: []const u8, read_only: bool = false, extra_dirs: []const []const u8 = &.{} };
-pub const inspection_rules = "Read-only worker: inspect and report. Do not edit files, change repository or task state, or run commands with side effects.";
+pub const inspection_rules = "Read-only worker: inspect and report. Do not edit files, change repository or task state, or run commands with side effects except for your Jeeves intercom listener, event stream, and messages.";
 fn workerArgs(i: Instance, agent: Agent, name: []const u8, session_id: []const u8, prompt: []const u8, options: WorkerOptions, preview: bool) ![]const []const u8 {
     const r = i.r;
     const c = i.config;

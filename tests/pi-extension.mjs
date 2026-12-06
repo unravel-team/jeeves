@@ -11,7 +11,7 @@ if (process.env.JEEVES_PI_ROLE === 'worker') process.env.JEEVES_WORKER_PID = Str
 const { default: load } = await import(pathToFileURL(process.env.JEEVES_PI_EXTENSION));
 load({
   on: (event, callback) => callbacks.set(event, callback),
-  registerTool: tool => tools.set(tool.name, tool),
+  registerTool: tool => { if (process.argv.length === 2 || process.argv.slice(2).includes(tool.name)) tools.set(tool.name, tool); },
   sendMessage: ({ content }, options) => output({ content, ...options }),
 });
 await callbacks.get('session_start')();

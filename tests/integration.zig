@@ -1367,7 +1367,9 @@ fn workerLifecycle(h: *Harness) !void {
         "--read-only",
     }, "", 0)).stdout);
     try equal("launched", ro.object.get("phase").?.string);
-    try contains(try std.json.Stringify.valueAlloc(h.a, try launchArgs(h, "Review storage tests"), .{}), "Read-only worker");
+    const inspection = try launchArgs(h, "Review storage tests");
+    try equal("plan", argValue(inspection, "--permission-mode").?);
+    try contains(argValue(inspection, "--append-system-prompt").?, "intercom send");
     try equal(project_id, ro.object.get("session_id").?.string);
     try equal("Review storage tests", ro.object.get("title").?.string);
     const transport = try json(h.a, try h.read("output/rex-state.json"));

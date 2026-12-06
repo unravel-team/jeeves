@@ -7,7 +7,42 @@ const host = @import("terminal_host.zig");
 const deputies = @import("deputies.zig");
 const template = @import("template.zig");
 const tab = "Jeeves watchdog";
-pub const Task = struct { assignee: []const u8, coordinator: []const u8, id: []const u8, inbox: []const u8, title: []const u8 };
+const Category = enum { @"stall-or-drift", @"over-engineering", @"under-specified-major-call" };
+const Alert = struct { revision: []const u8, category: Category };
+pub const Task = struct { assignee: []const u8, coordinator: []const u8, id: []const u8, inbox: []const u8, title: []const u8, already_alerted: []const Alert = &.{} };
+
+// A delivered message is the receipt. Keep only this task's latest distinct keys.
+fn delivered(i: Instance, inbox: []const u8, task: []const u8) ![]const Alert {
+    const r = i.r;
+    const file = std.Io.Dir.cwd().openFile(r.io, inbox, .{ .follow_symlinks = false }) catch |err| switch (err) {
+        error.FileNotFound => return &.{},
+        else => return err,
+    };
+    defer file.close(r.io);
+    var buf: [65536]u8 = undefined;
+    const offset = (try file.length(r.io)) -| buf.len;
+    const n = try file.readPositionalAll(r.io, &buf, offset);
+    var lines = std.mem.splitBackwardsScalar(u8, buf[0..n], '\n');
+    var keys: std.ArrayList(Alert) = .empty;
+    while (lines.next()) |line| {
+        if (offset != 0 and line.ptr == buf[0..].ptr) break;
+        const Message = struct { event: []const u8, from: []const u8, text: []const u8 };
+        const msg = std.json.parseFromSlice(Message, r.a, line, .{ .ignore_unknown_fields = true }) catch continue;
+        defer msg.deinit();
+        if (!std.mem.eql(u8, msg.value.event, "message") or !std.mem.eql(u8, msg.value.from, tab)) continue;
+        var fields = std.mem.splitScalar(u8, std.mem.sliceTo(msg.value.text, '\n'), ' ');
+        if (!std.mem.eql(u8, fields.next() orelse continue, "watchdog") or !std.mem.eql(u8, fields.next() orelse continue, task)) continue;
+        const rev = fields.next() orelse continue;
+        if (rev.len == 0 or rev.len > 64 or std.mem.indexOfNone(u8, rev, "0123456789abcdef-") != null) continue;
+        const cat = std.meta.stringToEnum(Category, fields.next() orelse continue) orelse continue;
+        if (fields.next() != null) continue;
+        for (keys.items) |key| {
+            if (key.category == cat and std.mem.eql(u8, key.revision, rev)) break;
+        } else try keys.append(r.a, .{ .revision = try r.a.dupe(u8, rev), .category = cat });
+        if (keys.items.len == 12) break;
+    }
+    return keys.items;
+}
 pub const Run = struct {
     agent: ?@import("agents.zig").Agent = null,
     agent_session_id: ?[]const u8 = null,
@@ -41,7 +76,7 @@ pub fn dispatch(i: Instance) !Run {
         const parked = for (task.labels orelse &.{}) |label| {
             if (std.mem.eql(u8, label, "jeeves:needs-review") or std.mem.eql(u8, label, "jeeves:needs-you")) break true;
         } else false;
-        if (name.len > 0 and !parked) try selected.append(.{ .id = task.id, .title = task.title, .assignee = task.assignee, .coordinator = name, .inbox = inbox });
+        if (name.len > 0 and !parked) try selected.append(.{ .id = task.id, .title = task.title, .assignee = task.assignee, .coordinator = name, .inbox = inbox, .already_alerted = try delivered(i, inbox, task.id) });
     }
     if (selected.items.len == 0) return .{};
     if (@import("agents.zig").executable(i.config, i.config.agents.watchdog.program).len == 0) return r.fail("watchdog executable is required for active work", .{});
@@ -64,7 +99,7 @@ pub fn dispatch(i: Instance) !Run {
     const id = try std.fmt.allocPrint(r.a, "{x}", .{&random});
     var run: Run = .{ .agent = @import("agents.zig").selected(i.config.agents.watchdog), .agent_session_id = try i.config.agents.watchdog.sessionID(r, try std.mem.concat(r.a, u8, &.{ "jeeves-watchdog-", id })), .terminal = (try host.selection(i)).terminal, .phase = "launching", .run = id, .tasks = selected.items, .started_at = r.now(), .session_id = s.session_id };
     var values: std.StringHashMap([]const u8) = .init(r.a);
-    try values.put("Main", i.main_name);
+    try values.put("State", i.base_state);
     try values.put("Root", i.root);
     try values.put("Br", try template.shellQuote(r, i.config.tools.br));
     try values.put("TerminalGuide", host.guide(i));

@@ -794,7 +794,7 @@ fn watchdogIdle(h: *Harness) !void {
     );
     try equal("{\"phase\":\"idle\"}\n", (try h.run(&.{"watchdog"}, "", 0)).stdout);
 }
-fn validatedWatchdog(h: *Harness) !void {
+fn validatedWatchdog(h: *Harness, previous_delivery: bool) !void {
     const result = try h.run(&.{"watchdog"}, "", 0);
     const run_ = try json(h.a, result.stdout);
     const id = run_.object.get("run").?.string;
@@ -823,6 +823,13 @@ fn validatedWatchdog(h: *Harness) !void {
             const embedded = try json(h.a, prompt[begin..end]);
             try equal(id, embedded.object.get("run").?.string);
             try equal("launching", embedded.object.get("phase").?.string);
+            const keys = embedded.object.get("tasks").?.array.items[0].object.get("already_alerted").?.array.items;
+            if (keys.len != @intFromBool(previous_delivery)) return error.WrongWatchdogHistory;
+            if (previous_delivery) {
+                try equal("abc123", keys[0].object.get("revision").?.string);
+                try equal("over-engineering", keys[0].object.get("category").?.string);
+            }
+            for ([_][]const u8{ "stall-or-drift", "only one caller", "simpler alternative", "under-specified-major-call", "exact missing decision", "receipt format", "trust boundary", "commit/diff hunk", "decisions.md", "active intercom question", "new revision or category", "never the worker", "Read only" }) |rule| try contains(prompt, rule);
             found = true;
         }
     }
@@ -834,12 +841,17 @@ fn validatedWatchdog(h: *Harness) !void {
 fn watchdogActive(h: *Harness) !void {
     try startManager(h);
     try h.write("output/ledger.json", "[{\"id\":\"work.1\",\"status\":\"in_progress\",\"assignee\":\"jeeves\"},{\"id\":\"parked\",\"status\":\"in_progress\",\"assignee\":\"jeeves\",\"labels\":[\"jeeves:needs-you\"]}]");
-    try validatedWatchdog(h);
+    try validatedWatchdog(h, false);
     const first = try json(h.a, try h.read("state/watchdog.json"));
     const selected = first.object.get("tasks").?.array.items;
     if (selected.len != 1) return error.WatchdogParkedWork;
     try equal("work.1", selected[0].object.get("id").?.string);
-    try validatedWatchdog(h);
+    try h.write("state/intercom/inbox.jsonl",
+        \\{"event":"message","from":"Jeeves watchdog","text":"watchdog work.1 abc123 over-engineering\ncore.zig: inline the only caller."}
+        \\{"event":"message","from":"worker","text":"watchdog work.1 def456 stall-or-drift"}
+        \\{"event":"message","from":"Jeeves watchdog","text":"watchdog other abc123 stall-or-drift"}
+    );
+    try validatedWatchdog(h, true);
     const transport = try json(h.a, try h.read("output/rex-state.json"));
     if (transport.object.get("windows").?.array.items.len != 2) return error.WatchdogReplacementLeak;
     var tampered = try json(h.a, try h.read("state/watchdog.json"));
@@ -1118,6 +1130,9 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     try contains(deputy_instructions, "projects/jeeves/handoff-alpha.md");
     try contains(deputy_instructions, "Leave inbox triage to the main manager.");
     try assertDeputyUpdateProtocol(deputy_instructions);
+    for ([_][]const u8{ instructions, deputy_instructions }) |protocol| {
+        for ([_][]const u8{ "`stall-or-drift`: inspect", "`over-engineering`: within drive authority", "`under-specified-major-call`", "projects/<project>/decisions.md", "park only that task with `jeeves:needs-you`" }) |rule| try contains(protocol, rule);
+    }
     try contains(deputy_instructions, "Do not send update notes to the main manager.");
     const watchdog = try json(h.a, (try h.run(&.{"watchdog"}, "", 0)).stdout);
     const watchdog_args = try launchArgs(h, "Jeeves watchdog");

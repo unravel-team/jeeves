@@ -219,6 +219,7 @@ To override any value, add this optional section to `config/jeeves.json`:
     "manager": { "program": "agy", "model": "gemini-4-neon", "thinking": "high" },
     "deputy": { "program": "agy", "model": "gemini-4-neon", "thinking": "high" },
     "worker": { "program": "pi", "model": "openai/gpt-6.2-sol", "thinking": "medium" },
+    "reviewer": { "program": "agy", "model": "gemini-4-carbon", "thinking": "medium" },
     "watchdog": { "program": "pi", "model": "openai/gpt-6.2-sol", "thinking": "medium" }
   }
 }
@@ -227,7 +228,7 @@ To override any value, add this optional section to `config/jeeves.json`:
 Omitted `model` and `thinking` use the built-in program defaults above.
 Set either to an empty string to use the agent's own default instead. Jeeves then
 passes no model or thinking argument and leaves that choice to the agent.
-Every Antigravity CLI session uses `--mode auto` to accept file edits and safe commands. Jeeves does not request blanket approval.
+Editing Antigravity CLI sessions use `--mode auto` to accept file edits and safe commands. Jeeves does not request blanket approval.
 Jeeves passes a nonempty model unchanged as one `--model` argument.
 It passes thinking as `--effort` for Claude Code and Antigravity CLI (`agy`), and `--thinking` for Pi.
 It does not test account access to that model.
@@ -235,6 +236,8 @@ It does not test account access to that model.
 The optional `agents.deputy` selection applies to deputy tabs only.
 When omitted, deputies inherit `agents.manager`'s program, model, and thinking.
 Set it to give the main manager and deputies different programs, models, or thinking levels.
+
+The optional `agents.reviewer` selection defaults independently to Claude. Install 2.2 before adding it: 2.1 ignores the field. Run doctor after changing the private configuration. It cannot verify model access.
 
 The optional `agents.watchdog` selection applies to the watchdog check only.
 When omitted, the watchdog inherits `agents.worker`'s program, model, and thinking.
@@ -255,7 +258,7 @@ Use `tools.claude`, `tools.agy`, and `tools.pi` for executable locations.
 Initialization and runtime detect omitted tool paths on PATH. Initialization keeps agent defaults implicit.
 Jeeves does not switch agent programs because a tool is missing.
 Run `jeeves doctor` to see the selected programs, paths, models and thinking levels
-for manager, deputy, worker and watchdog. It also says whether each value is a
+for manager, deputy, worker, reviewer and watchdog. It also says whether each value is a
 built-in default or from configuration.
 
 Main managers and `new` interviews use the manager selection.
@@ -328,6 +331,26 @@ A missing marker or an error after creation retains known IDs in `terminal-pendi
 and `terminal-launches/<token>/launch.json`.
 It sends no more input and blocks further launches until operator inspection resolves the record.
 This brake does not expire with the normal startup grace period.
+### Project reviewer
+
+The owning coordinator launches a reviewer only when requested. Use the designated primary project directory even when editing workers use sibling workspaces. Supply an existing requirements directory and a private brief. Use a separate task directory for packets outside those roots.
+
+```sh
+jeeves prompt show reviewer-brief
+jeeves worker launch --role reviewer --name atlas-review --task epic.1 --cwd /work/atlas --add-dir /work/specs --add-dir /work/manual --brief /state/tasks/epic.1/review.md
+jeeves worker list --json
+jeeves intercom list
+jeeves worker stop atlas-review
+```
+
+The default role remains `worker`. A reviewer cannot use `--read-only=false` or replace the launch prompt. Only reviewers accept `--add-dir PATH`. Omit it for a single repository or repeat it for extra reference directories. Jeeves resolves symlinks before it accepts the directories. Do not grant a filesystem root, login home, runtime or plugin authority tree, or a parent of the instance. An instance's individual project under `projects/` can serve as a reference directory.
+
+Launch writes `<base_state>/workers/runs/NAME.json` before terminal dispatch and updates it on confirmation. List and stop use that record. A missing role means worker. Inspect `role`, `extra_dirs`, owner, phase and location in JSON. The array lists distinct canonical reference paths and excludes the working directory. One live or unconfirmed reviewer holds the canonical cwd across coordinators. An editing worker can coexist. Resolve an uncertain launch before retrying. Stop targets the recorded tab, not every process in the project.
+
+Wait for the reviewer's ready message. Forward code and reference changes with pinned local revisions and private packet paths. A watcher does not see remote-only pushes. On reconnect reconcile the last accepted Bead comment, disjoint pending ranges and completed worker handoffs. Recompute comparisons after rewrites. Stop and relaunch to transfer owners. Stop removes the launch receipt, not the Bead comments.
+
+The reviewer sends findings to the owner, not the editing worker. Only the owner accepts a disposition, deduplicates finding IDs and authorizes fixes within drive scope. The watchdog checks progress on active tasks. It does not maintain project coverage. `activity --json` reports session-learning evidence, not a roster. Pane existence and waiting do not count as activity.
+
 Worker launch receipts and intercom command responses report Unix seconds for correlation and monotonic milliseconds for durations. `command_started_at` marks CLI entry, after any external approval. Launch `dispatch_started_at`, `dispatch_finished_at` and `dispatch_elapsed_ms` span the terminal adapter call. For intercom these fields span socket connect through broker response, not recipient action. `command_finished_at` and `elapsed_ms` mark result preparation, immediately before the final receipt or output write. `receipt_published_at` timestamps the final receipt as it goes to the atomic writer. These are not measurements of the approval interval, final filesystem flush, process exit or model readiness.
 
 A marker proves launcher execution, not a ready model or completed work.

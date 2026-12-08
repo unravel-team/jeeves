@@ -14,6 +14,14 @@ Send one UTF-8 JSON object followed by LF. Each frame must be smaller than 256 K
 
 On success the broker returns `{"v":1,"ok":true,"token":"…"}`. Keep the token private. Leave the registration socket open for incoming messages. Do not send another request on this socket. Names and IDs share a namespace. A new listener cannot claim a live peer's name or ID.
 
+## Project review delivery
+
+A reviewer registers as a worker, not as a coordinator. Wait for a ready message before sending a packet. A confirmed tab is not a registered listener. Use a normal waking send for each pinned code range or change to the references. The worker event reader drains only its own inbox.
+
+Claude uses one background listener and a Monitor on `events --follow`. Pi's extension owns both helpers. Agy keeps one listener daemon and re-arms `events --wait` after each burst. Never start a second listener to recover from an identity conflict.
+
+The owning coordinator keeps private packets and records accepted checkpoints in Bead comments. If a peer disconnects, reconcile on return instead of repeating sends. Replay of the same accepted range with unchanged references needs no second fix. A rewrite or reference-only change can require review even when no new worker completed. A broker delivery receipt does not mark the range reviewed.
+
 ## Send commands
 
 Open a new socket for each command. Read one response, then close it. Use the token from registration. The broker derives the sender from that token.

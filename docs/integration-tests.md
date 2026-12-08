@@ -6,6 +6,12 @@ The runner creates a separate home, state directory, ledger, and tool directory 
 
 The scenarios cover intake, task status, manager and deputy startup, worker lifecycle, intercom, event cursors, watchdogs, and maintenance. Package tests feed synthetic activity snapshots to the learning hook and exercise pinned grants through the CLI. Fake terminal responses test launch and recovery decisions without controlling a real session.
 
+## Project reviewer
+
+The `project-reviewer` scenario launches all three hosts through fake Rex. It checks canonical grants, read-only arguments, owner conflicts and stop beside an editing worker. Broker tests exercise two wake messages and a disposition to a deputy without consuming manager events. These tests do not prove that a provider can use a model or enforce local policy.
+
+For live acceptance, use a throwaway project with zero, one or several reference directories. For each configured host, wait for ready and send two separate packets. Confirm a cited finding against a pinned requirement. Replay the same key, rewrite the range, then change only a reference document. Check the owner's accepted comments and linked fixes. Disconnect and reconnect to test catch-up. Stop the reviewer and confirm the editor remains. Verify policy denies edits, delegation and pushes without permitting real publication. If a host blocks a required helper, report that host as blocked.
+
 ## Agent selection
 
 All roles default to Claude Code with Opus 5.5 and medium thinking. Managers, deputies, workers, and watchdogs can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.

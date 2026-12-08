@@ -52,6 +52,12 @@ jeeves intake --track --no-project --title 'Review the test guide' --brief 'Ask 
 
 Run `jeeves tasks` to see the request. See [onboarding](docs/onboarding.md) to approve local work and review a result.
 
+## Review a project against its requirements
+
+On request, the manager or owning deputy can keep one read-only reviewer beside a project's editing worker. The reviewer compares delivered changes with the requirements in the review brief. If a review needs other repositories or documentation directories, the owner can pass `--add-dir PATH` once for each one. It reports cited findings to the owner. It does not change files or open fixes.
+
+Use `jeeves prompt show reviewer-brief` to prepare a packet. See [project reviewer](src/assets/instance.md#project-reviewer) for launch, readiness and recovery. This role does not watch repositories for pushes.
+
 ## Update
 
 If you run 1.x, use the [standalone installer](docs/install.md#upgrade-from-1x) instead. On 2.0 or later, run `jeeves update --check` to compare versions. Run `jeeves update` to install it. Jeeves shows progress. If the release has notes, Jeeves prints them after installation. An update does not restart a running manager.

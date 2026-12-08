@@ -84,6 +84,7 @@ pub fn usesProgram(c: Config, program: []const u8) bool {
     return eql(u8, c.agents.manager.program, program) or
         eql(u8, c.agents.deputy.program, program) or
         eql(u8, c.agents.worker.program, program) or
+        eql(u8, c.agents.reviewer.program, program) or
         eql(u8, c.agents.watchdog.program, program);
 }
 
@@ -110,6 +111,7 @@ fn validThinking(r: *Runtime, comptime role: []const u8, a: Agent) !void {
 pub fn resolve(r: *Runtime, c: *Config) !void {
     if (c.agents.manager.program.len == 0) c.agents.manager.program = default_manager_program;
     if (c.agents.worker.program.len == 0) c.agents.worker.program = default_worker_program;
+    if (c.agents.reviewer.program.len == 0) c.agents.reviewer.program = "claude";
     // Omitted deputy/watchdog settings inherit from manager/worker when using the same program.
     if (c.agents.deputy.program.len == 0) c.agents.deputy.program = c.agents.manager.program;
     if (eql(u8, c.agents.deputy.program, c.agents.manager.program)) {
@@ -121,8 +123,8 @@ pub fn resolve(r: *Runtime, c: *Config) !void {
         if (c.agents.watchdog.model == null) c.agents.watchdog.model = c.agents.worker.model;
         if (c.agents.watchdog.thinking == null) c.agents.watchdog.thinking = c.agents.worker.thinking;
     }
-    const roles = .{ "manager", "deputy", "worker", "watchdog" };
-    inline for (roles, .{ "managers", "deputies", "workers", "watchdog programs" }) |role, label| {
+    const roles = .{ "manager", "deputy", "worker", "watchdog", "reviewer" };
+    inline for (roles, .{ "managers", "deputies", "workers", "watchdog programs", "reviewer programs" }) |role, label| {
         const program = @field(c.agents, role).program;
         if (!eql(u8, program, "pi") and !eql(u8, program, "claude") and !eql(u8, program, "agy")) return r.fail("unsupported agents." ++ role ++ ".program {s}: supported " ++ label ++ " are pi, claude and agy", .{try std.json.Stringify.valueAlloc(r.a, program, .{})});
     }

@@ -5,7 +5,7 @@ Read [agent selection](../instance.md#agent-selection) for configuration fields 
 
 ## Configuration resolution
 
-`agents.manager`, `agents.deputy`, `agents.worker` and `agents.watchdog` each
+`agents.manager`, `agents.deputy`, `agents.worker`, `agents.reviewer` and `agents.watchdog` each
 accept `program`, `model` and `thinking`.
 An omitted model or thinking level uses the built-in default for the selected
 program. An explicit empty string omits that argument and leaves the choice to
@@ -13,6 +13,7 @@ the agent. Defaults belong to the program: Claude Code defaults to
 `claude-opus-5-5` Antigravity defaults to `gemini-4-neon` with high effort, and Pi defaults to `openai/gpt-6.2-sol`.
 `agents.deputy` is optional and applies to deputy tabs only. When it is omitted,
 deputies inherit the manager selection. The main manager and interviews keep `agents.manager`.
+The project reviewer defaults to Claude independently of the worker, manager and deputy.
 `agents.watchdog` is optional and applies to the watchdog check only. When it is
 omitted, the watchdog inherits the worker selection. Session learning keeps the worker selection.
 If several providers are authenticated, a Pi model needs its provider prefix.

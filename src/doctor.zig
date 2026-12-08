@@ -149,7 +149,7 @@ pub fn run(r: *Runtime, home: ?[]const u8, machine: bool, out: *std.Io.Writer) !
     };
     try @import("agents.zig").resolve(r, &i.config);
     const agents = @import("agents.zig");
-    for ([_][]const u8{ "manager", "deputy", "worker", "watchdog" }, [_]agents.Agent{ i.config.agents.manager, i.config.agents.deputy, i.config.agents.worker, i.config.agents.watchdog }) |role, agent| {
+    for ([_][]const u8{ "manager", "deputy", "worker", "reviewer", "watchdog" }, [_]agents.Agent{ i.config.agents.manager, i.config.agents.deputy, i.config.agents.worker, i.config.agents.reviewer, i.config.agents.watchdog }) |role, agent| {
         try emit(r, out, .{ .name = try std.mem.concat(r.a, u8, &.{ role, " agent" }), .ok = true, .detail = try std.fmt.allocPrint(r.a, "{s}; executable: {s}; model: {s}; thinking: {s}", .{ agent.program, agents.executable(i.config, agent.program), try selectionValue(r, agent.model, agents.programModel(agent.program)), try selectionValue(r, agent.thinking, agents.programThinking(agent.program)) }) }, &report);
     }
     const host = @import("terminal_host.zig");

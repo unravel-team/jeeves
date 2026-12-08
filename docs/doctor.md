@@ -20,7 +20,7 @@ Invalid command arguments return status 2.
 
 The required executables are the selected terminal host, selected agents, br, and either jj or Git.
 Doctor reports each agent role, program, executable path, model, and thinking level.
-It reports manager, deputy, worker and watchdog roles.
+It reports manager, deputy, worker, reviewer and watchdog roles. The project reviewer defaults to Claude independently of the worker.
 It marks each model and thinking level as a built-in default or configuration.
 An explicit empty value reports `agent default (no argument)`.
 Deputies inherit the manager selection. Watchdogs inherit the worker selection.

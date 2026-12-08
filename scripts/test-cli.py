@@ -719,6 +719,32 @@ class CLI(unittest.TestCase):
         self.assertFalse((self.root / "unexpected").exists())
         self.assertEqual("edited by operator", (self.home / "AGENTS.md").read_text())
 
+    def test_independent_reviewer_selection(self):
+        env = dict(self.env, PATH=str(self.root / "tools"))
+        agents = {"worker": {"program": "pi"}}
+        self.config["agents"] = agents
+        for override, expected in (({}, ("claude", "claude-opus-5-5", "medium")),
+                                   ({"program": "agy", "model": "gemini-4-carbon", "thinking": "medium"},
+                                    ("agy", "gemini-4-carbon", "medium")),
+                                   ({"program": "agy", "model": "", "thinking": ""},
+                                    ("agy", "agent default (no argument)", "agent default (no argument)"))):
+            agents["reviewer"] = override
+            self.save_config()
+            checks = json.loads(self.run_cli("doctor", "--json", env=env, code=1))["checks"]
+            detail = next(c["detail"] for c in checks if c["name"] == "reviewer agent")
+            for value in expected:
+                self.assertIn(value, detail)
+            if override:
+                self.assertTrue(any(c["name"] == "Antigravity (agy)" and not c["optional"]
+                                    and c["status"] == "missing" for c in checks))
+        for field in ("program", "thinking"):
+            agents["reviewer"] = {field: "invalid"}
+            self.save_config()
+            result = subprocess.run([BINARY, "worker", "list"], capture_output=True, env=env)
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn(f"unsupported agents.reviewer.{field}".encode(), result.stderr)
+            self.assertFalse(list(self.state.iterdir()))
+
     def test_doctor_bounds_noisy_and_silent_version_probes(self):
         # Upstream covers prerequisite admission, but not output draining or the
         # doctor's shorter deadline. Exercise real children, without live tools.

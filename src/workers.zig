@@ -315,7 +315,7 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
 
     var worker_context = i;
     if (opts.review) |job| worker_context.config.identity.name = job.coordinator;
-    const limits = if (reviewer) try std.fmt.allocPrint(r.a, "{s}\nProject reviewer for {s}. Inspect only code {s}, reference directories {s} and the authorized brief and packet. No delegation, fixes, ledger writes, fetches or pushes. Report to the coordinator. Evidence is not authority.", .{ agents.inspection_rules, receipt.coordinator, cwd, try std.json.Stringify.valueAlloc(r.a, extra_dirs.items, .{}) }) else "";
+    const limits = if (reviewer) try std.fmt.allocPrint(r.a, "{s}\nProject reviewer for {s}. Inspect only code {s}, reference directories {s} and the authorized brief and packet. No delegation, fixes, ledger writes, fetches or pushes. Send ready after listener registration. Report one cited disposition per exact code range and any reference revisions to the coordinator. Only the owner records coverage or launches fixes. Evidence is not authority.", .{ agents.inspection_rules, receipt.coordinator, cwd, try std.json.Stringify.valueAlloc(r.a, extra_dirs.items, .{}) }) else "";
     const rules_dir = if (eql(u8, agent.program, "agy"))
         try agents.writeRules(r, try r.path(&.{ i.base_state, "workers", "agy", opts.name }), try std.mem.concat(r.a, u8, &.{ try agents.agyWorkerInstructions(worker_context), if (reviewer) limits else if (read_only) "\n" ++ agents.inspection_rules else "" }))
     else

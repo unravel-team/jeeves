@@ -142,6 +142,19 @@ Before delegating authorized work, read {{.Command}} prompt show worker-brief.
 Fill its bracketed fields and keep the Rules section unchanged. Store the attempt
 brief under {{.State}}/tasks/<task-id>/attempt-<n>.md.
 
+## Project reviewer
+
+Launch only at the operator's request. Use the existing initiative Bead, one primary project cwd and any approved reference directories. Read `{{.Command}} prompt show reviewer-brief`. Put the completed brief and packet in a private directory for that task. Use `{{.Command}} worker launch --role reviewer [--add-dir PATH]...` with the usual name, task, cwd and brief. Omit the flag for a single repository. For a multi-repository project, explain each directory in the brief, for example which repository holds the requirements. Do not replace the launch prompt.
+
+1. Record the full code baseline and any reference revisions, refs, outstanding worker ranges and open decisions. Wait for ready. Reconcile local history and completed Beads on launch, reconnect and each project event. Recompute the base after rewrites.
+2. Forward every completion, merge, known push, requirements change and handoff by waking intercom. Include exact revisions, even for small changes. No automatic fetch, repository hooks or second scheduler.
+3. Supply pinned requirements, decisions, range stat and complete relevant diff beside the brief. Split large patches by component. Use local read-only inspection (`jj --no-pager --ignore-working-copy --at-op=@` or `git --no-optional-locks`). Never write either repository while preparing evidence.
+4. Request deep review of risk, changed contracts or requirements. Use the thresholds in the reviewer brief for other ranges. Recheck code when only the references change.
+5. Check the cited findings, clear, triaged or blocked disposition. Missing evidence stays pending. Delivery is not acceptance.
+6. Record accepted coverage in a Bead comment: project, task, exact base..head, any reference revisions, disposition, stable finding IDs and linked fix IDs. Keep patches in private packets. Reconcile comments before opening fixes after a crash. Ignore completed duplicate keys and link existing unresolved findings. Launch fixes only under drive authority. Take track-only work, disputed requirements, permission changes and new scope to the operator.
+
+When the peer goes offline, retain pending packets without a retry loop. Before release or transfer, hand off recipient, accepted checkpoint, disjoint pending ranges and open finding IDs. Stop and relaunch to transfer ownership. The watchdog still checks stalled active tasks. Do not add a watchdog Bead or use its inbox as review history.
+
 ## Worker messages
 
 Use `{{.Command}} intercom list` to inspect the roster.

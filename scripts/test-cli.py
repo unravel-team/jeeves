@@ -512,6 +512,16 @@ class CLI(unittest.TestCase):
                 self.assertTrue(event(listeners[3])['no_wake'])
                 command(b, 'send', '--to', 'main', '--text', 'done')
                 self.assertEqual('done', event(listeners[0])['text'])
+                # A project reviewer retains the worker wire identity. Two waking
+                # packets must drain separately without consuming the owner's cursor.
+                for head in ('r2', 'r3'):
+                    packet = 'review atlas task r1..' + head + ' docs=b1'
+                    command(deputy, 'send', '--to', 'worker-b', '--text', packet)
+                    self.assertEqual(packet, event(listeners[3])['text'])
+                    burst = [json.loads(s) for s in self.run_cli('events', '--wait', env=b).splitlines()]
+                    self.assertEqual([packet], [v['text'] for v in burst if v.get('text', '').startswith('review atlas')])
+                    command(b, 'send', '--to', 'manager-alpha', '--text', packet + ' clear')
+                    self.assertEqual(packet + ' clear', event(listeners[1])['text'])
                 records = [json.loads(s) for s in self.run_cli('events', '--wait', env=manager).splitlines()]
                 for row in records:
                     self.assertGreater(row['enqueued_at'], 0)

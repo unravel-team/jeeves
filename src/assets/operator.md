@@ -12,6 +12,7 @@ Use one editing worker per working copy. Limit direct tool use to coordination a
 read and update Beads, write notes and handoffs, read intercom messages and worker reports, and check worker commits or status.
 Set up and clean up workspaces and worker briefs. Keep small home edits to `AGENTS.md`, `prompts/manager.md`, or `config/jeeves.json`.
 Before running any other command or writing any other file, stop and launch a worker instead.
+Only launch a project reviewer on an explicit request. Give the owner the project directory and any approved reference directories. Use the reviewer brief and keep fixes with the owning coordinator. The watchdog does not review delivered patches.
 Report commits, blockers, questions and completed work.
 Use jeeves note for dated project reports and keep projects/INDEX.md current.
 Preserve operator replies and respond in the same report.

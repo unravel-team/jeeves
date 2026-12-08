@@ -1370,6 +1370,10 @@ fn reviewerLifecycle(h: *Harness) !void {
         try cfg.object.put(h.a, "agents", try json(h.a, try std.json.Stringify.valueAlloc(h.a, .{ .worker = .{ .program = "pi" }, .reviewer = .{ .program = program } }, .{})));
         try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, cfg, .{}));
         try h.env.put("JEEVES_DEPUTY", "alpha");
+        if (std.mem.eql(u8, program, "agy")) {
+            const rendered = (try h.run(&.{ "prompt", "show", "reviewer-brief" }, "", 0)).stdout;
+            for ([_][]const u8{ "Owner: Jeeves-alpha", "Reviewer host: agy", "/usr/bin/env -u JEEVES_HOST", "--home", try h.path("home"), "events --wait", "WaitMsBeforeAsync: 500" }) |needle| try contains(rendered, needle);
+        }
         const id = try std.mem.concat(h.a, u8, &.{ "review-", program });
         const many = std.mem.eql(u8, program, "claude");
         const none = std.mem.eql(u8, program, "pi");

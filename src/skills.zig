@@ -58,6 +58,13 @@ pub fn workerBrief(i: Instance) ![]const u8 {
     try data.put("WorkerProgram", i.config.agents.worker.program);
     return template.render(r, @embedFile("assets/worker-brief.md"), data);
 }
+fn reviewerBrief(i: Instance) ![]const u8 {
+    var data: std.StringHashMap([]const u8) = .init(i.r.a);
+    try data.put("Name", i.config.identity.name);
+    try data.put("Program", i.config.agents.reviewer.program);
+    try data.put("Command", try std.mem.concat(i.r.a, u8, &.{ "/usr/bin/env -u JEEVES_HOST ", try toolCommand(i) }));
+    return template.render(i.r, @embedFile("assets/reviewer-brief.md"), data);
+}
 pub fn hash(bytes: []const u8) [64]u8 {
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
@@ -76,6 +83,7 @@ pub fn run(r: *Runtime, command: []const u8, args: []const []const u8, home: ?[]
     if (args.len != 2 or !std.mem.eql(u8, args[0], "show")) return r.usage("usage: {s} show NAME", .{command});
     const i: ?Instance = if (home != null or !is_skill) try @import("instance.zig").resolve(r, home) else null;
     if (is_skill) return out.writeAll(try skill(r, args[1], i));
+    if (std.mem.eql(u8, args[1], "reviewer-brief")) return out.writeAll(try reviewerBrief(i.?));
     if (!std.mem.eql(u8, args[1], "worker-brief")) return r.usage("unknown prompt {s}", .{try std.json.Stringify.valueAlloc(r.a, args[1], .{})});
     try out.writeAll(try workerBrief(i.?));
 }

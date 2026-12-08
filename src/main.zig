@@ -35,7 +35,7 @@ const agent_help =
     \\  worker, deputy, release    Launch workers or read-only reviewers; transfer or recover ownership.
     \\  activity, watch, watchdog  Read activity, monitor tasks, and check workers.
     \\  events, intercom           Read events and exchange local messages.
-    \\  plugin, skill, prompt      Manage packages and read installed guidance.
+    \\  plugin, skill, prompt      Manage packages and read worker-brief or reviewer-brief.
     \\
 ;
 const remote_help =

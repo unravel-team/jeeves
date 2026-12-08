@@ -246,6 +246,11 @@ fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Option
             .launch => {
                 if (eql(u8, f.key, "read-only")) {
                     o.worker_launch.read_only = try parseBool(r, .worker, f.key, f.value);
+                } else if (eql(u8, f.key, "role")) {
+                    const value = try needValue(r, .worker, rest, &n, f.key, f.value);
+                    o.worker_launch.role = std.meta.stringToEnum(workers.Role, value) orelse return flagError(r, .worker, "unsupported worker role {s}", .{value});
+                } else if (eql(u8, f.key, "add-dir")) {
+                    try o.worker_launch.extra_dirs.append(r.a, try needValue(r, .worker, rest, &n, f.key, f.value));
                 } else if (eql(u8, f.key, "name")) {
                     o.worker_launch.name = try needValue(r, .worker, rest, &n, f.key, f.value);
                 } else if (eql(u8, f.key, "title")) {

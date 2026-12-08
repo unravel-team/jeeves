@@ -1085,7 +1085,7 @@ class CLI(unittest.TestCase):
             self.assertIn(b"Usage: jeeves", result.stdout)
         env = dict(self.env, JEEVES_HOST="offline.invalid")
         self.assertEqual(self.run_cli("--version", env=env), self.run_cli("version", env=env))
-        for args in (("tasks", "--unknown"), ("tasks", "--json=wrong"), ("tasks", "--width", "wrong"), ("events", "--poll"), ("watch", "--checks", "999999999999999999999999"), ("intake", "--unknown"), ("intake", "--drive=wrong"), ("intake", "--title"), ("new", "--project"), ("skill", "setup", "--unknown"), ("skill", "setup", "--target", "--project"), ("note", "--unknown"), ("note", "alpha", "--title"), ("unread", "--decisions=wrong"), ("projects-watch",), ("restart", "--finish-pid", "-1"), ("worker", "unknown")):
+        for args in (("tasks", "--unknown"), ("tasks", "--json=wrong"), ("tasks", "--width", "wrong"), ("events", "--poll"), ("watch", "--checks", "999999999999999999999999"), ("intake", "--unknown"), ("intake", "--drive=wrong"), ("intake", "--title"), ("new", "--project"), ("skill", "setup", "--unknown"), ("skill", "setup", "--target", "--project"), ("note", "--unknown"), ("note", "alpha", "--title"), ("unread", "--decisions=wrong"), ("projects-watch",), ("restart", "--finish-pid", "-1"), ("worker", "unknown"), ("worker", "launch", "--add-dir")):
             result = subprocess.run([BINARY, *args], env=self.env, capture_output=True, timeout=5)
             self.assertEqual(2, result.returncode)
         self.assertEqual(self.run_cli("tasks", "--json"), self.run_cli("tasks", "--json", "--"))

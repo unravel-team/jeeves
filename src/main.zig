@@ -32,7 +32,7 @@ const help =
 ;
 const agent_help =
     \\Agent and automation commands (use <command> --help for options):
-    \\  worker, deputy, release    Launch workers and transfer or recover ownership.
+    \\  worker, deputy, release    Launch workers or read-only reviewers; transfer or recover ownership.
     \\  activity, watch, watchdog  Read activity, monitor tasks, and check workers.
     \\  events, intercom           Read events and exchange local messages.
     \\  plugin, skill, prompt      Manage packages and read installed guidance.

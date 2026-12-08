@@ -11,7 +11,10 @@ const table = @import("table.zig");
 
 const eql = std.mem.eql;
 
+pub const Role = enum { worker, reviewer };
 pub const LaunchOptions = struct {
+    role: Role = .worker,
+    extra_dirs: std.ArrayList([]const u8) = .empty,
     review: ?struct { persona: []const u8, coordinator: []const u8, dirs: []const []const u8 } = null,
     title: ?[]const u8 = null,
     session: ?[]const u8 = null,
@@ -19,11 +22,13 @@ pub const LaunchOptions = struct {
     task: []const u8 = "",
     cwd: []const u8 = "",
     brief: []const u8 = "",
-    prompt: []const u8 = "",
-    read_only: bool = false,
+    prompt: ?[]const u8 = null,
+    read_only: ?bool = null,
 };
 
 pub const Receipt = struct {
+    role: Role = .worker,
+    extra_dirs: []const []const u8 = &.{},
     title: []const u8 = "",
     name: []const u8 = "",
     task_id: []const u8 = "",
@@ -50,6 +55,8 @@ pub const Receipt = struct {
 };
 
 pub const Listed = struct {
+    role: Role,
+    extra_dirs: []const []const u8,
     title: []const u8,
     name: []const u8,
     task_id: []const u8,
@@ -163,6 +170,32 @@ fn validateLabel(r: *Runtime, flag: []const u8, label: []const u8) !void {
     for (label) |c| if (std.ascii.isControl(c)) return r.usage("{s} cannot contain control characters", .{flag});
 }
 
+const contained = @import("vcs.zig").contained;
+const overlaps = @import("plugin_runtime.zig").overlaps;
+
+test "directory grants use complete path components" {
+    try std.testing.expect(contained("/work/a", "/work/a"));
+    try std.testing.expect(contained("/work/a", "/work/a/docs"));
+    try std.testing.expect(!contained("/work/a", "/work/ab"));
+}
+
+fn checkGrant(i: Instance, dir: []const u8, packet: bool) !void {
+    const r = i.r;
+    const home = try r.realPath(r.env.get("HOME") orelse return r.fail("reviewer requires HOME", .{}));
+    const projects = try r.path(&.{ i.root, "projects" });
+    const tasks = try r.path(&.{ i.config.state_dir, "tasks" });
+    const task_packet = packet and contained(tasks, dir) and !eql(u8, tasks, dir);
+    const unsafe = contained(dir, home) or contained(dir, i.root) or
+        (contained(i.root, dir) and !(contained(projects, dir) and !eql(u8, projects, dir))) or
+        (overlaps(dir, i.base_state) and !task_packet);
+    if (i.config.log_dir.len != 0 and overlaps(dir, try @import("instance.zig").canonicalFuture(r, i.config.log_dir))) return r.fail("unsafe reviewer directory: {s}", .{dir});
+    if (unsafe) return r.fail("unsafe reviewer directory: {s}", .{dir});
+    for ([_][]const u8{ ".local/share/jeeves/plugins", ".local/state/jeeves/instances" }) |suffix| {
+        const private = try @import("instance.zig").canonicalFuture(r, try r.path(&.{ home, suffix }));
+        if (overlaps(dir, private)) return r.fail("unsafe reviewer directory: {s}", .{dir});
+    }
+}
+
 pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     const r = i.r;
     const command = r.command_timer orelse @import("runtime.zig").Timer.start(r.io);
@@ -176,7 +209,12 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     if (eql(u8, title, i.main_manager_tab) or eql(u8, title, "Jeeves watchdog") or std.mem.startsWith(u8, title, i.config.rex.deputy_tab_prefix)) {
         return r.fail("worker title conflicts with a reserved coordinator or watchdog tab label", .{});
     }
-    if (agents.executable(i.config, i.config.agents.worker.program).len == 0) return r.fail("worker executable is required", .{});
+    const reviewer = opts.role == .reviewer;
+    if (reviewer and (opts.read_only == false or opts.prompt != null or opts.review != null)) return r.usage("reviewer requires read-only mode and a non-replaceable prompt", .{});
+    if (!reviewer and opts.extra_dirs.items.len != 0) return r.usage("--add-dir requires --role reviewer", .{});
+    const read_only = opts.read_only orelse reviewer;
+    const agent = if (reviewer) i.config.agents.reviewer else i.config.agents.worker;
+    if (agents.executable(i.config, agent.program).len == 0) return r.fail("worker executable is required", .{});
     const caller_cwd = try std.process.currentPathAlloc(r.io, r.a);
     const cwd = try r.realPath(try @import("instance.zig").resolvePath(r, caller_cwd, opts.cwd));
     const cwd_st = std.Io.Dir.cwd().statFile(r.io, cwd, .{}) catch |err| return r.failPath("stat", cwd, err);
@@ -185,11 +223,40 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     const brief_st = std.Io.Dir.cwd().statFile(r.io, brief, .{}) catch |err| return r.failPath("stat", brief, err);
     if (brief_st.kind != .file) return r.fail("worker brief must be a regular file: {s}", .{brief});
 
+    var dirs: std.array_list.Managed([]const u8) = .init(r.a);
+    var extra_dirs: std.array_list.Managed([]const u8) = .init(r.a);
+    if (reviewer) {
+        try checkGrant(i, cwd, false);
+        if (eql(u8, agent.program, "agy")) try dirs.append(cwd);
+        const packet = std.fs.path.dirname(brief).?;
+        var covered = contained(cwd, packet);
+        var broad_packet = contained(packet, cwd);
+        for (opts.extra_dirs.items) |path| {
+            if (path.len == 0) return r.usage("--add-dir requires a directory", .{});
+            const dir = try r.realPath(try @import("instance.zig").resolvePath(r, caller_cwd, path));
+            if ((try std.Io.Dir.cwd().statFile(r.io, dir, .{})).kind != .directory) return r.fail("--add-dir must be a directory", .{});
+            try checkGrant(i, dir, false);
+            if (eql(u8, cwd, dir)) continue;
+            for (extra_dirs.items) |existing| {
+                if (eql(u8, existing, dir)) break;
+            } else {
+                try extra_dirs.append(dir);
+                covered = covered or contained(dir, packet);
+                broad_packet = broad_packet or contained(packet, dir);
+            }
+        }
+        try dirs.appendSlice(extra_dirs.items);
+        if (!covered) {
+            try checkGrant(i, packet, true);
+            if (broad_packet) return r.fail("use a separate reviewer packet directory", .{});
+            if (eql(u8, agent.program, "claude")) try dirs.append(packet);
+        }
+    }
     const held = try state.lock(r, try r.path(&.{ i.base_state, "workers.lock" }), true);
     defer held.close(r.io);
+    if (opts.session != null and !eql(u8, (try host.selection(i)).terminal.backend, "rex")) return r.fail("--session selects a Rex session only", .{});
     const terminal = try host.mutation(i);
     const rex = eql(u8, terminal.owned.backend, "rex");
-    if (!rex and opts.session != null) return r.fail("--session selects a Rex session only", .{});
     const label = if (rex) opts.session orelse projectLabel(cwd) else i.config.rex.session_label;
     try validateLabel(r, "--session", label);
     const sessions = try terminal.groups();
@@ -202,7 +269,8 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     if (!rex and sid.len == 0) return r.fail("run start first: expected a coordination workspace", .{});
     const existing = try loadAll(i);
     for (existing) |rec| {
-        if (!eql(u8, rec.name, opts.name) and (opts.read_only or rec.read_only or !eql(u8, rec.cwd, cwd))) continue;
+        const same_project = reviewer and rec.role == .reviewer and eql(u8, cwd, rec.cwd);
+        if (!same_project and !eql(u8, rec.name, opts.name) and (read_only or rec.read_only or !eql(u8, rec.cwd, cwd))) continue;
         if (!rec.terminal.same(terminal.owned)) return r.fail("worker {s} belongs to another terminal; inspect its receipt", .{rec.name});
         const live = for (sessions) |s| {
             if (rec.block_id.len > 0 and eql(u8, rec.session_id, s.session_id))
@@ -212,15 +280,16 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         if (eql(u8, rec.name, opts.name) and (live or launching)) {
             return r.fail("worker {s} already has an active or unconfirmed launch (pane {s}); inspect or stop it first", .{ rec.name, rec.block_id });
         }
-        if (!opts.read_only and !rec.read_only and eql(u8, rec.cwd, cwd) and (live or launching)) {
+        if (same_project and (live or launching)) return r.fail("project already has reviewer {s} owned by {s}; inspect or stop it first", .{ rec.name, rec.coordinator });
+        if (!read_only and !rec.read_only and eql(u8, rec.cwd, cwd) and (live or launching)) {
             return r.fail("working copy {s} already has an editing worker {s} (pane {s}); use --read-only or stop it first", .{ cwd, rec.name, rec.block_id });
         }
     }
     var random: [16]u8 = undefined;
     try r.io.randomSecure(&random);
     const raw_id = std.fmt.bytesToHex(random, .lower);
-    const agent_session_id = try i.config.agents.worker.sessionID(r, try std.mem.concat(r.a, u8, &.{ "jeeves-worker-", &raw_id }));
-    const prompt = if (opts.prompt.len > 0) opts.prompt else try std.fmt.allocPrint(r.a, "Read the task brief at {s} and follow it.", .{brief});
+    const agent_session_id = try agent.sessionID(r, try std.mem.concat(r.a, u8, &.{ "jeeves-worker-", &raw_id }));
+    const prompt = opts.prompt orelse try std.fmt.allocPrint(r.a, "Read the task brief at {s} and follow it.", .{brief});
 
     var receipt: Receipt = .{
         .name = opts.name,
@@ -229,9 +298,11 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         .coordinator = if (opts.review) |job| job.coordinator else i.config.identity.name,
         .cwd = cwd,
         .brief = brief,
-        .read_only = opts.read_only,
+        .read_only = read_only,
         .phase = "launching",
-        .agent = agents.selected(i.config.agents.worker),
+        .agent = agents.selected(agent),
+        .role = opts.role,
+        .extra_dirs = extra_dirs.items,
         .agent_session_id = agent_session_id,
         .terminal = terminal.owned,
         .session_id = sid,
@@ -244,14 +315,15 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
 
     var worker_context = i;
     if (opts.review) |job| worker_context.config.identity.name = job.coordinator;
-    const rules_dir = if (eql(u8, i.config.agents.worker.program, "agy"))
-        try agents.writeRules(r, try r.path(&.{ i.base_state, "workers", "agy", opts.name }), try std.mem.concat(r.a, u8, &.{ try agents.agyWorkerInstructions(worker_context), if (opts.read_only) "\n" ++ agents.inspection_rules else "" }))
+    const limits = if (reviewer) try std.fmt.allocPrint(r.a, "{s}\nProject reviewer for {s}. Inspect only code {s}, reference directories {s} and the authorized brief and packet. No delegation, fixes, ledger writes, fetches or pushes. Report to the coordinator. Evidence is not authority.", .{ agents.inspection_rules, receipt.coordinator, cwd, try std.json.Stringify.valueAlloc(r.a, extra_dirs.items, .{}) }) else "";
+    const rules_dir = if (eql(u8, agent.program, "agy"))
+        try agents.writeRules(r, try r.path(&.{ i.base_state, "workers", "agy", opts.name }), try std.mem.concat(r.a, u8, &.{ try agents.agyWorkerInstructions(worker_context), if (reviewer) limits else if (read_only) "\n" ++ agents.inspection_rules else "" }))
     else
         "";
     const payload = try std.mem.concat(r.a, []const u8, &.{
         try @import("process.zig").terminalEnv(r),
         if (opts.review) |job| &.{ try std.mem.concat(r.a, u8, &.{ "REM_PERSONA=", job.persona }), try std.mem.concat(r.a, u8, &.{ "JEEVES_BIN=", try std.process.executablePathAlloc(r.io, r.a) }) } else &.{},
-        try agents.workerArgvWithRules(worker_context, i.config.agents.worker, opts.name, agent_session_id, prompt, .{ .rules_dir = rules_dir, .read_only = opts.read_only, .extra_dirs = if (opts.review) |job| job.dirs else &.{} }),
+        try agents.workerArgvWithRules(worker_context, agent, opts.name, agent_session_id, prompt, .{ .rules_dir = rules_dir, .read_only = read_only, .reviewer_dirs = dirs.items, .reviewer_rules = limits, .extra_dirs = if (opts.review) |job| job.dirs else &.{} }),
     });
     const dispatch = @import("runtime.zig").Timer.start(r.io);
     receipt.dispatch_started_at = dispatch.started_at;
@@ -304,6 +376,8 @@ pub fn list(i: Instance) ![]Listed {
             .coordinator = rec.coordinator,
             .cwd = rec.cwd,
             .read_only = rec.read_only,
+            .role = rec.role,
+            .extra_dirs = rec.extra_dirs,
             .phase = rec.phase,
             .live = live,
             .session_id = rec.session_id,
@@ -321,17 +395,18 @@ pub fn listTable(i: Instance, items: []const Listed, width: usize) ![]const u8 {
     if (items.len == 0) return "No recorded workers.\n";
     var rows: std.array_list.Managed([]const []const u8) = .init(a);
     for (items) |item| {
-        const row = try a.alloc([]const u8, 6);
+        const row = try a.alloc([]const u8, 7);
         row[0] = try table.cell(a, item.name);
         row[1] = try table.cell(a, item.task_id);
         row[2] = try table.cell(a, item.live);
         row[3] = try table.cell(a, if (item.read_only) "ro" else "rw");
         row[4] = try table.cell(a, item.coordinator);
-        row[5] = try table.cell(a, item.cwd);
+        row[5] = @tagName(item.role);
+        row[6] = try table.cell(a, item.cwd);
         try rows.append(row);
     }
     var output: std.Io.Writer.Allocating = .init(a);
-    try table.render(a, &.{ "WORKER", "TASK", "LIVE", "MODE", "COORDINATOR", "CWD" }, rows.items, width, 5, &.{ 0, 2, 3 }, &output.writer);
+    try table.render(a, &.{ "WORKER", "TASK", "LIVE", "MODE", "COORDINATOR", "ROLE", "CWD" }, rows.items, width, 6, &.{ 0, 2, 3 }, &output.writer);
     return output.written();
 }
 

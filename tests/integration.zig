@@ -1339,6 +1339,102 @@ fn remoteQuoting(h: *Harness) !void {
     }
     try equal(before, try h.effects());
 }
+fn reviewerLifecycle(h: *Harness) !void {
+    const cwd = try h.path("repositories/atlas");
+    const reference = try h.path("home/projects/atlas");
+    const docs = try h.path("docs");
+    try Dir.cwd().createDirPath(h.io, docs);
+    const brief = try h.path("packets/atlas/brief.md");
+    try Dir.cwd().createDirPath(h.io, cwd);
+    try Dir.cwd().createDirPath(h.io, reference);
+    try h.write("packets/atlas/brief.md", "review packet");
+    try Dir.cwd().symLink(h.io, reference, try h.path("reference-link"), .{});
+    try Dir.cwd().symLink(h.io, try h.path("state"), try h.path("state-link"), .{});
+    const base = &[_][]const u8{ "worker", "launch", "--name", "review", "--task", "epic", "--cwd", cwd, "--brief", brief };
+    const review = &[_][]const u8{ "--role", "reviewer", "--add-dir", try h.path("reference-link") };
+    for ([_][]const []const u8{ &.{ "--add-dir", reference }, &.{ "--role", "other" }, &.{ "--role", "reviewer", "--add-dir", reference, "--read-only=false" }, &.{ "--role", "reviewer", "--add-dir", reference, "--prompt=" } }) |flags| {
+        _ = try h.run(try std.mem.concat(h.a, []const u8, &.{ base, flags }), "", 2);
+    }
+    for ([_][]const u8{ "/", h.root, try h.path("state-link"), try h.path("home") }) |bad| {
+        const denied = try h.run(try std.mem.concat(h.a, []const u8, &.{ base, &.{ "--role", "reviewer", "--add-dir", bad } }), "", 1);
+        try contains(denied.stderr, "unsafe reviewer directory");
+    }
+    if (Dir.cwd().access(h.io, try h.path("state/workers.lock"), .{})) return error.InvalidReviewCreatedState else |_| {}
+    try h.config("herdr");
+    try contains((try h.run(try std.mem.concat(h.a, []const u8, &.{ base, review, &.{ "--session", "atlas" } }), "", 1)).stderr, "--session");
+    try h.config("rex");
+    try startManager(h);
+    _ = try h.run(try std.mem.concat(h.a, []const u8, &.{ base, &.{ "--name", "editor" } }), "", 0);
+    for ([_][]const u8{ "claude", "agy", "pi" }) |program| {
+        var cfg = try json(h.a, try h.read("home/config/jeeves.json"));
+        try cfg.object.put(h.a, "agents", try json(h.a, try std.json.Stringify.valueAlloc(h.a, .{ .worker = .{ .program = "pi" }, .reviewer = .{ .program = program } }, .{})));
+        try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, cfg, .{}));
+        try h.env.put("JEEVES_DEPUTY", "alpha");
+        const id = try std.mem.concat(h.a, u8, &.{ "review-", program });
+        const many = std.mem.eql(u8, program, "claude");
+        const none = std.mem.eql(u8, program, "pi");
+        const flags: []const []const u8 = if (none) &.{ "--role", "reviewer" } else if (many) try std.mem.concat(h.a, []const u8, &.{ review, &.{ "--add-dir", cwd, "--add-dir", reference, "--add-dir", docs } }) else review;
+        const expected: []const []const u8 = if (none) &.{} else if (many) &.{ reference, docs } else &.{reference};
+        const args = try std.mem.concat(h.a, []const u8, &.{ base, flags, &.{ "--name", id } });
+        const rec = (try json(h.a, (try h.run(args, "", 0)).stdout)).object;
+        try equal("launched", rec.get("phase").?.string);
+        const extras = rec.get("extra_dirs").?.array.items;
+        if (extras.len != expected.len) return error.ReviewDirectoryCount;
+        for (extras, expected) |actual, dir| try equal(dir, actual.string);
+        try equal("reviewer", rec.get("role").?.string);
+        try equal("Jeeves-alpha", rec.get("coordinator").?.string);
+        if (!rec.get("read_only").?.bool) return error.ReviewerNotReadOnly;
+        const argv = try launchArgs(h, id);
+        if (std.mem.eql(u8, program, "agy")) {
+            try equal("plan", argValue(argv, "--mode").?);
+            const rules = try h.read("state/workers/agy/review-agy/AGENTS.md");
+            try contains(rules, "Project reviewer");
+            try contains(rules, "events --wait");
+        } else {
+            try contains(argValue(argv, "--append-system-prompt").?, "Project reviewer");
+            if (std.mem.eql(u8, program, "claude")) {
+                try equal("plan", argValue(argv, "--permission-mode").?);
+            } else {
+                try equal("read,grep,find,ls,jeeves_list,jeeves_send,jeeves_ask,jeeves_reply", argValue(argv, "--tools").?);
+                for ([_][]const u8{ "--no-mcp", "JEEVES_PI_ROLE=worker" }) |token| {
+                    for (argv) |arg| {
+                        if (std.mem.eql(u8, arg.string, token)) break;
+                    } else return error.MissingReviewerArg;
+                }
+            }
+        }
+        if (!std.mem.eql(u8, program, "pi")) {
+            const host_dirs: []const []const u8 = if (std.mem.eql(u8, program, "agy"))
+                &.{ cwd, try h.path("state/workers/agy/review-agy"), try h.path("home"), try h.path("state") }
+            else
+                &.{std.fs.path.dirname(brief).?};
+            const grants = try std.mem.concat(h.a, []const u8, &.{ expected, host_dirs });
+            var count: usize = 0;
+            for (argv) |arg| {
+                if (std.mem.eql(u8, arg.string, "--add-dir")) count += 1;
+            }
+            if (count != grants.len) return error.ReviewGrantCount;
+            for (grants) |dir| {
+                for (argv[1..], argv[0 .. argv.len - 1]) |arg, prev| {
+                    if (std.mem.eql(u8, prev.string, "--add-dir") and std.mem.eql(u8, arg.string, dir)) break;
+                } else return error.MissingReviewDirectory;
+            }
+        }
+        try h.env.put("JEEVES_DEPUTY", "");
+        try contains((try h.run(try std.mem.concat(h.a, []const u8, &.{ base, review }), "", 1)).stderr, "owned by Jeeves-alpha");
+        const rows = (try json(h.a, (try h.run(&.{ "worker", "list", "--json" }, "", 0)).stdout)).object.get("workers").?.array.items;
+        if (rows.len != 2) return error.WorkerListCount;
+        try equal(try std.json.Stringify.valueAlloc(h.a, expected, .{}), try std.json.Stringify.valueAlloc(h.a, rows[1].object.get("extra_dirs").?, .{}));
+        try equal("reviewer", rows[1].object.get("role").?.string);
+        try h.write("rex-mode", "idle-shell");
+        _ = try h.run(&.{ "worker", "stop", id }, "", 0);
+        try h.write("rex-mode", "");
+        try equal("running", (try json(h.a, (try h.run(&.{ "worker", "list", "--json" }, "", 0)).stdout)).object.get("workers").?.array.items[0].object.get("live").?.string);
+    }
+    try h.write("state/workers/runs/pending.json", try std.json.Stringify.valueAlloc(h.a, .{ .name = "pending", .phase = "launching", .role = "reviewer", .cwd = cwd, .coordinator = "owner", .terminal = try json(h.a, try h.read("state/terminal.json")) }, .{}));
+    try contains((try h.run(try std.mem.concat(h.a, []const u8, &.{ base, review }), "", 1)).stderr, "reviewer pending owned by owner");
+}
+
 fn workerLifecycle(h: *Harness) !void {
     try startManager(h);
     try Dir.cwd().createDirPath(h.io, try h.path("output/repo-a"));
@@ -1686,6 +1782,7 @@ const scenarios = [_]Scenario{
     .{ .name = "agy-events-wait", .run = agyEventsWait },
     .{ .name = "agy-intake-provenance", .run = agyIntakeProvenance },
     .{ .name = "agy-extract-and-spring-clean", .run = agyExtractAndSpringClean },
+    .{ .name = "project-reviewer", .run = reviewerLifecycle },
     .{ .name = "worker-lifecycle", .run = workerLifecycle },
 
     .{ .name = "watch-inbox-and-inspect-filter", .run = watchInboxAndInspectFilter },

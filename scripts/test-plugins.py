@@ -92,7 +92,7 @@ class Plugins(unittest.TestCase):
         instance = self.home / 'no-repositories'
         (instance / 'config').mkdir(parents=True)
         (instance / 'config/jeeves.json').write_text(json.dumps(dict(state_dir=str(self.home/'state'), repositories=dict(root=''))))
-        lines = self.call('--home', instance, 'plugin', 'run', self.id, 'inventory').decode().splitlines()
+        lines = self.call('plugin', 'run', self.id, 'inventory', '--home', instance).decode().splitlines()
         self.assertIn(f'JEEVES_HOME={instance}', lines)
         self.assertFalse(any(line.startswith('JEEVES_REPO_ROOT=') for line in lines))
 

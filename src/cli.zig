@@ -303,11 +303,11 @@ pub fn helpCommand(argv: []const []const u8) ?Command {
 }
 
 // Normalize the home selector before local help, remote routing and parsing.
-// A plugin's run payload belongs to that plugin, not to Jeeves.
+// Stop at -- so literal operands are never consumed as selectors.
 pub fn globalArgs(r: *Runtime, args: []const []const u8) ![]const []const u8 {
     if (args.len < 2 or flagShaped(args[0])) return args;
     for (args[1..], 1..) |arg, n| {
-        if (eql(u8, arg, "--") or (eql(u8, args[0], "plugin") and eql(u8, arg, "run"))) break;
+        if (eql(u8, arg, "--")) break;
         const separate = eql(u8, arg, "--home");
         if (!separate and !std.mem.startsWith(u8, arg, "--home=")) continue;
         if (separate and (n + 1 == args.len or flagShaped(args[n + 1]))) return r.usage("--home requires a path", .{});

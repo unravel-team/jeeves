@@ -90,7 +90,7 @@ Core keeps the home switch, tick status and worker receipts under `~/.local/stat
 
 ## Operator commands
 
-`--home PATH` is a core option before the command. Square brackets below mean optional arguments. No PATH discovery of plugins, top-level aliases, implicit installs, or automatic upgrades. If `JEEVES_HOST` is nonempty, allow local plugin help but reject other plugin commands and qualified asset operations **before** generic SSH routing. Refuse forwarded plugin requests on the receiver too. Preserve forwarding provenance separately from `JEEVES_HOST`. Never fall back to local execution.
+`--home PATH` selects the Jeeves home anywhere before `--`. Square brackets below mean optional arguments. No PATH discovery of plugins, top-level aliases, implicit installs, or automatic upgrades. If `JEEVES_HOST` is nonempty, allow local plugin help but reject other plugin commands and qualified asset operations **before** generic SSH routing. Refuse forwarded plugin requests on the receiver too. Preserve forwarding provenance separately from `JEEVES_HOST`. Never fall back to local execution.
 
 ```text
 jeeves plugin install SOURCE [--sha256 HEX] [--json]
@@ -123,7 +123,7 @@ Here `{}` stands for the full object above. If the manifest is invalid, return n
 
 ### Manual execution
 
-Resolve the active receipt. Make sure that the manifest, declared verb, entry, prerequisites, home, and role remain valid. For an optional home use only an explicit `--home` or `JEEVES_HOME`. A required home uses normal core resolution. Run `[absolute_entry, verb, ...args]` in the caller's working directory. Pass every argument after the verb unchanged, including `--json` and `--`. Do not invoke a shell. Stream all three standard descriptors without capture or JSON wrapping. Return the child exit code, or 128 plus the signal number. Only `mode:watch.tick` uses the special protocol below. It accepts no arguments and prints the idle result or core launch receipt as JSON.
+Resolve the active receipt. Make sure that the manifest, declared verb, entry, prerequisites, home, and role remain valid. For an optional home use only an explicit `--home` or `JEEVES_HOME`. A required home uses normal core resolution. Run `[absolute_entry, verb, ...args]` in the caller's working directory. After Jeeves extracts the home selector, pass the remaining arguments after the verb unchanged, including `--json` and `--`. To pass a literal `--home` to the plugin, put it after `--` or specify the Jeeves home before `plugin`. Do not invoke a shell. Stream all three standard descriptors without capture or JSON wrapping. Return the child exit code, or 128 plus the signal number. Only `mode:watch.tick` uses the special protocol below. It accepts no arguments and prints the idle result or core launch receipt as JSON.
 
 Start with an empty environment. Supply `HOME` for the login user and `PATH` with only absolute entries from the operator PATH, in their original order. Drop empty and relative entries (including `.`). Also copy the operator's values for `USER`, `LOGNAME`, `TMPDIR`, `LANG`, `LC_*`, `TERM`, and `TZ`. Omit unset variables. Supply these additional variables:
 

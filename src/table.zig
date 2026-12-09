@@ -150,7 +150,7 @@ pub fn render(a: Allocator, headers: []const []const u8, rows: []const []const [
             one[0] = try std.fmt.allocPrint(a, "{s}:\n{s}", .{ name, v });
             try fields.append(one);
         };
-        return render(a, &.{"TASK"}, fields.items, width, 0, &.{}, out);
+        return render(a, &.{headers[0]}, fields.items, width, 0, &.{}, out);
     }
     var remaining = width -| minimum;
     while (remaining > 0) {

@@ -144,7 +144,9 @@ pub const Host = struct {
     }
 };
 pub fn access(i: Instance, mutate: bool, allow_start: bool) !Host {
-    const owned = (try selection(i)).terminal;
+    return accessSelected(i, (try selection(i)).terminal, mutate, allow_start);
+}
+pub fn accessSelected(i: Instance, owned: Ownership, mutate: bool, allow_start: bool) !Host {
     var h: Host = .{ .i = i, .owned = owned };
     if (eql(u8, owned.backend, "herdr")) h.socket = try @import("terminal_herdr.zig").resolve(i, owned.server);
     if (owned.server.len == 0 and !mutate) return h;

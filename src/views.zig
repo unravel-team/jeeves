@@ -32,9 +32,8 @@ fn projectLine(i: Instance, description: []const u8) !?[]const u8 {
 }
 pub fn tasksTable(i: Instance, width: usize) ![]const u8 {
     const a = i.r.a;
-    var t = try tasks.query(i);
-    t.active = try tasks.br(i, &.{ "list", "--status", "in_progress", "--limit", "0" });
     const owners = try tasks.owners(i);
+    const t = try tasks.queryWithOwners(i, owners, true);
     var cache: std.StringHashMap(Detail) = .init(a);
     var output: std.Io.Writer.Allocating = .init(a);
     const out = &output.writer;
@@ -46,8 +45,8 @@ pub fn tasksTable(i: Instance, width: usize) ![]const u8 {
             for (items) |item| {
                 var who = tasks.owner(item.id, owners);
                 if (who.len == 0) who = if (item.assignee.len == 0 or std.mem.eql(u8, item.assignee, i.main_actor)) "main" else item.assignee;
-                const d: Detail = if (item.description.len != 0)
-                    .{ .id = item.id, .description = item.description, .parent = item.parent, .issue_type = item.issue_type }
+                const d: Detail = if (item.description) |description|
+                    .{ .id = item.id, .description = description, .parent = item.parent, .issue_type = item.issue_type }
                 else
                     try detail(i, &cache, item.id);
                 var project = try projectLine(i, d.description);

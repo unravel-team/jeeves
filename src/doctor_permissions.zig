@@ -119,7 +119,7 @@ pub fn checks(r: *Runtime, i: ?Instance) ![]const Check {
     var result: std.array_list.Managed(Check) = .init(r.a);
     const pi_used = if (i) |selected| ag.usesProgram(selected.config, "pi") else true;
     const claude_used = if (i) |selected| ag.usesProgram(selected.config, "claude") else true;
-    const agy_used = if (i) |selected| ag.usesProgram(selected.config, "agy") else false;
+    const agy_used = if (i) |selected| ag.usesProgram(selected.config, "agy") else true;
     if (pi_used) {
         var worker: Check = .{ .name = "worker safety extension", .optional = true, .fix = fix, .detail = "no recognized Pi damage-control installation found; equivalents need manual review" };
         const roots = [_][]const u8{ agent, if (i) |selected| try r.path(&.{ selected.root, ".pi" }) else agent };

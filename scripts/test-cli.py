@@ -1009,6 +1009,7 @@ class CLI(unittest.TestCase):
                 self.run_cli("tasks", "--width", str(width), code=1)
                 continue
             output = self.parity("tasks", "--width", str(width))
+            self.assertNotIn(b"TASK", output)
             self.assertIn(b"other", output)
             self.assertNotIn(b"\x1b", output)
         master, slave = os.openpty()

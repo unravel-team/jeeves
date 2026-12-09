@@ -8,7 +8,7 @@ pub const Issue = struct {
     issue_type: []const u8 = "",
     assignee: []const u8 = "",
     title: []const u8 = "",
-    description: []const u8 = "",
+    description: ?[]const u8 = null,
     parent: []const u8 = "",
     updated_at: ?[]const u8 = null,
     defer_until: ?[]const u8 = null,
@@ -106,11 +106,14 @@ fn scoped(i: Instance, items: []Issue, map: Owners) ![]Issue {
     return result.items;
 }
 pub fn query(i: Instance) !Tasks {
+    return queryWithOwners(i, try owners(i), false);
+}
+
+pub fn queryWithOwners(i: Instance, map: Owners, all_active: bool) !Tasks {
     const ready = try br(i, &.{ "ready", "--label", "jeeves:ready", "--unassigned" });
-    const active = try br(i, &.{ "list", "--status", "in_progress", "--assignee", i.config.identity.actor });
+    const active = if (all_active) try br(i, &.{ "list", "--status", "in_progress", "--limit", "0" }) else try br(i, &.{ "list", "--status", "in_progress", "--assignee", i.config.identity.actor });
     const inbox = if (i.deputy.len == 0) try br(i, &.{ "list", "--label", "jeeves:inbox", "--status", "open" }) else try i.r.a.alloc(Issue, 0);
     const tracked = try br(i, &.{ "list", "--label", "jeeves:track", "--status", "deferred" });
-    const map = try owners(i);
     var revisit: std.array_list.Managed(Issue) = .init(i.r.a);
     const now = std.Io.Timestamp.now(i.r.io, .real).nanoseconds;
     for (tracked) |item| {
@@ -119,5 +122,5 @@ pub fn query(i: Instance) !Tasks {
         const stamp = @import("rfc3339.zig").timestamp(due) catch return i.r.fail("invalid defer_until on {s}", .{item.id});
         if (stamp <= now) try revisit.append(item);
     }
-    return .{ .ready = try scoped(i, ready, map), .active = try scoped(i, active, map), .inbox = inbox, .revisit = revisit.items };
+    return .{ .ready = try scoped(i, ready, map), .active = if (all_active) active else try scoped(i, active, map), .inbox = inbox, .revisit = revisit.items };
 }

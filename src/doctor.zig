@@ -49,13 +49,18 @@ fn selectedHome(r: *Runtime, home: ?[]const u8) !?instance.Instance {
     }
     return try instance.resolve(r, home);
 }
-fn version(r: *Runtime, name: []const u8, tool: []const u8, fix: []const u8, optional: bool) !Check {
+fn version(r: *Runtime, name: []const u8, tool: []const u8, fix: []const u8, optional: bool, probe: bool) !Check {
     var check: Check = .{ .name = name, .fix = fix, .optional = optional };
     const path = try process.lookPath(r, tool);
     std.Io.Dir.cwd().access(r.io, path, .{ .execute = true }) catch {
         check.detail = try std.mem.concat(r.a, u8, &.{ "executable not found: ", tool });
         return check;
     };
+    if (!probe) {
+        check.ok = true;
+        check.detail = try std.mem.concat(r.a, u8, &.{ path, "; not selected (version not probed)" });
+        return check;
+    }
     const arg = if (std.mem.eql(u8, name, "Rex")) "version" else if (std.mem.eql(u8, name, "SSH")) "-V" else "--version";
     const result = process.captureFor(r, ".", &.{ path, arg }, 3, .limited(4096)) catch {
         check.detail = try std.mem.concat(r.a, u8, &.{ "version probe failed: ", path });
@@ -156,8 +161,8 @@ pub fn run(r: *Runtime, home: ?[]const u8, machine: bool, out: *std.Io.Writer) !
     } else check.detail = r.diagnostic orelse "terminal selection failed";
     try emit(r, out, check, &report);
     if (selected_terminal) |s| {
-        if (std.mem.eql(u8, s.terminal.backend, "herdr")) try emit(r, out, try version(r, "Herdr", "herdr", "Install Herdr 0.9.5 and expose its CLI on PATH: https://herdr.dev", false), &report) else {
-            const cli = try version(r, "Rex", i.config.tools.rex, "Install Rex and enable its CLI: https://rex.so", false);
+        if (std.mem.eql(u8, s.terminal.backend, "herdr")) try emit(r, out, try version(r, "Herdr", "herdr", "Install Herdr 0.9.5 and expose its CLI on PATH: https://herdr.dev", false, true), &report) else {
+            const cli = try version(r, "Rex", i.config.tools.rex, "Install Rex and enable its CLI: https://rex.so", false, true);
             try emit(r, out, cli, &report);
             if (cli.ok) try rexLoaders(i, out, &report);
         }
@@ -174,7 +179,7 @@ pub fn run(r: *Runtime, home: ?[]const u8, machine: bool, out: *std.Io.Writer) !
         .{ .name = "SSH", .path = "ssh", .fix = "Install OpenSSH for remote operation: https://www.openssh.com", .optional = true },
         .{ .name = "rem", .path = "rem", .fix = "Install rem before enabling session learning; see jeeves skill show instance-guide.", .optional = true },
     };
-    for (tools) |tool| try emit(r, out, try version(r, tool.name, tool.path, tool.fix, tool.optional), &report);
+    for (tools) |tool| try emit(r, out, try version(r, tool.name, tool.path, tool.fix, tool.optional, selected == null or !tool.optional or !(std.mem.eql(u8, tool.name, "Pi") or std.mem.eql(u8, tool.name, "Claude Code") or std.mem.eql(u8, tool.name, "Antigravity (agy)"))), &report);
     check = .{ .name = "login shell", .fix = "Restore the reported shell executable. For a SHELL source, set SHELL to your executable login shell." };
     if (detection.loginShell(r)) |shell| {
         check.ok = true;

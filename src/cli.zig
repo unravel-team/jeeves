@@ -287,6 +287,21 @@ pub fn helpCommand(argv: []const []const u8) ?Command {
     return null;
 }
 
+// Normalize the home selector before local help, remote routing and parsing.
+// A plugin's run payload belongs to that plugin, not to Jeeves.
+pub fn globalArgs(r: *Runtime, args: []const []const u8) ![]const []const u8 {
+    if (args.len < 2 or flagShaped(args[0])) return args;
+    for (args[1..], 1..) |arg, n| {
+        if (eql(u8, arg, "--") or (eql(u8, args[0], "plugin") and eql(u8, arg, "run"))) break;
+        const separate = eql(u8, arg, "--home");
+        if (!separate and !std.mem.startsWith(u8, arg, "--home=")) continue;
+        if (separate and (n + 1 == args.len or flagShaped(args[n + 1]))) return r.usage("--home requires a path", .{});
+        const end = n + @as(usize, if (separate) 2 else 1);
+        return std.mem.concat(r.a, []const u8, &.{ args[n..end], args[0..n], args[end..] });
+    }
+    return args;
+}
+
 pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
     var o: Options = .{};
     var args = args_;
@@ -307,7 +322,10 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
         return o;
     }
     o.command = std.meta.stringToEnum(Command, args[0]) orelse return r.usage("unexpected arguments; use --help", .{});
-    if (o.command == .help and args.len == 1) return o;
+    if (o.command == .help and (args.len == 1 or (args.len == 2 and (eql(u8, args[1], "agent") or eql(u8, args[1], "remote"))))) {
+        o.rest = args[1..];
+        return o;
+    }
     if (o.command == .help or o.command == .version) return r.usage("unexpected arguments; use --help", .{});
 
     const cmd_args = args[1..];
@@ -357,13 +375,9 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
             return r.usage("help requested", .{});
         }
         switch (o.command) {
-            .doctor => {
+            .doctor, .activity => {
                 if (!eql(u8, f.key, "json")) return flagError(r, o.command, "unknown flag --{s}", .{f.key});
                 o.json = try parseBool(r, o.command, f.key, f.value);
-            },
-            .activity => {
-                if (!eql(u8, f.key, "json") or f.value != null) return r.usage("activity accepts --json", .{});
-                o.json = true;
             },
             .tasks, .status => {
                 if (eql(u8, f.key, "json")) {
@@ -447,8 +461,5 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
     }
     if (o.command == .events and o.follow and o.wait) return r.usage("--follow and --wait are mutually exclusive", .{});
     if (o.command == .note and o.project.len == 0) return r.usage("note requires a project folder", .{});
-    if ((o.command == .tasks or o.command == .status) and !o.json and o.width != 0 and o.width < 11) {
-        return r.usage("table needs at least 11 terminal columns; widen the terminal or use --json", .{});
-    }
     return o;
 }

@@ -16,6 +16,13 @@ adapter({registerCommand: (name, c) => commands.set(name, c), on: (name, f) => e
     return {stdout, stderr, code: 0};
   },
 });
+delete process.env.JEEVES_HOME;
+delete process.env.JEEVES_PI_HOME;
+await events.get('session_start')({}, ctx);
+assert.equal(calls.length, 0);
+process.env.JEEVES_PI_HOME = ctx.cwd;
+await events.get('session_start')({}, ctx);
+assert.deepEqual(calls.pop(), ['jeeves', ['plugin', 'discover-skills'], ctx.cwd]);
 const run = input => commands.get('jeeves:plugin').handler(input, ctx);
 await run('');
 assert.deepEqual(calls.pop(), ['jeeves', ['plugin'], ctx.cwd]);

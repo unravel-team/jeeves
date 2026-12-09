@@ -10,7 +10,7 @@ pub fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
     var json = false;
     var check = false;
     for (args) |arg| {
-        if (!json and std.mem.eql(u8, arg, "--json")) {
+        if (!json and (std.mem.eql(u8, arg, "--json") or std.mem.eql(u8, arg, "--json=true"))) {
             json = true;
         } else if (!check and target == null and std.mem.eql(u8, arg, "--check")) {
             check = true;

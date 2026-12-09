@@ -25,6 +25,7 @@ export default function management(pi: ExtensionAPI) {
   let skills = "";
   pi.on("session_start", async (_event, ctx) => {
     skills = "";
+    if (!process.env.JEEVES_PI_HOME && !process.env.JEEVES_HOME) return;
     const result = await pi.exec("jeeves", ["plugin", "discover-skills"], {cwd: ctx.cwd});
     if (!result.code) skills = result.stdout.trim();
   });

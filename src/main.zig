@@ -17,54 +17,28 @@ const version = @import("build_options").version;
 const help =
     \\Usage: jeeves [--home PATH] <command> [options]
     \\
-    \\Helpers for an interactive project coordinator.
+    \\Daily commands:
+    \\  tasks, status          See work and manager health.
+    \\  start, stop, restart   Manage the interactive manager.
+    \\  intake, new            File a request or start an interview.
+    \\  projects, unread, note Read and write project reports.
+    \\  housekeeping           Inventory terminal tabs and workspaces.
+    \\  local-changes          List local-only commits.
+    \\  init, doctor, update   Set up, check, or update Jeeves.
     \\
-    \\Options:
-    \\  --help, -h   Show this help without loading a home.
-    \\  --version    Print the local build version.
-    \\  --home       Select the Jeeves home (then JEEVES_HOME, then local cwd marker).
+    \\Use <command> --help for options; --version prints the build version.
+    \\See 'jeeves help agent' for worker and automation commands or 'jeeves help remote' for SSH.
     \\
-    \\Help and setup:
-    \\  help        Show this help.
-    \\  version        Print the local build version.
-    \\  update       Check or install a release: [--check | vMAJOR.MINOR.PATCH] [--json].
-    \\  doctor       Read-only prerequisite checks; works without a Jeeves home.
-    \\  init         Create a new home: [--source-root PATH] [PATH].
-    \\               --start-at-login offers a LaunchAgent; --yes confirms without prompting.
-    \\  plugin       Manage and run local packages; see plugin --help.
-    \\  skill        show NAME | setup | status | remove (local agent skills).
-    \\  prompt       show worker-brief (rendered for the selected instance).
+;
+const agent_help =
+    \\Agent and automation commands (use <command> --help for options):
+    \\  worker, deputy, release    Launch workers and transfer or recover ownership.
+    \\  activity, watch, watchdog  Read activity, monitor tasks, and check workers.
+    \\  events, intercom           Read events and exchange local messages.
+    \\  plugin, skill, prompt      Manage packages and read installed guidance.
     \\
-    \\Manager and workers:
-    \\  start        Create or reuse one interactive terminal-hosted manager.
-    \\  stop         Terminate the main manager, close its tab and clear its receipt.
-    \\  restart      Replace the verified main manager after a committed handoff.
-    \\  worker       launch | list | stop; manage visible workers with receipts and cwd locks.
-    \\  deputy       NAME EPIC... [--projects FOLDER]; transfer ownership to a new tab.
-    \\  release      NAME; recover ownership after its deputy tab is closed.
-    \\  watchdog     Open one read-only worker check for supervised active work.
-    \\  intercom     listen | list | send | ask | reply | broker (native local messaging).
-    \\
-    \\Monitoring:
-    \\  activity     Print versioned home activity metadata and digests as JSON.
-    \\  status       Readable live terminal, manager and watcher evidence; --json for raw output.
-    \\  tasks        Readable ready, active, inbox and due tracked work; --json for raw output.
-    \\  watch        Check Beads and append durable wake-up events.
-    \\               --interval SECONDS --checks N (0 means unbounded)
-    \\  events       Print complete task, intercom, and (in --follow/--wait mode) report-edit events.
-    \\               --follow | --wait --poll SECONDS --no-projects
-    \\  housekeeping Inventory terminal tabs and configured jj workspaces or Git worktrees (no cleanup).
-    \\  local-changes Report tracked local-only commits; --json or --commits.
-    \\
-    \\Requests and reports:
-    \\  intake       File an inbox request, never launch work.
-    \\               --track | --drive | --drop --title TEXT --brief TEXT|- [--words TEXT]
-    \\               [--project PATH | --no-project]
-    \\  new          Open a separate background interview: [TOPIC] [project options].
-    \\  note         PROJECT [--decision] [--title TEXT] [--whats-new TEXT]; text on stdin.
-    \\  projects     List project unread, decision and needs-you counts.
-    \\  unread       [PROJECT] [--decisions] [--needs-you]; print unread entries.
-    \\
+;
+const remote_help =
     \\JEEVES_HOST declares remote operation for all commands except local commands. Plugin commands refuse remote operation.
     \\Set JEEVES_REMOTE_BIN and JEEVES_HOME to absolute remote-host paths.
     \\JEEVES_REMOTE_SHELL selects sh (default) or fish quoting. JEEVES_SSH defaults to ssh.
@@ -80,12 +54,13 @@ fn writeJSON(out: *std.Io.Writer, value: anytype) !void {
     try out.writeByte('\n');
 }
 
-fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
+fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
+    const args = try cli.globalArgs(r, original);
     if (try @import("remote.zig").route(r, args, out)) return;
     if (cli.helpCommand(args)) |command| return out.writeAll(if (command == .help) help else @import("usage.zig").forCommand(command));
     var options = try cli.parse(r, args);
     switch (options.command) {
-        .help => return out.writeAll(help),
+        .help => return out.writeAll(if (options.rest.len == 0) help else if (std.mem.eql(u8, options.rest[0], "agent")) agent_help else remote_help),
         .version => return out.writeAll("jeeves " ++ version ++ "\n"),
         .update => return @import("update.zig").run(r, options.rest, out),
         .init => return @import("initialize.zig").run(r, options.initialize, out),
@@ -95,8 +70,10 @@ fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
         .intake, .new => return @import("intake.zig").run(r, @tagName(options.command), options.rest, options.home, out),
         else => {},
     }
-    if (options.width == 0) options.width = @import("terminal.zig").stdoutWidth();
+    const explicit_width = options.width != 0;
+    if (!explicit_width) options.width = @import("terminal.zig").stdoutWidth();
     if ((options.command == .tasks or options.command == .status or (options.command == .worker and options.worker_action == .list)) and !options.json and options.width < 11) {
+        if (explicit_width and options.command != .worker) return r.usage("table needs at least 11 terminal columns; widen the terminal or use --json", .{});
         return r.fail("table needs at least 11 terminal columns; widen the terminal or use --json", .{});
     }
     const i = try instance.resolve(r, options.home);

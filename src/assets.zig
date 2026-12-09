@@ -53,7 +53,10 @@ fn nativeClient(i: Instance, sub: []const u8, rest: []const []const u8, out: *st
         const eq = std.mem.indexOfScalar(u8, flag, '=');
         const key = if (eq) |at| flag[0..at] else flag;
         var val: ?[]const u8 = if (eq) |at| flag[at + 1 ..] else null;
-        if (eql(u8, arg, "--json")) continue;
+        if (eql(u8, key, "json")) {
+            _ = try @import("cli.zig").parseBool(r, .intercom, key, val);
+            continue;
+        }
         if (eql(u8, key, "no-wake")) {
             if (!eql(u8, sub, "send") and !eql(u8, sub, "ask")) return r.usage("unexpected flag: no-wake", .{});
             no_wake = true;

@@ -1,119 +1,32 @@
-# Jeeves Zig architecture and detailed design
+# Jeeves architecture at 2.2.140
 
-Read `architecture.html` for the diagram-led overview. Read `design.html` for
-stored fields, component interfaces, failure behavior, test owners, risks, and
-coverage. Both built pages work offline as single files.
+Read `architecture.html` for the diagram-led tour of commit `90f66f11`. Read `design.html` for the data model, component contracts, failure behavior, risks and coverage. Both pages work offline. Select a figure to enlarge it.
 
-These documents describe the Zig runtime at `1077aa8f`.
-The pages do not describe the Go package layout
-or an operator's deployment.
-Source references name files in this repository. They are printed paths rather
-than checkout-dependent links, so copied pages remain readable.
+## Rebuild both pages
 
-## Files
-
-- `architecture.src.html`: Full Jeeves 2.0 map at `1077aa8f`, with eight supporting diagrams and known limits.
-- `design.src.html`: Detailed design in reference order: summary, architecture,
-  data model, component specifications, risks, and coverage.
-- `diagrams/*.excalidraw`: Editable Excalidraw scenes.
-- `diagrams/*.png`: Rendered figures beside their scenes.
-- `scripts/architecture_diagrams.py`: Scene definitions adapted from the Go
-  repository's architecture generator.
-- `scripts/excalidraw_kit.py`: Scene kit from the Go implementation. It uses Excalifont, rounded boxes, no roughness, semantic
-  colors, dashed boundaries, and design-note cards.
-- `scripts/render_excalidraw.mjs`: Disposable headless Chromium renderer.
-- `scripts/build_architecture.py`: Offline image inliner and resource checks,
-  adapted from the Go implementation.
-
-The sources, scripts, scenes, and PNGs are tracked. Each built HTML page exceeds
-1 MB because it contains all nine PNGs. The built pages are ignored. Rebuild
-both pages before copying them for review.
-
-## Regenerate scenes, PNGs, and pages
-
-Run these commands from the repository root:
+From the repository root, with Python 3, Node 22 or later, and an installed Chrome, Brave or Chromium browser on macOS:
 
 ```sh
-python3 docs/architecture/scripts/architecture_diagrams.py
+python3 docs/architecture/scripts/architecture_diagrams.py --force
 node docs/architecture/scripts/render_excalidraw.mjs docs/architecture/diagrams/*.excalidraw
 python3 docs/architecture/scripts/build_architecture.py
 ```
 
-The scene generator preserves existing files to avoid losing manual edits.
-After changing generated definitions, explicitly replace the affected scenes:
+The first command replaces all generated scenes, including hand edits. Omit `--force` to preserve existing scenes. The renderer starts a disposable headless browser, not a personal session. Rendering requires network access to esm.sh for Excalidraw 0.18.0, React 18.3.1 and fonts. It installs no tools. Scratch files stay under `.agents/plans/architecture/render/`.
 
-```sh
-python3 docs/architecture/scripts/architecture_diagrams.py components recovery --force
-node docs/architecture/scripts/render_excalidraw.mjs docs/architecture/diagrams/components.excalidraw docs/architecture/diagrams/recovery.excalidraw
-python3 docs/architecture/scripts/build_architecture.py
-```
+The final command reads `architecture.src.html` and `design.src.html`, checks source references and page fragments, and embeds the PNGs in `docs/architecture/architecture.html` and `docs/architecture/design.html`. The large generated pages stay on disk, outside version control. Track the source pages, scripts, editable scenes and PNGs.
 
-To replace all generated scenes, omit the names and retain `--force`.
-Scene names are `jeeves-2.0-full-architecture`, `overview`, `components`, `stored-state`, `event-flow`,
-`request-to-review`, `deputies`, `recovery`, and `maintenance-learning`.
+## Reading order
 
-Use existing Python 3, Node 22 or later with global fetch and WebSocket, and an
-installed Chromium browser. The renderer detects Google Chrome, Brave, then
-Chromium at their standard macOS paths. It starts its own headless browser and
-profile. It never connects to a personal browsing session. Scratch render pages
-and profiles remain under `.agents/plans/architecture/render/` for diagnosis.
-It closes the browser process after success or failure.
-
-Rendering fetches Excalidraw 0.18.0, React 18.3.1, and font assets from esm.sh
-inside that disposable browser. Only synthetic diagram text enters the render
-page. No Node or Python package is installed. The dependency graph is
-version-pinned, not vendored or integrity-locked. If a browser or asset is
-unavailable, ask the coordinator before installing anything.
-
-The page build is offline. It inlines existing PNGs, checks PNG signatures,
-source-file references, HTML IDs, and table-of-contents fragments. It rejects
-external script, stylesheet, or media dependencies. The outputs are:
-
-- `docs/architecture/architecture.html`
-- `docs/architecture/design.html`
-
-The source pages use system fonts. Diagrams already contain rendered Excalifont
-text. Click a figure, or focus it and press Enter or Space, to enlarge it.
-Escape closes the full-size view. Built pages need no checkout, server, or CDN.
-
-## Diagram scope and reading choices
-
-| Figure | What it shows |
+| Scene and PNG in `diagrams/` | Question answered |
 | --- | --- |
-| `jeeves-2.0-full-architecture` | End-to-end review map: local and remote entry, terminal sessions, events, package code, per-home scheduling, and visible review workers. |
-| `overview` | Operator, Zig executable, visible agents, home, runtime state, and external tools. |
-| `components` | Zig parsing, shared Runtime/Instance, domain files, and process boundaries. |
-| `stored-state` | Ledger, reports, streams, checkpoints, receipts, locks, and namespaces. |
-| `event-flow` | Beads selection, watcher, heartbeat, append, output, cursor, and manager Monitor. |
-| `request-to-review` | Local/remote intake, manager triage, worker brief, intercom, and review. |
-| `deputies` | Epic/folder transfer, isolated runtime state, shared ledger, and release. |
-| `recovery` | Host-wide startup grace, stop and restart with shared teardown, watchdog admission, and the Herdr launch brake. |
-| `maintenance-learning` | Bounded inventories, operator review, admitted learning, and private extraction. |
+| `overview` | Which parts belong to the CLI, selected home, runtime state and external tools? |
+| `components` | Where do parsing, shared utilities, intercom and terminal dispatch live? |
+| `stored-state` | Which records are shared, and which belong to one session? |
+| `event-flow` | How does a change in Beads or an intercom message wake the manager? |
+| `request-to-review` | Who can file, edit, review and accept work? |
+| `deputies` | How does a deputy take ownership without copying the ledger? |
+| `recovery` | What evidence permits startup, teardown or a watchdog alert? |
+| `plugins` | Why are installing code, reading a guide and granting a schedule separate operations? |
 
-The eight supporting figures expand individual routes from the master map. Solid flow arrows show
-CLI effects. Dashed action arrows in request/review and learning show agent
-instructions, not an automatic worker scheduler. Dashed containers show
-boundaries. Dashed state links do not imply a database transaction.
-
-Not drawn: broker wire internals, model/provider internals, rem storage,
-credential values, private configuration, transcripts, and operator service
-topology. Those belong to external tools or private deployments. The design
-records the consequences of incomplete evidence and the proof needed for
-stronger claims. No runtime design or permission policy changes accompany
-these documents.
-
-## Update and validate
-
-1. Read the current Zig owners, embedded guides, and executable contract tests.
-   Treat port logs and the Go ownership map as historical evidence.
-2. Update field writers/readers, failure ordering, and test references in
-   `design.src.html`. Update affected architecture explanations and scenes.
-3. Regenerate deliberately, render, inspect the PNGs, and build both pages.
-   The inliner checks paths and resources, not whether prose is true.
-4. Run `make format`, `make check`, and `make test`, in that order.
-The optional browser renderer loads React, React DOM, Excalidraw, and its font assets from a CDN. The renderer uses those assets to produce the diagram PNGs. Jeeves does not include the browser libraries in its release archives.
-
-Normal quality gates do not render diagrams or fetch diagram dependencies.
-No documentation command installs Jeeves, starts a manager, publishes a release,
-or updates a live home. Commit documentation in small `docs(architecture)`
-changes. Copying into an operator's review collection is the coordinator's step.
+Dashed containers mark boundaries. Dashed arrows on the request path describe agent instructions rather than automatic dispatch. The figures omit wire encoding, model providers, private transcript contents, rem storage and operator-specific service topology. See `design.src.html` for the contracts behind those boundaries.

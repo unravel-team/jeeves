@@ -38,7 +38,7 @@ On the manager Mac, install Rex or Herdr for terminal tabs. Install Beads Rust (
 
 1. Run `jeeves doctor`. Fix any required failures. Read the [permission guide](docs/permissions.md) before you start an agent. Doctor checks for tools and policy files, not whether your agent enforces the rules.
 2. Run `jeeves init` to create your private home at `~/jeeves`. The directory must not already exist. Review `AGENTS.md` and `prompts/manager.md`. Init leaves the `agents` section out of `config/jeeves.json`. Built-in choices apply unless you add overrides.
-3. Run `jeeves --home ~/jeeves doctor` to check the new home and see the agent selected for each role. Fix any required failures.
+3. Run `jeeves doctor --home ~/jeeves` to check the new home and see the agent selected for each role. Fix any required failures.
 4. Run `jeeves skill setup` to install the Jeeves guides and the Pi extension. Run `jeeves skill status` to see the installed files.
 5. When you are ready to launch the manager, run `jeeves start`. Run `jeeves status` to check the manager and its watcher.
 

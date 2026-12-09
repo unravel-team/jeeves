@@ -136,7 +136,7 @@ fn login(i: Instance) ![]const u8 {
     const shell = try @import("detection.zig").loginShell(r);
     const exe = try std.process.executablePathAlloc(r.io, r.a);
     const quote: *const fn (*Runtime, []const u8) anyerror![]const u8 = if (std.mem.eql(u8, std.fs.path.basename(shell.path), "fish")) template.fishQuote else template.shellQuote;
-    const command = try std.fmt.allocPrint(r.a, "{s} --home {s} start", .{ try quote(r, exe), try quote(r, i.root) });
+    const command = try std.fmt.allocPrint(r.a, "{s} start --home {s}", .{ try quote(r, exe), try quote(r, i.root) });
     const label = try std.mem.concat(r.a, u8, &.{ "org.jeeves.", i.config.identity.session_id });
     const path = try r.path(&.{ r.env.get("HOME") orelse "", "Library/LaunchAgents", try std.mem.concat(r.a, u8, &.{ label, ".plist" }) });
     if (std.Io.Dir.cwd().statFile(r.io, path, .{ .follow_symlinks = false })) |_| return r.fail("refusing existing LaunchAgent: {s}", .{path}) else |err| if (err != error.FileNotFound) return r.fail("refusing existing LaunchAgent: {s}", .{path});
@@ -180,7 +180,7 @@ pub fn run(r: *Runtime, options: Options, out: *std.Io.Writer) !void {
             try stderr.interface.print("Warning: tool not found: {s}\n", .{program});
     }
     try stderr.interface.flush();
-    try out.print("Editable files: AGENTS.md, prompts/manager.md, config/jeeves.json, projects/INDEX.md\nBefore starting the manager, run:\n  jeeves --home {s} doctor\n  jeeves skill setup\n", .{try template.shellQuote(r, i.root)});
+    try out.print("Editable files: AGENTS.md, prompts/manager.md, config/jeeves.json, projects/INDEX.md\nBefore starting the manager, run:\n  jeeves doctor --home {s}\n  jeeves skill setup\n", .{try template.shellQuote(r, i.root)});
     try out.flush();
     if (!options.login) return;
     var confirmed = options.yes;

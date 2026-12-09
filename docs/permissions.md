@@ -30,6 +30,7 @@ These examples use generic rules, not a copy of a personal installation.
 They deliberately require approval for most manager operations.
 They are not a sandbox or a complete defense against hostile code.
 An allowed script, Makefile, extension, or executable can perform actions beyond its command name.
+Jeeves examples put the subcommand first. Before you approve a prefix, check which operations and homes it covers. For example, `jeeves worker` includes both `list` and `launch`. If you intend to allow only one invocation, approve that invocation instead.
 Review code before running it.
 
 ## Claude Code manager
@@ -118,7 +119,7 @@ Inspect push and publish rules without sending a real remote write.
 Never test credential protection by reading a real credential.
 Also make sure that normal task reads and approved local work remain possible.
 
-Run `jeeves --home /absolute/example-home doctor` after the review.
+Run `jeeves doctor --home /absolute/example-home` after the review.
 Both safety results are optional. A missing result does not change the command's exit status.
 Each missing result points here.
 An `ok` result means only that recognizable files, nonempty rule lists, or permission-mode or PreToolUse hook keys exist.

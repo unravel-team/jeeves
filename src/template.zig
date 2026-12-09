@@ -39,7 +39,13 @@ pub fn render(r: *Runtime, source: []const u8, values: std.StringHashMap([]const
     if (enabled) try out.writer.writeAll(source[at..]);
     return out.written();
 }
+fn plainWord(s: []const u8) bool {
+    for (s) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, "_./-:@+,", c) == null) return false;
+    return s.len != 0;
+}
+
 pub fn fishQuote(r: *Runtime, s: []const u8) ![]const u8 {
+    if (plainWord(s)) return s;
     var out: std.Io.Writer.Allocating = .init(r.a);
     try out.writer.writeByte('\'');
     for (s) |c| {
@@ -50,6 +56,7 @@ pub fn fishQuote(r: *Runtime, s: []const u8) ![]const u8 {
     return out.written();
 }
 pub fn shellQuote(r: *Runtime, s: []const u8) ![]const u8 {
+    if (plainWord(s)) return s;
     var out: std.Io.Writer.Allocating = .init(r.a);
     try out.writer.writeByte('\'');
     for (s) |c| if (c == '\'') try out.writer.writeAll("'\\''") else try out.writer.writeByte(c);

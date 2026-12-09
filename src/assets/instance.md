@@ -369,13 +369,13 @@ There is no HOME, executable-directory, `--config`, or `JEEVES_CONFIG` fallback.
 These three forms select the same Jeeves home:
 
 ```sh
-jeeves --home '/absolute/home with spaces' tasks
+jeeves tasks --home '/absolute/home with spaces'
 JEEVES_HOME='/absolute/home with spaces' jeeves tasks
 cd '/absolute/home with spaces'
 jeeves tasks
 ```
 
-Place `--home` before the command.
+Place `--home` before `--`. It can follow the command options. For `plugin run`, put literal plugin arguments named `--home` after `--`, or keep using a leading Jeeves home selector.
 The selected Jeeves home becomes the working directory for terminal and Beads subprocesses.
 `--help` and `--version` do not load a Jeeves home.
 
@@ -388,8 +388,8 @@ It does not install a service, change permissions, or complete a task.
 After approving a disposable Jeeves home launch, use:
 
 ```sh
-jeeves --home /absolute/example-home start
-jeeves --home /absolute/example-home status
+jeeves start --home /absolute/example-home
+jeeves status --home /absolute/example-home
 ```
 
 For Rex, `start --open-app` also opens the app named by `rex.app`.
@@ -478,8 +478,8 @@ Only one watcher can hold each manager's watch lock.
 These commands perform one deterministic check and print the unread events:
 
 ```sh
-jeeves --home /absolute/example-home watch --checks 1 --interval 0
-jeeves --home /absolute/example-home events
+jeeves watch --checks 1 --interval 0 --home /absolute/example-home
+jeeves events --home /absolute/example-home
 ```
 
 Without `--checks`, the watcher continues until stopped.
@@ -543,17 +543,17 @@ before SSH or state access. Manager remote routing does not change.
 Run the following from that worker's launch environment. Replace the home path
 with the concrete local command prefix in its rendered brief.
 
-1. Start `/usr/bin/env -u JEEVES_HOST jeeves --home /absolute/example-home intercom listen` with Bash `run_in_background`.
-2. Start a Monitor on `/usr/bin/env -u JEEVES_HOST jeeves --home /absolute/example-home events --follow` with the maximum timeout.
+1. Start `/usr/bin/env -u JEEVES_HOST jeeves intercom listen --home /absolute/example-home` with Bash `run_in_background`.
+2. Start a Monitor on `/usr/bin/env -u JEEVES_HOST jeeves events --follow --home /absolute/example-home` with the maximum timeout.
 3. When the Monitor expires, re-arm it.
 
 Use the same prefix for the commands below:
 
 ```sh
-/usr/bin/env -u JEEVES_HOST jeeves --home /absolute/example-home intercom list
-/usr/bin/env -u JEEVES_HOST jeeves --home /absolute/example-home intercom send --to coordinator-name --text 'Commit and evidence are ready.'
-/usr/bin/env -u JEEVES_HOST jeeves --home /absolute/example-home intercom ask --to peer-worker-name --text 'Which interface did you use?'
-/usr/bin/env -u JEEVES_HOST jeeves --home /absolute/example-home intercom reply --id MESSAGE_ID --text 'Use the reviewed interface.'
+/usr/bin/env -u JEEVES_HOST jeeves intercom list --home /absolute/example-home
+/usr/bin/env -u JEEVES_HOST jeeves intercom send --to coordinator-name --text 'Commit and evidence are ready.' --home /absolute/example-home
+/usr/bin/env -u JEEVES_HOST jeeves intercom ask --to peer-worker-name --text 'Which interface did you use?' --home /absolute/example-home
+/usr/bin/env -u JEEVES_HOST jeeves intercom reply --id MESSAGE_ID --text 'Use the reviewed interface.' --home /absolute/example-home
 ```
 
 Workers can address other registered listeners by name or
@@ -762,8 +762,8 @@ operator name and Jeeves home path, pass `--home` explicitly:
 
 ```sh
 jeeves skill show tell-jeeves
-jeeves --home /absolute/example-home skill show tell-jeeves
-jeeves --home /absolute/example-home prompt show worker-brief
+jeeves skill show tell-jeeves --home /absolute/example-home
+jeeves prompt show worker-brief --home /absolute/example-home
 jeeves skill setup --target /absolute/temporary-agent-skills
 ```
 
@@ -771,7 +771,7 @@ User setup installs the Jeeves management plugin. In Claude Code and Pi, use `/j
 
 Use `jeeves plugin marketplace add SOURCE` to register a catalog and `jeeves plugin install ID@MARKET` to select an entry. Install defaults to user scope. Local overrides project, and project overrides user. In a fresh session, `jeeves plugin discover-skills` lists the enabled guides. It does not list worker prompts.
 
-When upgrading from 2.0, stop the watcher and reconcile outstanding jobs before you remove old selections. Preserve private cursors and worker receipts. Reinstall reviewed packages on 2.1. Only the main operator grants unattended work with `jeeves --home HOME plugin schedule enable ID`. Revoke it with `schedule disable ID`. Do not import grants from project files.
+When upgrading from 2.0, stop the watcher and reconcile outstanding jobs before you remove old selections. Preserve private cursors and worker receipts. Reinstall reviewed packages on 2.1. Only the main operator grants unattended work with `jeeves plugin schedule enable ID --home HOME`. Revoke it with `schedule disable ID`. Do not import grants from project files.
 
 User setup also installs `~/.pi/agent/extensions/jeeves-pi/index.ts` with a SHA-256 ownership receipt. Run `jeeves skill show jeeves-pi` to inspect it. Project and custom targets install only skill loaders. No setup action starts a service.
 By default, setup installs independent loaders in `~/.agents/skills` and `~/.claude/skills`.
@@ -805,9 +805,9 @@ If both variables are empty, the command fails with instructions to set one.
 ```sh
 # Use your existing editor setting, or set one that waits for the edit to finish:
 export EDITOR='emacsclient -c'
-jeeves --home /absolute/example-home intake
+jeeves intake --home /absolute/example-home
 # Prefill track mode instead:
-jeeves --home /absolute/example-home intake --track --no-project
+jeeves intake --track --no-project --home /absolute/example-home
 ```
 
 The template has `mode:`, `title:`, `project:`, and `brief:` fields.
@@ -840,8 +840,8 @@ If either `--title` or `--brief` is present, intake uses the existing flag flow,
 A title, a nonempty brief, and exactly one mode are required for that flow:
 
 ```sh
-jeeves --home /absolute/example-home intake --track \
-  --title 'Explore a local tool' --words 'Keep this for later' --brief - <<'BRIEF'
+jeeves intake --track \
+  --title 'Explore a local tool' --words 'Keep this for later' --brief - --home /absolute/example-home <<'BRIEF'
 Goal: Explore a local tool for reviewing synthetic records.
 Context: The project has no repository yet.
 Done means: A decision about whether to start an implementation.
@@ -968,7 +968,7 @@ heading. A new titled folder gets progress.md and decisions.md with these sectio
 
 ```sh
 printf '%s\n' 'Local tests pass. NEEDS YOU: review the result.' |
-  jeeves --home /absolute/example-home note example --title 'Example project' --whats-new 'Ready for review'
+  jeeves note example --title 'Example project' --whats-new 'Ready for review' --home /absolute/example-home
 JEEVES_HOME=/absolute/example-home jeeves projects
 JEEVES_HOME=/absolute/example-home jeeves unread example --decisions --needs-you
 ```
@@ -1094,9 +1094,9 @@ Select the Jeeves home and set repositories.root as described above. No addition
 This command does not invoke housekeeping or snapshot jj. The installed skill runs housekeeping first as a separate step.
 
 ```sh
-jeeves --home HOME plugin run spring_cleaning inventory
-jeeves --home HOME plugin run spring_cleaning inventory --section credentials --credential-budget 10m
-jeeves --home HOME plugin run spring_cleaning inventory --section skills --since 720h
+jeeves plugin run spring_cleaning inventory --home HOME
+jeeves plugin run spring_cleaning inventory --section credentials --credential-budget 10m --home HOME
+jeeves plugin run spring_cleaning inventory --section skills --since 720h --home HOME
 jeeves skill show spring_cleaning/spring-clean
 ```
 
@@ -1248,7 +1248,7 @@ The optional `session_learning` package owns the extractor and review prompt. Co
 4. Install the official packages you need with `jeeves plugin install spring_cleaning` or `jeeves plugin install session_learning`. Core updates leave plugins unchanged.
 5. Review `config/plugins/session_learning.json`, source roots, workspace, persona, and policy digest. Record an explicit `initial_since` from the last proven processed boundary or a deliberate operator choice. Do not copy grants or replay the old window.
 6. Run `jeeves skill status` before `jeeves skill setup`. For the spring guide, run `jeeves skill setup spring_cleaning/spring-clean`. Inspect edited or obsolete loaders separately. Do not overwrite operator prompts.
-7. Run `jeeves --home HOME plugin run session_learning check` for one check. To allow automatic reviews, run `jeeves --home HOME plugin schedule enable session_learning`.
+7. Run `jeeves plugin run session_learning check --home HOME` for one check. To allow automatic reviews, run `jeeves plugin schedule enable session_learning --home HOME`.
 
 Save the reviewed job in `<home>/config/plugins/session_learning.json`. Set the workspace and persona in the same file:
 
@@ -1291,8 +1291,8 @@ The worker makes no tracked edits or commits.
 From a local terminal, run:
 
 ```sh
-jeeves --home HOME plugin run session_learning check
-jeeves --home HOME plugin schedule enable session_learning
+jeeves plugin run session_learning check --home HOME
+jeeves plugin schedule enable session_learning --home HOME
 ```
 
 The last command is optional. Only the main watcher schedules ticks. Development links run manual commands only.

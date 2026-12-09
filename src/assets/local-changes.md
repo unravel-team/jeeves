@@ -9,7 +9,7 @@ description: Report commits in tracked repositories that no remote-tracking ref 
 
 Show {{.Operator}} the local-only work in tracked repositories.
 The repository tree is {{.Repositories}}.
-Run `{{.Command}} local-changes` to print the Markdown table.
+Run `{{.Command}} local-changes --home {{.Home}}` to print the Markdown table.
 Use --commits for individual commit rows, or --json for an object with `status` and `repositories`.
 
 Discovery reads Project lines in open exported Beads and Repository lines in

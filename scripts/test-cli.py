@@ -1086,6 +1086,28 @@ class CLI(unittest.TestCase):
         self.assertEqual("track", filed["mode"])
         self.assertEqual("--json", json.loads((self.home / "created.json").read_text())[1])
 
+    def test_trailing_home_selects_instance(self):
+        missing = str(self.root / "missing")
+        for args in (("worker", "list"), ("intercom", "list"), ("watch", "--checks", "1"),
+                     ("events",), ("prompt", "show", "worker-brief"), ("note", "sample"),
+                     ("tasks",), ("deputy", "alpha", "epic")):
+            for selector in (("--home", missing), ("--home=" + missing,)):
+                with self.subTest(args=args, selector=selector):
+                    p = subprocess.run([BINARY, *args, *selector], env=self.env,
+                                       capture_output=True, timeout=5)
+                    self.assertEqual(1, p.returncode)
+                    self.assertIn(f"invalid Jeeves home: lstat {missing}".encode(), p.stderr)
+
+    def test_remote_shell_words(self):
+        ssh = self.root / "ssh"
+        ssh.write_text("#!/bin/sh\nprintf '%s' \"$3\"\n")
+        ssh.chmod(0o700)
+        for shell, path in (("sh", "'/a b'\\''c'"), ("fish", "'/a b\\'c'")):
+            env = dict(self.env, JEEVES_HOST="synthetic.invalid", JEEVES_REMOTE_BIN="/bin/fixture",
+                       JEEVES_REMOTE_SHELL=shell, JEEVES_SSH=str(ssh))
+            command = self.run_cli("events", "--home", "/a b'c", env=env).decode()
+            self.assertIn(f" /bin/fixture --home {path} events", command)
+
     def test_command_help_needs_no_home(self):
         self.run_cli("--help")
         for command in ("tasks", "status", "start", "watch", "events", "intake", "new", "skill setup", "note", "unread", "projects", "restart", "watchdog", "init", "worker", "worker stop", "intercom list", "deputy", "release", "doctor", "update", "stop", "housekeeping", "local-changes", "prompt show", "version", "help"):

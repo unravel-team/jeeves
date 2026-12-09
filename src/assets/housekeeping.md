@@ -16,7 +16,7 @@ Use configuration, not names or paths from another installation.
 
 ## Take the inventory
 
-Run `{{.Command}} housekeeping`. It prints JSON with tabs, workspaces, and errors.
+Run `{{.Command}} housekeeping --home {{.Home}}`. It prints JSON with tabs, workspaces, and errors.
 It never closes tabs, kills sessions, forgets workspaces, deletes files, or changes remotes.
 One exception to read-only metadata access: jj status snapshots each existing workspace.
 This detects unsnapshotted changes. Other jj reads use --ignore-working-copy.
@@ -79,7 +79,7 @@ If policy refuses an action, stop that action. Do not retry through another tool
 Record the exact command, redacted refusal, and reason in a NEEDS YOU report entry.
 Continue unrelated work. Diagnose ordinary errors separately.
 
-Use `{{.Command}} note jeeves` to record what you retained, proposed, or separately
+Use `{{.Command}} note jeeves --home {{.Home}}` to record what you retained, proposed, or separately
 changed with approval. Preserve the operator's replies. Commit report/index changes
 together and ledger changes separately. State any incomplete inspection clearly.
 

@@ -10,7 +10,7 @@ Working directory: [absolute path, workspace and sharing details].
 Run {{.Br}} show [task-id] from {{.Instance}} for the task.
 Do not edit that ledger.
 Worker agent: {{.WorkerProgram}}. The coordinator launches it with:
-`{{.Command}} worker launch --name NAME --task ID --cwd PATH --brief FILE`
+`{{.Command}} worker launch --name NAME --task ID --cwd PATH --brief FILE --home {{.Home}}`
 Use the absolute workspace and brief paths. Add `--read-only` for inspection. Jeeves creates the worker identity and records its terminal pane.
 
 ## Intercom
@@ -18,16 +18,16 @@ Use the absolute workspace and brief paths. Add `--read-only` for inspection. Je
 Your launch exports JEEVES_WORKER_NAME, JEEVES_WORKER_SESSION_ID and
 JEEVES_WORKER_PID. Keep these unchanged. They select your own identity and
 private inbox, lock and event cursor, not the coordinator's.
-1. Start `{{.Command}} intercom listen` with Bash `run_in_background`.
-2. Start a Monitor on `{{.Command}} events --follow` with the maximum timeout.
+1. Start `{{.Command}} intercom listen --home {{.Home}}` with Bash `run_in_background`.
+2. Start a Monitor on `{{.Command}} events --follow --home {{.Home}}` with the maximum timeout.
    When it expires, re-arm it. It reads only your inbox. Interrupted checkpoints
    can replay events. Do not start the manager's watch.
-3. List peers with `{{.Command}} intercom list`.
-4. Send as yourself with `{{.Command}} intercom send --to '{{.Name}}' --text 'message'`.
+3. List peers with `{{.Command}} intercom list --home {{.Home}}`.
+4. Send as yourself with `{{.Command}} intercom send --to {{.Peer}} --text MESSAGE --home {{.Home}}`.
    Use any peer's exact name or session ID to contact another Pi or Claude worker.
-5. Ask with `{{.Command}} intercom ask --to '{{.Name}}' --text 'question'`.
+5. Ask with `{{.Command}} intercom ask --to {{.Peer}} --text QUESTION --home {{.Home}}`.
    This prints a delivery receipt. The answer arrives through your event Monitor.
-6. Reply to an inbound ask with `{{.Command}} intercom reply --id MESSAGE_ID --text 'answer'`.
+6. Reply to an inbound ask with `{{.Command}} intercom reply --id MESSAGE_ID --text ANSWER --home {{.Home}}`.
    Use `--text -` and stdin for multiline text.
 If a lock or identity is held, report it instead of taking it over. Keep your
 listener and Monitor running until this session ends, including during review.
@@ -36,18 +36,18 @@ When the launch owner process ends, both helpers exit. A new session needs a new
 Your launch exports JEEVES_WORKER_NAME, JEEVES_WORKER_SESSION_ID and
 JEEVES_WORKER_PID. Keep these unchanged. They select your own identity and
 private inbox, lock and event cursor, not the coordinator's.
-1. Start `{{.Command}} intercom listen` using `run_command` with `IsDaemon: true`.
-2. Start `{{.Command}} events --wait` using `run_command` with `WaitMsBeforeAsync: 500`.
+1. Start `{{.Command}} intercom listen --home {{.Home}}` using `run_command` with `IsDaemon: true`.
+2. Start `{{.Command}} events --wait --home {{.Home}}` using `run_command` with `WaitMsBeforeAsync: 500`.
    It blocks until an event arrives for your inbox, prints JSONL, and exits 0 to wake you
-   reactively. After handling the event, re-launch `{{.Command}} events --wait` before
+   reactively. After handling the event, re-launch `{{.Command}} events --wait --home {{.Home}}` before
    ending your turn. Interrupted checkpoints can replay events. Do not start the manager's
    watch.
-3. List peers with `{{.Command}} intercom list`.
-4. Send as yourself with `{{.Command}} intercom send --to '{{.Name}}' --text 'message'`.
+3. List peers with `{{.Command}} intercom list --home {{.Home}}`.
+4. Send as yourself with `{{.Command}} intercom send --to {{.Peer}} --text MESSAGE --home {{.Home}}`.
    Use any peer's exact name or session ID to contact another Pi, Claude or agy worker.
-5. Ask with `{{.Command}} intercom ask --to '{{.Name}}' --text 'question'`.
+5. Ask with `{{.Command}} intercom ask --to {{.Peer}} --text QUESTION --home {{.Home}}`.
    This prints a delivery receipt. The answer arrives through `events --wait`.
-6. Reply to an inbound ask with `{{.Command}} intercom reply --id MESSAGE_ID --text 'answer'`.
+6. Reply to an inbound ask with `{{.Command}} intercom reply --id MESSAGE_ID --text ANSWER --home {{.Home}}`.
    Use `--text -` and stdin for multiline text.
 If a lock or identity is held, report it instead of taking it over. Keep your
 listener running and `events --wait` armed until this session ends, including during review.

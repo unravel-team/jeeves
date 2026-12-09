@@ -445,7 +445,7 @@ fn initHome(h: *Harness) !void {
     const target = try h.path("output/new-home");
     const r = try h.run(&.{ "init", "--source-root", try h.path("repositories"), target }, "", 0);
     for ([_][]const u8{ "AGENTS.md", "prompts/manager.md", "config/jeeves.json", "projects/INDEX.md", "jeeves skill setup" }) |next| try contains(r.stdout, next);
-    try contains(r.stdout, try std.fmt.allocPrint(h.a, "jeeves --home '{s}' doctor", .{target}));
+    try contains(r.stdout, try std.fmt.allocPrint(h.a, "jeeves doctor --home {s}", .{target}));
     try equal("Warning: tool not found: claude\n", r.stderr);
     const config_ = try json(h.a, try h.read("output/new-home/config/jeeves.json"));
     var digest: [32]u8 = undefined;
@@ -1044,10 +1044,10 @@ fn assertStartup(instructions: []const u8) !void {
     const end = std.mem.indexOfPos(u8, instructions, begin + 1, "\n## ") orelse return error.MissingStartupEnd;
     const startup = instructions[begin..end];
     for ([_][]const u8{
-        "watch` and `",
-        "intercom listen`",
-        "events --follow`",
-        "worker list`",
+        "watch --home ",
+        "intercom listen --home ",
+        "events --follow --home ",
+        "worker list --home ",
         "Read each active Bead and inspect its recorded worker",
         "process and a short screen capture",
         "Do not repair, triage or launch anything yet.",
@@ -1101,8 +1101,9 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     try assertDeputyUpdateProtocol(instructions);
     try contains(instructions, "Never repeat a deputy's updates.");
     const brief = (try h.run(&.{ "prompt", "show", "worker-brief" }, "", 0)).stdout;
-    const model_fragment = if (worker_model_value.len == 0) "" else try std.fmt.allocPrint(h.a, " '--model' '{s}'", .{worker_model_value});
-    const thinking_fragment = if (worker_thinking_value.len == 0) "" else try std.fmt.allocPrint(h.a, " '{s}' '{s}'", .{ thinkingFlag(worker), worker_thinking_value });
+    const quote = if (std.mem.indexOfScalar(u8, worker_model_value, ' ') != null) "'" else "";
+    const model_fragment = if (worker_model_value.len == 0) "" else try std.fmt.allocPrint(h.a, " --model {s}{s}{s}", .{ quote, worker_model_value, quote });
+    const thinking_fragment = if (worker_thinking_value.len == 0) "" else try std.fmt.allocPrint(h.a, " {s} {s}", .{ thinkingFlag(worker), worker_thinking_value });
     try contains(brief, "worker launch --name");
     {
         const text = instructions;
@@ -1114,7 +1115,7 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
             if (worker_model_value.len != 0) try contains(text, model_fragment);
             if (worker_thinking_value.len != 0) try contains(text, thinking_fragment);
         } else {
-            try contains(text, "'--extension'");
+            try contains(text, "--extension");
             try contains(text, "JEEVES_WORKER_PID");
             try contains(text, model_fragment);
             try contains(text, thinking_fragment);

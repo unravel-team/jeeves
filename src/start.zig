@@ -150,7 +150,8 @@ pub fn managerPrompt(i: Instance) ![]const u8 {
     const home_vcs: []const u8 = if (jj_info != null and jj_info.?.kind == .directory and std.mem.eql(u8, vcs, "jj")) "jj" else "git";
     const history = if (std.mem.eql(u8, vcs, "jj")) "Use jj for local history. Start each task in a fresh change, describe small logical changes with conventional-commit messages, and leave a fresh empty change. Use jj workspace add for sibling workspaces. Existing Git-only repositories use git, conventional commits and a clean worktree instead." else "Use git for local history. Start each task with a clean worktree and commit small logical changes with conventional-commit messages. Leave a clean worktree. Use git worktree add --detach for sibling workspaces; do not create branches unless asked.";
     var values: std.StringHashMap([]const u8) = .init(r.a);
-    const command = try std.fmt.allocPrint(r.a, "{s} --home {s}", .{ try template.shellQuote(r, exe), try template.shellQuote(r, i.root) });
+    const command = try template.shellQuote(r, exe);
+    try values.put("Home", try template.shellQuote(r, i.root));
     const keys = [_][]const u8{ "HomeVCS", "VCS", "HistoryRules", "Name", "Operator", "Actor", "Instance", "Command", "Br", "State", "Log", "SessionID", "Deputy" };
     const vals = [_][]const u8{ home_vcs, vcs, history, i.config.identity.name, i.config.operator.name, i.config.identity.actor, i.root, command, try template.shellQuote(r, i.config.tools.br), i.config.state_dir, i.config.log_dir, i.config.identity.session_id, i.deputy };
     for (keys, vals) |key, value| try values.put(key, value);

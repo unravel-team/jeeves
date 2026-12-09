@@ -5,10 +5,10 @@ Owner: {{.Name}}. Reviewer host: {{.Program}}. The owner fills in the project, i
 
 ## Connect before review
 
-{{if eq .Program "agy"}}In plan mode, start exactly one `{{.Command}} intercom listen` daemon with IsDaemon: true. Arm `{{.Command}} events --wait` with WaitMsBeforeAsync: 500. It prints queued JSONL and exits. Handle the burst and re-arm before ending the turn.
-{{else}}{{if eq .Program "claude"}}In plan mode, start one `{{.Command}} intercom listen` with background Bash. Use Monitor on `{{.Command}} events --follow` with the maximum timeout. Re-arm it on expiry.
+{{if eq .Program "agy"}}In plan mode, start exactly one `{{.Command}} intercom listen --home {{.Home}}` daemon with IsDaemon: true. Arm `{{.Command}} events --wait --home {{.Home}}` with WaitMsBeforeAsync: 500. It prints queued JSONL and exits. Handle the burst and re-arm before ending the turn.
+{{else}}{{if eq .Program "claude"}}In plan mode, start one `{{.Command}} intercom listen --home {{.Home}}` with background Bash. Use Monitor on `{{.Command}} events --follow --home {{.Home}}` with the maximum timeout. Re-arm it on expiry.
 {{else}}Use the bundled Pi extension's jeeves_list, jeeves_send, jeeves_ask and jeeves_reply. It owns your listener and event reader. Do not start another listener. Use the packet, not shell commands.
-{{end}}{{end}}{{if eq .Program "pi"}}Send ready to {{.Name}} with jeeves_send.{{else}}Keep your launch identity. Send ready with `{{.Command}} intercom send --to '{{.Name}}' --text ready`. Answer asks with `{{.Command}} intercom reply --id ID --text TEXT`.{{end}} If blocked, tell the owner. Do not take over a listener or widen permissions.
+{{end}}{{end}}{{if eq .Program "pi"}}Send ready to {{.Name}} with jeeves_send.{{else}}Keep your launch identity. Send ready with `{{.Command}} intercom send --to {{.Peer}} --text ready --home {{.Home}}`. Answer asks with `{{.Command}} intercom reply --id ID --text TEXT --home {{.Home}}`.{{end}} If blocked, tell the owner. Do not take over a listener or widen permissions.
 
 ## Review one range
 

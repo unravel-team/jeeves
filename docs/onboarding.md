@@ -190,11 +190,11 @@ See [agent selection](../src/assets/instance.md#agent-selection) for other choic
 Select the new default home explicitly for the next check:
 
 ```sh
-jeeves --home ~/jeeves doctor
+jeeves doctor --home ~/jeeves
 ```
 
 For a custom home, replace `~/jeeves` in this guide with its actual path.
-Put `--home` before the command.
+Put `--home` before `--`. The examples put it after the command options.
 Selection uses `--home`, then `JEEVES_HOME`, then the nearest ancestor with `config/jeeves.json`.
 With none of these, it uses an existing `~/jeeves`.
 An invalid explicit home or nearest marker fails without selecting another home.
@@ -210,7 +210,7 @@ Add this top-level field without replacing the rest of the file:
 "terminal": {"backend": "herdr"}
 ```
 
-Run `jeeves --home ~/jeeves doctor` again.
+Run `jeeves doctor --home ~/jeeves` again.
 Its `terminal backend` check reports the backend and reason: automatic detection, `explicit terminal.backend`, or `pinned ownership`.
 It checks the selected CLI's version. A passing doctor does not prove a running or compatible server.
 An explicit choice never falls back to the other host after an error.
@@ -255,9 +255,9 @@ For an already initialized home, use manual startup. There is no command to retr
 After you approve an interactive manager launch, run on the manager Mac:
 
 ```sh
-jeeves --home ~/jeeves start
-jeeves --home ~/jeeves status
-jeeves --home ~/jeeves tasks
+jeeves start --home ~/jeeves
+jeeves status --home ~/jeeves
+jeeves tasks --home ~/jeeves
 ```
 
 For Rex, open its application yourself to view the session.
@@ -326,7 +326,7 @@ The skill files one self-contained request, returns its ID and mode, and stops. 
 If your `VISUAL` or `EDITOR` setting opens an editor and waits for it to close, run:
 
 ```sh
-jeeves --home ~/jeeves intake
+jeeves intake --home ~/jeeves
 ```
 
 Intake prefers `VISUAL`, then `EDITOR`. If neither is set, it fails.
@@ -341,17 +341,17 @@ Inspect the error before retrying because a request can already exist.
 For a small track request without a project, use the flag form:
 
 ```sh
-jeeves --home ~/jeeves intake --track --no-project \
+jeeves intake --track --no-project \
   --title 'Consider a local review helper' \
-  --brief 'Goal: Decide later whether a review helper is useful. Done means: Ask me whether to begin. Do not implement.'
+  --brief 'Goal: Decide later whether a review helper is useful. Done means: Ask me whether to begin. Do not implement.' --home ~/jeeves
 ```
 
 For an authorized local exercise, use a disposable project with this drive request:
 
 ```sh
-jeeves --home ~/jeeves intake --drive --project /absolute/disposable-project \
+jeeves intake --drive --project /absolute/disposable-project \
   --title 'Document the local test command' \
-  --brief 'Goal: Add a short note about the existing local test command. Read the project instructions first. Change documentation only. Run its existing checks. Stop for review. No tool installation, remote writes, or deployment.'
+  --brief 'Goal: Add a short note about the existing local test command. Read the project instructions first. Change documentation only. Run its existing checks. Stop for review. No tool installation, remote writes, or deployment.' --home ~/jeeves
 ```
 
 Replace the project path with an existing, reviewed working copy before filing.
@@ -362,9 +362,9 @@ Flag intake requires a title, nonempty brief, and exactly one of `--track`, `--d
 To stop tracking an initiative, file a drop request with the same options:
 
 ```sh
-jeeves --home ~/jeeves intake --drop --project /absolute/project \
+jeeves intake --drop --project /absolute/project \
   --title 'Drop the project' --words 'Stop tracking this project' \
-  --brief 'Stop tracking this initiative. Keep the repository and reports.'
+  --brief 'Stop tracking this initiative. Keep the repository and reports.' --home ~/jeeves
 ```
 
 Intake only files the request. It never launches, stops or closes anything itself.
@@ -383,7 +383,7 @@ Drive becomes small tasks only within the approved scope. Ready work also needs 
 For a longer conversation, after the manager's terminal session exists, run:
 
 ```sh
-jeeves --home ~/jeeves new 'Discuss a documentation task'
+jeeves new 'Discuss a documentation task' --home ~/jeeves
 ```
 
 This opens a separate interview tab. It files one request and stops.
@@ -431,9 +431,9 @@ The home index summarizes unread counts. Beads holds tasks, not the narrative re
 Read reports with:
 
 ```sh
-jeeves --home ~/jeeves projects
-jeeves --home ~/jeeves unread --decisions
-jeeves --home ~/jeeves unread --decisions --needs-you
+jeeves projects --home ~/jeeves
+jeeves unread --decisions --home ~/jeeves
+jeeves unread --decisions --needs-you --home ~/jeeves
 ```
 
 The manager uses `note` to write dated Unread entries and refresh the index.
@@ -441,7 +441,7 @@ For example, this writes a note in a new synthetic project folder:
 
 ```sh
 printf '%s\n' 'NEEDS YOU: Review the local documentation result.' |
-  jeeves --home ~/jeeves note example --title 'Example project' --whats-new 'Ready for review'
+  jeeves note example --title 'Example project' --whats-new 'Ready for review' --home ~/jeeves
 ```
 
 Do not edit a report in an editor during a `note` command.
@@ -477,7 +477,7 @@ Ask the main manager to appoint one for existing epic IDs.
 From its environment, the command takes this form:
 
 ```sh
-jeeves --home ~/jeeves deputy alpha example-epic --projects example-project
+jeeves deputy alpha example-epic --projects example-project --home ~/jeeves
 ```
 
 Replace `example-epic` with an actual epic ID and `example-project` with an existing report folder.
@@ -492,7 +492,7 @@ To return ownership, ask the deputy for a committed handoff, then close its tab 
 Only after that closure does the main manager run:
 
 ```sh
-jeeves --home ~/jeeves release alpha
+jeeves release alpha --home ~/jeeves
 ```
 
 Release returns active ownership without reopening completed tasks or terminating workers.

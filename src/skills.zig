@@ -8,7 +8,7 @@ pub const names = [_][]const u8{ "tell-jeeves", "housekeeping", "local-changes" 
 
 const vcs = @import("vcs.zig");
 pub fn toolCommand(i: Instance) ![]const u8 {
-    return std.fmt.allocPrint(i.r.a, "{s} --home {s}", .{ try template.shellQuote(i.r, try std.process.executablePathAlloc(i.r.io, i.r.a)), try template.shellQuote(i.r, i.root) });
+    return template.shellQuote(i.r, try std.process.executablePathAlloc(i.r.io, i.r.a));
 }
 pub fn skill(r: *Runtime, name: []const u8, instance: ?Instance) ![]const u8 {
     var source: ?[]const u8 = null;
@@ -18,10 +18,11 @@ pub fn skill(r: *Runtime, name: []const u8, instance: ?Instance) ![]const u8 {
     if (source == null) return r.usage("unknown skill {s}", .{try std.json.Stringify.valueAlloc(r.a, name, .{})});
     var data: std.StringHashMap([]const u8) = .init(r.a);
     const keys = [_][]const u8{ "Operator", "Context", "Command", "Repositories", "SessionLabel", "ManagerTab" };
-    const vals = [_][]const u8{ "the operator", "Select a Jeeves home explicitly with --home PATH, or JEEVES_HOME, or a cwd marker. Never infer it from this skill's installation directory.", "jeeves --home HOME", "the configured repositories.root tree", "the coordination group label", "the manager tab label" };
+    const vals = [_][]const u8{ "the operator", "Select a Jeeves home explicitly with --home PATH, or JEEVES_HOME, or a cwd marker. Never infer it from this skill's installation directory.", "jeeves", "the configured repositories.root tree", "the coordination group label", "the manager tab label" };
     for (keys, vals) |k, v| try data.put(k, v);
+    try data.put("Home", "HOME");
     try data.put("Terminal", "the selected terminal host");
-    try data.put("TerminalGuide", "Select a home first. Run `jeeves --home HOME skill show housekeeping` for its terminal guide before inspecting a pane.");
+    try data.put("TerminalGuide", "Select a home first. Run `jeeves skill show housekeeping --home HOME` for its terminal guide before inspecting a pane.");
     const v = try vcs.preferred(r, if (instance) |i| i.config.tools.jj else "jj");
     try data.put("VCS", v);
     try data.put("HistoryRules", vcs.history(v));
@@ -31,6 +32,7 @@ pub fn skill(r: *Runtime, name: []const u8, instance: ?Instance) ![]const u8 {
         try data.put("TerminalGuide", @import("terminal_host.zig").guide(i));
         try data.put("Operator", i.config.operator.name);
         try data.put("Context", try std.fmt.allocPrint(r.a, "Selected Jeeves home: {s}. Coordinator: {s}.", .{ i.root, i.config.identity.name }));
+        try data.put("Home", try template.shellQuote(r, i.root));
         try data.put("Command", try toolCommand(i));
         try data.put("SessionLabel", i.config.rex.session_label);
         try data.put("ManagerTab", i.main_manager_tab);
@@ -52,6 +54,8 @@ pub fn workerBrief(i: Instance) ![]const u8 {
     for (keys, vals) |k, value| try data.put(k, value);
     try data.put("Terminal", @import("terminal_host.zig").name(i));
     try data.put("TerminalGuide", @import("terminal_host.zig").guide(i));
+    try data.put("Home", try template.shellQuote(r, i.root));
+    try data.put("Peer", try template.shellQuote(r, i.config.identity.name));
     const command = try toolCommand(i);
     const bridge_worker = std.mem.eql(u8, i.config.agents.worker.program, "claude") or std.mem.eql(u8, i.config.agents.worker.program, "agy");
     try data.put("Command", if (bridge_worker) try std.mem.concat(r.a, u8, &.{ "/usr/bin/env -u JEEVES_HOST ", command }) else command);
@@ -61,6 +65,8 @@ pub fn workerBrief(i: Instance) ![]const u8 {
 fn reviewerBrief(i: Instance) ![]const u8 {
     var data: std.StringHashMap([]const u8) = .init(i.r.a);
     try data.put("Name", i.config.identity.name);
+    try data.put("Home", try template.shellQuote(i.r, i.root));
+    try data.put("Peer", try template.shellQuote(i.r, i.config.identity.name));
     try data.put("Program", i.config.agents.reviewer.program);
     try data.put("Command", try std.mem.concat(i.r.a, u8, &.{ "/usr/bin/env -u JEEVES_HOST ", try toolCommand(i) }));
     return template.render(i.r, @embedFile("assets/reviewer-brief.md"), data);

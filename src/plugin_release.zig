@@ -28,14 +28,14 @@ pub fn parse(src: []const u8) ?Release {
     const split = std.mem.lastIndexOf(u8, tag, "-v") orelse return null;
     const id = tag[0..split];
     const ver = tag[split + 2 ..];
-    if (!m.name(id, true) or !m.version(ver)) return null;
+    if (!m.name(id) or !m.version(ver)) return null;
     return .{ .repo = src[0..at], .tag = tag, .id = id, .version = ver };
 }
 pub fn fetch(r: *R, url: []const u8, gh_args: []const []const u8, limit: usize) ![]const u8 {
     // Public curl never reads credentials. A configured token selects gh directly.
     if (r.env.get("GH_TOKEN") == null and r.env.get("GITHUB_TOKEN") == null) {
         var env = std.process.Environ.Map.init(r.a);
-        const result = try @import("child.zig").runCaptured(r.a, r.io, .{ .argv = &.{ "/usr/bin/curl", "-q", "--fail", "--silent", "--location", "--proto", "=https", "--proto-redir", "=https", "--max-time", "90", "--", url }, .environ_map = &env, .stdout_limit = .limited(limit), .stderr_limit = .limited(4096) });
+        const result = try @import("util").child.runCaptured(r.a, r.io, .{ .argv = &.{ "/usr/bin/curl", "-q", "--fail", "--silent", "--location", "--proto", "=https", "--proto-redir", "=https", "--max-time", "90", "--", url }, .environ_map = &env, .stdout_limit = .limited(limit), .stderr_limit = .limited(4096) });
         if (result.term.success()) return result.stdout;
     }
     var paths = std.mem.splitScalar(u8, r.env.get("PATH") orelse "", ':');

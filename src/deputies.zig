@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
 const Instance = @import("instance.zig").Instance;
-const state = @import("state.zig");
+const state = @import("util").files;
 const start = @import("start.zig");
 const host = @import("terminal_host.zig");
 const tasks = @import("tasks.zig");
@@ -75,12 +75,7 @@ pub fn appoint(i: Instance, name: []const u8, epics: []const []const u8, project
         if (stat.kind != .directory) return r.fail("No projects/{s} folder", .{p});
         if (occupied.contains(p)) return r.fail("projects/{s} already belongs to a deputy", .{p});
     }
-    var deputy = i;
-    deputy.deputy = name;
-    deputy.config.state_dir = try r.path(&.{ i.base_state, "deputies", name });
-    deputy.config.identity.actor = try std.fmt.allocPrint(r.a, "{s}-{s}", .{ i.config.identity.actor, name });
-    deputy.config.identity.name = try std.fmt.allocPrint(r.a, "{s}-{s}", .{ i.config.identity.name, name });
-    if (i.config.identity.session_id.len != 0) deputy.config.identity.session_id = try std.fmt.allocPrint(r.a, "{s}-deputy-{s}", .{ i.config.identity.session_id, name });
+    const deputy = try @import("instance.zig").deputyScope(i, name);
     const prompt = try start.managerPrompt(deputy);
     const active = try tasks.br(i, &.{ "list", "--status", "in_progress", "--assignee", i.main_actor });
     for (epics) |id| {

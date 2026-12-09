@@ -27,7 +27,7 @@ Workspaces include non-default jj workspaces (when jj is installed), Git worktre
 Git worktree status includes staged, unstaged and untracked edits. Its unlanded commits
 exclude the root HEAD and locally recorded remote refs. Missing, locked and prunable
 worktrees remain visible. Never prune them based on inventory alone.
-The configured tree uses <org>/<repo>/<repo>.root and sibling <repo>.<workspace> folders.
+The configured tree can contain <repo>, <org>/<repo>, or <org>/<repo>/<repo>.root checkouts. For .root checkouts, the inventory also inspects sibling <repo>.<workspace> folders.
 If jj cannot supply a missing workspace's location, the workspace can have path:null.
 Never guess that location. extras.cache contains known cache names. extras.other
 contains unknown entries, not proof that they are safe to remove.

@@ -176,7 +176,6 @@ pub fn run(i: Instance, tree: []const u8, all: []inventory.Issue, cwds: []const 
         const op = (try vcs.canonicalDir(i, tree, try i.r.path(&.{ tree, org }))) orelse continue;
         if (try vcs.primaryCheckout(i, op)) {
             try repository(i, tree, op, false, keep.written(), all, cwds, errors, &result);
-            continue;
         }
         for (try vcs.directories(i, op)) |name| {
             const np = (try vcs.canonicalDir(i, tree, try i.r.path(&.{ op, name }))) orelse continue;

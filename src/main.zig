@@ -104,7 +104,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
             const result = try @import("start.zig").status(i);
             if (options.json) try writeJSON(out, .{ .status = "ok", .heartbeat = result.heartbeat, .manager = result.manager, .note = result.note, .recorded_manager = result.recorded_manager, .terminal = result.terminal, .terminal_reason = result.terminal_reason }) else try out.writeAll(try @import("views.zig").statusTable(i, result, options.width));
         },
-        .intercom => try @import("assets.zig").intercom(i, options.rest, out),
+        .intercom => try @import("intercom_client.zig").intercom(i, options.rest, out),
         .worker => switch (options.worker_action) {
             .launch => try writeJSON(out, try workers.launch(i, options.worker_launch)),
             .list => {

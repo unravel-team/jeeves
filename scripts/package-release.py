@@ -37,7 +37,7 @@ def check_versions(root):
         tag = f'{plugin}-v{version}'
         if tag.encode() not in git('tag', '--list', tag).splitlines():
             continue
-        inputs = [directory, 'plugins/common', 'build.zig', 'build.zig.zon', 'scripts/package-release.py']
+        inputs = [directory, 'src/common', 'build.zig', 'build.zig.zon', 'scripts/package-release.py']
         # The build copies the working tree, including files unknown to Git.
         if (git('diff', '--no-ext-diff', '--no-textconv', f'refs/tags/{tag}', '--', *inputs)
                 or git('ls-files', '--others', '--', *inputs)):

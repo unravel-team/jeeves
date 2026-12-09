@@ -29,7 +29,5 @@ pub fn commit(r: *R, repo: []const u8, branch: []const u8) ![]const u8 {
     return info.sha;
 }
 pub fn validCommit(sha: []const u8) bool {
-    if (sha.len != 40) return false;
-    for (sha) |c| if (!std.ascii.isDigit(c) and !(c >= 'a' and c <= 'f')) return false;
-    return true;
+    return m.lowerHex(sha, 40);
 }

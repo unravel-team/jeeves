@@ -14,7 +14,7 @@ pub fn parse(r: *R, bytes: []const u8, origin: []const u8, revision: []const u8)
     if (bytes.len > m.limit) return error.CatalogTooLarge;
     const v = try r.json(m.V, bytes);
     if (!m.fields(v, &.{ "name", "owner", "plugins" }, &.{ "description", "version", "metadata", "$schema" })) return error.UnsupportedMarketplaceField;
-    if (v.object.get("name").? != .string or !m.name(m.str(v, "name"), true) or v.object.get("owner").? != .object or v.object.get("plugins").? != .array) return error.InvalidMarketplace;
+    if (v.object.get("name").? != .string or !m.name(m.str(v, "name")) or v.object.get("owner").? != .object or v.object.get("plugins").? != .array) return error.InvalidMarketplace;
     if (v.object.get("metadata")) |meta| {
         if (!m.fields(meta, &.{}, &.{ "description", "version" })) return error.UnsupportedMarketplaceMetadata;
     }
@@ -23,7 +23,7 @@ pub fn parse(r: *R, bytes: []const u8, origin: []const u8, revision: []const u8)
     var entries: std.ArrayList(Entry) = .empty;
     for (m.list(v, "plugins")) |p| {
         if (!m.fields(p, &.{ "name", "source" }, &.{ "description", "version", "author", "homepage", "repository", "license", "keywords", "category", "tags", "strict" })) return error.UnsupportedCatalogEntryField;
-        if (p.object.get("name").? != .string or !m.name(m.str(p, "name"), true)) return error.InvalidCatalogEntry;
+        if (p.object.get("name").? != .string or !m.name(m.str(p, "name"))) return error.InvalidCatalogEntry;
         var entry = Entry{ .name = m.str(p, "name"), .defaults = .{ .name = m.str(p, "name") } };
         if (p.object.get("description")) |v_| {
             if (v_ != .string) return error.InvalidCatalogEntry;
@@ -57,7 +57,7 @@ pub fn parse(r: *R, bytes: []const u8, origin: []const u8, revision: []const u8)
     return .{ .name = m.str(v, "name"), .origin = origin, .revision = revision, .plugins = entries.items };
 }
 fn key(r: *R, name: []const u8) ![]const u8 {
-    if (!m.name(name, true)) return error.InvalidMarketplaceName;
+    if (!m.name(name)) return error.InvalidMarketplaceName;
     return std.mem.concat(r.a, u8, &.{ name, ".json" });
 }
 fn get(s: store.Store, dir: Dir, name: []const u8) !Catalog {

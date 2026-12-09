@@ -34,7 +34,7 @@ pub fn root(s: Store, create: bool) !Dir {
     return private(s, d, "instances", create);
 }
 pub fn directory(s: Store, id: []const u8, create: bool) !Dir {
-    if (!m.name(id, true)) return error.InvalidPluginID;
+    if (!m.name(id)) return error.InvalidPluginID;
     var jobs = try jobRoot(s, create);
     defer jobs.close(s.r.io);
     return private(s, jobs, id, create);

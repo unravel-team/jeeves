@@ -3,7 +3,7 @@
 const std = @import("std");
 const Runtime = @import("runtime.zig").Runtime;
 const Config = @import("instance.zig").Config;
-const state = @import("state.zig");
+const state = @import("util").files;
 
 const default_manager_program = "claude";
 const default_worker_program = "claude";
@@ -121,14 +121,12 @@ pub fn resolve(r: *Runtime, c: *Config) !void {
         if (c.agents.watchdog.model == null) c.agents.watchdog.model = c.agents.worker.model;
         if (c.agents.watchdog.thinking == null) c.agents.watchdog.thinking = c.agents.worker.thinking;
     }
-    if (!eql(u8, c.agents.manager.program, "pi") and !eql(u8, c.agents.manager.program, "claude") and !eql(u8, c.agents.manager.program, "agy")) return r.fail("unsupported agents.manager.program {s}: supported managers are pi, claude and agy", .{try std.json.Stringify.valueAlloc(r.a, c.agents.manager.program, .{})});
-    if (!eql(u8, c.agents.deputy.program, "pi") and !eql(u8, c.agents.deputy.program, "claude") and !eql(u8, c.agents.deputy.program, "agy")) return r.fail("unsupported agents.deputy.program {s}: supported deputies are pi, claude and agy", .{try std.json.Stringify.valueAlloc(r.a, c.agents.deputy.program, .{})});
-    if (!eql(u8, c.agents.worker.program, "pi") and !eql(u8, c.agents.worker.program, "claude") and !eql(u8, c.agents.worker.program, "agy")) return r.fail("unsupported agents.worker.program {s}: supported workers are pi, claude and agy", .{try std.json.Stringify.valueAlloc(r.a, c.agents.worker.program, .{})});
-    if (!eql(u8, c.agents.watchdog.program, "pi") and !eql(u8, c.agents.watchdog.program, "claude") and !eql(u8, c.agents.watchdog.program, "agy")) return r.fail("unsupported agents.watchdog.program {s}: supported watchdog programs are pi, claude and agy", .{try std.json.Stringify.valueAlloc(r.a, c.agents.watchdog.program, .{})});
-    try validThinking(r, "manager", c.agents.manager);
-    try validThinking(r, "deputy", c.agents.deputy);
-    try validThinking(r, "worker", c.agents.worker);
-    try validThinking(r, "watchdog", c.agents.watchdog);
+    const roles = .{ "manager", "deputy", "worker", "watchdog" };
+    inline for (roles, .{ "managers", "deputies", "workers", "watchdog programs" }) |role, label| {
+        const program = @field(c.agents, role).program;
+        if (!eql(u8, program, "pi") and !eql(u8, program, "claude") and !eql(u8, program, "agy")) return r.fail("unsupported agents." ++ role ++ ".program {s}: supported " ++ label ++ " are pi, claude and agy", .{try std.json.Stringify.valueAlloc(r.a, program, .{})});
+    }
+    inline for (roles) |role| try validThinking(r, role, @field(c.agents, role));
 }
 
 pub fn executable(c: Config, program: []const u8) []const u8 {

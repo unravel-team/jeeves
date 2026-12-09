@@ -4,7 +4,7 @@ const std = @import("std");
 const Instance = @import("instance.zig").Instance;
 const host = @import("terminal_host.zig");
 const herdr = @import("terminal_herdr.zig");
-const state = @import("state.zig");
+const state = @import("util").files;
 const quote = @import("template.zig").shellQuote;
 const eql = std.mem.eql;
 pub const Record = struct { token: []const u8 = "", phase: []const u8 = "", terminal: host.Ownership = .{}, group: []const u8 = "", tab: []const u8 = "", pane: []const u8 = "", launcher: []const u8 = "", marker: []const u8 = "", pid: ?i32 = null };

@@ -14,6 +14,7 @@ Use --commits for individual commit rows, or --json for an object with `status` 
 
 Discovery reads Project lines in open exported Beads and Repository lines in
 projects/*/progress.md. It always includes the selected Jeeves home.
+References can name a primary checkout at <repo> or <org>/<repo> in the configured tree.
 A reference into a sibling workspace maps to <org>/<repo>/<repo>.root in the
 configured tree. The command never searches HOME or arbitrary referenced paths.
 

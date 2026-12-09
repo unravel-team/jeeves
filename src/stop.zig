@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
 const Instance = @import("instance.zig").Instance;
-const state = @import("state.zig");
+const state = @import("util").files;
 const start = @import("start.zig");
 const restart = @import("restart.zig");
 const host = @import("terminal_host.zig");
@@ -27,15 +27,7 @@ fn closeTab(i: Instance, receipt: start.Receipt) !bool {
         const empty = if (raw_foreground) |value| value == .null else false;
         if (!empty) {
             const program = std.fs.path.basename(if (p.argv0.len != 0) p.argv0 else p.name);
-            const shell = std.mem.trimStart(u8, program, "-");
-            const known_shells = [_][]const u8{ "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh" };
-            var is_shell = false;
-            for (known_shells) |name| {
-                if (std.mem.eql(u8, name, shell)) {
-                    is_shell = true;
-                    break;
-                }
-            }
+            const is_shell = @import("detection.zig").shellProgram(program) != null;
             if (!is_shell or p.pid <= 1 or !(observed.is_pane_shell orelse true)) return false;
         }
     }

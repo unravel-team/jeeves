@@ -56,21 +56,13 @@ fn forwardInput(r: *Runtime, d: Destination, args: []const []const u8, input: ?s
     for (argv.items, 0..) |word, n| {
         if (std.mem.indexOfScalar(u8, word, 0) != null) return r.fail("remote arguments cannot contain NUL", .{});
         if (n != 0) try command.writer.writeByte(' ');
-        if (std.mem.eql(u8, d.shell, "sh")) {
-            try command.writer.writeAll(try @import("template.zig").shellQuote(r, word));
-        } else {
-            try command.writer.writeByte('\'');
-            for (word) |c| {
-                if (c == '\\' or c == '\'') try command.writer.writeByte('\\');
-                try command.writer.writeByte(c);
-            }
-            try command.writer.writeByte('\'');
-        }
+        const template = @import("template.zig");
+        try command.writer.writeAll(if (std.mem.eql(u8, d.shell, "sh")) try template.shellQuote(r, word) else try template.fishQuote(r, word));
     }
     var environ = try process.cleanEnv(r);
     const ssh_args = &.{ d.ssh, "--", d.host, command.written() };
     if (json_out) |out| {
-        const result = @import("child.zig").runCaptured(r.a, r.io, .{ .argv = ssh_args, .environ_map = &environ, .stdout_limit = .unlimited, .stderr_limit = .unlimited }) catch |err| return r.fail("SSH transport failed: {s}; no local fallback", .{@import("errors.zig").reason(err)});
+        const result = @import("util").child.runCaptured(r.a, r.io, .{ .argv = ssh_args, .environ_map = &environ, .stdout_limit = .unlimited, .stderr_limit = .unlimited }) catch |err| return r.fail("SSH transport failed: {s}; no local fallback", .{@import("errors.zig").reason(err)});
         const code = switch (result.term) {
             .exited => |code| code,
             else => 255,

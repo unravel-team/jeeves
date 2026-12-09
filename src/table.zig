@@ -31,9 +31,7 @@ fn next(s: []const u8, at: *usize) u21 {
     at.* += n;
     return cp;
 }
-fn space(c: u21) bool {
-    return (c >= 9 and c <= 13) or c == 0x20 or c == 0x85 or c == 0xa0 or c == 0x1680 or (c >= 0x2000 and c <= 0x200a) or c == 0x2028 or c == 0x2029 or c == 0x202f or c == 0x205f or c == 0x3000;
-}
+const space = @import("text.zig").space;
 pub fn columns(s: []const u8) usize {
     var n: usize = 0;
     var at: usize = 0;

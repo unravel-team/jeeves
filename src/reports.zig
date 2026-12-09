@@ -3,30 +3,12 @@
 const std = @import("std");
 const Instance = @import("instance.zig").Instance;
 const Runtime = @import("runtime.zig").Runtime;
-const state = @import("state.zig");
+const state = @import("util").files;
 const List = std.array_list.Managed([]const u8);
 const trim = std.mem.trim;
 const eql = std.mem.eql;
 
-fn space(c: u21) bool {
-    return (c >= 9 and c <= 13) or c == 32 or c == 0x85 or c == 0xa0 or c == 0x1680 or (c >= 0x2000 and c <= 0x200a) or c == 0x2028 or c == 0x2029 or c == 0x202f or c == 0x205f or c == 0x3000;
-}
-fn trimSpace(text: []const u8) []const u8 {
-    var first: usize = 0;
-    var last = text.len;
-    while (first < last) {
-        const len = std.unicode.utf8ByteSequenceLength(text[first]) catch break;
-        if (first + len > last or !space(std.unicode.utf8Decode(text[first..][0..len]) catch break)) break;
-        first += len;
-    }
-    while (last > first) {
-        var start_ = last - 1;
-        while (start_ > first and text[start_] & 0xc0 == 0x80) start_ -= 1;
-        if (!space(std.unicode.utf8Decode(text[start_..last]) catch break)) break;
-        last = start_;
-    }
-    return text[first..last];
-}
+const trimSpace = @import("text.zig").trim;
 
 pub fn validFolder(r: *Runtime, folder: []const u8) !void {
     if (folder.len > 0 and (std.ascii.isLower(folder[0]) or std.ascii.isDigit(folder[0]))) {

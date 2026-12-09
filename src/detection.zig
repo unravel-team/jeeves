@@ -6,6 +6,12 @@ const Runtime = @import("runtime.zig").Runtime;
 const process = @import("process.zig");
 
 pub const LoginShell = struct { path: []const u8, source: []const u8 };
+pub const Shell = enum { sh, bash, zsh, fish, dash, ksh, csh, tcsh };
+pub fn shellProgram(program: []const u8) ?Shell {
+    const base = std.mem.trimStart(u8, std.fs.path.basename(program), "-");
+    return std.meta.stringToEnum(Shell, base);
+}
+
 /// Account selection wins, even when that executable is unavailable.
 /// The doctor/init layer owns the public diagnosis and installation callers.
 pub fn loginShell(r: *Runtime) !LoginShell {

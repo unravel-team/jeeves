@@ -4,7 +4,7 @@ const std = @import("std");
 const Instance = @import("instance.zig").Instance;
 const Runtime = @import("runtime.zig").Runtime;
 const reports = @import("reports.zig");
-const state = @import("state.zig");
+const state = @import("util").files;
 const List = std.array_list.Managed([]const u8);
 
 pub const Owned = std.StringHashMap(void);

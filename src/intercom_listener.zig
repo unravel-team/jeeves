@@ -4,7 +4,7 @@ const std = @import("std");
 const Instance = @import("instance.zig").Instance;
 const Scope = @import("worker_intercom.zig").Scope;
 const wire = @import("intercom_wire.zig");
-const state = @import("state.zig");
+const state = @import("util").files;
 fn reap(io: std.Io, child_: std.process.Child) std.Io.Cancelable!void {
     var child = child_;
     _ = child.wait(io) catch |err| switch (err) {
@@ -81,7 +81,7 @@ pub fn listen(scope: Scope, out: *std.Io.Writer) !void {
         if (!reg.ok or reg.token.len == 0) return r.fail("broker refused registration: {s}", .{reg.@"error"});
         try state.atomicBytes(r, token, reg.token);
         defer std.Io.Dir.cwd().deleteFile(r.io, token) catch {};
-        try emit(i, out, path, .{ .enqueued_at = r.now(), .at = try @import("rfc3339.zig").formatTime(&local, @intFromFloat(r.now())), .event = "connected", .name = i.config.identity.name, .session_id = i.config.identity.session_id });
+        try emit(i, out, path, .{ .enqueued_at = r.now(), .at = try @import("util").rfc3339.formatTime(&local, @intFromFloat(r.now())), .event = "connected", .name = i.config.identity.name, .session_id = i.config.identity.session_id });
         while (true) {
             var frame = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
             defer frame.deinit();
@@ -99,7 +99,7 @@ pub fn listen(scope: Scope, out: *std.Io.Writer) !void {
             try event.object.put(frame.allocator(), "enqueued_at", .{ .float = r.now() });
             try emit(i, out, path, event);
         }
-        try emit(i, out, path, .{ .enqueued_at = r.now(), .at = try @import("rfc3339.zig").formatTime(&local, @intFromFloat(r.now())), .event = "disconnected", .@"error" = "broker connection closed" });
+        try emit(i, out, path, .{ .enqueued_at = r.now(), .at = try @import("util").rfc3339.formatTime(&local, @intFromFloat(r.now())), .event = "disconnected", .@"error" = "broker connection closed" });
         try std.Io.sleep(r.io, .fromMilliseconds(250), .awake);
     }
 }

@@ -127,16 +127,20 @@ pub fn resolve(r: *Runtime, selection_: ?[]const u8) !Instance {
     inline for (.{ "identity", "rex" }) |section| inline for (@typeInfo(@TypeOf(@field(c, section))).@"struct".field_names) |field| {
         if (@field(@field(c, section), field).len == 0) @field(@field(c, section), field) = @field(@field(defaults, section), field);
     };
-    var i: Instance = .{ .r = r, .root = root, .config = c, .base_state = c.state_dir, .main_actor = c.identity.actor, .main_name = c.identity.name, .main_manager_tab = c.rex.manager_tab };
+    const i: Instance = .{ .r = r, .root = root, .config = c, .base_state = c.state_dir, .main_actor = c.identity.actor, .main_name = c.identity.name, .main_manager_tab = c.rex.manager_tab };
     const deputy = r.env.get("JEEVES_DEPUTY") orelse "";
-    if (deputy.len != 0) {
-        try validDeputy(r, deputy);
-        i.deputy = deputy;
-        i.config.state_dir = try r.path(&.{ i.base_state, "deputies", deputy });
-        i.config.identity.actor = try std.fmt.allocPrint(r.a, "{s}-{s}", .{ c.identity.actor, deputy });
-        i.config.identity.name = try std.fmt.allocPrint(r.a, "{s}-{s}", .{ c.identity.name, deputy });
-        if (c.identity.session_id.len != 0) i.config.identity.session_id = try std.fmt.allocPrint(r.a, "{s}-deputy-{s}", .{ c.identity.session_id, deputy });
-        i.config.rex.manager_tab = try std.mem.concat(r.a, u8, &.{ c.rex.deputy_tab_prefix, deputy });
-    }
+    return if (deputy.len != 0) deputyScope(i, deputy) else i;
+}
+pub fn deputyScope(main: Instance, deputy: []const u8) !Instance {
+    var i = main;
+    const r = i.r;
+    const c = main.config;
+    try validDeputy(r, deputy);
+    i.deputy = deputy;
+    i.config.state_dir = try r.path(&.{ i.base_state, "deputies", deputy });
+    i.config.identity.actor = try std.fmt.allocPrint(r.a, "{s}-{s}", .{ c.identity.actor, deputy });
+    i.config.identity.name = try std.fmt.allocPrint(r.a, "{s}-{s}", .{ c.identity.name, deputy });
+    if (c.identity.session_id.len != 0) i.config.identity.session_id = try std.fmt.allocPrint(r.a, "{s}-deputy-{s}", .{ c.identity.session_id, deputy });
+    i.config.rex.manager_tab = try std.mem.concat(r.a, u8, &.{ c.rex.deputy_tab_prefix, deputy });
     return i;
 }

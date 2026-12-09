@@ -180,7 +180,7 @@ For tick processes only, also supply `JEEVES_PLUGIN_RECEIPTS`, a private snapsho
 
 ## Build, try, and release
 
-Each bundled plugin has its own Zig module root at `plugins/<id>/main.zig`. Its implementation lives in `plugins/<id>/src/`. Both packages use schema-free helpers from `plugins/common/`. Neither package imports the core runtime.
+Each bundled plugin has its own Zig module root at `plugins/<id>/main.zig`. Its implementation lives in `plugins/<id>/src/`. Both packages use schema-free helpers from `src/common/`. Neither package imports the core runtime.
 
 Keep first-party sources under `plugins/spring_cleaning/` and `plugins/session_learning/`. Each owns its manifest, assets, entry build, and version. Shared Zig utilities remain internal. Spring declares the `inventory` command. Learning declares `extract` with optional home, any role, and command mode. It declares `check` with required home, main role, and `watch.tick` mode. It declares the `review` prompt and the `worker.request` effect.
 

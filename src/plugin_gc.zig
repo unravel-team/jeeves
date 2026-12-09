@@ -15,9 +15,7 @@ fn aged(s: S, stat: std.Io.File.Stat, days: i64) bool {
     return std.Io.Clock.real.now(s.r.io).toSeconds() - stat.mtime.toSeconds() >= days * day;
 }
 fn nonce(name: []const u8) bool {
-    if (name.len != 32) return false;
-    for (name) |c| if (!std.ascii.isDigit(c) and !(c >= 'a' and c <= 'f')) return false;
-    return true;
+    return m.lowerHex(name, 32);
 }
 
 // Only remove the receipts snapshot, never arbitrary plugin state. Leave
@@ -139,7 +137,7 @@ pub fn run(r: *@import("runtime.zig").Runtime, home: ?[]const u8) !Counts {
     var it = s.dir.iterate();
     while (try it.next(r.io)) |entry| {
         if (entry.kind != .directory) continue;
-        if (m.name(entry.name, true)) {
+        if (m.name(entry.name)) {
             try packages(s, entry.name, &counts);
         } else if (std.mem.startsWith(u8, entry.name, ".stage-") and nonce(entry.name[7..])) {
             var d = try store.sub(r, s.dir, entry.name, false);

@@ -5,7 +5,7 @@ const Runtime = @import("runtime.zig").Runtime;
 const instance = @import("instance.zig");
 const Instance = instance.Instance;
 const process = @import("process.zig");
-const state = @import("state.zig");
+const state = @import("util").files;
 const vcs = @import("vcs.zig");
 const template = @import("template.zig");
 pub const Options = struct { path: []const u8 = "", source_root: []const u8 = "", login: bool = false, yes: bool = false };

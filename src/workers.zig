@@ -3,7 +3,7 @@
 const std = @import("std");
 const Instance = @import("instance.zig").Instance;
 const Runtime = @import("runtime.zig").Runtime;
-const state = @import("state.zig");
+const state = @import("util").files;
 const start = @import("start.zig");
 const host = @import("terminal_host.zig");
 const agents = @import("agents.zig");
@@ -335,14 +335,6 @@ pub fn listTable(i: Instance, items: []const Listed, width: usize) ![]const u8 {
     return output.written();
 }
 
-fn isShellProgram(program: []const u8) bool {
-    const base = std.mem.trimStart(u8, std.fs.path.basename(program), "-");
-    for ([_][]const u8{ "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh" }) |s| {
-        if (eql(u8, base, s)) return true;
-    }
-    return false;
-}
-
 fn clearReceipt(i: Instance, rec: Receipt, name: []const u8, path: []const u8) !void {
     if (eql(u8, rec.agent.program, "agy")) try std.Io.Dir.cwd().deleteTree(i.r.io, try i.r.path(&.{ i.base_state, "workers/agy", name }));
     std.Io.Dir.cwd().deleteFile(i.r.io, path) catch |err| switch (err) {
@@ -403,7 +395,7 @@ pub fn stop(i: Instance, name: []const u8, keep_tab: bool) !StopResult {
     if (fg) |observed| {
         const p = observed.foreground;
         const prog = if (p.argv0.len > 0) p.argv0 else p.name;
-        if (p.pid > 1 and !isShellProgram(prog) and start.managerAlive(i, p.pid)) {
+        if (p.pid > 1 and @import("detection.zig").shellProgram(prog) == null and start.managerAlive(i, p.pid)) {
             terminated_pid = p.pid;
             std.posix.kill(p.pid, .TERM) catch {};
             const deadline = r.now() + (i.config.restart.timeout_seconds orelse 30);

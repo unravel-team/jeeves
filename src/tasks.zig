@@ -73,8 +73,14 @@ pub fn br(i: Instance, args: []const []const u8) ![]Issue {
 
 pub const Owners = std.StringHashMap([]const u8);
 pub fn owners(i: Instance) !Owners {
+    return loadOwners(i, null);
+}
+pub fn loadOwners(i: Instance, details: ?*std.StringHashMap(Detail)) !Owners {
     var result: Owners = .init(i.r.a);
     for (try br(i, &.{ "list", "--type", "epic", "--status", "all" })) |epic| {
+        if (details) |cache| if (epic.description) |description| {
+            try cache.put(epic.id, .{ .id = epic.id, .description = description, .parent = epic.parent, .issue_type = epic.issue_type });
+        };
         for (epic.labels orelse &.{}) |label| {
             if (!std.mem.startsWith(u8, label, "jeeves:deputy:")) continue;
             const name = label["jeeves:deputy:".len..];
@@ -119,7 +125,7 @@ pub fn queryWithOwners(i: Instance, map: Owners, all_active: bool) !Tasks {
     for (tracked) |item| {
         const due = item.defer_until orelse continue;
         if (!std.mem.eql(u8, owner(item.id, map), i.deputy)) continue;
-        const stamp = @import("rfc3339.zig").timestamp(due) catch return i.r.fail("invalid defer_until on {s}", .{item.id});
+        const stamp = @import("util").rfc3339.timestamp(due) catch return i.r.fail("invalid defer_until on {s}", .{item.id});
         if (stamp <= now) try revisit.append(item);
     }
     return .{ .ready = try scoped(i, ready, map), .active = if (all_active) active else try scoped(i, active, map), .inbox = inbox, .revisit = revisit.items };

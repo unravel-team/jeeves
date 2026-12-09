@@ -131,10 +131,12 @@ pub fn hostTabs(i: Instance, terminal: host.Host, all: []Issue, errors: *std.arr
                 }
                 const own = (std.mem.eql(u8, current.group, s.session_id) or (std.mem.eql(u8, current.terminal.backend, "rex") and current.group.len == 0)) and std.mem.eql(u8, current.pane, b.block_id);
                 protected = protected or own;
-                var idle = false;
-                for ([_][]const u8{ "fish", "zsh", "bash", "sh", "-fish", "-zsh", "-bash", "login" }) |shell| {
-                    if (std.mem.eql(u8, program, shell)) idle = true;
-                }
+                // The inventory's idle hint is narrower than lifecycle shell detection.
+                const idle = if (@import("detection.zig").shellProgram(program)) |shell| switch (shell) {
+                    .sh => std.mem.eql(u8, program, "sh"),
+                    .bash, .fish, .zsh => !std.mem.startsWith(u8, program, "--"),
+                    else => false,
+                } else std.mem.eql(u8, program, "login");
                 try blocks.append(.{ .block_id = b.block_id, .own = own, .program = program, .idle_shell = idle, .cwd = p.foreground.cwd, .args = args, .title = title, .@"error" = message });
                 try needles.append(if (qualified) try std.mem.concat(i.r.a, u8, &.{ s.session_id, "/", b.block_id }) else b.block_id);
             };

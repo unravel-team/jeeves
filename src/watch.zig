@@ -4,7 +4,7 @@ const std = @import("std");
 const Instance = @import("instance.zig").Instance;
 const Runtime = @import("runtime.zig").Runtime;
 const tasks = @import("tasks.zig");
-const state = @import("state.zig");
+const state = @import("util").files;
 
 const Fingerprint = [64]u8;
 

@@ -8,7 +8,12 @@ pub const limit = 64 * 1024;
 pub fn eq(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
 }
-pub fn name(s: []const u8, _: bool) bool {
+pub fn lowerHex(s: []const u8, len: usize) bool {
+    if (s.len != len) return false;
+    for (s) |c| if (!std.ascii.isDigit(c) and !(c >= 'a' and c <= 'f')) return false;
+    return true;
+}
+pub fn name(s: []const u8) bool {
     if (s.len == 0 or s.len > 64 or !std.ascii.isLower(s[0])) return false;
     for (s) |c| if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '_' and c != '-') return false;
     return true;
@@ -89,7 +94,7 @@ fn validate(r: *R, v: V, level: u8) !V {
     const api = v.object.get("api").?;
     if (api != .integer or api.integer != level) return bad(r, "api");
     for ([_][]const u8{ "id", "version", "description" }) |k| if (v.object.get(k).? != .string) return bad(r, k);
-    if (!name(str(v, "id"), true)) return bad(r, "id");
+    if (!name(str(v, "id"))) return bad(r, "id");
     if (!version(str(v, "version"))) return bad(r, "version");
     const d = str(v, "description");
     if (d.len == 0 or d.len > 240 or !display(d)) return bad(r, "description");
@@ -114,7 +119,7 @@ fn validate(r: *R, v: V, level: u8) !V {
         for (e.array.items) |x| if (x != .string or !eq(x.string, "worker.request") or list(v, "prompts").len == 0) return bad(r, "hooks.effects");
     }
     for (list(v, "commands"), 0..) |c, i| {
-        if (!strings(c, &.{ "name", "home", "role", "mode" }) or !name(str(c, "name"), false)) return bad(r, "commands");
+        if (!strings(c, &.{ "name", "home", "role", "mode" }) or !name(str(c, "name"))) return bad(r, "commands");
         for (list(v, "commands")[0..i]) |p| if (eq(str(p, "name"), str(c, "name"))) return bad(r, "commands.name duplicate");
         const h = str(c, "home");
         const role = str(c, "role");
@@ -125,7 +130,7 @@ fn validate(r: *R, v: V, level: u8) !V {
     }
     var assets: std.StringHashMap(void) = .init(r.a);
     for ([_][]const u8{ "skills", "prompts" }) |k| for (list(v, k)) |x| {
-        if (!strings(x, &.{ "name", "file" }) or !name(str(x, "name"), false) or !path(str(x, "file"))) return bad(r, k);
+        if (!strings(x, &.{ "name", "file" }) or !name(str(x, "name")) or !path(str(x, "file"))) return bad(r, k);
         if ((try assets.getOrPut(str(x, "name"))).found_existing) return r.fail("plugin.json {s}: duplicate asset name {s}", .{ k, str(x, "name") });
     };
     if (hooks.len == 1 and list(hooks[0], "effects").len != 0) {

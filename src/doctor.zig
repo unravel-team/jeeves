@@ -168,18 +168,18 @@ pub fn run(r: *Runtime, home: ?[]const u8, machine: bool, out: *std.Io.Writer) !
         }
     }
     const jj = std.mem.eql(u8, try @import("vcs.zig").preferred(r, i.config.tools.jj), "jj");
-    const Tool = struct { name: []const u8, path: []const u8, fix: []const u8, optional: bool = false };
+    const Tool = struct { name: []const u8, path: []const u8, fix: []const u8, optional: bool = false, agent: bool = false };
     const tools = [_]Tool{
-        .{ .name = "Pi", .path = i.config.tools.pi, .fix = "Install Pi: https://github.com/badlogic/pi-mono/tree/main/packages/coding-agent", .optional = !agents.usesProgram(i.config, "pi") },
-        .{ .name = "Claude Code", .path = i.config.tools.claude, .fix = "Install Claude Code: https://code.claude.com/docs/en/setup", .optional = !agents.usesProgram(i.config, "claude") },
-        .{ .name = "Antigravity (agy)", .path = i.config.tools.agy, .fix = "Install Antigravity CLI (agy): https://antigravity.google/docs/cli/reference.md", .optional = !agents.usesProgram(i.config, "agy") },
+        .{ .name = "Pi", .agent = true, .path = i.config.tools.pi, .fix = "Install Pi: https://github.com/badlogic/pi-mono/tree/main/packages/coding-agent", .optional = !agents.usesProgram(i.config, "pi") },
+        .{ .name = "Claude Code", .agent = true, .path = i.config.tools.claude, .fix = "Install Claude Code: https://code.claude.com/docs/en/setup", .optional = !agents.usesProgram(i.config, "claude") },
+        .{ .name = "Antigravity (agy)", .agent = true, .path = i.config.tools.agy, .fix = "Install Antigravity CLI (agy): https://antigravity.google/docs/cli/reference.md", .optional = !agents.usesProgram(i.config, "agy") },
         .{ .name = "br", .path = i.config.tools.br, .fix = "Install beads_rust: https://github.com/Dicklesworthstone/beads_rust" },
         .{ .name = "jj", .path = i.config.tools.jj, .fix = "Install jj or Git: https://jj-vcs.github.io/jj/latest/install-and-setup/", .optional = !jj },
         .{ .name = "Git", .path = i.config.tools.git, .fix = "Install Git or jj: https://git-scm.com/downloads", .optional = jj },
         .{ .name = "SSH", .path = "ssh", .fix = "Install OpenSSH for remote operation: https://www.openssh.com", .optional = true },
         .{ .name = "rem", .path = "rem", .fix = "Install rem before enabling session learning; see jeeves skill show instance-guide.", .optional = true },
     };
-    for (tools) |tool| try emit(r, out, try version(r, tool.name, tool.path, tool.fix, tool.optional, selected == null or !tool.optional or !(std.mem.eql(u8, tool.name, "Pi") or std.mem.eql(u8, tool.name, "Claude Code") or std.mem.eql(u8, tool.name, "Antigravity (agy)"))), &report);
+    for (tools) |tool| try emit(r, out, try version(r, tool.name, tool.path, tool.fix, tool.optional, selected == null or !tool.optional or !tool.agent), &report);
     check = .{ .name = "login shell", .fix = "Restore the reported shell executable. For a SHELL source, set SHELL to your executable login shell." };
     if (detection.loginShell(r)) |shell| {
         check.ok = true;

@@ -78,7 +78,7 @@ fn captureUsing(r: *Runtime, cwd: []const u8, argv: []const []const u8, seconds:
     return result;
 }
 fn captureOutput(a: std.mem.Allocator, io: std.Io, options: std.process.RunOptions, truncate: bool) !std.process.RunResult {
-    return if (!truncate or options.stdout_limit == .unlimited) @import("child.zig").runCaptured(a, io, options) else @import("child.zig").runProbe(a, io, options);
+    return if (!truncate or options.stdout_limit == .unlimited) @import("util").child.runCaptured(a, io, options) else @import("util").child.runProbe(a, io, options);
 }
 pub fn lookPath(r: *Runtime, tool: []const u8) ![]const u8 {
     if (std.mem.indexOfScalar(u8, tool, '/') != null) return tool;

@@ -53,7 +53,7 @@ test-integration: check-zig ## Run isolated Zig executable scenarios and fake to
 .PHONY: test-unit
 test-unit: check-zig ## Run Zig tests and executable CLI contracts (including integration)
 	@python3 scripts/test-zig-version.py
-	@zig build test
+	@zig build test -Dversion=2.0.122
 
 .PHONY: test
 test: test-unit ## Run all default contracts, including Zig integration

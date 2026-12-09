@@ -9,7 +9,7 @@ const V = std.json.Value;
 const m = @import("plugin_manifest.zig");
 const Dir = std.Io.Dir;
 
-const strings = @import("transcript.zig");
+const strings = @import("util").transcript;
 const IDs = std.StringHashMap(void);
 pub fn watchdogIDs(i: Instance) !IDs {
     var ids: IDs = .init(i.r.a);
@@ -203,7 +203,7 @@ fn inboxActivity(i: Instance, paths: Rows, watchdog: IDs) ![]const u8 {
         while (try reader.interface.takeDelimiter('\n')) |line| {
             if (line.len == 0) continue;
             const record = try r.json(V, line);
-            const t = @import("transcript.zig");
+            const t = @import("util").transcript;
             if (m.eq(t.string(t.field(record, "from")), "Jeeves watchdog") or watchdog.contains(t.string(t.field(record, "from_id")))) continue;
             try append(i, &rows, record);
         }
@@ -241,7 +241,7 @@ pub fn project(i: Instance) !Projection {
         const stable_bk = if (bk != null and (beads_hit or m.eq(bk.?, (beadsKey(i) catch null) orelse ""))) bk else null;
         const stable_ik = inbox_hit or m.eq(ik, inboxKey(i, paths, watchdog_ids) catch "");
         const next: Cache = .{ .beads_key = stable_bk, .beads = if (stable_bk != null) beads else null, .inbox_key = if (stable_ik) ik else "", .inbox_digest = inbox };
-        @import("state.zig").atomicJSON(r, path, next) catch {};
+        @import("util").files.atomicJSON(r, path, next) catch {};
     }
     return .{ .api = 1, .watch_interval_seconds = i.config.watch.interval_seconds orelse 600, .open_job_labels = beads.labels, .coordinator_ids = try sortedIDs(i, coordinators), .watchdog_ids = watchdog_ids, .beads_digest = beads.digest, .inbox_digest = inbox };
 }

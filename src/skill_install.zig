@@ -157,7 +157,7 @@ pub fn removePluginLoaders(r: *Runtime, id: []const u8) !void {
         while (try it.next(r.io)) |e| {
             if (e.kind != .directory or !std.mem.startsWith(u8, e.name, prefix)) continue;
             const asset = e.name[prefix.len..];
-            if (!@import("plugin_manifest.zig").name(asset, false)) continue;
+            if (!@import("plugin_manifest.zig").name(asset)) continue;
             const p = try pluginPlace(r, root, id, asset);
             if (try p.inspect(r, null) == .installed) try places.append(r.a, p);
         }
@@ -205,8 +205,8 @@ fn location(r: *Runtime, action: Action, base: []const u8, rel: []const u8, lega
             continue;
         }
         if (state == .outdated and action == .setup) {
-            try @import("state.zig").atomicBytes(r, p.guide, extensionFor(name).?);
-            try @import("state.zig").atomicBytes(r, p.proof, try receipt(r, p.name, extensionFor(name).?));
+            try @import("util").files.atomicBytes(r, p.guide, extensionFor(name).?);
+            try @import("util").files.atomicBytes(r, p.proof, try receipt(r, p.name, extensionFor(name).?));
             try report(out, "updated", p.path);
         } else if (action == .remove or legacy) {
             if (state == .missing) continue;

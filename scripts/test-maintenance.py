@@ -24,7 +24,7 @@ def local_changes_jj(root):
     (home / "config").mkdir(parents=True)
     (home / ".beads").mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("JEEVES_", "JJ_", "GIT_"))}
-    env.update(HOME=str(root), JJ_CONFIG=os.devnull, JJ_USER="Fixture", JJ_EMAIL="fixture@example.invalid",
+    env.update(JEEVES_NO_UPDATE_CHECK="1", HOME=str(root), JJ_CONFIG=os.devnull, JJ_USER="Fixture", JJ_EMAIL="fixture@example.invalid",
                GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull, GIT_ALLOW_PROTOCOL="file")
     jj = shutil.which("jj", path=env["PATH"])
     assert jj, "jj is required for the local-changes fixtures"
@@ -37,8 +37,8 @@ def local_changes_jj(root):
     def read(repo, *args):
         return run(repo, jj, "--at-op=@", *args)
 
-    def init(name):
-        repo = tree / "synthetic" / name / f"{name}.root"
+    def init(relative):
+        repo = tree / relative
         repo.mkdir(parents=True)
         run(repo, jj, "git", "init", "--colocate")
         # An inert remote URL is enough for cases that do not fetch.
@@ -61,14 +61,14 @@ def local_changes_jj(root):
     run(tagged, jj, "git", "fetch", "--remote", "origin", "--tag", "v1")
     assert read(tagged, "log", "--no-graph", "-r", "remote_tags(remote=origin)", "-T", "commit_id") == tip
 
-    abandoned = init("abandoned")
+    abandoned = init("synthetic/abandoned")
     change(abandoned, "orphaned-draft")
     draft = read(abandoned, "log", "--no-graph", "-r", "@", "-T", "commit_id")
     run(abandoned, jj, "new", "root()")
     refs = run(abandoned, "git", "for-each-ref", "--points-at", draft, "--format=%(refname)").splitlines()
     assert refs and all(ref.startswith("refs/jj/keep/") for ref in refs), refs
 
-    active = init("active")
+    active = init("synthetic/active/active.root")
     change(active, "bookmarked-draft")
     run(active, jj, "bookmark", "set", "draft")
     run(active, jj, "new", "root()")
@@ -92,7 +92,7 @@ def local_changes_jj(root):
         row = rows[str(repo)]
         assert row["remote"] and not row["error"], row
         observed[repo.name] = sorted(c["subject"] for c in row["commits"])
-    assert observed == {"tagged.root": [], "abandoned.root": [],
+    assert observed == {"tagged": [], "abandoned": [],
                         "active.root": ["bookmarked-draft", "workspace-draft"]}, observed
 
     # Create two operation heads without a race. No subsequent fixture command integrates them.
@@ -118,7 +118,7 @@ with tempfile.TemporaryDirectory(prefix="maintenance-") as temp:
     tree = root / "repositories"
     tree.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("JEEVES_", "REX_"))}
-    env.update(HOME=str(root), JEEVES_HOME=str(home), PATH="/nonexistent")
+    env.update(JEEVES_NO_UPDATE_CHECK="1", HOME=str(root), JEEVES_HOME=str(home), PATH="/nonexistent")
 
     def run(*args, error=None):
         p = subprocess.run([binary, *args], env=env, capture_output=True, text=True, timeout=10)

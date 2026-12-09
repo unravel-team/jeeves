@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Unravel.tech, Vedang Manerikar
-"""Public process and storage contracts on synthetic homes; optional Go oracle."""
+"""Public process and storage contracts on synthetic homes."""
 import fcntl
 import hashlib
 import socket
@@ -27,7 +27,6 @@ from plugin_consent_fixture import link
 
 BINARY = str(Path(sys.argv.pop(1)).resolve())
 PACKAGES = Path(sys.argv.pop(1)).resolve()
-GO = None
 ROOT = Path(__file__).resolve().parents[1]
 FAKE_BR = '''#!/usr/bin/env python3
 import json, os, pathlib, sys, time
@@ -82,7 +81,7 @@ class CLI(unittest.TestCase):
         br.write_text(FAKE_BR)
         br.chmod(0o755)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("JEEVES_", "REX_"))}
-        self.env.update(PATH=str(tools) + os.pathsep + self.env["PATH"],
+        self.env.update(JEEVES_NO_UPDATE_CHECK="1", PATH=str(tools) + os.pathsep + self.env["PATH"],
                         JEEVES_HOME=str(self.home), HOME=str(self.root), TMPDIR=str(self.root),
                         PI_SESSION_ID="synthetic", PI_INTERCOM_TEST="synthetic", CLAUDECODE="synthetic")
         self.config = {"state_dir": str(self.state)}
@@ -94,27 +93,22 @@ class CLI(unittest.TestCase):
 
     def seed(self, **data):
         (self.home / "fixture.json").write_text(json.dumps(data))
-    def resolve_cmd(self, args, binary=BINARY):
-        if binary == BINARY and args and args[0] in ("spring-clean", "session-learning"):
+    def resolve_cmd(self, args):
+        if args and args[0] in ("spring-clean", "session-learning"):
             spring = args[0] == "spring-clean"
             package = "spring_cleaning" if spring else "session_learning"
             if package not in self.linked:
-                link(binary, self.root, PACKAGES/package)
+                link(BINARY, self.root, PACKAGES/package)
                 self.linked.add(package)
-            return [binary, "plugin", "run", package, *(["inventory"] if spring else []), *args[1:]]
-        return [binary, *args]
+            return [BINARY, "plugin", "run", package, *(["inventory"] if spring else []), *args[1:]]
+        return [BINARY, *args]
 
-    def run_cli(self, *args, code=0, binary=BINARY, env=None, **kwargs):
-        result = subprocess.run(self.resolve_cmd(args, binary), env=env or self.env,
+    def run_cli(self, *args, code=0, env=None, **kwargs):
+        result = subprocess.run(self.resolve_cmd(args), env=env or self.env,
                                 capture_output=True, timeout=15, **kwargs)
         self.assertEqual(code, result.returncode, result.stderr.decode(errors="replace"))
         return result.stdout
 
-    def parity(self, *args):
-        actual = self.run_cli(*args)
-        if GO:
-            self.assertEqual(self.run_cli(*args, binary=GO), actual)
-        return actual
 
     def test_redirected_streams_and_closed_stdout(self):
         for command in ([BINARY], [PACKAGES/"spring_cleaning/bin/inventory", "inventory"], [PACKAGES/"session_learning/bin/learning", "extract"]):
@@ -140,20 +134,19 @@ class CLI(unittest.TestCase):
         ssh.chmod(0o755)
         env = dict(self.env, JEEVES_HOST="synthetic.invalid", JEEVES_REMOTE_BIN="/synthetic/jeeves", JEEVES_HOME="/synthetic/home with spaces", JEEVES_SSH=str(ssh))
         expected = b"synthetic transport failure\njeeves: remote command failed: exit status 23; no local fallback; inspect remote effects and ledger before retrying; do not blindly duplicate a filing\n"
-        for binary in ([GO, BINARY] if GO else [BINARY]):
-            with self.subTest(binary=binary):
-                path = self.root / "redirected-stderr"
-                with path.open("wb") as stderr:
-                    result = subprocess.run([binary, "tasks"], env=env, stdout=subprocess.PIPE, stderr=stderr, timeout=10)
-                self.assertEqual(1, result.returncode)
-                self.assertEqual(b"", result.stdout)
-                self.assertEqual(expected, path.read_bytes())
-                with path.open("wb") as stdout:
-                    stdout.write(b"existing output\n")
-                    stdout.flush()
-                    result = subprocess.run([binary, "--help"], env=self.env, stdout=stdout, stderr=subprocess.PIPE, timeout=10)
-                self.assertEqual(0, result.returncode, result.stderr)
-                self.assertTrue(path.read_bytes().startswith(b"existing output\nUsage: jeeves"))
+        with self.subTest(binary=BINARY):
+            path = self.root / "redirected-stderr"
+            with path.open("wb") as stderr:
+                result = subprocess.run([BINARY, "tasks"], env=env, stdout=subprocess.PIPE, stderr=stderr, timeout=10)
+            self.assertEqual(1, result.returncode)
+            self.assertEqual(b"", result.stdout)
+            self.assertEqual(expected, path.read_bytes())
+            with path.open("wb") as stdout:
+                stdout.write(b"existing output\n")
+                stdout.flush()
+                result = subprocess.run([BINARY, "--help"], env=self.env, stdout=stdout, stderr=subprocess.PIPE, timeout=10)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertTrue(path.read_bytes().startswith(b"existing output\nUsage: jeeves"))
 
     def test_extract_redaction_boundaries_and_unicode_blank_messages(self):
         source = self.root / "sessions"
@@ -182,13 +175,12 @@ class CLI(unittest.TestCase):
         record = lambda value: dict(timestamp="2026-01-01T01:00:00Z", message=dict(role="user", content=value))
         (source / "synthetic.jsonl").write_text("".join(json.dumps(record(value)) + "\n" for value, _ in cases))
         args = ("session-learning", "extract", "--since", "2026-01-01T00:00:00Z", "--until", "2026-01-02T00:00:00Z", "--pi-root", str(source))
-        for binary in ([GO, BINARY] if GO else [BINARY]):
-            with self.subTest(binary=binary):
-                out = self.root / ("go-extract" if binary == GO else "zig-extract")
-                self.run_cli(*args, "--out", str(out), binary=binary)
-                inventory = json.loads((out / "inventory.json").read_text())
-                digest = json.loads(Path(inventory["files"][0]["digest"]).read_text())
-                self.assertEqual([(n + 1, expected) for n, (_, expected) in enumerate(cases) if expected is not None], [(m["line"], m["text"]) for m in digest["messages"]])
+        with self.subTest(binary=BINARY):
+            out = self.root / "extract"
+            self.run_cli(*args, "--out", str(out))
+            inventory = json.loads((out / "inventory.json").read_text())
+            digest = json.loads(Path(inventory["files"][0]["digest"]).read_text())
+            self.assertEqual([(n + 1, expected) for n, (_, expected) in enumerate(cases) if expected is not None], [(m["line"], m["text"]) for m in digest["messages"]])
 
     @unittest.skipUnless(hasattr(os, "wait4"), "requires child memory accounting")
     def test_extract_streams_unselected_records_with_bounded_memory(self):
@@ -198,18 +190,17 @@ class CLI(unittest.TestCase):
         with (source / "unselected.jsonl").open("w") as f:
             for _ in range(32768):
                 f.write(record)
-        for binary in ([GO, BINARY] if GO else [BINARY]):
-            with self.subTest(binary=binary):
-                out = self.root / ("go-stream" if binary == GO else "zig-stream")
-                entry = [binary, "session-learning"] if binary == GO else [PACKAGES/"session_learning/bin/learning"]
-                with subprocess.Popen([*entry, "extract", "--since", "2026-01-01T00:00:00Z", "--until", "2026-01-02T00:00:00Z", "--pi-root", str(source), "--out", str(out)], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
-                    _, status, usage = os.wait4(child.pid, 0)
-                    child.returncode = os.waitstatus_to_exitcode(status)
-                    stdout, stderr = child.communicate()
-                    self.assertEqual(0, child.returncode, stderr)
-                peak = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
-                self.assertLess(peak, 64 * 1024 * 1024, "unselected transcript retained in memory")
-                self.assertEqual([], json.loads((out / "inventory.json").read_text())["files"])
+        with self.subTest(binary=BINARY):
+            out = self.root / "stream"
+            entry = [PACKAGES/"session_learning/bin/learning"]
+            with subprocess.Popen([*entry, "extract", "--since", "2026-01-01T00:00:00Z", "--until", "2026-01-02T00:00:00Z", "--pi-root", str(source), "--out", str(out)], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                _, status, usage = os.wait4(child.pid, 0)
+                child.returncode = os.waitstatus_to_exitcode(status)
+                stdout, stderr = child.communicate()
+                self.assertEqual(0, child.returncode, stderr)
+            peak = usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+            self.assertLess(peak, 64 * 1024 * 1024, "unselected transcript retained in memory")
+            self.assertEqual([], json.loads((out / "inventory.json").read_text())["files"])
 
     def test_transcript_budget_starts_four_workers_and_merges_in_priority_order(self):
         tree = self.root / "repositories"
@@ -225,12 +216,11 @@ class CLI(unittest.TestCase):
             path.write_text(json.dumps(dict(text=token + " ordinary prose " * 200000)) + "\n")
             os.utime(path, (1800000000 + n, 1800000000 + n))
             paths.append(path)
-        for binary in ([GO, BINARY] if GO else [BINARY]):
-            with self.subTest(binary=binary):
-                data = json.loads(self.run_cli("spring-clean", "--section", "credentials", "--credential-budget", "200ms", binary=binary))
-                summary = data["summaries"]["credentials"]
-                self.assertEqual(8, summary["files_total"])
-                self.assertGreaterEqual(summary["files_attempted"], 4, "budget scan serialized behind its first source")
+        with self.subTest(binary=BINARY):
+            data = json.loads(self.run_cli("spring-clean", "--section", "credentials", "--credential-budget", "200ms"))
+            summary = data["summaries"]["credentials"]
+            self.assertEqual(8, summary["files_total"])
+            self.assertGreaterEqual(summary["files_attempted"], 4, "budget scan serialized behind its first source")
         # Small records make the merge contract independent of machine speed.
         for path in paths:
             path.write_text(token + "\n")
@@ -239,10 +229,6 @@ class CLI(unittest.TestCase):
         actual = json.loads(self.run_cli("spring-clean", "--section", "credentials"))
         self.assertEqual(8, actual["sections"]["credentials"][0]["count"])
         self.assertEqual([str(p) for p in reversed(paths[3:])], [loc["file"] for loc in actual["sections"]["credentials"][0]["locations"]])
-        if GO:
-            expected = json.loads(self.run_cli("spring-clean", "--section", "credentials", binary=GO))
-            self.assertEqual(expected["sections"], actual["sections"])
-            self.assertEqual(expected["summaries"], actual["summaries"])
 
     def test_credential_pattern_whitespace_and_precedence(self):
         import hashlib
@@ -278,11 +264,10 @@ class CLI(unittest.TestCase):
         ])
         for text, kind, match in cases:
             source.write_text(text + "\n")
-            for binary in ([GO, BINARY] if GO else [BINARY]):
-                with self.subTest(text=text, binary=binary):
-                    rows = json.loads(self.run_cli("spring-clean", "--section", "credentials", binary=binary))["sections"]["credentials"]
-                    expected = [] if kind is None else [(kind, hashlib.sha256(match.encode()).hexdigest()[:16])]
-                    self.assertEqual(expected, [(r["type"], r["fingerprint"]) for r in rows])
+            with self.subTest(text=text):
+                rows = json.loads(self.run_cli("spring-clean", "--section", "credentials"))["sections"]["credentials"]
+                expected = [] if kind is None else [(kind, hashlib.sha256(match.encode()).hexdigest()[:16])]
+                self.assertEqual(expected, [(r["type"], r["fingerprint"]) for r in rows])
 
     def test_credential_jwt_trailing_punctuation_fingerprint(self):
         import hashlib
@@ -293,11 +278,10 @@ class CLI(unittest.TestCase):
         source = self.root / ".pi/agent/sessions/jwt.jsonl"
         source.parent.mkdir(parents=True)
         source.write_text(token + "-\n")
-        for binary in ([GO, BINARY] if GO else [BINARY]):
-            with self.subTest(binary=binary):
-                data = json.loads(self.run_cli("spring-clean", "--section", "credentials", binary=binary))
-                rows = data["sections"]["credentials"]
-                self.assertEqual([("jwt", hashlib.sha256(token.encode()).hexdigest()[:16])], [(r["type"], r["fingerprint"]) for r in rows])
+        with self.subTest(binary=BINARY):
+            data = json.loads(self.run_cli("spring-clean", "--section", "credentials"))
+            rows = data["sections"]["credentials"]
+            self.assertEqual([("jwt", hashlib.sha256(token.encode()).hexdigest()[:16])], [(r["type"], r["fingerprint"]) for r in rows])
 
     def test_duration_truncates_each_component_to_nanoseconds(self):
         self.config["repositories"] = {"root": str(self.root / "repositories")}
@@ -347,12 +331,11 @@ class CLI(unittest.TestCase):
             self.config["tools"] = {"br": tool}
             self.save_config()
             detail = f"fork/exec {tool}: no such file or directory" if "/" in tool else f'exec: "{tool}": executable file not found in $PATH'
-            for binary in filter(None, (BINARY, GO)):
-                with self.subTest(tool=tool, binary=binary):
-                    result = subprocess.run([binary, "tasks"], env=self.env, capture_output=True, timeout=15)
-                    self.assertEqual(1, result.returncode)
-                    self.assertEqual(b"", result.stdout)
-                    self.assertEqual(f"jeeves: {tool}: {detail}; inspect before retrying\n".encode(), result.stderr)
+            with self.subTest(tool=tool):
+                result = subprocess.run([BINARY, "tasks"], env=self.env, capture_output=True, timeout=15)
+                self.assertEqual(1, result.returncode)
+                self.assertEqual(b"", result.stdout)
+                self.assertEqual(f"jeeves: {tool}: {detail}; inspect before retrying\n".encode(), result.stderr)
 
     def housekeeping_fixture(self):
         tree = self.root / "src"
@@ -381,15 +364,13 @@ class CLI(unittest.TestCase):
 
     def test_housekeeping_preserves_empty_commit_description_space(self):
         self.housekeeping_fixture()
-        for binary in filter(None, (BINARY, GO)):
-            result = json.loads(self.run_cli("housekeeping", binary=binary))
-            self.assertEqual(["qxukvztullkl "], result["workspaces"][0]["unlanded_commits"])
+        result = json.loads(self.run_cli("housekeeping"))
+        self.assertEqual(["qxukvztullkl "], result["workspaces"][0]["unlanded_commits"])
 
     def test_housekeeping_absent_labels_are_null(self):
         self.housekeeping_fixture()
-        for binary in filter(None, (BINARY, GO)):
-            result = json.loads(self.run_cli("housekeeping", binary=binary))
-            self.assertIsNone(result["workspaces"][0]["open_beads"][0]["labels"])
+        result = json.loads(self.run_cli("housekeeping"))
+        self.assertIsNone(result["workspaces"][0]["open_beads"][0]["labels"])
         ledger = self.home / ".beads/issues.jsonl"
         row = json.loads(ledger.read_text())
         row["labels"] = []
@@ -672,7 +653,7 @@ class CLI(unittest.TestCase):
         inbox.parent.mkdir()
         inbox.write_text('{"from":"operator","text":"one"}\n')
         def poll():
-            return json.loads(self.run_cli("activity", "--json"))
+            return json.loads(self.run_cli("activity", "--json=true"))
         first = poll()
         self.assertEqual(first, poll())
         self.assertEqual("x", calls.read_text())
@@ -971,8 +952,6 @@ class CLI(unittest.TestCase):
         self.config.update(identity=None, tools={"br": None})
         self.save_config()
         self.assertEqual(expected, json.loads(self.run_cli("tasks", "--json")))
-        if GO:
-            self.assertEqual(expected, json.loads(self.run_cli("tasks", "--json", binary=GO)))
         self.assertEqual([], list(self.state.iterdir()), "read-only query created state")
 
     def test_tasks_json_scoping_and_due_dates(self):
@@ -988,17 +967,13 @@ class CLI(unittest.TestCase):
         expected = dict(status="ok", ready=[ready], active=[active], inbox=[inbox], revisit=[due])
         actual = self.run_cli("tasks", "--json")
         self.assertEqual(expected, json.loads(actual))
-        if GO:
-            self.assertEqual(json.loads(self.run_cli("tasks", "--json", binary=GO)), json.loads(actual))
         deputy = dict(self.env, JEEVES_DEPUTY="inner")
-        actual = self.run_cli("tasks", "--json", env=deputy)
+        actual = self.run_cli("tasks", "--home", str(self.home), "--json=true", env=deputy)
         self.assertEqual(dict(status="ok", ready=[nested], active=[], inbox=[], revisit=[]), json.loads(actual))
-        if GO:
-            self.assertEqual(json.loads(self.run_cli("tasks", "--json", binary=GO, env=deputy)), json.loads(actual))
 
     def test_human_tasks(self):
         empty = b"\nReady\n  (none)\n\nActive\n  (none)\n\nInbox\n  (none)\n\nRevisit\n  (none)\n"
-        self.assertEqual(empty, self.parity("tasks"))
+        self.assertEqual(empty, self.run_cli("tasks"))
         self.seed(ready=[dict(issue("demo.1", labels=["long-label-for-wrap", "second"]), title="hello\n\u001bworld 界👩‍💻 é")],
                   all_active=[dict(issue("owned.1"), assignee="different")],
                   epics=[issue("owned", labels=["jeeves:deputy:other"])],
@@ -1008,7 +983,7 @@ class CLI(unittest.TestCase):
             if width == 11:
                 self.run_cli("tasks", "--width", str(width), code=1)
                 continue
-            output = self.parity("tasks", "--width", str(width))
+            output = self.run_cli("tasks", "--width", str(width))
             self.assertNotIn(b"TASK", output)
             self.assertIn(b"other", output)
             self.assertNotIn(b"\x1b", output)
@@ -1076,7 +1051,7 @@ class CLI(unittest.TestCase):
         self.assertEqual("--json", json.loads((self.home / "created.json").read_text())[1])
 
     def test_command_help_needs_no_home(self):
-        self.parity("--help")
+        self.run_cli("--help")
         for command in ("tasks", "status", "start", "watch", "events", "intake", "new", "skill setup", "note", "unread", "projects", "restart", "watchdog", "init", "worker", "worker stop", "intercom list", "deputy", "release", "doctor", "update", "stop", "housekeeping", "local-changes", "prompt show", "version", "help"):
             args = ["--home", str(self.root / "missing"), *command.split(), "--help"]
             result = subprocess.run([BINARY, *args], env=dict(self.env, JEEVES_HOST="offline.invalid"), capture_output=True, timeout=5)
@@ -1091,43 +1066,42 @@ class CLI(unittest.TestCase):
 
     def test_report_files_index_and_symlink_boundaries(self):
         baseline = None
-        for binary in ([BINARY, GO] if GO else [BINARY]):
-            reports = self.home / "projects"
-            reports.mkdir()
-            index = reports / "INDEX.md"
-            index.write_text("# Projects\n\n| Project | Unread | What's new |\n|---|---|---|\n")
-            self.assertEqual(b"Nothing unread.\n", self.run_cli("unread", binary=binary))
-            self.run_cli("note", "alpha", "--title", "Alpha 界", "--whats-new", "Question", input="\u00a0NEEDS YOU: choose.\n\u2003Keep detail.\u3000".encode(), binary=binary)
-            self.run_cli("note", "alpha", "--decision", "--whats-new", "Decision", input=b"- **2001-01-01** Use the small option.", binary=binary)
-            today = datetime.datetime.now().strftime("%Y-%m-%d")
-            progress = (reports / "alpha/progress.md").read_text()
-            self.assertIn(f"- **{today}** NEEDS YOU: choose.\n  Keep detail.", progress)
-            self.assertIn("Decision; Question", index.read_text())
-            self.assertIn("[decisions](alpha/decisions.md) (1)", index.read_text())
-            unread = self.run_cli("unread", "alpha", "--needs-you", "--decisions", binary=binary)
-            self.assertIn(b"choose", unread)
-            self.assertNotIn(b"small option", unread)
-            snapshot = {str(p.relative_to(reports)): p.read_bytes() for p in reports.rglob("*.md")}
-            outputs = (unread, self.run_cli("projects", binary=binary), self.run_cli("unread", "--decisions", binary=binary))
-            if baseline is not None:
-                self.assertEqual(baseline, (snapshot, outputs))
-            baseline = snapshot, outputs
-            for args, text in [(("alpha",), b"- **2001-01-01** "), (("../escape",), b"entry"), (("alpha", "--title", "bad|title"), b"entry")]:
-                self.assertEqual(b"", self.run_cli("note", *args, input=text, code=2, binary=binary))
-                self.assertEqual(snapshot, {str(p.relative_to(reports)): p.read_bytes() for p in reports.rglob("*.md")})
-            # Ancestor symlinks must be refused even when the target is inside the home.
-            outside = self.home / "other-reports"
-            reports.rename(outside)
-            reports.symlink_to(outside, target_is_directory=True)
-            try:
-                for args in [("note", "alpha"), ("projects",), ("unread",)]:
-                    result = subprocess.run([binary, *args], env=self.env, input=b"must not save", capture_output=True, timeout=5)
-                    self.assertEqual(1, result.returncode)
-                    self.assertIn(b"symlink", result.stderr)
-                self.assertEqual(snapshot, {str(p.relative_to(outside)): p.read_bytes() for p in outside.rglob("*.md")})
-            finally:
-                reports.unlink()
-                shutil.rmtree(outside)
+        reports = self.home / "projects"
+        reports.mkdir()
+        index = reports / "INDEX.md"
+        index.write_text("# Projects\n\n| Project | Unread | What's new |\n|---|---|---|\n")
+        self.assertEqual(b"Nothing unread.\n", self.run_cli("unread"))
+        self.run_cli("note", "alpha", "--title", "Alpha 界", "--whats-new", "Question", input="\u00a0NEEDS YOU: choose.\n\u2003Keep detail.\u3000".encode())
+        self.run_cli("note", "alpha", "--decision", "--whats-new", "Decision", input=b"- **2001-01-01** Use the small option.")
+        today = datetime.datetime.now().strftime("%Y-%m-%d")
+        progress = (reports / "alpha/progress.md").read_text()
+        self.assertIn(f"- **{today}** NEEDS YOU: choose.\n  Keep detail.", progress)
+        self.assertIn("Decision; Question", index.read_text())
+        self.assertIn("[decisions](alpha/decisions.md) (1)", index.read_text())
+        unread = self.run_cli("unread", "alpha", "--needs-you", "--decisions")
+        self.assertIn(b"choose", unread)
+        self.assertNotIn(b"small option", unread)
+        snapshot = {str(p.relative_to(reports)): p.read_bytes() for p in reports.rglob("*.md")}
+        outputs = (unread, self.run_cli("projects"), self.run_cli("unread", "--decisions"))
+        if baseline is not None:
+            self.assertEqual(baseline, (snapshot, outputs))
+        baseline = snapshot, outputs
+        for args, text in [(("alpha",), b"- **2001-01-01** "), (("../escape",), b"entry"), (("alpha", "--title", "bad|title"), b"entry")]:
+            self.assertEqual(b"", self.run_cli("note", *args, input=text, code=2))
+            self.assertEqual(snapshot, {str(p.relative_to(reports)): p.read_bytes() for p in reports.rglob("*.md")})
+        # Ancestor symlinks must be refused even when the target is inside the home.
+        outside = self.home / "other-reports"
+        reports.rename(outside)
+        reports.symlink_to(outside, target_is_directory=True)
+        try:
+            for args in [("note", "alpha"), ("projects",), ("unread",)]:
+                result = subprocess.run([BINARY, *args], env=self.env, input=b"must not save", capture_output=True, timeout=5)
+                self.assertEqual(1, result.returncode)
+                self.assertIn(b"symlink", result.stderr)
+            self.assertEqual(snapshot, {str(p.relative_to(outside)): p.read_bytes() for p in outside.rglob("*.md")})
+        finally:
+            reports.unlink()
+            shutil.rmtree(outside)
 
     def test_projects_watch_git_rename_spaces_and_deputy_scope(self):
         reports = self.home / "projects"
@@ -1158,8 +1132,6 @@ class CLI(unittest.TestCase):
             self.seed(**fixture)
             failure = json.loads(self.run_cli("tasks", "--json", code=1))
             self.assertEqual("runtime_error", failure["status"])
-            if GO and fixture.get("fail"):
-                self.assertEqual(b"", self.run_cli("tasks", "--json", code=7, binary=GO))
         self.assertEqual(b"", self.run_cli("--home", "", "tasks", code=2))
         self.run_cli("tasks", code=1, env=dict(self.env, JEEVES_DEPUTY="INVALID"))
         for args in [("--unknown",), ("tasks", "extra"), ("--home",), ("events", "extra"), ("--version", "extra"), ("tasks", "--width", "-1"), ("events", "--poll", "NaN")]:
@@ -1191,12 +1163,6 @@ class CLI(unittest.TestCase):
         with stream.open("ab") as f:
             f.write(large)
         self.assertEqual(large, self.run_cli("events"))
-        if GO:
-            self.assertEqual(b"", self.run_cli("events", binary=GO))
-            with stream.open("ab") as f:
-                f.write(b'{"larger":1}\n')
-            self.assertEqual(b'{"larger":1}\n', self.run_cli("events", binary=GO))
-            self.assertEqual(b"", self.run_cli("events"))
 
     def test_wait_reports_queue_age_without_changing_the_spool(self):
         line = json.dumps(dict(event="tasks", enqueued_at=time.time() - 60)) + "\n"
@@ -1211,9 +1177,8 @@ class CLI(unittest.TestCase):
         (self.state / "events.jsonl").write_bytes(b'{}\n')
         with (self.state / "events.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            for binary in ([GO, BINARY] if GO else [BINARY]):
-                result = subprocess.run([binary, "events"], env=self.env, capture_output=True, timeout=10)
-                self.assertEqual((1, b"", f"jeeves: another process holds {self.state / 'events.lock'}: resource temporarily unavailable\n".encode()), (result.returncode, result.stdout, result.stderr))
+            result = subprocess.run([BINARY, "events"], env=self.env, capture_output=True, timeout=10)
+            self.assertEqual((1, b"", f"jeeves: another process holds {self.state / 'events.lock'}: resource temporarily unavailable\n".encode()), (result.returncode, result.stdout, result.stderr))
         cursor = self.state / "events-cursor.json"
         cursor.write_text(json.dumps({str(self.state / "events.jsonl"): -1}))
         self.assertEqual(b"", self.run_cli("events", code=1))
@@ -1221,8 +1186,6 @@ class CLI(unittest.TestCase):
         self.assertEqual(b"", self.run_cli("events", code=1))
         cursor.write_text(json.dumps({"unused": None, str(self.state / "events.jsonl"): None}))
         self.assertEqual(b'{}\n', self.run_cli("events"))
-        if GO:
-            self.assertEqual(b"", self.run_cli("events", binary=GO))
         cursor.unlink()
         read_fd, write_fd = os.pipe()
         os.close(read_fd)
@@ -1287,10 +1250,7 @@ class CLI(unittest.TestCase):
             (self.state / "heartbeat.json").write_text(json.dumps(h))
             result = json.loads(self.run_cli("status", "--json"))
             self.assertEqual("running" if running else "existing-unmanaged-claude", result["manager"]["phase"])
-            if GO:
-                baseline = json.loads(self.run_cli("status", "--json", binary=GO))
-                self.assertEqual(baseline, result)
-            self.parity("status", "--width", "40")
+            self.run_cli("status", "--width", "40")
         calls = json.loads(self.rex_state.read_text())["calls"]
         self.assertEqual(1, sum(c[0] == "new" for c in calls), "reuse launched a duplicate")
         self.run_cli("start", code=1, env=dict(self.env, JEEVES_DEPUTY="other"))
@@ -1321,7 +1281,7 @@ class CLI(unittest.TestCase):
         class Pong(socketserver.StreamRequestHandler):
             def handle(self):
                 ping = json.loads(self.rfile.readline())
-                self.wfile.write(json.dumps(dict(id=ping["id"], result=dict(type="pong", version="0.9.5", protocol=22))).encode() + b"\n")
+                self.wfile.write(json.dumps(dict(id=ping["id"], result=dict(type="pong", version="0.9.5", protocol=23))).encode() + b"\n")
 
         self.config.update(terminal={"backend": "herdr"}, tools={"claude": "/usr/bin/true"},
                            operator={"name": "Operator"}, log_dir="logs", identity={"session_id": "synthetic"})
@@ -1350,6 +1310,7 @@ class CLI(unittest.TestCase):
                         receipt = json.loads((self.state / path).read_text())
                         self.assertEqual(("launched", owned, "herdr:" + quote_plus(sock) + ":ws-A", tab, "pane-" + tab),
                                          tuple(receipt[k] for k in ("phase", "terminal", "session_id", "window_id", "block_id")))
+                    self.assertEqual([], list((self.state / "terminal-launches").iterdir()))
                     uncertain = ("worker", "launch", "--read-only", "--name", "uncertain", "--task", "job.2",
                                  "--cwd", str(self.root), "--brief", str(tabs))
                     for _ in range(2):
@@ -1363,8 +1324,6 @@ class CLI(unittest.TestCase):
                     shell.stdin.close()
 
     def test_herdr_bootstrap_refuses_before_host_effects(self):
-        # Herdr has no outside-pane bootstrap. Never exercise --open-app on a
-        # pre-port binary: that would reach the real absolute application opener.
         # The Rex fixture records any accidental fallback, independently of errors.
         self.runtime_fixture()
         self.config["terminal"] = {"backend": "herdr"}
@@ -1379,12 +1338,13 @@ class CLI(unittest.TestCase):
     def test_terminal_session_ambiguity_quotes_the_label(self):
         self.runtime_fixture()
         transport = json.loads(self.rex_state.read_text())
-        transport["sessions"] = {key: dict(label="Test coordination", windows=[]) for key in ("one", "two")}
+        self.config["terminal"] = {"backend": "rex", "session_label": "Selected session"}
+        self.save_config()
+        transport["sessions"] = {key: dict(label="Selected session", windows=[]) for key in ("one", "two")}
         self.rex_state.write_text(json.dumps(transport))
-        for binary in ([GO, BINARY] if GO else [BINARY]):
-            result = subprocess.run([binary, "status", "--json"], env=self.env, capture_output=True, timeout=10)
-            self.assertEqual((1, b""), (result.returncode, result.stderr))
-            self.assertEqual('multiple Rex sessions named "Test coordination"; ask the operator which to use', json.loads(result.stdout)["message"])
+        result = subprocess.run([BINARY, "status", "--json"], env=self.env, capture_output=True, timeout=10)
+        self.assertEqual((1, b""), (result.returncode, result.stderr))
+        self.assertEqual('multiple Rex sessions named "Selected session"; ask the operator which to use', json.loads(result.stdout)["message"])
 
     def test_start_does_not_confirm_a_multi_pane_creation(self):
         self.runtime_fixture()
@@ -1432,11 +1392,10 @@ class CLI(unittest.TestCase):
             with self.subTest(role=role, program=program):
                 self.config["agents"] = {role: {"program": program}}
                 self.save_config()
-                for binary in ([GO, BINARY] if GO else [BINARY]):
-                    result = subprocess.run([binary, "start"], env=self.env, capture_output=True, timeout=10)
-                    self.assertEqual(1, result.returncode)
-                    self.assertIn(message, result.stderr.decode())
-                    self.assertEqual(b"", result.stdout)
+                result = subprocess.run([BINARY, "start"], env=self.env, capture_output=True, timeout=10)
+                self.assertEqual(1, result.returncode)
+                self.assertIn(message, result.stderr.decode())
+                self.assertEqual(b"", result.stdout)
                 self.assertEqual([], json.loads(self.rex_state.read_text())["calls"])
                 self.assertEqual([], list(self.state.iterdir()))
 

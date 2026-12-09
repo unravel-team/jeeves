@@ -3,7 +3,7 @@
 const std = @import("std");
 const Instance = @import("instance.zig").Instance;
 const Runtime = @import("runtime.zig").Runtime;
-const state = @import("state.zig");
+const state = @import("util").files;
 const projects_watch = @import("projects_watch.zig");
 
 const CursorEntry = struct {

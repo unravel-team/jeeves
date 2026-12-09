@@ -258,7 +258,7 @@ pub fn environment(s: Store, i: ?inst.Instance, rc: Rc, dir: Dir, v: m.V) !std.p
             const dest = try r.path(&.{ base, "plugins", rc.id });
             if (jobs.overlaps(dest, try jobs.path(s))) return error.OutputOverlapsAuthority;
             if (store.within(dest, rc.root) or store.within(dest, s.root)) return r.fail("plugin output overlaps package storage", .{});
-            try @import("state.zig").privateDir(r, base);
+            try @import("util").files.privateDir(r, base);
             var parent = try Dir.cwd().openDir(r.io, base, .{ .follow_symlinks = false });
             defer parent.close(r.io);
             var namespace = try store.sub(r, parent, "plugins", true);
@@ -307,7 +307,7 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
         return out.print("Removed {d} package trees, {d} staging directories, {d} snapshots and {d} closed receipts.\n", .{ counts.trees, counts.stages, counts.snapshots, counts.receipts });
     }
     if (eq(op, "resolve")) {
-        if (home == null or a.len != 4 or !m.name(a[1], true) or !store.digest(a[2]) or (!eq(a[3], "launched") and !eq(a[3], "abandoned"))) return r.usage("expected --home PATH plugin resolve ID RUN_KEY {{launched|abandoned}}", .{});
+        if (home == null or a.len != 4 or !m.name(a[1]) or !store.digest(a[2]) or (!eq(a[3], "launched") and !eq(a[3], "abandoned"))) return r.usage("expected --home PATH plugin resolve ID RUN_KEY {{launched|abandoned}}", .{});
         const i = try mainOperator(r, home);
         var s = try Store.open(r, home, false);
         defer s.close();
@@ -367,9 +367,9 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
     if (eq(op, "install") or eq(op, "upgrade")) {
         const up = eq(op, "upgrade");
         const n: usize = if (up) 3 else 2;
-        if ((a.len != n and (a.len != n + 2 or !eq(a[n], "--sha256"))) or (up and !m.name(a[1], true))) return r.usage("expected install SOURCE or upgrade ID SOURCE [--sha256 HEX]", .{});
+        if ((a.len != n and (a.len != n + 2 or !eq(a[n], "--sha256"))) or (up and !m.name(a[1]))) return r.usage("expected install SOURCE or upgrade ID SOURCE [--sha256 HEX]", .{});
         const src = a[n - 1];
-        const selection = if (std.mem.indexOfScalar(u8, src, '@')) |at| if (m.name(src[0..at], true) and m.name(src[at + 1 ..], true)) try markets.resolve(r, home, src[0..at], src[at + 1 ..]) else null else null;
+        const selection = if (std.mem.indexOfScalar(u8, src, '@')) |at| if (m.name(src[0..at]) and m.name(src[at + 1 ..])) try markets.resolve(r, home, src[0..at], src[at + 1 ..]) else null else null;
         const rc = try @import("plugin_archive.zig").register(r, home, src, if (a.len > n) a[n + 1] else null, if (up) a[1] else null, scope, selection, false);
         return mutation(out, rc, machine);
     }
@@ -378,7 +378,7 @@ fn perform(r: *R, home: ?[]const u8, args: []const []const u8, machine: bool, ou
     const is_info = (eq(op, "info") or eq(op, "status")) and a.len == 2;
     const remove = (eq(op, "remove") or eq(op, "uninstall")) and a.len == 2;
     if (!is_list and !is_info and !remove and !(is_run and a.len >= 3)) return r.usage("invalid plugin operation or arguments", .{});
-    if (!is_list and !m.name(a[1], true)) return r.usage("invalid plugin ID", .{});
+    if (!is_list and !m.name(a[1])) return r.usage("invalid plugin ID", .{});
     var s = Store.open(r, home, false) catch |err| {
         if (err == error.FileNotFound and is_list) {
             if (machine) try out.writeAll("[]\n");
@@ -449,7 +449,7 @@ pub fn asset(r: *R, command: []const u8, verb: []const u8, qualified: []const u8
     const slash = std.mem.indexOfScalar(u8, qualified, '/').?;
     const id = qualified[0..slash];
     const name = qualified[slash + 1 ..];
-    if (!m.name(id, true) or !m.name(name, false)) return r.usage("expected ID/NAME", .{});
+    if (!m.name(id) or !m.name(name)) return r.usage("expected ID/NAME", .{});
     const show = eq(verb, "show");
     const action = std.meta.stringToEnum(@import("skill_install.zig").Action, verb);
     if (!show and (!eq(command, "skill") or action == null)) return r.usage("unknown qualified asset operation", .{});
@@ -502,7 +502,7 @@ fn mainOperator(r: *R, home: ?[]const u8) !inst.Instance {
     return i;
 }
 fn setEnabled(r: *R, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer, machine: bool) !void {
-    if (home == null or args.len != 2 or !m.name(args[1], true)) return r.usage("expected --home PATH plugin schedule {s} ID", .{args[0]});
+    if (home == null or args.len != 2 or !m.name(args[1])) return r.usage("expected --home PATH plugin schedule {s} ID", .{args[0]});
     _ = try mainOperator(r, home);
     var s = try Store.open(r, home, false);
     defer s.close();

@@ -4,7 +4,7 @@ const std = @import("std");
 const Runtime = @import("runtime.zig").Runtime;
 const Instance = @import("instance.zig").Instance;
 const instance = @import("instance.zig");
-const state = @import("state.zig");
+const state = @import("util").files;
 const start = @import("start.zig");
 
 pub const Request = struct {
@@ -20,25 +20,8 @@ pub const Request = struct {
 };
 pub const Context = struct { caller_cwd: ?[]const u8 = null, origin: ?[]const []const u8 = null };
 pub const Project = struct { path: []const u8 = "", inferred: bool = false };
-pub fn space(cp: u21) bool {
-    return (cp >= 9 and cp <= 13) or cp == 32 or cp == 0x85 or cp == 0xa0 or cp == 0x1680 or (cp >= 0x2000 and cp <= 0x200a) or cp == 0x2028 or cp == 0x2029 or cp == 0x202f or cp == 0x205f or cp == 0x3000;
-}
-pub fn trim(s: []const u8) []const u8 {
-    var first: ?usize = null;
-    var end: usize = 0;
-    var at: usize = 0;
-    while (at < s.len) {
-        const len = std.unicode.utf8ByteSequenceLength(s[at]) catch 1;
-        const next = @min(at + len, s.len);
-        const cp = std.unicode.utf8Decode(s[at..next]) catch 0xfffd;
-        if (!space(cp)) {
-            if (first == null) first = at;
-            end = next;
-        }
-        at = next;
-    }
-    return s[first orelse s.len .. @max(end, first orelse s.len)];
-}
+pub const trim = @import("text.zig").trim;
+pub const space = @import("text.zig").space;
 fn exists(r: *Runtime, path: []const u8) bool {
     std.Io.Dir.cwd().access(r.io, path, .{}) catch return false;
     return true;
@@ -104,13 +87,7 @@ pub fn hostname(r: *Runtime) ![]const u8 {
     return r.a.dupe(u8, std.mem.sliceTo(&name, 0));
 }
 fn requestedAt(r: *Runtime) ![]const u8 {
-    const seconds: u64 = @intFromFloat(r.now());
-    const epoch: std.time.epoch.EpochSeconds = .{ .secs = seconds };
-    const day = epoch.getEpochDay();
-    const yd = day.calculateYearDay();
-    const md = yd.calculateMonthDay();
-    const ds = epoch.getDaySeconds();
-    return std.fmt.allocPrint(r.a, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z", .{ yd.year, md.month.numeric(), @as(u16, md.day_index) + 1, ds.getHoursIntoDay(), ds.getMinutesIntoHour(), ds.getSecondsIntoMinute() });
+    return @import("util").rfc3339.formatTime(r, @intFromFloat(r.now()));
 }
 pub fn file(i: Instance, req: Request, context: Context) !std.json.Value {
     const r = i.r;

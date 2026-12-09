@@ -32,9 +32,9 @@ fn projectLine(i: Instance, description: []const u8) !?[]const u8 {
 }
 pub fn tasksTable(i: Instance, width: usize) ![]const u8 {
     const a = i.r.a;
-    const owners = try tasks.owners(i);
-    const t = try tasks.queryWithOwners(i, owners, true);
     var cache: std.StringHashMap(Detail) = .init(a);
+    const owners = try tasks.loadOwners(i, &cache);
+    const t = try tasks.queryWithOwners(i, owners, true);
     var output: std.Io.Writer.Allocating = .init(a);
     const out = &output.writer;
     inline for (.{ "ready", "active", "inbox", "revisit" }, .{ "Ready", "Active", "Inbox", "Revisit" }) |field, heading| {
@@ -50,8 +50,9 @@ pub fn tasksTable(i: Instance, width: usize) ![]const u8 {
                 else
                     try detail(i, &cache, item.id);
                 var project = try projectLine(i, d.description);
-                if (project == null and d.parent.len != 0) {
-                    const parent = try detail(i, &cache, d.parent);
+                const parent_id = if (item.parent.len > 0) item.parent else d.parent;
+                if (project == null and parent_id.len != 0) {
+                    const parent = try detail(i, &cache, parent_id);
                     if (std.mem.eql(u8, parent.issue_type, "epic")) project = try projectLine(i, parent.description);
                 }
                 const row = try a.alloc([]const u8, 5);
@@ -103,11 +104,7 @@ pub fn statusTable(i: Instance, status: @import("start.zig").Status, width: usiz
         try Add.row(a, &rows, "Heartbeat block", h.block_id);
         var checked: []const u8 = "unknown";
         if (h.checked_at > 0) {
-            const epoch: std.time.epoch.EpochSeconds = .{ .secs = @intFromFloat(h.checked_at) };
-            const year_day = epoch.getEpochDay().calculateYearDay();
-            const month_day = year_day.calculateMonthDay();
-            const day = epoch.getDaySeconds();
-            checked = try std.fmt.allocPrint(a, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z", .{ year_day.year, @backingInt(month_day.month), @as(u8, month_day.day_index) + 1, day.getHoursIntoDay(), day.getMinutesIntoHour(), day.getSecondsIntoMinute() });
+            checked = try @import("util").rfc3339.formatTime(i.r, @intFromFloat(h.checked_at));
         }
         try Add.row(a, &rows, "Heartbeat checked", checked);
         try Add.row(a, &rows, "Heartbeat ready / active", try std.fmt.allocPrint(a, "{d} / {d}", .{ h.ready, h.active }));

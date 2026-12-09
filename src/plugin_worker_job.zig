@@ -5,7 +5,7 @@ const store = @import("plugin_store.zig");
 const auth = @import("plugin_runtime.zig");
 const m = @import("plugin_manifest.zig");
 const workers = @import("workers.zig");
-const state = @import("state.zig");
+const state = @import("util").files;
 const Instance = @import("instance.zig").Instance;
 const Dir = std.Io.Dir;
 const S = store.Store;
@@ -70,7 +70,7 @@ fn notify(s: S, jobs: Dir, job: *Job, rec: Receipt) !void {
     if (try s.r.read(path)) |bytes| {
         var iter = std.mem.tokenizeScalar(u8, bytes, '\n');
         while (iter.next()) |line| {
-            const t = @import("transcript.zig");
+            const t = @import("util").transcript;
             const event = try s.r.json(std.json.Value, line);
             if (eq(t.string(t.field(event, "event")), "plugin-review-launched") and eq(t.string(t.field(event, "id")), rec.id) and eq(t.string(t.field(event, "run_key")), rec.run_key)) {
                 seen = true;
@@ -139,7 +139,7 @@ pub fn admit(s: S, i: Instance, rc: store.Receipt, v: m.V, runs: Dir, jobs: Dir,
     if (initial_config == null or !eq(initial_config.?, config)) return error.PluginConfigChanged;
     const g = try r.json(struct { workspace: []const u8 = "", persona: []const u8 = "" }, config);
     if (g.workspace.len == 0) return r.fail("workspace is required in {s}", .{config_path});
-    if (!m.name(g.persona, false)) return r.fail("invalid persona in {s}", .{config_path});
+    if (!m.name(g.persona)) return r.fail("invalid persona in {s}", .{config_path});
     const workspace = try r.realPath(try @import("instance.zig").resolvePath(r, i.root, g.workspace));
     if (auth.overlaps(workspace, s.root) or auth.overlaps(workspace, try auth.path(s))) return error.ReviewWorkspaceOverlapsPluginStorage;
     if ((try Dir.cwd().statFile(r.io, workspace, .{})).kind != .directory) return error.NotDir;

@@ -24,7 +24,7 @@ fn call(s: S.Store, i: Instance, argv: []const []const u8, env: *std.process.Env
     defer select.cancelDiscard();
     const seconds = std.fmt.parseInt(u8, r.env.get("JEEVES_TEST_TICK_SECONDS") orelse "30", 10) catch 30;
     try select.concurrent(.timeout, std.Io.sleep, .{ r.io, std.Io.Duration.fromSeconds(std.math.clamp(seconds, 1, 30)), .awake });
-    try select.concurrent(.result, @import("child.zig").runGroup, .{ r.a, r.io, std.process.RunOptions{ .argv = argv, .cwd = .{ .path = i.root }, .environ_map = env, .stdout_limit = .limited(16384), .stderr_limit = .limited(8192) }, input });
+    try select.concurrent(.result, @import("util").child.runGroup, .{ r.a, r.io, std.process.RunOptions{ .argv = argv, .cwd = .{ .path = i.root }, .environ_map = env, .stdout_limit = .limited(16384), .stderr_limit = .limited(8192) }, input });
     const result = switch (try select.await()) {
         .result => |res| try res,
         .timeout => return error.TickTimeout,
@@ -65,7 +65,7 @@ test "retry delay doubles and stays capped even at a saturated failure count" {
 pub fn runLocked(s: S.Store, i: Instance, rc: S.Receipt, known_manifest: ?m.V, ad: Dir, out: *std.Io.Writer) !void {
     const r = s.r;
     const now: i64 = @intFromFloat(@floor(r.now()));
-    const time = try @import("rfc3339.zig").formatTime(r, now);
+    const time = try @import("util").rfc3339.formatTime(r, now);
     const previous = try last(s, rc);
     const failures = if (previous) |p| p.failures +| 1 else 1;
     var h = History{ .digest = rc.digest.?, .last = .{ .observed_at = time, .status = .failed, .failures = failures }, .next_eligible_at = now };
@@ -81,7 +81,7 @@ pub fn runLocked(s: S.Store, i: Instance, rc: S.Receipt, known_manifest: ?m.V, a
         h.next_eligible_at = @as(i64, @intFromFloat(@ceil(r.now()))) + retryDelay(failures);
         if (known_manifest == null and failures == 1) {
             const events = try i.state("events.jsonl");
-            try @import("state.zig").appendJSON(r, events, .{ .event = "plugin-tick-failed", .id = rc.id, .run_key = h.last.run_key, .reason = h.last.reason });
+            try @import("util").files.appendJSON(r, events, .{ .event = "plugin-tick-failed", .id = rc.id, .run_key = h.last.run_key, .reason = h.last.reason });
         }
         try auth.write(s, ad, "tick.json", h);
         return err;

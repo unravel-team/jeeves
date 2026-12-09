@@ -37,7 +37,7 @@ def verify_version_gate(root):
     version = json.loads((root/f'plugins/{plugin}/.claude-plugin/plugin.json').read_bytes())['version']
     git('-c', 'tag.gpgSign=false', 'tag', f'{plugin}-v{version}')
     gate(root)
-    common = root/'plugins/common'
+    common = root/'src/common'
     common.mkdir()
     (common/'helper.zig').touch()
     try:

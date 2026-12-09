@@ -283,7 +283,10 @@ const Scenario = struct { name: []const u8, run: *const fn (*Harness) anyerror!v
 fn basic(h: *Harness) !void {
     const help = try h.run(&.{"--help"}, "", 0);
     try contains(help.stdout, "Usage: jeeves");
-    try contains(help.stdout, "--track | --drive | --drop --title TEXT --brief TEXT|-");
+    try contains(help.stdout, "jeeves help agent");
+    try contains((try h.run(&.{ "help", "agent" }, "", 0)).stdout, "watchdog");
+    try contains((try h.run(&.{ "help", "remote" }, "", 0)).stdout, "JEEVES_REMOTE_BIN");
+    try contains((try h.run(&.{ "intake", "--help" }, "", 0)).stdout, "--title TEXT");
     try equal("", help.stderr);
     const invalid = try h.run(&.{"--unknown"}, "", 2);
     try equal("", invalid.stdout);

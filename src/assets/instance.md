@@ -287,6 +287,8 @@ See [the design note](design/agent-selection.md) for the launch audit and decisi
 
 ## Terminal selection and ownership
 
+Use `terminal.session_label`, `terminal.manager_tab`, `terminal.deputy_tab_prefix`, and `terminal.app` to name the session, tabs, and application. The same keys under `rex` still work. If both are set, `terminal` takes precedence.
+
 The optional `terminal.backend` value accepts only `rex` or `herdr`.
 For example, add `"terminal": {"backend": "herdr"}` to select Herdr explicitly.
 For automatic detection, omit it. Jeeves prefers installed Rex. Otherwise, it uses the sole installed Herdr.
@@ -1329,7 +1331,7 @@ Keep these choices in the Jeeves home's operator instructions unless an implemen
 |---|---|
 | 1. Operator name | Set `operator.name`. Intake and rendered prompts use it. Authority stays local-only. |
 | 2. Report replies | Use `> <operator.name>:` or `> <operator.name> (via another agent):`. Read the current diff before responding. |
-| 3. Manager and tab names | Set `identity.name`, `identity.actor`, `rex.session_label`, `rex.manager_tab`, and `rex.deputy_tab_prefix`. The watchdog label remains a product protocol name. |
+| 3. Manager and tab names | Set `identity.name`, `identity.actor`, `terminal.session_label`, `terminal.manager_tab`, and `terminal.deputy_tab_prefix`. The watchdog label remains a product protocol name. |
 | 4. Global broker identity | Set a unique `identity.session_id` and an unambiguous display name for every Jeeves home. |
 | 5. Source-relative root | Select a Jeeves home explicitly or by discovery. Runtime assets come from the executable, not a checkout. |
 | 6. Repository layout | Set `repositories.root`. Use `<org>/<repo>/<repo>.root` with sibling workspaces. Never scan all HOME. |

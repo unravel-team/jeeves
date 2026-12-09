@@ -18,7 +18,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    const util = b.createModule(.{ .root_source_file = b.path("plugins/common/util.zig"), .target = target, .optimize = optimize });
+    const util = b.createModule(.{ .root_source_file = b.path("src/common/util.zig"), .target = target, .optimize = optimize });
     module.addImport("util", util);
     module.addOptions("build_options", options);
     const exe = b.addExecutable(.{ .name = "jeeves", .root_module = module });
@@ -124,17 +124,20 @@ pub fn build(b: *std.Build) void {
     const installer = b.addSystemCommand(&.{ "python3", "scripts/test-install.py" });
     // A development build has no comparable version. Exercise self-update from
     // a numbered release so both upgrades and no-ops run in the default suite.
-    const installed_options = b.addOptions();
-    installed_options.addOption([]const u8, "version", "2.0.122");
-    installed_options.addOption([]const u8, "installer", @embedFile("install.sh"));
-    const installed_module = b.createModule(.{
-        .root_source_file = b.path("src/main.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    installed_module.addImport("util", util);
-    installed_module.addOptions("build_options", installed_options);
-    installer.addArtifactArg(b.addExecutable(.{ .name = "jeeves", .root_module = installed_module }));
+    const installed_exe = if (std.mem.eql(u8, version, "2.0.122")) exe else numbered: {
+        const installed_options = b.addOptions();
+        installed_options.addOption([]const u8, "version", "2.0.122");
+        installed_options.addOption([]const u8, "installer", @embedFile("install.sh"));
+        const installed_module = b.createModule(.{
+            .root_source_file = b.path("src/main.zig"),
+            .target = target,
+            .optimize = optimize,
+        });
+        installed_module.addImport("util", util);
+        installed_module.addOptions("build_options", installed_options);
+        break :numbered b.addExecutable(.{ .name = "jeeves", .root_module = installed_module });
+    };
+    installer.addArtifactArg(installed_exe);
     tests.dependOn(&installer.step);
     const version_contracts = b.addSystemCommand(&.{"./scripts/test-version.py"});
     version_contracts.setEnvironmentVariable("TMPDIR", scratch);

@@ -116,7 +116,17 @@ pub fn pluginScope(r: *Runtime, args: []const []const u8) !struct { args: []cons
 }
 fn pluginFlagEnd(args: []const []const u8) usize {
     var have_op = false;
+    var home_value = false;
     for (args, 0..) |arg, n| {
+        if (home_value) {
+            home_value = false;
+            continue;
+        }
+        if (eql(u8, arg, "--home")) {
+            home_value = true;
+            continue;
+        }
+        if (std.mem.startsWith(u8, arg, "--home=")) continue;
         if (eql(u8, arg, "--")) return n;
         if (eql(u8, arg, "--json") or std.mem.startsWith(u8, arg, "--json=")) continue;
         if (!have_op and eql(u8, arg, "run")) return n;

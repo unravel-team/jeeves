@@ -97,8 +97,8 @@ fn install(comptime host: anytype, r: *R, base: []const u8, action: Action, out:
         return out.print("removed: {s}\n", .{path});
     }
     if (state == .outdated) {
-        inline for (files, assets) |f, bytes| try @import("state.zig").atomicBytes(r, try r.path(&.{ path, f }), bytes);
-        try @import("state.zig").atomicBytes(r, try r.path(&.{ path, marker }), try proof(r, assets[0], assets[1]));
+        inline for (files, assets) |f, bytes| try @import("util").files.atomicBytes(r, try r.path(&.{ path, f }), bytes);
+        try @import("util").files.atomicBytes(r, try r.path(&.{ path, marker }), try proof(r, assets[0], assets[1]));
         return out.print("updated: {s}\n", .{path});
     }
     // An unchanged setup is silent, like the other managed skills.

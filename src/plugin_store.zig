@@ -153,7 +153,7 @@ pub const Store = struct {
         return false;
     }
     fn key(s: Store, id: []const u8, suffix: []const u8) ![]const u8 {
-        if (!m.name(id, true)) return s.r.usage("invalid plugin ID", .{});
+        if (!m.name(id)) return s.r.usage("invalid plugin ID", .{});
         return std.mem.concat(s.r.a, u8, &.{ id, suffix });
     }
     pub fn lock(s: Store, id: []const u8) !std.Io.File {
@@ -212,7 +212,5 @@ pub const Store = struct {
     }
 };
 pub fn digest(s: []const u8) bool {
-    if (s.len != 64) return false;
-    for (s) |c| if (!std.ascii.isDigit(c) and !(c >= 'a' and c <= 'f')) return false;
-    return true;
+    return m.lowerHex(s, 64);
 }

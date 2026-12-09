@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
 const Instance = @import("instance.zig").Instance;
-const state = @import("state.zig");
+const state = @import("util").files;
 const process = @import("process.zig");
 const template = @import("template.zig");
 const Heartbeat = @import("watch.zig").Heartbeat;
@@ -164,6 +164,7 @@ pub fn managerPrompt(i: Instance) ![]const u8 {
 pub fn start(i: Instance, open_app: bool) !Receipt {
     const r = i.r;
     if (i.deputy.len != 0) return r.fail("Only the main manager may perform this command", .{});
+    _ = try host.selection(i);
     try validate(i);
     const held = try state.lock(r, try i.state("startup.lock"), true);
     defer held.close(r.io);

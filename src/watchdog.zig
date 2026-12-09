@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
 const Instance = @import("instance.zig").Instance;
-const state = @import("state.zig");
+const state = @import("util").files;
 const host = @import("terminal_host.zig");
 const deputies = @import("deputies.zig");
 const template = @import("template.zig");

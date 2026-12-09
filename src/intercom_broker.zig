@@ -3,7 +3,7 @@
 const std = @import("std");
 const Instance = @import("instance.zig").Instance;
 const Runtime = @import("runtime.zig").Runtime;
-const state = @import("state.zig");
+const state = @import("util").files;
 const wire = @import("intercom_wire.zig");
 const heap = std.heap.smp_allocator;
 const eq = std.mem.eql;
@@ -80,7 +80,7 @@ const Broker = struct {
             if (b.asks.items.len >= 4096) return error.TooManyPendingAsks;
             try b.asks.ensureUnusedCapacity(heap, 1);
         }
-        const bytes = try wire.json(heap, .{ .v = 1, .at = try @import("rfc3339.zig").formatTime(r, @intFromFloat(r.now())), .event = "message", .id = &id, .from = from.req.name, .from_id = from.req.session_id, .cwd = from.req.cwd, .reply_to = if (req.op == .reply) @as(?[]const u8, req.id) else null, .expects_reply = asking, .no_wake = req.noWake, .text = req.text });
+        const bytes = try wire.json(heap, .{ .v = 1, .at = try @import("util").rfc3339.formatTime(r, @intFromFloat(r.now())), .event = "message", .id = &id, .from = from.req.name, .from_id = from.req.session_id, .cwd = from.req.cwd, .reply_to = if (req.op == .reply) @as(?[]const u8, req.id) else null, .expects_reply = asking, .no_wake = req.noWake, .text = req.text });
         {
             errdefer heap.free(bytes);
             if (bytes.len >= wire.limit) return error.MessageTooLong;

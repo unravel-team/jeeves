@@ -69,7 +69,7 @@ pub fn probe(i: Instance, socket: []const u8) ![]const u8 {
         .result => |r| r catch return i.r.fail("Herdr local server unavailable or response incomplete, timed out or oversized; no server was started", .{}),
         .timeout => return i.r.fail("Herdr response incomplete, timed out or oversized; inspect before retrying", .{}),
     };
-    if (r.version.len == 0 or r.protocol != 22) return i.r.fail("unsupported Herdr server protocol/version; inspect without restarting or upgrading", .{});
+    if (r.version.len == 0 or r.protocol < 22) return i.r.fail("unsupported Herdr server protocol/version; inspect without restarting or upgrading", .{});
     return std.mem.concat(i.r.a, u8, &.{ "unix://", socket });
 }
 fn escaped(i: Instance, socket: []const u8) ![]const u8 {

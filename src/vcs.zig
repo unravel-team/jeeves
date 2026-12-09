@@ -17,6 +17,14 @@ pub fn exists(i: Instance, path: []const u8) bool {
     _ = std.Io.Dir.cwd().statFile(i.r.io, path, .{}) catch return false;
     return true;
 }
+// Linked worktrees and jj workspaces point back to a primary checkout.
+pub fn primaryCheckout(i: Instance, path: []const u8) !bool {
+    for ([_][]const u8{ ".git", ".jj/repo" }) |marker| {
+        const st = std.Io.Dir.cwd().statFile(i.r.io, try i.r.path(&.{ path, marker }), .{ .follow_symlinks = false }) catch continue;
+        if (st.kind == .directory) return true;
+    }
+    return false;
+}
 pub fn useJJ(i: Instance, repo: []const u8) !bool {
     const st = std.Io.Dir.cwd().statFile(i.r.io, try i.r.path(&.{ repo, ".jj" }), .{}) catch return false;
     if (st.kind != .directory) return false;

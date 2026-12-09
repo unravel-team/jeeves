@@ -6,7 +6,7 @@ const process = @import("process.zig");
 
 pub const Config = struct {
     agents: struct { manager: @import("agents.zig").Agent = .{}, deputy: @import("agents.zig").Agent = .{}, worker: @import("agents.zig").Agent = .{}, watchdog: @import("agents.zig").Agent = .{} } = .{},
-    terminal: struct { backend: []const u8 = "" } = .{},
+    terminal: struct { backend: []const u8 = "", session_label: ?[]const u8 = null, manager_tab: ?[]const u8 = null, deputy_tab_prefix: ?[]const u8 = null, app: ?[]const u8 = null } = .{},
     repositories: struct { root: []const u8 = "" } = .{},
     memory: struct { skill_path: []const u8 = "" } = .{},
     state_dir: []const u8 = "",
@@ -106,6 +106,9 @@ pub fn resolve(r: *Runtime, selection_: ?[]const u8) !Instance {
     if (raw != .object) return r.fail("invalid home configuration: {s}", .{config_path});
     if (raw.object.contains("remote")) return r.fail("remote configuration is environment-only: use JEEVES_HOST, JEEVES_REMOTE_BIN and JEEVES_HOME", .{});
     var c = r.json(Config, bytes) catch return r.fail("invalid home configuration: {s}", .{config_path});
+    inline for (.{ "session_label", "manager_tab", "deputy_tab_prefix", "app" }) |field| {
+        if (@field(c.terminal, field)) |setting| @field(c.rex, field) = setting;
+    }
     try @import("agents.zig").resolve(r, &c);
     if (c.state_dir.len == 0) return r.fail("state_dir is required", .{});
     c.state_dir = try canonicalFuture(r, try resolvePath(r, root, c.state_dir));

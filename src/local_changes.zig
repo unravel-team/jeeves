@@ -17,9 +17,19 @@ fn addReferences(i: Instance, tree: []const u8, text: []const u8, roots: *std.St
             rest = rest[at + prefix.len ..];
             var parts = std.mem.tokenizeAny(u8, rest, "/ \t\r\n`");
             const org = parts.next() orelse continue;
+            if (std.mem.eql(u8, org, ".") or std.mem.eql(u8, org, "..")) continue;
+            if (try vcs.canonicalDir(i, tree, try i.r.path(&.{ tree, org }))) |p| {
+                if (try vcs.primaryCheckout(i, p)) {
+                    try roots.put(p, {});
+                    continue;
+                }
+            }
             if (rest.len <= org.len or rest[org.len] != '/') continue;
             const name = parts.next() orelse continue;
-            if (std.mem.eql(u8, org, ".") or std.mem.eql(u8, org, "..") or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+            if (std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..")) continue;
+            if (try vcs.canonicalDir(i, tree, try i.r.path(&.{ tree, org, name }))) |p| {
+                if (try vcs.primaryCheckout(i, p)) try roots.put(p, {});
+            }
             const candidate = try i.r.path(&.{ tree, org, name, try std.mem.concat(i.r.a, u8, &.{ name, ".root" }) });
             if (try vcs.canonicalDir(i, tree, candidate)) |p| try roots.put(p, {});
         }

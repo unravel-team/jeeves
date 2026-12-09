@@ -145,6 +145,8 @@ pub fn launch(i: Instance, socket: []const u8, spec: host.Launch) !host.Created 
     }
     record.phase = "dispatched";
     try persist(i, record, path);
+    // Cleanup failure must not turn a confirmed dispatch into a retry.
+    std.Io.Dir.cwd().deleteTree(r.io, dir) catch {};
     return .{
         .location = .{ .terminal = record.terminal, .group = record.group, .tab = record.tab, .pane = record.pane },
         .raw = try r.json(std.json.Value, try std.json.Stringify.valueAlloc(r.a, .{ .terminal = record.terminal, .session_id = record.group, .window_id = record.tab, .block_ids = .{record.pane}, .phase = "dispatched" }, .{})),

@@ -88,7 +88,7 @@ fn pointer(i: Instance, path: []const u8) ![]const u8 {
     const text = std.mem.trim(u8, (try i.r.read(marker)) orelse return "", " \t\r\n");
     return @import("instance.zig").canonicalFuture(i.r, try i.r.path(&.{ std.fs.path.dirname(marker).?, text }));
 }
-fn repository(i: Instance, tree: []const u8, root: []const u8, keep: []const u8, all: []inventory.Issue, cwds: []const []const u8, errors: *std.array_list.Managed([]const u8), result: *std.array_list.Managed(V)) !void {
+fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bool, keep: []const u8, all: []inventory.Issue, cwds: []const []const u8, errors: *std.array_list.Managed([]const u8), result: *std.array_list.Managed(V)) !void {
     const jj = try vcs.useJJ(i, root);
     if (!jj and !vcs.exists(i, try i.r.path(&.{ root, ".git" }))) return;
     const listing = (if (jj) vcs.jjRead(i, root, &.{ "workspace", "list", "-T", "name ++ \"\\t\" ++ self.root() ++ \"\\n\"" }) else vcs.gitRead(i, root, &.{ "worktree", "list", "--porcelain", "-z" })) catch |err| {
@@ -145,6 +145,7 @@ fn repository(i: Instance, tree: []const u8, root: []const u8, keep: []const u8,
         try refs(i, &row, path, keep, all, cwds);
         try result.append(row);
     }
+    if (!legacy_layout) return;
     const parent = std.fs.path.dirname(root).?;
     const base = std.fs.path.basename(root);
     const prefix = try std.mem.concat(i.r.a, u8, &.{ base[0 .. base.len - 5], "." });
@@ -173,10 +174,15 @@ pub fn run(i: Instance, tree: []const u8, all: []inventory.Issue, cwds: []const 
     var result: std.array_list.Managed(V) = .init(i.r.a);
     for (try vcs.directories(i, tree)) |org| {
         const op = (try vcs.canonicalDir(i, tree, try i.r.path(&.{ tree, org }))) orelse continue;
+        if (try vcs.primaryCheckout(i, op)) {
+            try repository(i, tree, op, false, keep.written(), all, cwds, errors, &result);
+            continue;
+        }
         for (try vcs.directories(i, op)) |name| {
             const np = (try vcs.canonicalDir(i, tree, try i.r.path(&.{ op, name }))) orelse continue;
+            if (try vcs.primaryCheckout(i, np)) try repository(i, tree, np, false, keep.written(), all, cwds, errors, &result);
             const root = (try vcs.canonicalDir(i, tree, try i.r.path(&.{ np, try std.mem.concat(i.r.a, u8, &.{ name, ".root" }) }))) orelse continue;
-            try repository(i, tree, root, keep.written(), all, cwds, errors, &result);
+            try repository(i, tree, root, true, keep.written(), all, cwds, errors, &result);
         }
     }
     return result.items;

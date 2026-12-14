@@ -52,6 +52,7 @@ pub fn workerBrief(i: Instance) ![]const u8 {
     const keys = [_][]const u8{ "VCS", "HistoryRules", "State", "Name", "Br", "Instance", "Memory", "Operator" };
     const vals = [_][]const u8{ v, vcs.history(v), i.config.state_dir, i.config.identity.name, try template.shellQuote(r, i.config.tools.br), i.root, memory, i.config.operator.name };
     for (keys, vals) |k, value| try data.put(k, value);
+    try data.put("CoordinatorID", i.config.identity.session_id);
     try data.put("Terminal", @import("terminal_host.zig").name(i));
     try data.put("TerminalGuide", @import("terminal_host.zig").guide(i));
     try data.put("Home", try template.shellQuote(r, i.root));

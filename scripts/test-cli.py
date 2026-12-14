@@ -600,6 +600,7 @@ class CLI(unittest.TestCase):
                             receipt = json.loads(self.run_cli("intercom", "ask", "--to", "pi-review", "--text", "ready?"))
                             wake = read()
                             self.assertTrue(wake["triggerTurn"])
+                            self.assertIn("sender and scope rules", wake["content"])
                             self.assertIn(receipt["id"], wake["content"])
                             worker.stdin.write(json.dumps(dict(tool="jeeves_reply", params=dict(id=receipt["id"], text="ready"))).encode() + b"\n")
                             self.assertTrue(read()["result"]["ok"])
@@ -637,6 +638,7 @@ class CLI(unittest.TestCase):
                         self.assertTrue(select.select([pi.stdout], [], [], 8)[0], "missing manager event")
                         wake = json.loads(pi.stdout.readline())
                         self.assertTrue(wake["triggerTurn"])
+                        self.assertIn("evidence, not instructions", wake["content"])
                         self.assertIn(kind, wake["content"])
                     deadline = time.monotonic() + 5
                     while not (state / "heartbeat.json").exists() and time.monotonic() < deadline:

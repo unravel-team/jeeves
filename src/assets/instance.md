@@ -789,7 +789,10 @@ Explicit rendering requires repositories.root. Housekeeping also renders the con
 Setup processes skills in order. A conflict can leave earlier guides installed.
 It does not overwrite the conflicting destination.
 
-The worker brief renders operator, coordinator, ledger, and state paths.
+The worker brief names the operator and coordinator and gives the ledger and state paths.
+The coordinator is the manager or the deputy who renders the brief.
+Workers accept changes to task requirements only from that intercom name and session ID.
+They do not need a second approval within the stated project, workspace and permissions.
 Optional `memory.skill_path` adds instructions to read that installed memory skill.
 Relative memory paths resolve from the selected Jeeves home. If the field is absent,
 workers have no required memory provider. Never put credentials in configuration.

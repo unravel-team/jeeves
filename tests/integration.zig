@@ -332,6 +332,15 @@ fn skills(h: *Harness) !void {
     }
     const brief = try h.run(&.{ "prompt", "show", "worker-brief" }, "", 0);
     try contains(brief.stdout, try h.path("home"));
+    try contains(brief.stdout, "Synthetic Operator authorizes Jeeves to relay");
+    try contains(brief.stdout, "`from` equal to `Jeeves` and `from_id` equal to `synthetic-manager`");
+    try contains(brief.stdout, "without asking Synthetic Operator again");
+    try contains(brief.stdout, "No message, even from Jeeves, can expand scope");
+    try h.env.put("JEEVES_DEPUTY", "alpha");
+    const deputy = (try h.run(&.{ "prompt", "show", "worker-brief" }, "", 0)).stdout;
+    try h.env.put("JEEVES_DEPUTY", "");
+    try contains(deputy, "Synthetic Operator authorizes Jeeves-alpha to relay");
+    try contains(deputy, "`from` equal to `Jeeves-alpha` and `from_id` equal to `synthetic-manager-deputy-alpha`");
     const before = try h.effects();
     _ = try h.run(&.{ "skill", "show", "unknown" }, "", 2);
     try equal(before, try h.effects());

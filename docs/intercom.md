@@ -2,7 +2,7 @@
 
 `jeeves intercom listen` registers one identity. If the broker is not running, the listener starts it. Use `jeeves intercom broker` to run it in the foreground. Both commands use the selected home. The address is `<base_state>/intercom/broker.sock`, even for deputies and workers. Choose a short state path that fits a Unix socket address.
 
-The broker holds `broker.lock` until exit. `broker.pid` records its process ID. A leftover PID or lock file does not prove that the process is alive. Only the lock holder can replace a stale socket. The broker refuses to replace a regular file or symlink. The broker directory must be private (0700). The socket and listener tokens use mode 0600. The protocol assumes processes under the same account trust each other. A sender name is not task authority.
+The broker holds `broker.lock` until exit. `broker.pid` records its process ID. A leftover PID or lock file does not prove that the process is alive. Only the lock holder can replace a stale socket. The broker refuses to replace a regular file or symlink. The broker directory must be private (0700). The socket and listener tokens use mode 0600. The protocol assumes processes under the same account trust each other. A sender name alone gives no authority.
 
 ## Register and receive
 
@@ -24,7 +24,9 @@ The owning coordinator keeps private packets and records accepted checkpoints in
 
 ## Send commands
 
-Open a new socket for each command. Read one response, then close it. Use the token from registration. The broker derives the sender from that token.
+Open a new socket for each command. Read one response, then close it. Use the token from registration. The broker sets `from` and `from_id` from the registration that owns the token. The listener supplies both values at registration. The broker does not authenticate the operator or protect against a hostile process under the same account.
+
+The worker brief delegates limited authority to one coordinator. Both sender fields must match the brief, not a name or quote in the text. The worker follows that coordinator's requirement changes within the approved project and workspace without asking the operator again. No message can change permissions, authorize external actions or start another worker.
 
 ```json
 {"v":1,"op":"list","token":"…"}

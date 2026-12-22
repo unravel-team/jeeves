@@ -1902,6 +1902,206 @@ sys.stdin.readline()
                 for child in (first, second):
                     child.kill()
 
+    def resume_fixture(self, program):
+        self.runtime_fixture()
+        agent = self.root / "tools" / program
+        agent.write_text(f"""#!{sys.executable}
+import json, os, sys
+print(json.dumps([os.getpid(), os.environ['JEEVES_WORKER_SESSION_ID'], sys.argv[1:]]), flush=True)
+sys.stdin.readline()
+""")
+        agent.chmod(0o700)
+        self.config["tools"][program] = str(agent)
+        self.config["agents"] = dict(worker=dict(program=program))
+        self.save_config()
+        self.env.update(CLAUDE_CONFIG_DIR=str(self.root / ".claude"),
+                        ANTIGRAVITY_APP_DATA_DIR=str(self.root / "agy"))
+        self.receipt = self.state / "workers/runs/review.json"
+        self.env["JEEVES_TEST_RECEIPT"] = str(self.receipt)
+        brief = self.root / "secret-brief.md"
+        brief.touch()
+        launch = json.loads(self.run_cli("worker", "launch", "--name", "review", "--task", "review.1",
+                                         "--cwd", str(self.root), "--brief", str(brief), "--read-only"))
+        brief.unlink()
+        sid = launch["agent_session_id"]
+        self.identity = dict(self.env, JEEVES_WORKER_SESSION_ID=sid, JEEVES_WORKER_NAME="review")
+        if program == "pi":
+            self.log = self.root / "saved session.jsonl"
+            self.identity["PI_SESSION_FILE"] = str(self.log)
+            entries = [dict(type="session", id=sid, cwd=str(self.root)), dict(type="message", message=dict(role="user"))]
+        elif program == "claude":
+            project = "".join(c if c.isalnum() else "-" for c in str(self.root))
+            self.log = self.root / ".claude/projects" / project / (sid + ".jsonl")
+            entries = [dict(type="user", sessionId=sid, cwd=str(self.root), message=dict(role="user"))]
+        else:
+            self.identity["ANTIGRAVITY_CONVERSATION_ID"] = "native-123"
+            self.log = self.root / "agy/brain/native-123/.system_generated/logs/transcript.jsonl"
+            entries = [dict(type="USER_INPUT", step_index=0, content="synthetic")]
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        self.log.write_text("".join(json.dumps(x) + "\n" for x in entries))
+        self.run_worker(self.pane(), attach=True)
+        self.rex_state.write_text(json.dumps(dict(calls=[])))  # server restart
+        return json.loads(self.receipt.read_text())
+
+    def pane(self):
+        calls = json.loads(self.rex_state.read_text())["calls"]
+        argv = next(c for c in reversed(calls) if "--claim" in c)
+        return argv[argv.index("--") + 1:]
+
+    def run_worker(self, pane, attach=False, retry=False):
+        env = dict(self.env, REX_BLOCK="block:1")  # preview.2 supplies no REX_SESSION
+        with subprocess.Popen(pane, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as child:
+            try:
+                self.assertTrue(select.select([child.stdout], [], [], 5)[0])
+                line = child.stdout.readline()
+                if not line:
+                    self.fail(child.stderr.read())
+                pid, sid, args = json.loads(line)
+                self.assertEqual((child.pid, self.identity["JEEVES_WORKER_SESSION_ID"]), (pid, sid))
+                if retry:
+                    self.refuse_resume("alive but deaf (pane block:1)")
+                    duplicate = subprocess.run(pane, env=env, capture_output=True, timeout=5)
+                    self.assertEqual(1, duplicate.returncode)
+                    self.assertIn(b"already consumed", duplicate.stderr)
+                if attach:
+                    self.run_cli("worker", "attach", env=dict(self.identity, JEEVES_WORKER_PID=str(pid)))
+                    if retry:
+                        self.refuse_resume("worker already running")
+                        row, = json.loads(self.run_cli("worker", "list", "--json"))["workers"]
+                        self.assertEqual(("review", pid, 2, True, False),
+                                         tuple(row[k] for k in ("name", "pid", "generation", "attached", "resumable")))
+                return args
+            finally:
+                child.stdin.close()
+                child.wait(timeout=5)
+
+    def refuse_resume(self, reason):
+        before = self.receipt.read_bytes()
+        result = subprocess.run([BINARY, "worker", "resume", "review"], env=self.env, capture_output=True, timeout=10)
+        self.assertEqual((1, b"", f"jeeves: {reason}\n".encode()), (result.returncode, result.stdout, result.stderr))
+        self.assertEqual(before, self.receipt.read_bytes())
+
+    def test_resume_decisions(self):
+        rec = self.resume_fixture("pi")
+        native = rec["native"]
+        history = self.log.read_text()
+        header, message = history.splitlines()
+        missing = "No saved conversation. No worker started."
+        inspect = "unknown owner or remote host; inspect the worker receipt and pane"
+        pending = "unclaimed intent; wait 60 seconds"
+        for label, changes, contents, reason in [
+            ("legacy", dict(claim=None), history, inspect),
+            ("remote", dict(host_id="remote"), history, inspect),
+            ("remote server", dict(terminal=dict(backend="rex", server="unix:///other")), history, inspect),
+            ("bad pid", dict(claim=dict(rec["claim"], pid=0)), history, inspect),
+            ("unknown phase", dict(phase="other"), history, inspect),
+            ("plugin", dict(plugin_review=True), history, "plugin review workers cannot resume"),
+            ("no native", dict(native=None), history, missing),
+            ("wrong id", dict(native=dict(native, id="other")), history, missing),
+            ("relative", dict(native=dict(native, path="relative.jsonl")), history, missing),
+            ("no file", {}, None, missing),
+            ("empty", {}, "", missing),
+            ("no messages", {}, header, missing),
+            ("bad tail", {}, history + "{", missing),
+            ("two sessions", {}, history * 2, missing),
+            ("wrong header", {}, history.replace(native["id"], "other"), missing),
+            ("wrong cwd", {}, history.replace(str(self.root), "/"), missing),
+            ("missing header", {}, message, missing),
+            ("launch intent", dict(phase="launching", claim=None, nonce="old"), history, pending),
+            ("resume intent", dict(phase="resuming", claim=None, nonce="old"), history, pending),
+            ("dispatch", dict(phase="launched", claim=None, nonce="old"), history, pending),
+            ("expired no log", dict(phase="launching", claim=None, nonce="old", started_at=1), None, missing),
+        ]:
+            with self.subTest(label=label):
+                self.receipt.write_text(json.dumps(dict(rec, **changes)))
+                if contents is None:
+                    self.log.unlink(missing_ok=True)
+                else:
+                    self.log.write_text(contents)
+                self.refuse_resume(reason)
+        self.assertFalse(any("--claim" in c for c in json.loads(self.rex_state.read_text())["calls"]))
+        self.log.write_text(history)
+        for phase in ("launching", "resuming"):
+            old = dict(rec, phase=phase, claim=None, nonce="old", started_at=1)
+            self.receipt.write_text(json.dumps(old))
+            self.run_cli("worker", "resume", "review")
+            self.assertNotEqual("old", json.loads(self.receipt.read_text())["nonce"])
+            self.refuse_resume(pending)
+            self.run_cli("worker", "exec", "review", "--claim", "old", code=1)
+
+    def test_concurrent_pi_resume_and_park(self):
+        rec = self.resume_fixture("pi")
+        self.run_cli("worker", "park", "review")
+        row, = json.loads(self.run_cli("worker", "list", "--json"))["workers"]
+        self.assertEqual(("dormant", True, False), (row["live"], row["resumable"], row["attached"]))
+        self.assertIn(b"RESUME", self.run_cli("worker", "list"))
+        cmd = [BINARY, "worker", "resume", "review"]
+        with subprocess.Popen(cmd, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as a, \
+                subprocess.Popen(cmd, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as b:
+            results = [p.communicate(timeout=10) for p in (a, b)]
+            self.assertEqual([0, 1], sorted([a.returncode, b.returncode]))
+            self.assertIn(b"unclaimed intent", next(stderr for stdout, stderr in results if not stdout))
+        intent = json.loads(self.rex_state.read_text())["intent_at_creation"]
+        self.assertEqual(("resuming", 2, rec["native"]), (intent["phase"], intent["generation"], intent["native"]))
+        self.assertNotIn("claim", intent)
+        self.assertNotIn("attached_at", intent)
+        pane = self.pane()
+        saved = self.log.read_bytes()
+        self.log.write_bytes(b"{")
+        before = self.receipt.read_bytes()
+        denied = subprocess.run(pane, env=self.env, capture_output=True, timeout=5)
+        self.assertEqual(1, denied.returncode)
+        self.assertIn(b"No saved conversation", denied.stderr)
+        self.assertEqual(before, self.receipt.read_bytes())
+        self.log.write_bytes(saved)
+        args = self.run_worker(pane, attach=True, retry=True)
+        self.assertEqual(["--session", str(self.log)], args[-2:])
+        self.assertIn("--extension", args)
+        self.assertIn("--tools", args)
+        self.check_resume_calls(args)
+
+    def check_resume_calls(self, args):
+        for forbidden in ("--session-id", "--fork-session", "--latest", "--continue", "secret-brief", "Read the task brief"):
+            self.assertNotIn(forbidden, str(args))
+        mutations = []
+        for call in json.loads(self.rex_state.read_text())["calls"]:
+            if call[0] == "-S":
+                call = call[2:]
+            if call[0] == "api":
+                self.assertIn(call[2], ("server.status", "session.view", "session.list_blocks"))
+            elif call[0] not in ("whoami", "ls"):
+                mutations.append(call[0])
+        self.assertEqual(["new"], mutations)
+
+    def test_claude_resume_lost_reply_and_dead_claim(self):
+        rec = self.resume_fixture("claude")
+        self.rex_state.write_text(json.dumps(dict(fail_after_create=True)))
+        self.run_cli("worker", "resume", "review", code=1)
+        self.refuse_resume("unclaimed intent; wait 60 seconds")
+        args = self.run_worker(self.pane(), attach=True, retry=True)
+        self.assertEqual(["--resume", rec["agent_session_id"],
+                          "Jeeves resume: start your event reader, report your last verified step, and wait."], args[-3:])
+        self.check_resume_calls(args)
+        claimed = json.loads(self.receipt.read_text())
+        self.assertEqual(("session:1", "window:1", "block:1"),
+                         tuple(claimed[k] for k in ("session_id", "window_id", "block_id")))
+        self.assertEqual(3, json.loads(self.run_cli("worker", "resume", "review"))["generation"])
+        self.run_worker(self.pane())  # exits after claim without attaching
+        self.assertEqual(4, json.loads(self.run_cli("worker", "resume", "review"))["generation"])
+
+    def test_agy_resume_requires_environment_identity(self):
+        rec = self.resume_fixture("agy")
+        for native in (None, dict(rec["native"], source="hook"), dict(rec["native"], id="")):
+            self.receipt.write_text(json.dumps(dict(rec, native=native)))
+            self.refuse_resume("No agy conversation ID recorded from ANTIGRAVITY_CONVERSATION_ID. No worker started.")
+        self.receipt.write_text(json.dumps(rec))
+        self.run_cli("worker", "resume", "review")
+        args = self.run_worker(self.pane(), attach=True, retry=True)
+        self.assertEqual(["--conversation", "native-123", "-i",
+                          "Jeeves resume: start your event reader, report your last verified step, and wait."], args[-4:])
+        self.check_resume_calls(args)
+
     def test_worker_list_empty_rex_session(self):
         self.runtime_fixture()
         brief = self.root / "brief.md"

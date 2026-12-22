@@ -22,6 +22,9 @@ end
 local function preview()
   return {block_id='preview',host_id='h',flavor='com.superlogical.viewer.file',label='Jeeves preview'}
 end
+local function browser(block)
+  return {block_id='browser',host_id='h',flavor=block.flavor,label=block.label}
+end
 local function board(id)
   return {block_id=id,creator_name='org.jeeves.cockpit',flavor='org.jeeves.cockpit.board',host_id='h'}
 end
@@ -60,14 +63,16 @@ rex = {
     end
     if method=='session.new_split' then
       split=args
-      blocks[#blocks+1]=preview()
+      blocks[#blocks+1]=args.layout.block.options.working_dir and browser(args.layout.block) or preview()
       return {block_ids={'preview'}}
     end
     if method=='session.new_window' then
       window=args
       new_windows=new_windows+1
       if window.window_label~='Jeeves Cockpit' then
-        extra={window_id='reader',label=window.window_label,layers={{blocks={preview()}}}}
+        local panes={preview()}
+        if window.layout.split then panes[2]=browser(window.layout.split.before.block) end
+        extra={window_id='reader',label=window.window_label,layers={{blocks=panes}}}
       end
       if window.window_label=='Jeeves Cockpit' then blocks={board('new')} end
       return {block_ids={'new'}}
@@ -97,8 +102,10 @@ assert(not pcall(actions.jeeves_reader,{session_id='s',host_id='other'}))
 assert(not window and count==0)
 choices={'reader','demo','decisions'}; actions.jeeves_open(ctx)
 assert(window.layout.split.after.block.options.path==home..'/projects/demo/decisions.md')
+choices={'demo','progress'}; actions.jeeves_reader(ctx)
+assert(new_windows==1 and opened==home..'/projects/demo/progress.md' and focus=='preview')
 choices={'demo','paper'}; actions.jeeves_reader(ctx)
-assert(new_windows==1 and opened=='/private/evidence/abc/paper.md' and focus=='preview')
+assert(new_windows==2 and window.layout.split.before.block.options.working_dir=='/private/evidence/abc')
 extra=nil
 registered=true; actions.jeeves_decisions(ctx)
 assert(window.window_label=='Jeeves Cockpit' and show.args.view=='decisions' and focus=='new')
@@ -156,6 +163,8 @@ opened=nil
 keys('o','o')
 assert(split.anchor_id=='one' and split.focus==false and new_windows==prior)
 assert(opened=='/private/evidence/abc/paper.md')
+keys('b','b')
+assert(#blocks==3 and focus=='browser' and new_windows==prior)
 blocks={board('one'),{block_id='shell',host_id='h',flavor='com.superlogical.terminal.shell'}}
 opened,split=nil,nil
 keys('o','o')

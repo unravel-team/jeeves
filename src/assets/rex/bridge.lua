@@ -73,12 +73,14 @@ return function(rex,home,exe)
   local function file(path)
     return {block={flavor=viewer,label='Jeeves preview',options={path=path}}}
   end
-  local function folder(path) return {block={flavor=browser,options={working_dir=path}}} end
+  local function folder(path,label)
+    return {block={flavor=browser,label=label,options={working_dir=path}}}
+  end
 
   -- Inspect every layer. A renamed terminal window is not a reader, and a
   -- cockpit that moved next to a managed shell must not acquire new panes.
-  local function destination(win,host,board)
-    local anchor,preview
+  local function destination(win,host,board,folder_label)
+    local anchor,preview,pane
     for _,layer in ipairs(win.layers) do
       for _,b in ipairs(layer.blocks) do
         if b.host_id~=host or (b.host and b.host~='') or b.availability then return end
@@ -86,20 +88,30 @@ return function(rex,home,exe)
         elseif b.flavor==viewer or b.flavor==browser then
           if not board then anchor=anchor or b.block_id end
           if b.flavor==viewer and b.label=='Jeeves preview' then preview=b.block_id end
+          if b.flavor==browser and b.label==folder_label then pane=b.block_id end
         else return end
       end
     end
-    return anchor,preview
+    return anchor,preview,pane
   end
   function api.preview(ctx,host,view,path,root,browse)
     local label = root and 'Jeeves reports' or 'Jeeves evidence'
-    local anchor,preview
+    local directory = root or path:match('^(.+)/[^/]+$')
+    local folder_label = directory==home..'/projects' and 'Jeeves projects' or
+      'Jeeves '..directory:match('([^/]+/[^/]+)$')
+    local anchor,preview,pane
     for _,win in ipairs(view.windows) do
-      if ctx.block_id then
-        local board,beside=destination(win,host,ctx.block_id)
-        if board then anchor,preview=board,beside; break end
+      if not root then
+        local board,beside,existing=destination(win,host,ctx.block_id,folder_label)
+        if board then anchor,preview,pane=board,beside,existing; break end
       end
-      if win.label==label then anchor,preview=destination(win,host) end
+      if win.label==label then
+        local target,file_id,existing=destination(win,host,nil,folder_label)
+        if target and (not root or existing) then anchor,preview,pane=target,file_id,existing end
+      end
+    end
+    if browse and pane then
+      return api.call('session.focus_block',{session_id=ctx.session_id,block_id=pane})
     end
     if preview and not browse then
       local item={kind='file',path=path,name=path:match('[^/]+$')}
@@ -109,12 +121,12 @@ return function(rex,home,exe)
       if root then return api.call('session.focus_block',{session_id=ctx.session_id,block_id=preview}) end
       return opened
     end
-    local layout = browse and folder(path:match('^(.+)/[^/]+$')) or file(path)
+    local layout = browse and folder(directory,folder_label) or file(path)
     if anchor then
       return api.call('session.new_split',{session_id=ctx.session_id,anchor_id=anchor,
         direction='horizontal',side='after',focus=root~=nil,layout=layout})
     end
-    if root then layout={split={direction='horizontal',ratio=0.35,before=folder(root),after=layout}} end
+    if root then layout={split={direction='horizontal',ratio=0.35,before=folder(root,folder_label),after=layout}} end
     return api.call('session.new_window',{session_id=ctx.session_id,window_label=label,focus=root~=nil,layout=layout})
   end
   return api

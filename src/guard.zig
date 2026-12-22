@@ -7,7 +7,7 @@ const Str = []const u8;
 const Value = std.json.Value;
 const eql = std.mem.eql;
 const Program = enum { claude, agy, pi };
-const Tool = enum { write, edit, multiedit, notebookedit, write_file, edit_file, write_to_file, replace_file_content, multi_replace_file_content, apply_patch, bash, run_command, shell, agent, task, invoke_subagent, run_workflow, swarm, read, read_file, grep, glob, find, ls, other };
+const Tool = enum { write, edit, multiedit, notebookedit, write_file, edit_file, write_to_file, replace_file_content, multi_replace_file_content, apply_patch, bash, run_command, shell, interactive_shell, agent, task, invoke_subagent, run_workflow, swarm, read, read_file, grep, glob, find, ls, other };
 const Rule = enum { A, B, none, invalid };
 const Event = struct { role: agents.Role, tool: Tool, rule: Rule };
 const Options = struct { role: agents.Role, program: Program, read_only: bool = false, enforce: bool = false };
@@ -68,18 +68,26 @@ fn inside(i: Instance, cwd: Str, path: Str) !bool {
 }
 
 // Recognize direct launches and common command prefixes, not arbitrary shell programs.
-fn launches(command: Str) bool {
+fn launches(a: std.mem.Allocator, command: Str, depth: u8) bool {
     var segments = std.mem.tokenizeAny(u8, command, ";|&\n()`");
     while (segments.next()) |segment| {
-        var words = std.mem.tokenizeAny(u8, segment, " \t\r");
-        while (words.next()) |raw| {
-            const word = std.mem.trim(u8, raw, "'\"");
+        var words = std.process.Args.IteratorGeneral(.{ .single_quotes = true }).init(a, segment) catch return true;
+        defer words.deinit();
+        while (words.next()) |word| {
             if (eql(u8, word, "-u") or eql(u8, word, "--unset")) {
                 _ = words.next();
                 continue;
             }
             const base = std.fs.path.basename(word);
             if (eql(u8, word, "-i") or eql(u8, word, "-p") or std.mem.indexOfScalar(u8, word, '=') != null or eql(u8, base, "env") or eql(u8, base, "command") or eql(u8, base, "exec") or eql(u8, base, "sudo") or eql(u8, base, "nohup") or eql(u8, word, "--")) continue;
+            for ([_]Str{ "sh", "bash", "zsh", "fish" }) |shell| if (eql(u8, shell, base)) {
+                const flags = words.next() orelse break;
+                if (std.mem.startsWith(u8, flags, "-") and std.mem.indexOfScalar(u8, flags, 'c') != null) {
+                    const script = words.next() orelse break;
+                    if (depth == 4 or launches(a, script, depth + 1)) return true;
+                }
+                break;
+            };
             for ([_]Str{ "claude", "pi", "agy", "codex" }) |agent| if (eql(u8, agent, base)) {
                 const arg = words.next() orelse return true;
                 if (words.next() != null or (!eql(u8, arg, "--version") and !eql(u8, arg, "--help"))) return true;
@@ -91,14 +99,15 @@ fn launches(command: Str) bool {
 }
 
 test "agent command positions and exact informational arguments" {
-    for ([_]Str{ "env -u HOME /opt/bin/claude", "exec 'agy' --help task", "true | command pi", "codex --version extra", "echo $(pi)" }) |cmd| try std.testing.expect(launches(cmd));
-    for ([_]Str{ "git show pi", "command -p agy --help", "env X=1 /opt/bin/codex --version", "jeeves worker launch --name pi" }) |cmd| try std.testing.expect(!launches(cmd));
+    for ([_]Str{ "env -u HOME /opt/bin/claude", "exec 'agy' --help task", "true | command pi", "codex --version extra", "echo $(pi)" }) |cmd| try std.testing.expect(launches(std.testing.allocator, cmd, 0));
+    for ([_]Str{ "git show pi", "command -p agy --help", "env X=1 /opt/bin/codex --version", "jeeves worker launch --name pi" }) |cmd| try std.testing.expect(!launches(std.testing.allocator, cmd, 0));
 }
 
-fn decide(profile: agents.Profile, tool: Tool, confined: bool, command: Str) Rule {
+fn decide(a: std.mem.Allocator, profile: agents.Profile, tool: Tool, confined: bool, args: Value, command: Str) Rule {
     return switch (tool) {
         .agent, .task, .invoke_subagent, .run_workflow, .swarm => .B,
-        .bash, .run_command, .shell => if (command.len == 0) .invalid else if (launches(command)) .B else .none,
+        .bash, .run_command, .shell => if (command.len == 0) .invalid else if (launches(a, command, 0)) .B else .none,
+        .interactive_shell => if (field(args, "spawn") != .null or launches(a, command, 0)) .B else .none,
         .write, .edit, .multiedit, .notebookedit, .write_file, .edit_file, .write_to_file, .replace_file_content, .multi_replace_file_content, .apply_patch => switch (profile) {
             .inspect => .A,
             .coordinate => if (confined and tool != .apply_patch) .none else .A,
@@ -134,7 +143,7 @@ fn evaluate(i: Instance, o: Options) !Event {
         if (!confined) break;
     };
     const command = string(args, if (o.program == .agy) "CommandLine" else "command");
-    return .{ .role = o.role, .tool = tool, .rule = decide(profile, tool, confined, command) };
+    return .{ .role = o.role, .tool = tool, .rule = decide(r.a, profile, tool, confined, args, command) };
 }
 
 fn report(i: Instance, path: Str, out: *std.Io.Writer) !void {

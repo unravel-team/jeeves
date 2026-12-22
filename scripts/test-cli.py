@@ -230,7 +230,11 @@ class CLI(unittest.TestCase):
             self.assertEqual("deny", guard("worker", dict(toolCall=dict(name=tool)), program="agy")["decision"])
         self.assertIn("hookSpecificOutput", guard("reviewer", claude("Agent")))
         self.assertTrue(guard("worker", dict(toolName="bash", input=dict(command="/bin/pi task")), program="pi")["block"])
-        for command in ("claude auto-mode --help", "agy", "env FOO=1 codex task", "echo ok && pi -p never-log"):
+        for params in (dict(command="claude task"), dict(spawn=dict(agent="pi", prompt="never-log"))):
+            self.assertTrue(guard("worker", dict(toolName="interactive_shell", input=params), program="pi")["block"])
+        self.assertEqual({}, guard("manager", dict(toolName="interactive_shell", input=dict(sessionId="monitor")), program="pi"))
+        for command in ("claude auto-mode --help", "agy", "env FOO=1 codex task", "echo ok && pi -p never-log",
+                        "'/opt/agent tools/claude' task", "/bin/sh -c 'codex task'"):
             self.assertIn("jeeves worker launch", guard("manager", claude("Bash", command=command))["hookSpecificOutput"]["permissionDecisionReason"])
         for command in ("claude --help", "pi --version", "jeeves worker launch", "echo claude"):
             self.assertEqual({}, guard("manager", claude("Bash", command=command)))

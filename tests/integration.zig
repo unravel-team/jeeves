@@ -815,6 +815,7 @@ fn validatedWatchdog(h: *Harness, previous_delivery: bool) !void {
         for (argv, 0..) |arg, n| {
             if (arg != .string or !std.mem.eql(u8, arg.string, "--session-id") or n + 1 >= argv.len) continue;
             if (!std.mem.eql(u8, expected_session, argv[n + 1].string)) continue;
+            try equal("plan", argValue(argv, "--permission-mode") orelse return error.WatchdogHasEditTools);
             const prompt = argv[argv.len - 1].string;
             const begin = (std.mem.lastIndexOf(u8, prompt, "```json\n") orelse return error.WatchdogPromptEnvelope) + "```json\n".len;
             const end = std.mem.indexOfPos(u8, prompt, begin, "\n```") orelse return error.WatchdogPromptEnvelope;
@@ -1158,6 +1159,34 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
         try provenanced(h, worker_thinking, "medium"),
     }));
     try equal(before, try h.effects());
+}
+// Snapshot capability flags only: names, session IDs and prompts vary per run.
+fn profiles(comptime program: []const u8) fn (*Harness) anyerror!void {
+    return struct {
+        fn run(h: *Harness) !void {
+            var cfg = try json(h.a, try h.read("home/config/jeeves.json"));
+            const agent = .{ .program = program };
+            try cfg.object.put(h.a, "agents", try json(h.a, try std.json.Stringify.valueAlloc(h.a, .{ .manager = agent, .worker = agent }, .{})));
+            try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, cfg, .{}));
+            _ = try h.run(&.{"start"}, "", 0);
+            try h.write("output/ledger.json", "[{\"id\":\"work.1\",\"status\":\"in_progress\",\"assignee\":\"jeeves\"}]");
+            _ = try h.run(&.{"watchdog"}, "", 0);
+            try h.write("output/brief.md", "Edit.");
+            _ = try h.run(&.{ "worker", "launch", "--name", "editor", "--task", "work.1", "--cwd", try h.path("output"), "--brief", try h.path("output/brief.md") }, "", 0);
+            const expected = if (std.mem.eql(u8, program, "agy")) [3][]const u8{ "--mode auto", "--mode plan", "--mode auto" } else if (std.mem.eql(u8, program, "pi")) [3][]const u8{ "", "--no-mcp --tools read,grep,find,ls,jeeves_list,jeeves_send,jeeves_ask,jeeves_reply", "" } else [3][]const u8{ "", "--permission-mode plan", "" };
+            for ([_][]const u8{ "Jeeves agent", "Jeeves watchdog", "editor" }, expected) |label, snapshot| {
+                const args = try launchArgs(h, label);
+                var flags: std.array_list.Managed([]const u8) = .init(h.a);
+                for (args, 0..) |arg, n| {
+                    if (std.mem.eql(u8, arg.string, "--no-mcp")) try flags.append(arg.string);
+                    for ([_][]const u8{ "--permission-mode", "--tools", "--mode" }) |flag| {
+                        if (std.mem.eql(u8, arg.string, flag)) try flags.appendSlice(&.{ flag, args[n + 1].string });
+                    }
+                }
+                try equal(snapshot, try std.mem.join(h.a, " ", flags.items));
+            }
+        }
+    }.run;
 }
 fn agentsDefault(h: *Harness) !void {
     try agentSelection(h, "claude", null, null, null, null, null, null, null, null, false);
@@ -1732,7 +1761,7 @@ fn agyManagerAndDeputy(h: *Harness) !void {
     try contains(brief, "worker launch --name");
 
     _ = try h.run(&.{"watchdog"}, "", 0);
-    try expectAgyAuto(try launchArgs(h, "Jeeves watchdog"));
+    try equal("plan", argValue(try launchArgs(h, "Jeeves watchdog"), "--mode").?);
 
     // Doctor reports agy defaults, version probe, and PreToolUse hook evidence.
     const doc = try h.invoke(&.{"doctor"}, "");
@@ -1860,6 +1889,9 @@ const scenarios = [_]Scenario{
     .{ .name = "stop-manager", .run = stopManager },
     .{ .name = "new-interview-isolation", .run = interview },
     .{ .name = "deputy-release-lifecycle", .run = deputyLifecycle },
+    .{ .name = "profiles-claude", .run = profiles("claude") },
+    .{ .name = "profiles-pi", .run = profiles("pi") },
+    .{ .name = "profiles-agy", .run = profiles("agy") },
     .{ .name = "watchdog-idle", .run = watchdogIdle },
     .{ .name = "watchdog-dispatch-replacement", .run = watchdogActive },
     .{ .name = "spring-populated-sections", .run = springSections },

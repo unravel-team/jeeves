@@ -395,7 +395,7 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         try agents.writeRules(r, try r.path(&.{ i.base_state, "workers", "agy", opts.name }), try std.mem.concat(r.a, u8, &.{ try agents.agyWorkerInstructions(worker_context), if (reviewer) limits else if (read_only) "\n" ++ agents.inspection_rules else "" }))
     else
         "";
-    receipt.pending = .{ .prompt = prompt, .persona = if (opts.review) |job| job.persona else null, .options = .{ .rules_dir = rules_dir, .read_only = read_only, .reviewer_dirs = dirs.items, .reviewer_rules = limits, .extra_dirs = if (opts.review) |job| job.dirs else &.{} } };
+    receipt.pending = .{ .prompt = prompt, .persona = if (opts.review) |job| job.persona else null, .options = .{ .rules_dir = rules_dir, .profile = if (read_only) .inspect else .edit, .reviewer_dirs = dirs.items, .reviewer_rules = limits, .extra_dirs = if (opts.review) |job| job.dirs else &.{} } };
     return dispatchWorker(i, terminal, receipt, command);
 }
 
@@ -529,7 +529,7 @@ pub fn recover(i: Instance, name: []const u8, park: bool) !Receipt {
         rec.session_id = group.session_id;
     };
     if (rec.options == null) {
-        rec.options = .{ .read_only = rec.read_only, .rules_dir = try r.path(&.{ i.base_state, "workers/agy", name }) };
+        rec.options = .{ .profile = if (rec.read_only) .inspect else .edit, .rules_dir = try r.path(&.{ i.base_state, "workers/agy", name }) };
     }
     if (!eql(u8, rec.phase, "resuming")) rec.generation += 1;
     rec.phase = "resuming";

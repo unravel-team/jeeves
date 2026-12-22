@@ -123,7 +123,7 @@ pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !voi
     }
     const wrapper = try std.fmt.allocPrint(r.a, "dofile({s})", .{try quote(r, try r.path(&.{ path, "cockpit_plugin.lua" }))});
     const plugin = "rex.plugin{name='org.jeeves.cockpit', module='jeeves_cockpit'}";
-    const note = "Optional read-only preview. The complete board has not been tested in Rex. No Rex configuration changed.";
+    const note = "No Rex configuration changed. Attached clients can see and submit cockpit replies. Never type secrets or credentials in a shared session.";
     if (o.json) {
         try std.json.Stringify.value(.{ .status = "ok", .schema = 1, .directory = path, .state = b.state, .assets = b.assets, .include = include, .wrapper = wrapper, .plugin = plugin, .note = note, .dry_run = o.dry_run }, .{}, out);
         return out.writeByte('\n');

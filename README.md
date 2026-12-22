@@ -62,10 +62,18 @@ Run `jeeves rex setup` and add the printed actions line to the Rex server's
 in the palette. The reader uses the built-in browser and viewer. It does not
 need a custom block.
 
-The optional read-only cockpit adds Decisions, Reports, Tasks and Research.
-The full board has offline tests but no end-to-end Rex test yet. Keep replies
-in a trusted terminal. See [setup and removal](src/assets/instance.md#optional-rex-cockpit)
-before enabling it. Use `jeeves rex status` to check the files. Remove the
+The optional cockpit adds Decisions, Reports, Tasks and Research. Press
+`m` to preview one unread entry and `y` to move it to Log. Press `r` to
+reply, Enter to review, then `s` to send. Use `e` to edit or Esc to cancel.
+
+**Never type secrets or credentials in a shared Rex session.** Rex displays
+`self:input` on the block grid. Attached clients can see and submit your draft.
+Replies add `> <operator> (via another agent):` context to the report and a
+durable receipt in `operator-replies` for manager review. They do not grant
+approval, send input to a terminal or create a version control commit.
+
+See [setup and removal](src/assets/instance.md#optional-rex-cockpit)
+before enabling the cockpit. Use `jeeves rex status` to check the files. Remove the
 includes and reload Rex before running `jeeves rex remove`.
 
 ## Review a project against its requirements

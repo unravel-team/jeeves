@@ -363,8 +363,8 @@ Jeeves will not replace or remove edits, links or unrelated files.
    `rex.plugin` line to `init.lua`. Reload again. Check diagnostics, key
    bindings, `rex api call server.status` and `rex block types --json`.
    Look for `org.jeeves.cockpit.board`. A new configuration generation does
-   not prove that the plugin loaded. The preview.2 callback probe used a
-   counter. The complete integration has only been tested with a fake Rex.
+   not prove that the plugin loaded. Check for plugin errors in `server.status`.
+   The board was tested on an isolated Rex 1.1.0-preview.2 server.
 4. Choose **Jeeves: Open cockpit** (`jeeves_open`). Check
    `rex block call -s SESSION -b BLOCK summary` with the actual IDs. If the
    board fails, remove its declaration and reload. Keep the standalone reader.
@@ -382,11 +382,24 @@ w for workers and J to focus a verified local worker in the same session.
 Use o for evidence and b for the export directory. Press R to refresh or
 ? for help. A stale view cannot jump or open evidence.
 
-**Keep writes in a trusted terminal.** Another client read pending
-input in the preview probe. The board shows the selected command for m
-(mark read) or r (reply). Review the entry and revision before running it.
-Supply reply text on standard input. A saved reply is not an approval.
-If the outcome is unclear, read the report again before retrying.
+**Never type secrets or credentials in a shared Rex session.** Rex displays
+`self:input` on the block grid. Attached clients can read and submit a draft.
+Use a session you trust. Key presses do not prove who sent a reply.
+
+- To mark one Unread entry read, press m. Check the project and entry.
+  Press y to move it to Log and update the index. Escape cancels.
+- To reply to a report or decision, press r. Type one line and press Enter
+  to review it. Press e to edit, s to send once or Escape to cancel.
+- If the report changed, the board keeps your draft. Press R to reload.
+  Check the entry again before sending. If the entry disappeared, copy the
+  draft before leaving. A plugin reload discards drafts.
+- If the outcome is unclear, check the report and `jeeves report pending --json`
+  before retrying.
+
+“Saved for manager review (pending)” means Jeeves added
+`> <operator> (via another agent):` context to the report and saved a durable
+receipt in `operator-replies`. It does not mean the manager read it. Replies
+do not grant approval, send terminal input or create version control commits.
 
 To uninstall, remove the actions line and any plugin declaration from
 `init.lua`. Reload and check the diagnostics. Remove the wrapper you created.

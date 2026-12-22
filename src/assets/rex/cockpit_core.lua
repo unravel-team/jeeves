@@ -190,7 +190,8 @@ function M.reduce(m,e)
     if #ws > 0 then m.worker,m.reader,m.scroll = m.worker % #ws+1,true,0
     else m.notice = 'No linked worker.' end
   elseif m.stale then return
-  elseif k == 'm' and x.section == 'unread' then m.mode,m.target,m.scroll = 'mark',x,0
+  elseif k == 'm' and x.section == 'unread' then
+    m.mode,m.target,m.scroll = m.opts.read_only and 'manual_mark' or 'mark',x,0
   elseif k == 'r' and x.kind then
     m.target,m.scroll = x,0
     if m.opts.private_input_verified == true then m.mode,m.draft = 'edit',''
@@ -302,10 +303,12 @@ local function screen(m)
     end
     return table.concat(choices,'\n')
   end
-  if mode == 'headless' then
+  if mode == 'headless' or mode == 'manual_mark' then
     local argv = {quote(m.opts.exe),'--home',quote(m.opts.home)}
-    for _,v in ipairs(command(m.target,'reply')) do argv[#argv+1] = quote(v) end
-    return 'Private input disabled. In a trusted terminal:\n'..table.concat(argv,' ')..' < reply.txt'
+    local reply = mode=='headless'
+    for _,v in ipairs(command(m.target,reply and 'reply' or 'mark-read')) do argv[#argv+1] = quote(v) end
+    return 'Private input disabled. In a trusted terminal:\n'..table.concat(argv,' ')..
+      (reply and ' < reply.txt' or '\nMove this entry to Log:\n'..m.target.text)
   end
   if mode == 'list' then return detail(m,current(m)) end
   local hint = ({mark='Move this entry to Log? y confirms.',edit='Ctrl+Enter reviews. Escape discards.',

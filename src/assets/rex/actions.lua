@@ -55,13 +55,15 @@ local function open(ctx,view,id)
     local found = false
     local available = api.call('block_creator.list',{})
     for _,c in ipairs(available.creators) do
-      if c.name==creator and c.host_id==host then found=true end
+      if c.name==creator and c.host_id==host then
+        for _,f in ipairs(c.flavors) do if f.flavor==board then found=true end end
+      end
     end
     if not found then
       if pick('Cockpit unavailable. Use the built-in reader?',{{id='reader',title='Open reader'}}) then return reader(ctx) end
       return
     end
-    local win = api.window(ctx.session_id,'Jeeves Cockpit',{block={flavor=board}})
+    local win = api.window(ctx.session_id,'Jeeves Cockpit',{block={flavor=board,options={session_id=ctx.session_id,host_id=host}}})
     assert(#win.block_ids==1,'Check the new cockpit window')
     target = win.block_ids[1]
   elseif #choices==1 then target=choices[1].id
@@ -70,7 +72,7 @@ local function open(ctx,view,id)
   local now,latest = api.session(ctx)
   assert(now==host and api.blocks(latest,host,creator,board)[target],'Cockpit moved or unavailable')
   if view then
-    assert(rex.block.call(creator,'show',{session_id=ctx.session_id,block_id=target,args={view=view,id=id}}))
+    api.call('block.method',{session_id=ctx.session_id,block_id=target,method='show',args={view=view,id=id}})
   end
   return api.call('session.focus_block',{session_id=ctx.session_id,block_id=target})
 end

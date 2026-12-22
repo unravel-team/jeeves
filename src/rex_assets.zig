@@ -121,12 +121,15 @@ pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !voi
         try base.?.deleteDir(r.io, "rex");
         b.state = .missing;
     }
-    const note = "rex.plugin registration pending isolated preview.2 verification. No Rex configuration changed.";
+    const wrapper = try std.fmt.allocPrint(r.a, "dofile({s})", .{try quote(r, try r.path(&.{ path, "cockpit_plugin.lua" }))});
+    const plugin = "rex.plugin{name='org.jeeves.cockpit', module='jeeves_cockpit'}";
+    const note = "Optional read-only preview. The complete board has not been tested in Rex. No Rex configuration changed.";
     if (o.json) {
-        try std.json.Stringify.value(.{ .status = "ok", .schema = 1, .directory = path, .state = b.state, .assets = b.assets, .include = include, .note = note, .dry_run = o.dry_run }, .{}, out);
+        try std.json.Stringify.value(.{ .status = "ok", .schema = 1, .directory = path, .state = b.state, .assets = b.assets, .include = include, .wrapper = wrapper, .plugin = plugin, .note = note, .dry_run = o.dry_run }, .{}, out);
         return out.writeByte('\n');
     }
     try out.print("{s}: {s}\n", .{ path, @tagName(b.state) });
     for (b.assets) |a| try out.print("{s} {s} {s}\n", .{ a.name, @tagName(a.state), a.sha256 });
     try out.print("{s} in the server's init.lua:\n{s}\n{s}\n", .{ if (b.state == .modified) "Conflict: do not load this line" else if (o.rex_action == .remove) "Remove this line" else "After setup, add this line", include, note });
+    if (b.state != .modified and o.rex_action != .remove) try out.print("Optional: create jeeves_cockpit.lua beside init.lua with:\n{s}\nThen add to init.lua:\n{s}\n", .{ wrapper, plugin });
 }

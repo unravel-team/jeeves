@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Copyright (C) 2026 Unravel.tech, Vedang Manerikar
--- Not loaded by actions.lua. The isolated preview probe must supply the actual
--- rex.block_type registration, key translation, frame origin and invalidation.
+-- Explicit opt-in only. Keep private input and writes out of the shared grid.
 local core = dofile(dir..'/cockpit_core.lua')
 local api = dofile(dir..'/bridge.lua')(rex,home,exe)
 local function push(list,x) list[#list+1]=x end
@@ -63,31 +62,54 @@ local function execute(ctx,host,fx)
   error('Writes disabled pending the isolated preview test')
 end
 
--- One closure per block, not self.state. SDK hooks are deliberately not
--- registered here. Verify rex.tui.style and frame:print signatures before use.
-return function(ctx)
-  local host = api.session(ctx)
-  local model,initial = core.init{host=host,session=ctx.session_id,home=home,exe=exe}
-  local function apply(fx)
-    while fx do
-      local ok,result = pcall(execute,ctx,host,fx)
-      if not ok then result={} end
-      result.ok,result.type,result.seq = ok,'result',fx.seq
-      fx = core.reduce(model,result)
-    end
+-- preview.2: self.cache is per-block and transient. Never serialize the model.
+local function apply(self,fx)
+  local m = self.cache.model
+  while fx do
+    local ok,result = pcall(execute,{session_id=m.opts.session,host_id=m.opts.host},m.opts.host,fx)
+    if not ok then result={} end
+    result.ok,result.type,result.seq = ok,'result',fx.seq
+    fx = core.reduce(m,result)
   end
-  apply(initial)
-  return {
-    key=function(key,text) apply(core.reduce(model,{key=key,text=text})) end,
-    reconnect=function() apply(core.reduce(model,{type='reconnect'})) end,
-    draw=function(frame,width,height,styles)
-      for n,row in ipairs(core.rows(model,width,height)) do frame:print(0,n-1,row.text,styles[row.style]) end
-    end,
-    method=function(method,args)
-      local response,effect = core.rpc(model,method,args)
-      if not response then return nil,effect end
-      apply(effect)
-      return response
-    end,
-  }
 end
+local function poll(self)
+  local m = self.cache.model
+  if m.view=='tasks' and not m.pending and m.mode=='list' then apply(self,core.reduce(m,{key='R'})) end
+  self:after(m.stale and 60 or 10,poll)
+end
+local function method(name,args)
+  return {description='Jeeves '..name,args=args,run=function(self,values)
+    local response,fx = core.rpc(self.cache.model,name,values)
+    if not response then error(fx) end
+    apply(self,fx)
+    return response
+  end}
+end
+local styles = {heading=rex.tui.style{bold=true},quote=rex.tui.style{fg='#88bbff'}}
+local keys = {esc='Escape',up='Up',down='Down',enter='Enter',tab='Tab',
+  page_up='PageUp',page_down='PageDown',backspace='Backspace'}
+rex.block_type{
+  name='org.jeeves.cockpit.board',title='Jeeves Cockpit',
+  options={session_id='string',host_id='string'},
+  create=function(self)
+    local m,fx = core.init{host=self.options.host_id,session=self.options.session_id,
+      home=home,exe=exe,read_only=true}
+    self.cache.model=m
+    apply(self,fx)
+    self:after(10,poll)
+  end,
+  draw=function(self,frame)
+    local m = self.cache.model
+    if not m then return end
+    for n,row in ipairs(core.rows(m,frame.width,frame.height)) do
+      local style = styles[row.style]
+      frame:print(1,n,style and style(row.text) or row.text)
+    end
+  end,
+  key=function(self,e)
+    local k = keys[e.key] or (e.text and e.text~='' and e.text or e.key)
+    apply(self,core.reduce(self.cache.model,{key=k,text=e.text}))
+  end,
+  methods={summary=method('summary',{}),refresh=method('refresh',{}),
+    show=method('show',{view='string',project='string?',id='string?'})},
+}

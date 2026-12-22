@@ -380,8 +380,8 @@ class CLI(unittest.TestCase):
     def test_json_outputs_have_expected_fields(self):
         self.config["operator"] = {"name": "Fixture"}
         self.save_config()
-        result = json.loads(self.run_cli("intake", "--track", "--title", "Later", "--brief", "Outcome: save only."))
-        self.assertEqual({"id", "mode", "note", "project"}, set(result))
+        result = json.loads(self.run_cli("intake", "--title", "Later", "--brief", "Outcome: save only."))
+        self.assertEqual({"id", "drop", "note", "project"}, set(result))
         # init must remain offline: these local tools satisfy only its real
         # prerequisite/history/ledger calls, never an installer or login hook.
         tool = self.root / "tools/offline-init"
@@ -876,31 +876,27 @@ class CLI(unittest.TestCase):
         result = json.loads(self.run_cli("intake", "--drop", "--title", "Drop synthetic",
                                          "--brief", "-", "--words", "stop tracking synthetic",
                                          "--project", str(self.root), input=b"Retain the repository.\n"))
-        self.assertEqual("drop", result["mode"])
+        self.assertTrue(result["drop"])
         self.assertEqual(str(self.root), result["project"])
         created = json.loads((self.home / "created.json").read_text())
         self.assertEqual("jeeves:inbox,jeeves:drop", created[created.index("--labels") + 1])
         description = created[created.index("--description") + 1]
         self.assertIn("Retain the repository.\n", description)
-        self.assertIn("Mode: drop\n", description)
+        self.assertIn("drop protocol", description)
         self.assertIn("Synthetic Operator's words: stop tracking synthetic", description)
-        self.assertNotIn("Local work within the stated scope", description)
+        self.assertNotIn("jeeves:ready", description)
         self.assertEqual({"events.jsonl"}, {p.name for p in self.state.iterdir()})
-        self.assertEqual({"event": "inbox", "id": "fixture.1", "mode": "drop", "title": "Drop synthetic"},
+        self.assertEqual({"event": "inbox", "id": "fixture.1", "drop": True, "title": "Drop synthetic"},
                          json.loads(self.run_cli("events")))
 
     def test_drop_validation_refuses_without_filing(self):
         self.config["operator"] = {"name": "Synthetic Operator"}
         self.save_config()
         base = ("intake", "--title", "Drop synthetic", "--brief", "Stop tracking only.")
-        mode_error = b"choose exactly one of --track, --drive or --drop"
         cases = [
-            (base, mode_error),
-            (base + ("--drop=false",), mode_error),
-            (base + ("--drop", "--track"), mode_error),
-            (base + ("--drop", "--drive"), mode_error),
-            (base + ("--drop", "--drive", "--track"), mode_error),
-            (("intake", "--drop", "--track"), mode_error),
+            (base + ("--track",), b"unknown flag --track"),
+            (base + ("--drive",), b"unknown flag --drive"),
+            (base + ("--mode", "drop"), b"unknown flag --mode"),
             (base + ("--drop=wrong",), b"invalid boolean value"),
             (base + ("--drop", "--project", str(self.root), "--no-project"), b"mutually exclusive"),
             (("intake", "--drop", "--title", "", "--brief", "Stop"), b"a title and a non-empty brief"),
@@ -915,10 +911,11 @@ class CLI(unittest.TestCase):
                 self.assertFalse((self.home / "created.json").exists())
                 self.assertFalse((self.state / "events.jsonl").exists())
         result = subprocess.run([BINARY, "intake", "--help"], env=self.env, capture_output=True, timeout=15)
-        for flag in (b"-track", b"-drive", b"-drop"):
-            self.assertIn(flag, result.stdout)
+        self.assertIn(b"--drop", result.stdout)
+        for flag in (b"--track", b"--drive", b"--mode"):
+            self.assertNotIn(flag, result.stdout)
 
-    def test_remote_drop_passes_structured_mode_and_receiver_files_it(self):
+    def test_remote_drop_passes_structured_request_and_receiver_files_it(self):
         ssh = self.root / "fake-ssh"
         envelope = self.root / "envelope.json"
         ssh.write_text('#!/usr/bin/env python3\nimport pathlib, sys\n'
@@ -930,17 +927,21 @@ class CLI(unittest.TestCase):
                      "--words", "drop remote", "--no-project", input=b"Stop tracking remote.", env=env)
         request = json.loads(envelope.read_bytes())["request"]
         self.assertTrue(request["drop"])
-        self.assertFalse(request["track"] or request["drive"])
+        self.assertTrue({"track", "drive"}.isdisjoint(request))
         self.assertEqual("Stop tracking remote.", request["brief"])
         self.assertFalse((self.home / "created.json").exists())
         self.config["operator"] = {"name": "Synthetic Operator"}
         self.save_config()
+        legacy = json.loads(envelope.read_bytes())
+        legacy["request"].update(track=True, drop=False)
+        self.run_cli("intake", "--request-stdin", input=json.dumps(legacy).encode(), code=1)
+        self.assertFalse((self.home / "created.json").exists())
         result = json.loads(self.run_cli("intake", "--request-stdin", input=envelope.read_bytes()))
-        self.assertEqual("drop", result["mode"])
+        self.assertTrue(result["drop"])
         self.assertIsNone(result["project"])
         created = json.loads((self.home / "created.json").read_text())
         self.assertEqual("jeeves:inbox,jeeves:drop", created[created.index("--labels") + 1])
-        self.assertEqual("drop", json.loads(self.run_cli("events"))["mode"])
+        self.assertTrue(json.loads(self.run_cli("events"))["drop"])
 
     def test_editor_files_only_inbox_and_cleans_successful_draft(self):
         self.config["operator"] = {"name": "Synthetic Operator"}
@@ -948,28 +949,30 @@ class CLI(unittest.TestCase):
         editor = self.root / "editor"
         record = self.root / "draft-path"
         editor.write_text('#!/usr/bin/env python3\nimport pathlib, sys\n'
-                          'assert "mode: " + sys.argv[3] + "\\n" in pathlib.Path(sys.argv[4]).read_text()\n'
+                          'assert "drop: " + sys.argv[3] + "\\n" in pathlib.Path(sys.argv[4]).read_text()\n'
                           'pathlib.Path(sys.argv[4]).write_text(sys.argv[1])\n'
                           'pathlib.Path(sys.argv[2]).write_text(sys.argv[4])\n')
         editor.chmod(0o700)
-        for prefill, mode, authority in (("drive", "drop", "Stop tracking the matching initiative"),
-                                         ("drop", "track", "None. Record and keep this")):
-            with self.subTest(prefill=prefill, mode=mode):
-                body = f'mode: {mode}\ntitle: \u2003Later\u00a0\nproject:\nbrief: \u3000Outcome: save only.\n'
+        for prefill, drop, authority in (("no", True, "drop protocol"),
+                                         ("yes", False, "Triage only")):
+            with self.subTest(prefill=prefill):
+                choice = "yes" if drop else "no"
+                body = f'drop: {choice}\ntitle: \u2003Later\u00a0\nproject:\nbrief: \u3000Outcome: save only.\n'
                 # Unicode whitespace and quoted multiline argv are not shell scripts.
                 env = dict(self.env, VISUAL=f"'{editor}'\u2003'{body}' '{record}' '{prefill}'")
-                # Editing must replace every prefilled mode, including drop.
-                result = json.loads(self.run_cli("intake", "--" + prefill, env=env))
+                args = ["--drop"] if prefill == "yes" else []
+                result = json.loads(self.run_cli("intake", *args, env=env))
                 self.assertEqual("fixture.1", result["id"])
                 self.assertIsNone(result["project"])
                 self.assertFalse(Path(record.read_text()).exists())
                 created = json.loads((self.home / "created.json").read_text())
-                self.assertEqual("jeeves:inbox,jeeves:" + mode, created[created.index("--labels") + 1])
+                labels = "jeeves:inbox,jeeves:drop" if drop else "jeeves:inbox"
+                self.assertEqual(labels, created[created.index("--labels") + 1])
                 description = created[created.index("--description") + 1]
                 self.assertIn("Outcome: save only.", description)
                 self.assertIn(authority, description)
                 event = json.loads(self.run_cli("events"))
-                self.assertEqual({"event": "inbox", "id": "fixture.1", "mode": mode, "title": "Later"}, event)
+                self.assertEqual({"event": "inbox", "id": "fixture.1", "drop": drop, "title": "Later"}, event)
 
     def test_home_selection_config_and_environment(self):
         self.seed(ready=[issue("demo.1")])
@@ -1082,8 +1085,8 @@ class CLI(unittest.TestCase):
                                  list(json.loads(result.stdout).items()))
         self.config["operator"] = {"name": "Synthetic Operator"}
         self.save_config()
-        filed = json.loads(self.run_cli("intake", "--track", "--title=--json", "--brief=--help"))
-        self.assertEqual("track", filed["mode"])
+        filed = json.loads(self.run_cli("intake", "--title=--json", "--brief=--help"))
+        self.assertFalse(filed["drop"])
         self.assertEqual("--json", json.loads((self.home / "created.json").read_text())[1])
 
     def test_trailing_home_selects_instance(self):
@@ -1117,7 +1120,7 @@ class CLI(unittest.TestCase):
             self.assertIn(b"Usage: jeeves", result.stdout)
         env = dict(self.env, JEEVES_HOST="offline.invalid")
         self.assertEqual(self.run_cli("--version", env=env), self.run_cli("version", env=env))
-        for args in (("tasks", "--unknown"), ("tasks", "--json=wrong"), ("tasks", "--width", "wrong"), ("events", "--poll"), ("watch", "--checks", "999999999999999999999999"), ("intake", "--unknown"), ("intake", "--drive=wrong"), ("intake", "--title"), ("new", "--project"), ("skill", "setup", "--unknown"), ("skill", "setup", "--target", "--project"), ("note", "--unknown"), ("note", "alpha", "--title"), ("unread", "--decisions=wrong"), ("projects-watch",), ("restart", "--finish-pid", "-1"), ("worker", "unknown"), ("worker", "launch", "--add-dir")):
+        for args in (("tasks", "--unknown"), ("tasks", "--json=wrong"), ("tasks", "--width", "wrong"), ("events", "--poll"), ("watch", "--checks", "999999999999999999999999"), ("intake", "--unknown"), ("intake", "--drop=wrong"), ("intake", "--title"), ("new", "--project"), ("skill", "setup", "--unknown"), ("skill", "setup", "--target", "--project"), ("note", "--unknown"), ("note", "alpha", "--title"), ("unread", "--decisions=wrong"), ("projects-watch",), ("restart", "--finish-pid", "-1"), ("worker", "unknown"), ("worker", "launch", "--add-dir")):
             result = subprocess.run([BINARY, *args], env=self.env, capture_output=True, timeout=5)
             self.assertEqual(2, result.returncode)
         self.assertEqual(self.run_cli("tasks", "--json"), self.run_cli("tasks", "--json", "--"))

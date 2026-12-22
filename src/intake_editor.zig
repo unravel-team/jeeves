@@ -31,9 +31,8 @@ fn original(r: *Runtime, req: Request, project: []const u8) ![]const u8 {
         \\# Leave this file unchanged, or leave title or brief empty, to cancel.
         \\# Lines starting with # are help and are removed, including the example below.
         \\
-        \\# Mode: drive allows local work through review; track records the request for later.
-        \\# Drop asks the manager to stop tracking an initiative. No mode allows public actions without a separate yes.
-        \\mode: {s}
+        \\# Set drop to yes only to ask the manager to stop and close an existing project.
+        \\drop: {s}
         \\
         \\# Title: write one line that names the task in the request list.
         \\title:
@@ -47,7 +46,7 @@ fn original(r: *Runtime, req: Request, project: []const u8) ![]const u8 {
         \\brief:
         \\
         \\# Example of a filled-in request (help only; this example is never filed):
-        \\# mode: drive
+        \\# drop: no
         \\# title: Add a search box to the local report viewer
         \\# project: /absolute/path/to/report-viewer
         \\# brief:
@@ -56,7 +55,7 @@ fn original(r: *Runtime, req: Request, project: []const u8) ![]const u8 {
         \\# Acceptance: Matching reports appear as I type. Clearing search shows all reports.
         \\# Links: See docs/report-viewer.md in the project for the current page layout.
         \\
-    , .{ if (req.drop) "drop" else if (req.track) "track" else "drive", project });
+    , .{ if (req.drop) "yes" else "no", project });
 }
 fn parseDraft(r: *Runtime, data: []const u8, initial: Request) !Request {
     var req = initial;
@@ -77,11 +76,9 @@ fn parseDraft(r: *Runtime, data: []const u8, initial: Request) !Request {
         const value = intake.trim(line[colon + 1 ..]);
         if (seen.contains(key)) return r.fail("invalid or duplicate field {s}", .{key});
         try seen.put(key, {});
-        if (std.mem.eql(u8, key, "mode")) {
-            if (!std.mem.eql(u8, value, "track") and !std.mem.eql(u8, value, "drive") and !std.mem.eql(u8, value, "drop")) return r.fail("mode must be track, drive or drop", .{});
-            req.track = std.mem.eql(u8, value, "track");
-            req.drive = std.mem.eql(u8, value, "drive");
-            req.drop = std.mem.eql(u8, value, "drop");
+        if (std.mem.eql(u8, key, "drop")) {
+            if (!std.mem.eql(u8, value, "yes") and !std.mem.eql(u8, value, "no")) return r.fail("drop must be yes or no", .{});
+            req.drop = std.mem.eql(u8, value, "yes");
         } else if (std.mem.eql(u8, key, "title")) req.title = value else if (std.mem.eql(u8, key, "project")) {
             req.project = value;
             req.no_project = value.len == 0;
@@ -90,7 +87,7 @@ fn parseDraft(r: *Runtime, data: []const u8, initial: Request) !Request {
             try brief.writer.writeAll(value);
         } else return r.fail("unknown field {s}", .{key});
     }
-    for ([_][]const u8{ "mode", "title", "project", "brief" }) |key| if (!seen.contains(key)) return r.fail("missing field {s}", .{key});
+    for ([_][]const u8{ "drop", "title", "project", "brief" }) |key| if (!seen.contains(key)) return r.fail("missing field {s}", .{key});
     req.brief = intake.trim(brief.written());
     return req;
 }
@@ -141,7 +138,6 @@ fn editorWords(r: *Runtime, value: []const u8) ![][]const u8 {
     return words.items;
 }
 pub fn collect(r: *Runtime, req: Request, prefill: []const u8) !Draft {
-    if (@as(u3, @intFromBool(req.track)) + @intFromBool(req.drive) + @intFromBool(req.drop) > 1) return r.usage("choose exactly one of --track, --drive or --drop", .{});
     var editor = r.env.get("VISUAL") orelse "";
     if (intake.trim(editor).len == 0) editor = r.env.get("EDITOR") orelse "";
     if (intake.trim(editor).len == 0) return r.fail("set VISUAL or EDITOR to fill an intake request", .{});

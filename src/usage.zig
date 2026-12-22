@@ -20,7 +20,7 @@ pub fn forCommand(command: Command) []const u8 {
         .deputy => "Usage: jeeves [--home PATH] deputy NAME EPIC... [--projects FOLDER]...\n",
         .release => "Usage: jeeves [--home PATH] release NAME\n",
         .watchdog => "Usage: jeeves [--home PATH] watchdog\n",
-        .intake => "Usage: jeeves [--home PATH] intake [--track|--drive|--drop] [--title TEXT] [--brief TEXT|-] [--words TEXT] [--project PATH|--no-project]\n",
+        .intake => "Usage: jeeves [--home PATH] intake [--drop] [--title TEXT] [--brief TEXT|-] [--words TEXT] [--project PATH|--no-project]\n",
         .new => "Usage: jeeves [--home PATH] new [TOPIC] [--project PATH|--no-project]\n",
         .note => "Usage: jeeves [--home PATH] note PROJECT [--decision] [--title TEXT] [--whats-new TEXT]\n",
         .projects => "Usage: jeeves [--home PATH] projects\n",

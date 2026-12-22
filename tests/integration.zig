@@ -373,15 +373,12 @@ fn remote(h: *Harness) !void {
 }
 fn intake(h: *Harness) !void {
     try h.write("br-response", "{\"id\":\"synthetic.1\"}\n");
-    for ([_][]const u8{ "--track", "--drive" }) |mode| {
-        const r = try h.run(&.{ "intake", mode, "--title", "A saved request", "--brief", "Outcome: retain this request.", "--no-project" }, "", 0);
-        try contains(r.stdout, "synthetic.1");
-    }
+    const r = try h.run(&.{ "intake", "--title", "A saved request", "--brief", "Outcome: retain this request.", "--no-project" }, "", 0);
+    try contains(r.stdout, "synthetic.1");
     const events_ = try h.run(&.{"events"}, "", 0);
-    try contains(events_.stdout, "\"mode\":\"track\"");
-    try contains(events_.stdout, "\"mode\":\"drive\"");
+    try contains(events_.stdout, "\"drop\":false");
     const before = try h.effects();
-    _ = try h.run(&.{ "intake", "--track", "--drive", "--title", "Ambiguous", "--brief", "Do not file" }, "", 2);
+    _ = try h.run(&.{ "intake", "--title", "Incomplete" }, "", 2);
     try equal(before, try h.effects());
 }
 fn intakeDrop(h: *Harness) !void {
@@ -389,8 +386,8 @@ fn intakeDrop(h: *Harness) !void {
     const r = try h.run(&.{ "intake", "--drop", "--title", "Stop tracking synthetic", "--brief", "-", "--words", "Drop synthetic", "--no-project" }, "Keep the repository and reports.\n", 0);
     const response = (try std.json.parseFromSlice(Value, h.a, r.stdout, .{})).value;
     try equal("synthetic.drop", response.object.get("id").?.string);
-    try equal("drop", response.object.get("mode").?.string);
-    try contains(try h.read("state/events.jsonl"), "\"mode\":\"drop\"");
+    if (!response.object.get("drop").?.bool) return error.ExpectedDrop;
+    try contains(try h.read("state/events.jsonl"), "\"drop\":true");
     // Compare the complete filesystem and tool effects, not only the reply.
     try contains(try h.evidence(), "jeeves:inbox,jeeves:drop");
 }
@@ -1744,7 +1741,7 @@ fn agyIntakeProvenance(h: *Harness) !void {
     try h.write("agy-app/brain/conv-123/.system_generated/logs/transcript.jsonl", "{}\n");
     try h.env.put("ANTIGRAVITY_CONVERSATION_ID", "conv-123");
     try h.env.put("ANTIGRAVITY_APP_DATA_DIR", app_data);
-    _ = try h.run(&.{ "intake", "--track", "--title", "From agy", "--brief", "Track this item.", "--no-project" }, "", 0);
+    _ = try h.run(&.{ "intake", "--title", "From agy", "--brief", "Save this item.", "--no-project" }, "", 0);
     const ev = try h.evidence();
     try contains(ev, "From harness: agy");
     try contains(ev, "From session_id: conv-123");
@@ -1832,7 +1829,7 @@ const scenarios = [_]Scenario{
     .{ .name = "skills-and-prompt", .run = skills },
     .{ .name = "skills-install-ownership", .run = skillInstall },
     .{ .name = "remote-fail-closed", .run = remote },
-    .{ .name = "intake-track-drive", .run = intake },
+    .{ .name = "intake-project", .run = intake },
     .{ .name = "intake-drop", .run = intakeDrop },
     .{ .name = "intercom-contract-missing", .run = intercomRefusal },
     .{ .name = "deputy-main-only", .run = ownershipRefusals },

@@ -8,8 +8,6 @@ const state = @import("util").files;
 const start = @import("start.zig");
 
 pub const Request = struct {
-    track: bool = false,
-    drive: bool = false,
     drop: bool = false,
     title: []const u8 = "",
     brief: []const u8 = "",
@@ -91,14 +89,12 @@ fn requestedAt(r: *Runtime) ![]const u8 {
 }
 pub fn file(i: Instance, req: Request, context: Context) !std.json.Value {
     const r = i.r;
-    if (@as(u3, @intFromBool(req.track)) + @intFromBool(req.drive) + @intFromBool(req.drop) != 1) return r.usage("choose exactly one of --track, --drive or --drop", .{});
     if (trim(req.title).len == 0 or trim(req.brief).len == 0) return r.usage("a title and a non-empty brief are required", .{});
     if (i.config.operator.name.len == 0) return r.fail("operator.name is required", .{});
     const p = try project(r, req, context);
-    const mode: []const u8 = if (req.drop) "drop" else if (req.track) "track" else "drive";
-    const authority = if (req.drop) "Stop tracking the matching initiative through the manager's drop protocol; do not start new work." else if (req.track) "None. Record and keep this for a later revisit; do not start work." else try std.fmt.allocPrint(r.a, "Local work within the stated scope, up to review. Nothing public or outside this machine without {s}'s explicit approval for that specific action.", .{i.config.operator.name});
+    const authority = if (req.drop) "Use the manager's drop protocol for the matching project. Do not start new work." else "Triage only. Work requires an explicitly authorized child task with jeeves:ready.";
     var desc: std.Io.Writer.Allocating = .init(r.a);
-    try desc.writer.print("{s}\n\n---\nMode: {s}\nAuthority: {s}", .{ trim(req.brief), mode, authority });
+    try desc.writer.print("{s}\n\n---\nAuthority: {s}", .{ trim(req.brief), authority });
     if (req.words.len != 0) try desc.writer.print("\n{s}'s words: {s}", .{ i.config.operator.name, req.words });
     if (p.path.len != 0) try desc.writer.print("\nProject: {s}{s}", .{ p.path, if (p.inferred) " (from cwd)" else "" });
     try desc.writer.print("\nRequested at: {s}", .{try requestedAt(r)});
@@ -112,11 +108,11 @@ pub fn file(i: Instance, req: Request, context: Context) !std.json.Value {
     if (context.caller_cwd) |cwd| if (cwd.len != 0) {
         try desc.writer.print("\nFrom remote cwd (mapped): {s}", .{cwd});
     };
-    const output = try i.command(i.config.tools.br, &.{ "create", trim(req.title), "--type", "task", "--labels", try std.mem.concat(r.a, u8, &.{ "jeeves:inbox,jeeves:", mode }), "--description", desc.written(), "--json" });
+    const output = try i.command(i.config.tools.br, &.{ "create", trim(req.title), "--type", "task", "--labels", if (req.drop) "jeeves:inbox,jeeves:drop" else "jeeves:inbox", "--description", desc.written(), "--json" });
     const created = r.json(struct { id: []const u8 = "" }, output) catch return r.fail("unexpected Beads create response; inspect ledger before retrying", .{});
     if (created.id.len == 0) return r.fail("unexpected Beads create response; inspect ledger before retrying", .{});
-    state.appendJSON(r, try r.path(&.{ i.base_state, "events.jsonl" }), .{ .event = "inbox", .id = created.id, .mode = mode, .title = trim(req.title) }) catch |err| return r.fail("request {s} created but inbox wake-up failed: {s}; do not refile", .{ created.id, r.diagnostic orelse try r.pathError("append", try r.path(&.{ i.base_state, "events.jsonl" }), err) });
-    return r.json(std.json.Value, try std.json.Stringify.valueAlloc(r.a, .{ .id = created.id, .mode = mode, .note = try std.fmt.allocPrint(r.a, "Filed for {s} to triage. Nothing has started.", .{i.config.identity.name}), .project = if (p.path.len == 0) @as(?[]const u8, null) else p.path }, .{}));
+    state.appendJSON(r, try r.path(&.{ i.base_state, "events.jsonl" }), .{ .event = "inbox", .id = created.id, .drop = req.drop, .title = trim(req.title) }) catch |err| return r.fail("request {s} created but inbox wake-up failed: {s}; do not refile", .{ created.id, r.diagnostic orelse try r.pathError("append", try r.path(&.{ i.base_state, "events.jsonl" }), err) });
+    return r.json(std.json.Value, try std.json.Stringify.valueAlloc(r.a, .{ .id = created.id, .drop = req.drop, .note = try std.fmt.allocPrint(r.a, "Filed for {s} to triage. Nothing has started.", .{i.config.identity.name}), .project = if (p.path.len == 0) @as(?[]const u8, null) else p.path }, .{}));
 }
 pub fn interview(i: Instance, req: Request, context: Context) !std.json.Value {
     const r = i.r;
@@ -166,10 +162,10 @@ pub fn parse(r: *Runtime, command: []const u8, args: []const []const u8) !Parsed
             return r.usage("help requested", .{});
         }
         const string = std.mem.eql(u8, key, "project") or (!intake and std.mem.eql(u8, key, "caller-home-relative")) or (intake and (std.mem.eql(u8, key, "title") or std.mem.eql(u8, key, "brief") or std.mem.eql(u8, key, "words")));
-        const boolean = std.mem.eql(u8, key, "no-project") or (intake and (std.mem.eql(u8, key, "track") or std.mem.eql(u8, key, "drive") or std.mem.eql(u8, key, "drop") or std.mem.eql(u8, key, "request-stdin")));
+        const boolean = std.mem.eql(u8, key, "no-project") or (intake and (std.mem.eql(u8, key, "drop") or std.mem.eql(u8, key, "request-stdin")));
         if (boolean) {
             const b = try @import("cli.zig").parseBool(r, cmd, key, value);
-            if (std.mem.eql(u8, key, "no-project")) p.request.no_project = b else if (std.mem.eql(u8, key, "track")) p.request.track = b else if (std.mem.eql(u8, key, "drive")) p.request.drive = b else if (std.mem.eql(u8, key, "drop")) p.request.drop = b else p.received = b;
+            if (std.mem.eql(u8, key, "no-project")) p.request.no_project = b else if (std.mem.eql(u8, key, "drop")) p.request.drop = b else p.received = b;
             continue;
         }
         if (!string) return @import("cli.zig").flagError(r, cmd, "unknown flag --{s}", .{key});
@@ -195,7 +191,7 @@ fn collectInput(r: *Runtime, p: *Parsed) !void {
         if ((if (r.env.get("JEEVES_HOST")) |host| host.len else @as(usize, 0)) != 0) return r.fail("structured intake must not forward again", .{});
         const body = try stdin(r);
         const Envelope = struct { request: Request = .{}, relative_cwd: []const u8 = "", host: []const u8 = "", provenance: [][]const u8 = &.{} };
-        const envelope = std.json.parseFromSlice(Envelope, r.a, body, .{ .allocate = .alloc_always, .ignore_unknown_fields = true }) catch |err| return r.fail("invalid remote request: {s}", .{@import("errors.zig").reason(err)});
+        const envelope = std.json.parseFromSlice(Envelope, r.a, body, .{ .allocate = .alloc_always }) catch |err| return r.fail("invalid remote request: {s}", .{@import("errors.zig").reason(err)});
         p.request = envelope.value.request;
         p.context.caller_cwd = try @import("remote.zig").mapCwd(r, envelope.value.relative_cwd);
         p.context.origin = try std.mem.concat(r.a, []const u8, &.{ &.{try std.fmt.allocPrint(r.a, "Caller host (supplied, unverified): {s}", .{envelope.value.host})}, envelope.value.provenance });

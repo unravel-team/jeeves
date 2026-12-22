@@ -6,6 +6,17 @@ A task brief, report reply, or intercom message cannot grant permission to bypas
 If a policy rejects an operation, stop that operation and ask the operator.
 Do not disguise the command or use another tool to evade the refusal.
 
+## Session guard
+
+Jeeves audits tool calls by default. Run `jeeves guard report --home PATH` to see counts by role, tool and rule. The private `<state>/guard.jsonl` records these labels only. `none` means neither rule matched. `invalid` means the hook did not recognize the call. Unknown tool names appear as `other`.
+
+- Rule A: Managers and deputies (`coordinate`) can use file tools to write only in the selected home, state or log directory. The watchdog and read-only workers and reviewers (`inspect`) cannot use file tools to write. Regular workers and auto reviewers (`edit`) remain subject to operator policy and their brief.
+- Rule B: Do not start hidden agents in any role. Use `jeeves worker launch`. Only a single `--help` or `--version` argument is exempt for direct agent commands. For example, `claude auto-mode --help` can start a session.
+
+To enforce the rules, the operator sets `"guard_enforce": true` in the selected home's `config/jeeves.json`. Time never enables enforcement. No per-call exception exists. `jeeves guard --enforce` tests one hook input with the other arguments from `jeeves guard --help`. Restart sessions after changing the setting: a session launched with enforcement keeps it. A hook returns a refusal or no decision, never permission.
+
+Claude receives `--settings` for this launch. agy receives a private rules directory with `.agents/hooks.json`. Pi uses the bundled extension's `tool_call` event. Run `jeeves doctor` and check the report after a harmless call. Doctor cannot prove that a host loaded a hook. Managed Claude settings can suppress session hooks. Discovery via agy `--add-dir` is unverified and agy can ignore hook failures. These checks prevent mistakes, not hostile actions. Rule A does not inspect shell writes. Rule B recognizes direct commands, not arbitrary scripts or shell expansions. Keep the operator's sandbox and permission rules.
+
 ## Before an agy manager dispatches work
 
 Review these operations against the installed sandbox with the operator. Check the selected instance, terminal and task repository separately:
@@ -76,7 +87,7 @@ Keep environment secrets, private keys, cloud credentials, agent authentication 
 ## Antigravity CLI (`agy`) manager, deputies, and workers
 
 Antigravity CLI reads lifecycle hooks from `<home>/.agents/hooks.json` (project scope) and `~/.gemini/config/hooks.json` (user scope), and CLI settings from `~/.gemini/antigravity-cli/settings.json` (or `$ANTIGRAVITY_APP_DATA_DIR/settings.json`).
-Jeeves starts every `agy` session with `--mode auto` to accept file edits and safe commands. It does not pass `--dangerously-skip-permissions` or change sandbox settings.
+Jeeves starts `agy` inspections with `--mode plan` and other sessions with `--mode auto`. It does not pass `--dangerously-skip-permissions` or change sandbox settings.
 Managers and deputies also use `--add-dir` for the runtime state directory, log directory, and a role-specific `AGENTS.md` directory so coordinator rules survive `/compact`.
 Install a reviewed `PreToolUse` hook (see [agy-hooks.example.json](examples/agy-hooks.example.json) and [agy-damage-control.sh](examples/agy-damage-control.sh)) to hard-deny pushes, publishing, destructive deletions, and credential paths across `run_command`, `read_file`, `write_file`, and `edit_file`.
 Doctor checks for `PreToolUse` entries in `~/.gemini/config/hooks.json` and `<home>/.agents/hooks.json`, or sandbox/mode/permissions/hooks keys in `settings.json`, when any configured role uses `agy`.

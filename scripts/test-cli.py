@@ -605,7 +605,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
             pi.chmod(0o700)
             self.config["tools"]["pi"] = str(pi)
             self.config.update(state_dir=short, identity=dict(name="manager", session_id="main"),
-                               agents={"worker": {"program": "pi"}})
+                               agents={"worker": {"program": "pi"}}, guard_enforce=True)
             self.save_config()
             brief = self.root / "brief.md"
             brief.write_text("Inspect only.")
@@ -630,6 +630,8 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
                     self.assertGreater(record["attached_at"], 0)
                     self.assertEqual(dict(id=record["agent_session_id"], path="/synthetic/pi.jsonl",
                                           source="environment"), record["native"])
+                        worker.stdin.write(b'{"tool":"write","params":{"path":"/tmp/project"}}\n')
+                        self.assertTrue(read()["block"])
                     receipt = json.loads(self.run_cli("intercom", "ask", "--to", "pi-review", "--text", "ready?"))
                     wake = read()
                     self.assertTrue(wake["triggerTurn"])
@@ -730,6 +732,11 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         report = json.loads(self.run_cli("doctor", "--json", env=env, code=1))
         self.assertEqual("runtime_error", report["status"])
         self.assertIn("required prerequisites", report["message"])
+        guard = next(c for c in report["checks"] if c["name"] == "Jeeves guard hooks")
+        self.assertIn("audit only", guard["detail"])
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude/settings.json").write_text('{"allowManagedHooksOnly":true}')
+        self.assertIn(b"Claude session hooks restricted", self.run_cli("doctor", env=env, code=1))
         self.assertTrue(any(c["status"] == "missing" and not c["optional"] and c["detail"] for c in report["checks"]))
         first = self.run_cli("doctor", env=env, code=1)
         for name in (*files, ".beads"):
@@ -2305,6 +2312,13 @@ print("preserved")
         self.env["PI_INTERCOM_PARENT"] = "parent"
         self.run_cli("start")
         self.assertEqual("preserved\n", json.loads(self.rex_state.read_text())["payload_output"])
+        args = next(c for c in json.loads(self.rex_state.read_text())["calls"] if c[0] == "new")
+        settings = json.loads(args[args.index("--settings") + 1])
+        command = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        self.assertEqual({}, json.loads(subprocess.check_output(["/bin/sh", "-c", command],
+                         input=b'{"tool_name":"Agent"}', env=self.env)))
+        self.assertIn(b"manager agent B 1", self.run_cli("guard", "report"))
+        self.assertFalse((self.root / ".claude").exists())
 
     def test_start_agy_preserves_payload_and_scrubs_antigravity_env(self):
         self.runtime_fixture()
@@ -2351,6 +2365,15 @@ print("agy-preserved")
         self.env["ANTIGRAVITY_AGENT"] = "1"
         self.run_cli("start")
         self.assertEqual("agy-preserved\n", json.loads(self.rex_state.read_text())["payload_output"])
+        hooks = Path(self.env["EXPECTED_RULES_DIR"]) / ".agents/hooks.json"
+        self.assertEqual(0o600, hooks.stat().st_mode & 0o777)
+        command = json.loads(hooks.read_text())["jeeves-guard"]["PreToolUse"][0]["hooks"][0]["command"]
+        self.config["guard_enforce"] = True
+        self.save_config()
+        decision = subprocess.check_output(["/bin/sh", "-c", command], env=self.env,
+                                           input=b'{"toolCall":{"name":"swarm"}}')
+        self.assertEqual("deny", json.loads(decision)["decision"])
+        self.assertFalse((self.root / ".gemini").exists())
 
     def test_worker_brief_uses_recorded_launch(self):
         self.runtime_fixture()

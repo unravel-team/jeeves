@@ -93,15 +93,8 @@ pub fn appoint(i: Instance, name: []const u8, epics: []const []const u8, project
     try state.atomicJSON(r, try deputy.state("manager.json"), start.Receipt{ .agent_session_id = session, .terminal = (try host.selection(i)).terminal, .phase = "launching", .cwd = i.root, .started_at = r.now(), .note = "Ownership transferred; inspect ledger and terminal before retrying any failed launch." });
     const agents = @import("agents.zig");
     const deputy_agent = i.config.agents.deputy;
-    const is_agy = eql(u8, deputy_agent.program, "agy");
     const deputy_trigger = try std.fmt.allocPrint(r.a, "You are deputy '{s}', owning initiatives {s}. Follow Startup; do not triage inbox or appoint/release/restart managers.", .{ name, try std.mem.join(r.a, ", ", epics) });
-    const deputy_argv = if (is_agy) blk: {
-        const rules_dir = try agents.writeRules(r, try deputy.state("agy/manager"), prompt);
-        var dirs: std.array_list.Managed([]const u8) = .init(r.a);
-        try dirs.appendSlice(&.{ rules_dir, i.base_state });
-        if (i.config.log_dir.len != 0) try dirs.append(i.config.log_dir);
-        break :blk try agents.argvWithDirs(r, i.config, deputy_agent, deputy.config.identity.name, "", "", try std.mem.concat(r.a, u8, &.{ "Jeeves automated session v1: deputy\n", deputy_trigger }), dirs.items);
-    } else try agents.managerArgv(deputy, deputy_agent, deputy.config.identity.name, session, prompt, deputy_trigger);
+    const deputy_argv = try agents.managerArgv(deputy, deputy_agent, deputy.config.identity.name, session, prompt, deputy_trigger);
     const payload = try std.mem.concat(r.a, []const u8, &.{ try process.terminalEnv(r), &.{try std.mem.concat(r.a, u8, &.{ "JEEVES_DEPUTY=", name })}, deputy_argv });
     const created = (try host.mutation(i)).launch(.{ .group = s.session_id, .label = try tab(i, name), .cwd = i.root, .argv = payload }) catch |err| return r.fail("ownership transferred; inspect before retrying: {s}", .{r.diagnostic orelse @import("errors.zig").reason(err)});
     const receipt: start.Receipt = .{ .agent_session_id = session, .terminal = created.location.terminal, .phase = "launched", .session_id = created.location.group, .window_id = created.location.tab, .block_id = created.location.pane, .cwd = i.root, .started_at = r.now(), .note = "Verify deputy and watcher before relying on them." };

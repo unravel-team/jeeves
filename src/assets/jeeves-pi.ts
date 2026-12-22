@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -9,11 +9,30 @@ import { promisify } from 'node:util';
 // A normal Pi session (including an intake interview) owns no Jeeves identity.
 export default function jeeves(pi) {
   const { JEEVES_PI_EXTENSION: path, JEEVES_PI_BIN: bin, JEEVES_PI_HOME: home, JEEVES_PI_ROLE: role } = process.env;
-  if (!path || !bin || !home || !['manager', 'worker'].includes(role)) return;
+  if (!path || !bin || !home || !['manager', 'worker', 'interview'].includes(role)) return;
   if (realpathSync(path) !== realpathSync(fileURLToPath(import.meta.url))) return;
   if (role === 'worker' && process.env.JEEVES_WORKER_PID !== String(process.pid)) return;
   const env = { ...process.env };
   delete env.JEEVES_HOST;
+  if (process.env.JEEVES_PI_GUARD) {
+    const args = JSON.parse(process.env.JEEVES_PI_GUARD);
+    pi.on('tool_call', ({ toolName, input }, ctx) => {
+      const result = spawnSync(bin, args, {
+        env, encoding: 'utf8', timeout: 10000,
+        input: JSON.stringify({ toolName, input, cwd: ctx.cwd }),
+      });
+      if (result.status === 0) {
+        try {
+          const decision = JSON.parse(result.stdout);
+          if (decision.block === true) return { block: true, reason: decision.reason };
+          return;
+        } catch { /* A broken hook cannot approve a call. */ }
+      }
+      if (args.includes('--enforce')) return { block: true, reason: 'Jeeves guard unavailable. Run jeeves doctor.' };
+      console.error('Jeeves guard audit unavailable. Run jeeves doctor.');
+    });
+  }
+  if (role === 'interview') return;
   const prefix = ['--home', home];
   for (const [action, fields] of Object.entries({ list: [], send: ['to', 'text'], ask: ['to', 'text'], reply: ['id', 'text'] })) {
     pi.registerTool({

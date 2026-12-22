@@ -120,6 +120,7 @@ pub fn checks(r: *Runtime, i: ?Instance) ![]const Check {
     const pi_used = if (i) |selected| ag.usesProgram(selected.config, "pi") else true;
     const claude_used = if (i) |selected| ag.usesProgram(selected.config, "claude") else true;
     const agy_used = if (i) |selected| ag.usesProgram(selected.config, "agy") else true;
+    var blocked = false;
     if (pi_used) {
         var worker: Check = .{ .name = "worker safety extension", .optional = true, .fix = fix, .detail = "no recognized Pi damage-control installation found; equivalents need manual review" };
         const roots = [_][]const u8{ agent, if (i) |selected| try r.path(&.{ selected.root, ".pi" }) else agent };
@@ -138,8 +139,13 @@ pub fn checks(r: *Runtime, i: ?Instance) ![]const Check {
             try paths.append(try r.path(&.{ selected.root, ".claude/settings.json" }));
             try paths.append(try r.path(&.{ selected.root, ".claude/settings.local.json" }));
         }
+        try paths.append("/Library/Application Support/ClaudeCode/managed-settings.json");
         for (paths.items) |path| {
             const settings = json(r, path) orelse continue;
+            for ([_][]const u8{ "allowManagedHooksOnly", "disableAllHooks" }) |key| {
+                const value = field(settings, key);
+                if (value == .bool and value.bool) blocked = true;
+            }
             const permissions = field(settings, "permissions");
             var kind: []const u8 = "";
             for ([_][]const u8{ "allow", "ask", "deny" }) |name| for (items(field(permissions, name))) |rule| {
@@ -151,15 +157,32 @@ pub fn checks(r: *Runtime, i: ?Instance) ![]const Check {
                     if (hooks == .object and hooks.object.contains("PreToolUse")) kind = "PreToolUse hook key";
                 }
             }
-            if (kind.len > 0) {
+            if (!manager.ok and kind.len > 0) {
                 manager.ok = true;
                 manager.detail = try std.fmt.allocPrint(r.a, "{s} found: {s}; coverage, trust and enforcement not verified", .{ kind, path });
-                break;
             }
         }
         if (i == null) manager.detail = try std.mem.concat(r.a, u8, &.{ manager.detail, "; no valid selected home: project settings not checked" });
         try result.append(manager);
     }
     if (agy_used) try result.append(try agyCheck(r, home, i));
+    if (i) |selected| {
+        const exe = try std.process.executablePathAlloc(r.io, r.a);
+        const reachable = if (std.Io.Dir.cwd().access(r.io, exe, .{ .execute = true })) true else |_| false;
+        try result.append(.{
+            .name = "Jeeves guard hooks",
+            .optional = true,
+            .ok = reachable and !blocked,
+            .detail = try std.mem.concat(r.a, u8, &.{
+                if (selected.config.guard_enforce) "enforce" else "audit only",
+                if (!reachable) "; guard executable unreachable" else "",
+                if (blocked) "; Claude session hooks restricted by settings" else if (claude_used) "; Claude --settings" else "",
+                if (agy_used) "; agy --add-dir hook discovery unverified" else "",
+                if (pi_used) "; Pi tool_call" else "",
+                "; session loading not verified",
+            }),
+            .fix = "Review operator policy and check jeeves guard report after a session.",
+        });
+    }
     return result.items;
 }

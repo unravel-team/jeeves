@@ -214,15 +214,8 @@ pub fn startLocked(i: Instance, open_app: bool) !Receipt {
     try state.atomicJSON(r, path, intent);
     const agents = @import("agents.zig");
     const manager_agent = i.config.agents.manager;
-    const is_agy = std.mem.eql(u8, manager_agent.program, "agy");
     const startup_trigger = "You are starting as the manager. Follow the Startup section of your manager instructions now.";
-    const agent_argv = if (is_agy) blk: {
-        const rules_dir = try agents.writeRules(r, try i.state("agy/manager"), prompt);
-        var dirs: std.array_list.Managed([]const u8) = .init(r.a);
-        try dirs.appendSlice(&.{ rules_dir, i.config.state_dir });
-        if (i.config.log_dir.len != 0) try dirs.append(i.config.log_dir);
-        break :blk try agents.argvWithDirs(r, i.config, manager_agent, i.config.identity.name, "", "", "Jeeves automated session v1: manager\n" ++ startup_trigger, dirs.items);
-    } else try agents.managerArgv(i, manager_agent, i.config.identity.name, intent.agent_session_id, prompt, startup_trigger);
+    const agent_argv = try agents.managerArgv(i, manager_agent, i.config.identity.name, intent.agent_session_id, prompt, startup_trigger);
     const payload = try std.mem.concat(r.a, []const u8, &.{ try process.terminalEnv(r), agent_argv });
     const created = try (try host.mutation(i)).launch(.{ .group = live.sid, .group_label = i.config.rex.session_label, .label = i.config.rex.manager_tab, .cwd = i.root, .argv = payload });
     intent.phase = "launched";

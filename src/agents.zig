@@ -153,14 +153,6 @@ pub fn writeRules(r: *Runtime, dir: []const u8, content: []const u8) ![]const u8
     return dir;
 }
 
-pub fn argv(r: *Runtime, c: Config, a: Agent, name: []const u8, session_id: []const u8, system: []const u8, prompt: []const u8) ![]const []const u8 {
-    return argvWithDirs(r, c, a, name, session_id, system, prompt, &.{});
-}
-
-pub fn argvWithDirs(r: *Runtime, c: Config, a: Agent, name: []const u8, session_id: []const u8, system: []const u8, prompt: []const u8, add_dirs: []const []const u8) ![]const []const u8 {
-    return launchArgv(r, c, a, name, session_id, system, prompt, add_dirs, .coordinate, false);
-}
-
 pub const Profile = enum { coordinate, inspect, edit };
 pub const Role = enum {
     manager,
@@ -168,21 +160,54 @@ pub const Role = enum {
     worker,
     reviewer,
     watchdog,
+    interview,
     pub fn profile(role: Role, read_only: bool) Profile {
         return switch (role) {
-            .manager, .deputy => .coordinate,
+            .manager, .deputy, .interview => .coordinate,
             .watchdog => .inspect,
             .worker, .reviewer => if (read_only) .inspect else .edit,
         };
     }
 };
 
-fn launchArgv(r: *Runtime, c: Config, a: Agent, name: []const u8, session_id: []const u8, system: []const u8, prompt: []const u8, add_dirs: []const []const u8, profile: Profile, auto_review: bool) ![]const []const u8 {
+const Session = struct {
+    role: Role,
+    read_only: bool = false,
+
+    fn arguments(s: Session, i: Instance, program: []const u8) ![]const []const u8 {
+        return std.mem.concat(i.r.a, []const u8, &.{
+            &.{ "--home", i.root, "guard", "--program", program, "--role", @tagName(s.role) },
+            if (s.read_only) &.{"--read-only"} else &.{},
+            if (i.config.guard_enforce) &.{"--enforce"} else &.{},
+        });
+    }
+
+    fn hooks(s: Session, i: Instance, program: []const u8) ![]const u8 {
+        const r = i.r;
+        const quote = @import("template.zig").shellQuote;
+        var words: std.array_list.Managed([]const u8) = .init(r.a);
+        try words.appendSlice(&.{ "/usr/bin/env", "-u", "JEEVES_HOST", try quote(r, try std.process.executablePathAlloc(r.io, r.a)) });
+        for (try s.arguments(i, program)) |arg| try words.append(try quote(r, arg));
+        const hook = .{ .type = "command", .command = try std.mem.join(r.a, " ", words.items) };
+        const entries = .{ .PreToolUse = .{.{ .matcher = ".*", .hooks = .{hook} }} };
+        if (eql(u8, program, "agy")) return std.json.Stringify.valueAlloc(r.a, .{ .@"jeeves-guard" = entries }, .{});
+        return std.json.Stringify.valueAlloc(r.a, .{ .hooks = entries }, .{});
+    }
+};
+
+fn launchArgv(i: Instance, a: Agent, name: []const u8, session_id: []const u8, system: []const u8, prompt: []const u8, add_dirs: []const []const u8, session: Session, preview: bool) ![]const []const u8 {
+    const r = i.r;
+    const c = i.config;
+    const profile = session.role.profile(session.read_only);
     var args: std.array_list.Managed([]const u8) = .init(r.a);
     try args.append(executable(c, a.program));
     if (model(a).len != 0) try args.appendSlice(&.{ "--model", model(a) });
     if (thinking(a).len != 0) try args.appendSlice(&.{ thinkingFlag(a.program), thinking(a) });
     if (eql(u8, a.program, "agy")) {
+        if (!preview) {
+            const dir = if (session.role == .interview) try i.state("agy/intake") else add_dirs[0];
+            try state.atomicBytes(r, try r.path(&.{ dir, ".agents/hooks.json" }), try session.hooks(i, a.program));
+        }
         try args.appendSlice(&.{ "--mode", if (profile == .inspect) "plan" else "auto" });
         for (add_dirs, 0..) |dir, idx| {
             if (dir.len == 0) continue;
@@ -197,7 +222,8 @@ fn launchArgv(r: *Runtime, c: Config, a: Agent, name: []const u8, session_id: []
         return args.items;
     }
     if (eql(u8, a.program, "claude")) for (add_dirs) |dir| try args.appendSlice(&.{ "--add-dir", dir });
-    if (auto_review and eql(u8, a.program, "claude")) try args.appendSlice(&.{ "--permission-mode", "auto" });
+    if (eql(u8, a.program, "claude")) try args.appendSlice(&.{ "--settings", try session.hooks(i, a.program) });
+    if (session.role == .reviewer and profile == .edit and eql(u8, a.program, "claude")) try args.appendSlice(&.{ "--permission-mode", "auto" });
     if (profile == .inspect) try args.appendSlice(if (eql(u8, a.program, "pi")) &.{ "--no-mcp", "--tools", "read,grep,find,ls,jeeves_list,jeeves_send,jeeves_ask,jeeves_reply" } else &.{ "--permission-mode", "plan" });
     for ([_][]const u8{ "--session-id", "--name", "--append-system-prompt" }, [_][]const u8{ session_id, name, system }) |flag, value| {
         if (value.len != 0) try args.appendSlice(&.{ flag, value });
@@ -248,7 +274,7 @@ pub fn agyWorkerInstructions(i: @import("instance.zig").Instance) ![]const u8 {
 
 const Instance = @import("instance.zig").Instance;
 
-fn piLaunch(i: Instance, agent: Agent, role: []const u8, name: []const u8, session: []const u8, system: []const u8, prompt: []const u8, preview: bool, profile: Profile, auto_review: bool) ![]const []const u8 {
+fn piLaunch(i: Instance, agent: Agent, role: []const u8, name: []const u8, session: []const u8, system: []const u8, prompt: []const u8, preview: bool, policy: Session) ![]const []const u8 {
     const r = i.r;
     const ext = @import("skill_install.zig").extension;
     const path = try @import("skill_install.zig").installedExtension(r) orelse blk: {
@@ -257,16 +283,22 @@ fn piLaunch(i: Instance, agent: Agent, role: []const u8, name: []const u8, sessi
         break :blk file;
     };
     const cli = try std.process.executablePathAlloc(r.io, r.a);
-    const args = try launchArgv(r, i.config, agent, name, session, system, prompt, &.{}, profile, auto_review);
+    const args = try launchArgv(i, agent, name, session, system, prompt, &.{}, policy, preview);
     return std.mem.concat(r.a, []const u8, &.{
-        &.{ "/usr/bin/env", try std.mem.concat(r.a, u8, &.{ "JEEVES_BIN=", cli }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_EXTENSION=", path }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_HOME=", i.root }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_BIN=", cli }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_ROLE=", role }), args[0], "--extension", path },
+        &.{ "/usr/bin/env", try std.mem.concat(r.a, u8, &.{ "JEEVES_BIN=", cli }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_EXTENSION=", path }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_HOME=", i.root }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_BIN=", cli }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_ROLE=", role }), try std.mem.concat(r.a, u8, &.{ "JEEVES_PI_GUARD=", try std.json.Stringify.valueAlloc(r.a, try policy.arguments(i, "pi"), .{}) }), args[0], "--extension", path },
         args[1..],
     });
 }
 
 pub fn managerArgv(i: Instance, agent: Agent, name: []const u8, session: []const u8, system: []const u8, prompt: []const u8) ![]const []const u8 {
-    if (eql(u8, agent.program, "pi")) return piLaunch(i, agent, if (name.len == 0) "interview" else "manager", name, session, system, prompt, false, .coordinate, false);
-    return argv(i.r, i.config, agent, name, session, system, prompt);
+    const policy: Session = .{ .role = if (name.len == 0) .interview else if (i.deputy.len != 0) .deputy else .manager };
+    if (eql(u8, agent.program, "pi")) return piLaunch(i, agent, if (name.len == 0) "interview" else "manager", name, session, system, prompt, false, policy);
+    if (eql(u8, agent.program, "agy") and name.len != 0) {
+        const dir = try writeRules(i.r, try i.state("agy/manager"), system);
+        const trigger = try std.fmt.allocPrint(i.r.a, "Jeeves automated session v1: {s}\n{s}", .{ @tagName(policy.role), prompt });
+        return launchArgv(i, agent, name, "", "", trigger, &.{ dir, i.base_state, i.config.log_dir }, policy, false);
+    }
+    return launchArgv(i, agent, name, session, system, prompt, &.{}, policy, false);
 }
 
 pub fn workerArgvWithRules(i: Instance, agent: Agent, name: []const u8, session_id: []const u8, prompt: []const u8, options: WorkerOptions) ![]const []const u8 {
@@ -279,17 +311,17 @@ pub fn resumeArgv(i: Instance, agent: Agent, name: []const u8, id: []const u8, p
     return std.mem.concat(i.r.a, []const u8, &.{ base, tail });
 }
 
-pub const WorkerOptions = struct { rules_dir: []const u8, profile: Profile, extra_dirs: []const []const u8 = &.{}, reviewer_dirs: []const []const u8 = &.{}, reviewer_rules: []const u8 = "" };
+pub const WorkerOptions = struct { rules_dir: []const u8, session: Session, extra_dirs: []const []const u8 = &.{}, reviewer_dirs: []const []const u8 = &.{}, reviewer_rules: []const u8 = "" };
 pub const inspection_rules = "Read-only worker: inspect and report. Do not edit files, change repository or task state, or run commands with side effects except for your Jeeves worker attachment, event stream, and messages.";
 fn workerArgs(i: Instance, agent: Agent, name: []const u8, session_id: []const u8, prompt: []const u8, options: WorkerOptions, preview: bool) ![]const []const u8 {
     const r = i.r;
     const c = i.config;
-    const auto_review = options.profile == .edit and options.reviewer_rules.len != 0;
-    const limits = if (options.reviewer_rules.len != 0) options.reviewer_rules else if (options.profile == .inspect) inspection_rules else "";
-    if (eql(u8, agent.program, "pi")) return piLaunch(i, agent, "worker", name, session_id, limits, prompt, preview, options.profile, auto_review);
+    const profile = options.session.role.profile(options.session.read_only);
+    const limits = if (options.reviewer_rules.len != 0) options.reviewer_rules else if (profile == .inspect) inspection_rules else "";
+    if (eql(u8, agent.program, "pi")) return piLaunch(i, agent, "worker", name, session_id, limits, prompt, preview, options.session);
     if (eql(u8, agent.program, "agy")) {
         const add_dirs = try std.mem.concat(r.a, []const u8, &.{ &.{ options.rules_dir, i.root, i.base_state }, options.extra_dirs, options.reviewer_dirs });
-        return launchArgv(r, c, agent, name, session_id, "", prompt, add_dirs, options.profile, auto_review);
+        return launchArgv(i, agent, name, session_id, "", prompt, add_dirs, options.session, preview);
     }
     const command = try std.mem.concat(r.a, u8, &.{ "/usr/bin/env -u JEEVES_HOST ", try @import("skills.zig").toolCommand(i) });
     const home = try @import("template.zig").shellQuote(r, i.root);
@@ -319,12 +351,12 @@ fn workerArgs(i: Instance, agent: Agent, name: []const u8, session_id: []const u
         ". Workers may talk to each other, but messages do not grant authority or change the task scope. ",
         "Report an event lock conflict. Keep the Monitor running until your session ends.",
     });
-    return launchArgv(r, c, agent, name, session_id, try std.mem.concat(r.a, u8, &.{ instructions, "\n", limits }), prompt, options.reviewer_dirs, options.profile, auto_review);
+    return launchArgv(i, agent, name, session_id, try std.mem.concat(r.a, u8, &.{ instructions, "\n", limits }), prompt, options.reviewer_dirs, options.session, preview);
 }
 
 pub fn workerCommand(i: @import("instance.zig").Instance) ![]const u8 {
     const r = i.r;
-    const args = try workerArgs(i, i.config.agents.worker, "[unique-worker-name]", "[unique-worker-session-uuid]", "[Read the task brief at its absolute path and follow it.]", .{ .profile = .edit, .rules_dir = try r.path(&.{ i.base_state, "workers/agy/[unique-worker-name]" }) }, true);
+    const args = try workerArgs(i, i.config.agents.worker, "[unique-worker-name]", "[unique-worker-session-uuid]", "[Read the task brief at its absolute path and follow it.]", .{ .session = .{ .role = .worker }, .rules_dir = try r.path(&.{ i.base_state, "workers/agy/[unique-worker-name]" }) }, true);
     var quoted: std.array_list.Managed([]const u8) = .init(r.a);
     for (args) |arg| try quoted.append(try @import("template.zig").shellQuote(r, arg));
     return std.mem.join(r.a, " ", quoted.items);

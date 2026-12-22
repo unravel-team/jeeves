@@ -15,6 +15,9 @@ autostart, *args = sys.argv[1:]
 assert autostart in ("--autostart=true", "--autostart=false")
 assert args[0] == "whoami" or autostart == "--autostart=false", "read-only operations must not start a server"
 s.setdefault("calls", []).append(args)
+if args[0] == "-S":
+    assert args[1] == s.get("endpoint", "unix:///synthetic.sock")
+    args = args[2:]
 sessions = s.setdefault("sessions", {})
 processes = s.setdefault("processes", {})
 
@@ -44,6 +47,7 @@ if command == "whoami":
 elif command == "ls":
     out = dict(sessions=[dict(session_id=id, label=v["label"]) for id, v in sessions.items()])
 elif command == "api":
+    assert args[1] == "call"
     method, params = args[2], json.loads(args[3])
     if method == "server.status":
         out = dict(host_id="local")
@@ -58,14 +62,15 @@ elif command == "api":
                     block.setdefault("host_id", "local")
     elif method == "session.list_blocks":
         out = dict(blocks=s.get("detached", []))
+    elif method in ("com.superlogical.terminal.process", "com.superlogical.terminal.title"):
+        bid = params["block_id"]
+        assert params["session_id"] in sessions and bid
+        if bid in s.get("fail_process", []):
+            path.write_text(json.dumps(s))
+            sys.exit("synthetic process failure")
+        out = dict(title="Shell") if method.endswith(".title") else processes[bid]
     else:
         raise AssertionError(args)
-elif command == "block":
-    assert args[-1] in ("com.superlogical.terminal.process", "com.superlogical.terminal.title")
-    if value("-b") in s.get("fail_process", []):
-        path.write_text(json.dumps(s))
-        sys.exit("synthetic process failure")
-    out = dict(title="Shell") if args[-1].endswith(".title") else processes[value("-b")]
 elif command == "new":
     sid = f"session:{len(sessions) + 1}"
     sessions[sid] = dict(label=args[1], windows=[])

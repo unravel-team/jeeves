@@ -165,6 +165,10 @@ show) echo '[{"id":"job-1","status":"open"}]';;
 esac
 """)
         rex.write_text("""#!/bin/sh
+if [ "$2" = -S ]; then
+  [ "$3" = unix://local ] || exit 1
+  shift 2
+fi
 case "$2" in
 whoami) echo '{"endpoint":"unix://local"}';;
 ls) echo '{"sessions":[{"label":"workspace","session_id":"sid"},{"label":"Jeeves","session_id":"coord"}]}';;
@@ -403,6 +407,10 @@ show) if [ -f "$HOME/shown" ]; then cat "$HOME/shown"; else echo '[{"id":"job-1"
 esac
 """)
         rex.write_text("""#!/bin/sh
+if [ "$2" = -S ]; then
+  [ "$3" = unix://local ] || exit 1
+  shift 2
+fi
 case "$2" in
 whoami) echo '{"endpoint":"unix://local"}';;
 api) echo '{"host_id":"local"}';;

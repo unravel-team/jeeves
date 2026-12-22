@@ -1731,8 +1731,10 @@ class CLI(unittest.TestCase):
         self.assertEqual("Board", tab["blocks"][4]["title"])
         self.assertTrue(all(not b["cwd"] and not b["idle_shell"] for b in tab["blocks"][1:]))
         self.assertIn("synthetic process failure", tab["blocks"][3]["error"])
-        calls = [c for c in json.loads(rex.read_text())["calls"] if c[0] == "block"]
-        self.assertEqual(["shell", "shell", "failed"], [c[c.index("-b")+1] for c in calls])
+        calls = [c for c in json.loads(rex.read_text())["calls"]
+                 if len(c) >= 4 and c[-2].startswith("com.superlogical.terminal.")]
+        self.assertEqual([("process", "shell"), ("title", "shell"), ("process", "failed")],
+                         [(c[-2].split(".")[-1], json.loads(c[-1])["block_id"]) for c in calls])
 
     def test_mixed_manager_probe_targets(self):
         self.runtime_fixture()
@@ -1753,11 +1755,14 @@ class CLI(unittest.TestCase):
             layer["blocks"], wire["calls"] = blocks, []
             self.rex_state.write_text(json.dumps(wire))
             result = json.loads(self.run_cli("status", "--json", code=code))
-            probes = [c for c in json.loads(self.rex_state.read_text())["calls"] if c[0] == "block"]
+            probes = [c for c in json.loads(self.rex_state.read_text())["calls"]
+                      if len(c) >= 4 and c[-2].startswith("com.superlogical.terminal.")]
             if len(blocks) == 2:
                 self.assertEqual("block:1", result["manager"]["block_id"])
-                self.assertEqual([["block", "call", "-s", "session:1", "-b", "block:1",
-                                   "com.superlogical.terminal.process"]], probes)
+                probe, = probes
+                self.assertEqual(["-S", "unix:///synthetic.sock", "api", "call",
+                                  "com.superlogical.terminal.process"], probe[:-1])
+                self.assertEqual({"session_id": "session:1", "block_id": "block:1"}, json.loads(probe[-1]))
             else:
                 self.assertFalse(probes)
                 self.assertIsNone(result.get("manager"))

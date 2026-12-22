@@ -18,7 +18,11 @@ fn value(args: []const []const u8, flag: []const u8) ![]const u8 {
     for (args, 0..) |arg, n| if (std.mem.eql(u8, arg, flag) and n + 1 < args.len) return args[n + 1];
     return error.MissingFakeArgument;
 }
-pub fn run(a: std.mem.Allocator, io: std.Io, root: []const u8, args: []const []const u8) ![]const u8 {
+pub fn run(a: std.mem.Allocator, io: std.Io, root: []const u8, argv: []const []const u8) ![]const u8 {
+    const args = if (argv.len > 4 and std.mem.eql(u8, argv[2], "-S")) pinned: {
+        if (!std.mem.eql(u8, argv[3], "unix:///synthetic.sock")) return error.InvalidRexProtocol;
+        break :pinned try std.mem.concat(a, []const u8, &.{ argv[0..2], argv[4..] });
+    } else argv;
     if (args.len == 2 and std.mem.eql(u8, args[1], "--version")) return "rex synthetic\n";
     if (args.len < 3 or (!std.mem.eql(u8, args[1], "--autostart=false") and !std.mem.eql(u8, args[1], "--autostart=true"))) return error.InvalidRexProtocol;
     const command = args[2];
@@ -27,6 +31,7 @@ pub fn run(a: std.mem.Allocator, io: std.Io, root: []const u8, args: []const []c
     const other_session = std.mem.eql(u8, mode, "moved-tab") or std.mem.eql(u8, mode, "other-session-error");
     var out: []const u8 = undefined;
     const api = std.mem.eql(u8, command, "api");
+    if (api and (args.len != 6 or !std.mem.eql(u8, args[3], "call"))) return error.InvalidRexProtocol;
     const params = if (api) try std.json.parseFromSliceLeaky(struct { session_id: []const u8 = "", block_id: []const u8 = "" }, a, args[5], .{}) else null;
     if (api and std.mem.eql(u8, args[4], "server.status")) return "{\"host_id\":\"local\"}";
     if (api and std.mem.eql(u8, args[4], "session.list_blocks")) return if (std.mem.eql(u8, mode, "detached")) "{\"blocks\":[{\"block_id\":\"block:2\"}]}" else "{\"blocks\":[]}";
@@ -45,11 +50,13 @@ pub fn run(a: std.mem.Allocator, io: std.Io, root: []const u8, args: []const []c
             if (if (other_session) moved else std.mem.eql(u8, w.session_id, sid)) try windows.append(w);
         }
         return std.json.Stringify.valueAlloc(a, .{ .session_id = sid, .label = if (moved) "Other work" else "Jeeves", .windows = windows.items }, .{});
-    } else if (std.mem.eql(u8, command, "block")) {
+    } else if (api and (std.mem.eql(u8, args[4], "com.superlogical.terminal.process") or std.mem.eql(u8, args[4], "com.superlogical.terminal.title"))) {
+        if (params.?.session_id.len == 0 or params.?.block_id.len == 0) return error.InvalidRexProtocol;
+        if (std.mem.eql(u8, args[4], "com.superlogical.terminal.title")) return "{\"title\":\"Shell\"}";
         if (std.mem.eql(u8, mode, "no-foreground")) return "{\"foreground\":null}";
         const pid = if (try read(a, io, root, "rex-foreground-pid")) |text| try std.fmt.parseInt(std.c.pid_t, std.mem.trim(u8, text, " \n"), 10) else std.c.getppid();
         const live_pi = if (std.posix.kill(pid, @fromBackingInt(0))) |_| true else |_| false;
-        const program = if (std.mem.eql(u8, mode, "pi")) (if (live_pi) "pi" else "sh") else if (std.mem.eql(u8, mode, "idle-shell") or std.mem.eql(u8, mode, "split-on-close") or std.mem.eql(u8, args[7], "block:extra")) "sh" else if (std.mem.eql(u8, mode, "other-work")) "make" else if (std.mem.eql(u8, mode, "agy")) "agy" else "claude";
+        const program = if (std.mem.eql(u8, mode, "pi")) (if (live_pi) "pi" else "sh") else if (std.mem.eql(u8, mode, "idle-shell") or std.mem.eql(u8, mode, "split-on-close") or std.mem.eql(u8, params.?.block_id, "block:extra")) "sh" else if (std.mem.eql(u8, mode, "other-work")) "make" else if (std.mem.eql(u8, mode, "agy")) "agy" else "claude";
         return std.json.Stringify.valueAlloc(a, .{ .foreground = .{ .pid = pid, .argv0 = program, .cwd = try std.fs.path.join(a, &.{ root, "home" }) } }, .{});
     } else if (std.mem.eql(u8, command, "new") or (std.mem.eql(u8, command, "window") and args.len > 3 and std.mem.eql(u8, args[3], "new"))) {
         if (std.mem.eql(u8, mode, "fail-before-create")) try fail(io, "synthetic failure before terminal creation\n");

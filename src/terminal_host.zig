@@ -117,7 +117,12 @@ pub const Host = struct {
         return sessions;
     }
     fn api(h: Host, method: Str, params: anytype) !Str {
-        return rex(h.i, Str, false, &.{ "api", "call", method, try std.json.Stringify.valueAlloc(h.i.r.a, params, .{}) });
+        const body = try std.json.Stringify.valueAlloc(h.i.r.a, params, .{});
+        const server = h.owned.server;
+        return rex(h.i, Str, false, if (server.len == 0)
+            &.{ "api", "call", method, body }
+        else
+            &.{ "-S", server, "api", "call", method, body });
     }
     pub fn snapshot(h: Host, group: Str) !Session {
         const WireLayer = struct { blocks: []Pane };
@@ -176,7 +181,7 @@ pub const Host = struct {
     pub fn foreground(h: Host, group: Str, block: Pane) !Snapshot {
         if (block.classify(h) != .terminal) return h.i.r.fail("cannot inspect possible manager: {s} block", .{@tagName(block.classify(h))});
         const pane = block.block_id;
-        const raw = try strict(h.i, std.json.Value, try rex(h.i, Str, false, &.{ "block", "call", "-s", group, "-b", pane, "com.superlogical.terminal.process" }));
+        const raw = try strict(h.i, std.json.Value, try h.api("com.superlogical.terminal.process", .{ .session_id = group, .block_id = pane }));
         if (raw != .object or !raw.object.contains("foreground")) return h.i.r.fail("invalid Rex process response for {s}", .{pane});
         var p = try h.i.r.json(Snapshot, try std.json.Stringify.valueAlloc(h.i.r.a, raw, .{}));
         if (raw.object.get("foreground").? != .null and (p.foreground.pid <= 0 or (p.foreground.argv0.len == 0 and p.foreground.name.len == 0))) return h.i.r.fail("incomplete Rex process response for {s}", .{pane});
@@ -186,7 +191,7 @@ pub const Host = struct {
     pub fn title(h: Host, group: Str, block: Pane) ![]const u8 {
         if (block.classify(h) != .terminal) return h.i.r.fail("cannot inspect possible manager: {s} block", .{@tagName(block.classify(h))});
         const pane = block.block_id;
-        return (try strict(h.i, struct { title: Str }, try rex(h.i, Str, false, &.{ "block", "call", "-s", group, "-b", pane, "com.superlogical.terminal.title" }))).title;
+        return (try strict(h.i, struct { title: Str }, try h.api("com.superlogical.terminal.title", .{ .session_id = group, .block_id = pane }))).title;
     }
     pub fn launch(h: Host, spec: Launch) !Created {
         const prefix: []const []const u8 = if (spec.group.len == 0) &.{ "new", spec.group_label, "-c", spec.cwd, "--window", spec.label, "--keep-open", "--json", "--" } else &.{ "window", "new", "-s", spec.group, spec.label, "-c", spec.cwd, "--focus=false", "--keep-open", "--json", "--" };

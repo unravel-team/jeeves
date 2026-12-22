@@ -76,7 +76,10 @@ and decisions. Use 1 for Reports, 2 for Work, 3 for Local Changes and
 Use `n`/`p` or `j`/`k` to move, Tab to switch panes, `/` to filter,
 `R` to refresh and `?` for keys. Press `q` to go back or close the board.
 In Local Changes, press `o` for a shell or `P` to review a push in a split.
-In Housekeeping, press `x` to review cleanup. Press `y` to confirm.
+Housekeeping lists safe actions first. Press `o` to inspect a workspace in a
+focused shell, or `r` to refresh. Press `x` to review the exact target and
+`y` to proceed. Jeeves forgets a landed jj workspace before moving its
+folder to `~/.Trash`. It moves an already forgotten folder without another forget.
 In Reports, press `M` to read a project or `c` to archive closed-task progress.
 
 Press Enter to open a file. Markdown artifacts use a focused `glow -p`

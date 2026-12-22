@@ -378,7 +378,9 @@ tab. Use `--plain` for terminal output. Press 1–4 to switch views:
 3. Local Changes: review the commits and recent file statistics.
    Press `P` to review a push in a terminal split, or `o` to open a shell
    without pushing. Press `r` to refresh the list.
-4. Housekeeping: press `x` to review the safe action for the selected item.
+4. Housekeeping: safe actions appear first. Press `x` to review the action
+   or see what blocks it. Press `o` to open a focused shell in the selected
+   workspace. Press `r` to refresh.
 
 For push and cleanup, check the full command and target. Press `y` to
 proceed. Any other key cancels. Check the refreshed list after the command.
@@ -1257,14 +1259,31 @@ A missing workspace can have path:null because jj cannot supply its location.
 Configuration references, open Beads, and tab cwd evidence remain visible as retention fields.
 Unknown extras remain separate from known cache names.
 
-Housekeeping runs actual jj status in each existing workspace to detect unsnapshotted edits.
-This can snapshot files and change jj metadata. All other jj inventory reads use --ignore-working-copy.
-Inventory does not perform cleanup. The items array gives each target's id, kind,
-path, status, summary and safe_actions. With separate approval for one target, run
-`jeeves housekeeping act --kind ACTION --target ID --yes`. Use close-tab for an
-idle unprotected tab, kill-session for an empty session or forget-workspace for
-a clean landed jj workspace. Only trash-workspace moves a verified forgotten
-workspace to ~/.Trash. It will not overwrite another entry.
+Housekeeping runs `jj status` in registered workspaces. This can snapshot files
+and change jj metadata. A topic bookmark does not prove that work reached
+`main` or `trunk()`. For a forgotten folder, Jeeves checks the repository
+pointer and reads the last checkout operation. It uses a temporary Git index
+to compare the files with that commit. It also lists empty sibling folders.
+It skips symlinks and never offers unrelated nonempty folders for cleanup.
+Review ignored files before you approve a move.
+
+Inventory does not perform cleanup. Each item includes its status, reason
+and safe_actions. Open Beads, configuration references, Rex tabs and worker
+receipts protect a workspace. Stop a worker before cleaning its workspace.
+An incomplete Rex inventory blocks cleanup. A failed repository check does
+not block unrelated repositories.
+
+With separate approval for one target, run
+`jeeves housekeeping act --kind ACTION --target ID --yes [--json]`.
+Use `close-tab` for an idle unprotected tab or `kill-session` for an empty
+session. For a workspace, use `trash-workspace` with the full path. Add
+`--expect landed` or `--expect forgotten` before `--json` to require the
+status you reviewed. The Rex block always sends this check.
+
+Jeeves forgets a registered landed workspace first. It moves the folder
+to `~/.Trash` without replacing an existing entry. The schema-1 receipt
+includes `target`, `forgot` and `destination`. If the move fails, the folder
+stays in place. Check the registration before retrying.
 A failed read is not evidence that cleanup is safe. The installed skill requires operator approval before any cleanup.
 
 Run `jeeves local-changes` for a Markdown table, --commits for individual rows, or --json for an object with `status` and `repositories`.

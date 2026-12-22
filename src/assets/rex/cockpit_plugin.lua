@@ -40,7 +40,7 @@ local function load(fx)
     warning=inventory.errors[1]
     data.housekeeping={}
     for _,x in ipairs(inventory.items) do
-      if x.status~='busy' and x.status~='protected' and x.status~='retained' then push(data.housekeeping,x) end
+      if x.kind=='workspace' or (x.status~='busy' and x.status~='protected') then push(data.housekeeping,x) end
     end
   elseif fx.view=='research' then
     local argv = {'artifacts',fx.project}
@@ -119,6 +119,10 @@ local function execute(ctx,host,fx)
   if fx.type=='act' then
     local r=api.run(fx.argv)
     assert(r.action==fx.action and r.target==fx.target,'Unexpected action receipt')
+    if fx.action=='trash-workspace' then
+      assert(type(r.destination)=='string' and r.destination:sub(1,1)=='/' and
+        r.forgot==fx.forget,'Unexpected Trash receipt')
+    end
     return {}
   end
   if fx.type=='jump' then return jump(ctx,host,fx.worker) end

@@ -351,10 +351,28 @@ for _,v in ipairs({'2','3','4'}) do
   local close=key('q'); assert(close.type=='close'); result(close,{})
 end
 
-local row={kind='workspace',status='landed',path=path,id=path,summary='one',safe_actions={}}
+local row={kind='workspace',status='dirty',path=path,id=path,summary='one',repository='/tmp/demo.root',
+  open_beads=2,reason='uncommitted edits',safe_actions={}}
 result(key('4'),{housekeeping={row}})
-key('x'); assert(grid(100):find('No safe action') and not key('y'))
-for _,action in ipairs({'close-tab','kill-session','forget-workspace','trash-workspace'}) do
+local details=grid(160)
+assert(details:find('[workspace · dirty]',1,true) and details:find('Open Beads: 2') and details:find('/tmp/demo.root',1,true))
+key('x'); assert(grid(100):find('Cannot trash: uncommitted edits — press o',1,true) and not key('y'))
+local shell=key('o'); assert(shell.type=='terminal' and shell.target==path and not shell.argv)
+result(shell,{})
+for _,status in ipairs({'landed','forgotten'}) do
+  row.status,row.reason,row.open_beads=status,'',0
+  row.safe_actions={'trash-workspace'}
+  result(key('r'),{housekeeping={row}})
+  local name=path:match('[^/]+$')
+  local question=status=='landed' and 'Forget '..name..' and move to Trash?' or 'Move forgotten '..name..' to Trash?'
+  key('x'); assert(grid(160):find(question..' [y/N]',1,true))
+  local fx=key('y')
+  assert(fx.argv[6]==path and fx.argv[9]==status and fx.argv[10]=='--json')
+  result(result(fx,{}),{housekeeping={}})
+  assert(grid(120):find('Moved '..name..' to Trash',1,true))
+end
+for _,action in ipairs({'close-tab','kill-session'}) do
+  row.kind=action=='close-tab' and 'tab' or 'session'
   row.safe_actions={action}
   result(key('R'),{housekeeping={row}})
   key('x'); assert(grid(160):find(action,1,true)); key('q'); assert(not key('y'))

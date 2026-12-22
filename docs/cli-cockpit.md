@@ -122,8 +122,18 @@ On success, Rex closes the split. On failure, the split shows the exit
 status and opens your login shell there. Exit the shell to close the split.
 Press `r` to refresh Local Changes.
 
-In Housekeeping, press `x` to review cleanup. Check the target and press
-`y` to confirm. The CLI rechecks the target and the board reloads the list.
+Housekeeping lists safe actions first. Select an idle tab, an empty session
+or a workspace. The details show what Jeeves can do or why it will not act.
+Press `o` to open a focused shell in the workspace. This also works for
+workspaces with edits or active workers. Press `r` to refresh.
+
+Press `x` to review the action and full target. Press `y` to proceed or
+any other key to cancel. For a landed workspace, Jeeves runs
+`jj workspace forget` before moving the folder to `~/.Trash`. For a forgotten
+folder, it only moves the folder. The CLI checks the registration again.
+If the status changed, refresh and review the new action. After cleanup the
+board reloads. To recover files, look in Trash. Restoring the folder does
+not restore its jj registration.
 Only use a session where you trust all connected clients.
 
 The board reads schema 1 of `overview`, `local-changes`, its diff,

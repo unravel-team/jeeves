@@ -116,7 +116,12 @@ rex = {
     if argv[3]=='diff' then
       assert(argv[4]=='/tmp/demo path'); key='diff'
     elseif argv[3]=='act' then
-      assert(#argv==10 and table.concat(argv,' ',2,8)=='housekeeping act --kind close-tab --target tab:1 --yes')
+      if argv[5]=='trash-workspace' then
+        assert(#argv==13 and argv[7]=='/tmp/demo path' and table.concat(argv,' ',8,11)=='--yes --expect landed --json')
+        responses.act={action='trash-workspace',target=argv[7],forgot=true,destination='/tmp/.Trash/demo path'}
+      else
+        assert(#argv==11 and table.concat(argv,' ',2,9)=='housekeeping act --kind close-tab --target tab:1 --yes --json')
+      end
       key='act'; responses.housekeeping.items={}
     end
     return {ok=true,code=0,stdout=key..'\n'}
@@ -302,6 +307,15 @@ responses['local-changes'].repositories={}
 keys('r'); assert(draw():find('No local%-only commits'))
 keys('4','x'); assert(draw():find('close%-tab') and draw():find('tab:1'))
 keys('y'); assert(draw():find('Done: close tab') and draw():find('No cleanup candidates'))
+local workspace={id='/tmp/demo path',path='/tmp/demo path',kind='workspace',summary='demo',
+  status='dirty',safe_actions={},reason='uncommitted edits'}
+responses.housekeeping.items={workspace}
+keys('r','x'); assert(draw():find('Cannot trash: uncommitted edits'))
+focus,split='one',nil
+keys('o'); assert(not terminal())
+workspace.status,workspace.safe_actions,workspace.reason='landed',{'trash-workspace'},''
+keys('r','x'); assert(draw():find('Forget demo path and move to Trash?',1,true))
+keys('y'); assert(draw():find('Moved demo path to Trash') and draw():find('No cleanup candidates'))
 dispatch('work','status')
 definition.draw(self,frame)
 local function selected() return definition.methods.summary.run(self,{}).selected_id end

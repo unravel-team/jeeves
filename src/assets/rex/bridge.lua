@@ -47,6 +47,12 @@ return function(rex,home,exe)
     local result = rex.exec(cmd,{timeout=timeout,stdin=stdin})
     local command = 'Jeeves '..argv[1]
     if result and result.timed_out then error(command..' timed out after '..timeout..'s',0) end
+    if result and result.code==1 and argv[1]=='housekeeping' and argv[2]=='act' then
+      local ok,failure=pcall(rex.json.decode,result.stdout)
+      if ok and failure and failure.status=='runtime_error' and type(failure.message)=='string' then
+        error(failure.message,0)
+      end
+    end
     if result and result.code==1 and argv[1]=='report' then
       local ok,failure = pcall(rex.json.decode,result.stdout)
       if ok and failure and failure.status=='runtime_error' and failure.message:match('^stale:') then error('stale',0) end
@@ -131,7 +137,7 @@ return function(rex,home,exe)
     return 'Opened '..path:match('[^/]+$')..((ext=='html' or ext=='htm') and ' in browser' or ' in default app')
   end
   function api.terminal(ctx,path,argv)
-    assert(path:sub(1,1)=='/' and not path:find('%c'),'Invalid repository path')
+    assert(path:sub(1,1)=='/' and not path:find('%c'),'Invalid terminal directory')
     local options={cwd=path,exit={on_completion=true,quick_exit_threshold_ms=0}}
     if argv then
       options.command={'/bin/sh','-c',[[

@@ -71,7 +71,10 @@ local function title(m,x)
   end
   if x.document then return x.document..'.md' end
   if x.repo then return basename(x)..'  '..x.vcs..' +'..x.ahead_count..'  '..(x.commits[1] and x.commits[1].subject or x.error) end
-  if x.safe_actions then return words(x.status)..' '..words(x.kind)..'  '..x.summary end
+  if x.safe_actions then
+    local label=x.kind=='workspace' and basename(x) or x.summary
+    return '['..x.kind..' · '..words(x.status)..'] '..label
+  end
   if x.attention then
     local agent=x.worker and x.worker.name..' ('..x.worker.agent..')  ' or ''
     return x.attention:gsub('_',' ')..'  '..agent..x.title
@@ -329,7 +332,7 @@ local function complete(m,e)
   if op=='act' then
     m.mode='list'
     if e.ok then
-      m.notice='Done: '..words(m.confirm.action)..'.'
+      m.notice=m.confirm.done or 'Done: '..words(m.confirm.action)..'.'
     else m.notice=e.reason or 'Outcome unknown. Check before retrying.' end
     m.confirm=nil
     m.saved={notice=m.notice,pos=m.pos}
@@ -511,7 +514,7 @@ local function modal(m,k,text)
 end
 local review_action={
   read='Mark all progress and decisions read', ['close-tab']='Close this tab', ['kill-session']='End this session',
-  ['forget-workspace']='Forget this workspace', ['trash-workspace']='Move this workspace to the trash',
+  ['trash-workspace']='Move forgotten folder to ~/.Trash',
 }
 local function can_push(x)
   return x and x.repo and x.remote and x.diff and (x.vcs=='jj' or x.vcs=='git')
@@ -519,7 +522,16 @@ end
 local function cleanup(x)
   if not x or not x.safe_actions or #x.safe_actions~=1 then return end
   local action=x.safe_actions[1]
-  if find({'close-tab','kill-session','forget-workspace','trash-workspace'},action) then return action end
+  if find({'close-tab','kill-session','trash-workspace'},action) then return action end
+end
+local function cleanup_label(x,action)
+  if action=='trash-workspace' and x.status=='landed' then return 'Forget jj workspace and move folder to ~/.Trash' end
+  return review_action[action]
+end
+local function blocked(x)
+  if not x.reason or x.reason=='' then return 'No safe action.' end
+  if x.kind=='workspace' then return 'Cannot trash: '..x.reason..(x.path~='' and ' — press o to open shell' or '') end
+  return 'Cannot close: '..x.reason
 end
 local function confirm(m,x)
   if m.stale or not x then m.notice='Refresh and select a row first.'; return end
@@ -530,8 +542,18 @@ local function confirm(m,x)
     fx.argv=x.vcs=='jj' and {'jj','git','push'} or {'git','push'}
   else
     fx.target,fx.action=x.id,cleanup(x)
-    if not fx.action then m.notice='No safe action.'; return end
+    if not fx.action then m.notice=blocked(x); return end
     fx.argv={'housekeeping','act','--kind',fx.action,'--target',x.id,'--yes'}
+    if fx.action=='trash-workspace' then
+      local name=basename(x)
+      if not name or x.path~=x.id or (x.status~='landed' and x.status~='forgotten') then m.notice='Refresh first.'; return end
+      fx.forget=x.status=='landed'
+      fx.question=fx.forget and 'Forget '..name..' and move to Trash?' or 'Move forgotten '..name..' to Trash?'
+      fx.done='Moved '..name..' to Trash'
+      table.insert(fx.argv,'--expect')
+      table.insert(fx.argv,x.status)
+    else fx.question=review_action[fx.action]..': '..x.summary..'?' end
+    table.insert(fx.argv,'--json')
   end
   if fx.target=='' or fx.target:find('%c') or clean(fx.target)~=fx.target then m.notice='Cannot display target safely.'; return end
   m.mode,m.confirm,m.visible='confirm',fx,false
@@ -564,8 +586,9 @@ function M.reduce(m,e)
   if m.pending then return end
   if k == 's' or k == 'y' then return end
   m.notice = ''
-  if k == 'R' or (m.view=='local-changes' and k=='r') then return refresh(m)
-  elseif m.view=='local-changes' and k=='o' and x and not m.stale then
+  if k == 'R' or ((m.view=='local-changes' or m.view=='housekeeping') and k=='r') then return refresh(m)
+  elseif k=='o' and x and not m.stale and (m.view=='local-changes' or
+      (m.view=='housekeeping' and x.kind=='workspace' and x.status~='missing' and x.path~='')) then
     return issue(m,{type='terminal',target=x.path})
   elseif k=='a' and m.view=='projects' then
     m.show_all=not m.show_all
@@ -755,10 +778,17 @@ local function detail(m,x)
     return table.concat(rows,'\n')
   end
   if x.safe_actions then
-    local rows={'# '..x.summary,words(x.kind)..' / '..words(x.status)}
-    if x.path~='' then rows[#rows+1]=x.path end
+    local rows={'# '..x.summary,words(x.kind)..' · '..words(x.status)}
+    if x.kind=='workspace' then
+      rows[#rows+1]='Repo: '..(x.repository or '')
+      rows[#rows+1]='Open Beads: '..(x.open_beads or 0)
+    elseif x.kind=='tab' then
+      rows[#rows+1]='Session: '..(x.session or '')
+      rows[#rows+1]='Foreground: '..(x.program or '')
+    end
+    if x.path~='' then rows[#rows+1]='Path: '..x.path end
     local action=cleanup(x)
-    rows[#rows+1]=action and '\nPress x to review: '..review_action[action] or 'No safe action'
+    rows[#rows+1]=action and '\nx  '..cleanup_label(x,action) or blocked(x)
     return table.concat(rows,'\n')
   end
   if x.kind then return body(x) end
@@ -804,7 +834,9 @@ local function help(m)
       if x.repo then
         if can_push(x) then add('P push in split | y confirm | any other key cancels') end
         add('o open shell | r refresh')
-      elseif cleanup(x) then add('x review cleanup | y confirm | any other key cancels')
+      elseif x.safe_actions then
+        if x.kind=='workspace' then add('o open shell in workspace') end
+        add('x review cleanup | y confirm | any other key cancels')
       elseif x.groups and #workers(m,x)>0 then add('w select worker | J focus local worker | o worker evidence')
       elseif x.kind and not x.safe_actions then
         if x.section=='unread' then add('m mark this entry read immediately') end
@@ -812,6 +844,7 @@ local function help(m)
         add('Others can see and submit drafts. Never type secrets.')
       end
     end
+    if m.view=='housekeeping' then add('r refresh inventory') end
     if m.view=='tasks' then add('t cycle task group') end
     if m.view=='projects' then add('a toggle all projects') end
     if m.view=='projects' or m.view=='reports' or m.view=='decisions' then
@@ -876,7 +909,8 @@ local function footer(m,width,progress)
   if m.view=='projects' then actions=(x and 'Enter files  M read  ' or '')..'c closed  '..(m.show_all and 'a unread' or 'a all')
   elseif m.view=='tasks' then actions=(x and x.worker and 'J jump  o evidence  ' or '')..'t group'
   elseif m.view=='local-changes' then actions=(can_push(x) and 'P push  ' or '')..(x and 'o shell  ' or '')..'r refresh'
-  elseif cleanup(x) then actions='x cleanup'
+  elseif m.view=='housekeeping' then
+    actions=(cleanup(x) and 'x cleanup  ' or '')..(x and x.kind=='workspace' and x.status~='missing' and 'o shell  ' or '')..'r refresh'
   elseif x and x.document then actions='Enter entries'
   elseif x and x.source then actions='Enter open  B folder'
   elseif x and x.groups and #workers(m,x)>0 then actions='w worker  J jump'
@@ -897,7 +931,7 @@ local function footer(m,width,progress)
   if m.view=='reports' or m.view=='decisions' then offer('M project  c closed') end
   if x then offer(m.reader and 'Tab list' or 'Tab detail') end
   offer('/ find')
-  if m.view~='local-changes' then offer('R refresh') end
+  if m.view~='local-changes' and m.view~='housekeeping' then offer('R refresh') end
   return row..string.rep(' ',math.max(0,width-#row-#tail))..tail,'footer'
 end
 local function viewport(top,pos,total,page)
@@ -942,7 +976,7 @@ function M.rows(m,width,height)
   add(header(m,width,measure),'heading')
   if m.mode=='confirm' then
     local terminal=m.confirm.type=='terminal'
-    add(terminal and 'Push in terminal split? [y/N]' or review_action[m.confirm.action]..'?','heading')
+    add(terminal and 'Push in terminal split? [y/N]' or m.confirm.question and m.confirm.question..' [y/N]' or review_action[m.confirm.action]..'?','heading')
     local argv={}
     for i,arg in ipairs(m.confirm.argv) do
       argv[i]=arg:find('[^%w_./:-]') and "'"..arg:gsub("'","'\\''").."'" or arg

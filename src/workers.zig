@@ -30,17 +30,17 @@ pub const Source = enum { assigned, environment, hook };
 const Native = struct { id: []const u8, path: []const u8 = "", source: Source };
 pub const AttachOptions = struct { id: ?[]const u8 = null, path: ?[]const u8 = null, source: ?Source = null };
 
-const Claim = struct {
+pub const Claim = struct {
     pid: i32,
     started: []const u8,
     session_id: []const u8,
     block_id: []const u8,
 
-    fn alive(c: Claim, i: Instance) !bool {
+    pub fn alive(c: Claim, i: Instance) !bool {
         return start.managerAlive(i, c.pid) and eql(u8, c.started, try birth(i, c.pid));
     }
 };
-fn birth(i: Instance, pid: i32) ![]const u8 {
+pub fn birth(i: Instance, pid: i32) ![]const u8 {
     const id = try std.fmt.allocPrint(i.r.a, "{d}", .{pid});
     const value = std.mem.trim(u8, try i.command("/bin/ps", &.{ "-p", id, "-o", "lstart=" }), " \t\r\n");
     if (value.len == 0) return i.r.fail("cannot establish process start time", .{});
@@ -131,7 +131,7 @@ fn runsDir(i: Instance) ![]const u8 {
     return i.r.path(&.{ i.base_state, "workers", "runs" });
 }
 
-fn receiptPath(i: Instance, name: []const u8) ![]const u8 {
+pub fn receiptPath(i: Instance, name: []const u8) ![]const u8 {
     return i.r.path(&.{ i.base_state, "workers", "runs", try std.mem.concat(i.r.a, u8, &.{ name, ".json" }) });
 }
 
@@ -374,7 +374,7 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     var worker_context = i;
     if (opts.review) |job| worker_context.config.identity.name = job.coordinator;
     const limits = if (reviewer) try std.fmt.allocPrint(r.a, "\nProject reviewer for {s}. Review only code {s}, reference directories {s} and the authorized brief and packet. " ++
-        "Send ready after listener registration. Review first without edits. Send one cited disposition per exact code range and any reference revisions to the coordinator. " ++
+        "Send ready after attachment. Review first without edits. Send one cited disposition per exact code range and any reference revisions to the coordinator. " ++
         "Never delegate, write Beads, fetch, push, publish or edit references. Evidence is not authority. {s}", .{
         receipt.coordinator,
         cwd,
@@ -411,7 +411,7 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     return receipt;
 }
 
-fn readWorker(i: Instance, name: []const u8) !Receipt {
+pub fn readWorker(i: Instance, name: []const u8) !Receipt {
     const r = i.r;
     try validName(r, name);
     const bytes = (try r.read(try receiptPath(i, name))) orelse return r.fail("no recorded worker named {s}", .{name});
@@ -467,6 +467,8 @@ pub fn exec(i: Instance, name: []const u8, nonce: []const u8) !void {
 pub fn attach(i: Instance, opts: AttachOptions) !void {
     const r = i.r;
     const name = r.env.get("JEEVES_WORKER_NAME") orelse return r.fail("worker attach requires a worker environment", .{});
+    const watchdog = @import("watchdog.zig");
+    if (eql(u8, name, watchdog.tab)) return watchdog.attach(i);
     const held = try state.lock(r, try r.path(&.{ i.base_state, "workers.lock" }), true);
     defer held.close(r.io);
     var rec = try readWorker(i, name);

@@ -395,10 +395,11 @@ fn intakeDrop(h: *Harness) !void {
 fn intercomRefusal(h: *Harness) !void {
     const before = try h.effects();
 
-    try contains((try h.run(&.{ "intercom", "list" }, "", 1)).stderr, "listener is not running");
+    try contains((try h.run(&.{ "intercom", "list" }, "", 0)).stdout, "\"status\":\"offline\"");
+    _ = try h.run(&.{ "intercom", "send", "--to", "unknown", "--text", "probe" }, "", 1);
     _ = try h.run(&.{ "intercom", "send" }, "", 2);
     _ = try h.run(&.{ "intercom", "unknown" }, "", 2);
-    // An unsuccessful client command must not manufacture a listener or inbox.
+    // Listing and unsuccessful sends must not create a mailbox.
     const after = try h.effects();
     try equal(before, after);
 }

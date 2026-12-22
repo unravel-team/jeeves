@@ -74,7 +74,7 @@ pub fn retire(i: Instance, receipt: start.Receipt, birth: []const u8, comptime o
         try std.posix.kill(receipt.pid, .TERM);
         while (start.managerAlive(i, receipt.pid)) try pause(i, deadline, "old manager did not exit; " ++ outcome);
     }
-    const job_locks = [_][]const u8{ "watch.lock", "events.lock", "intercom/listen.lock" };
+    const job_locks = [_][]const u8{ "watch.lock", "events.lock" };
     var locks: [job_locks.len]std.Io.File = undefined;
     var acquired: usize = 0;
     defer for (locks[0..acquired]) |f| f.close(r.io);

@@ -4,8 +4,7 @@
 """Public process and storage contracts on synthetic homes."""
 import fcntl
 import hashlib
-import socket
-import signal
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import shutil
 import json
@@ -435,120 +434,100 @@ class CLI(unittest.TestCase):
                 for name in expected:
                     self.assertTrue(report["sections"][name], f"fixture did not exercise {name} item records")
 
-    def test_native_intercom_routes_live_sessions(self):
-        with tempfile.TemporaryDirectory(prefix='jv-', dir='/tmp') as scratch:
-            state = Path(scratch) / 'state'
-            channel = state / 'intercom'
-            channel.mkdir(parents=True, mode=0o700)
-            self.config.update(state_dir=str(state), identity=dict(name='manager', session_id='main'))
-            self.save_config()
-            # A dead broker leaves a socket inode, not a lock owner.
-            with socket.socket(socket.AF_UNIX) as stale:
-                stale.bind(str(channel / 'broker.sock'))
-            manager = dict(self.env, PATH=str(self.root / 'tools'))
-            deputy = dict(manager, JEEVES_DEPUTY='alpha')
-            def worker(name):
-                return dict(manager, JEEVES_WORKER_NAME=name, JEEVES_WORKER_SESSION_ID=name,
-                            JEEVES_WORKER_PID=str(os.getpid()))
-            a, b = worker('worker-a'), worker('worker-b')
-            listeners = []
-            def command(env, *args, **kw):
-                row = json.loads(self.run_cli('intercom', *args, env=env, **kw))
-                self.assertGreater(row['command_started_at'], 0)
-                self.assertGreaterEqual(row['command_finished_at'], row['command_started_at'])
-                if row.get('ok'):
-                    self.assertGreaterEqual(row['elapsed_ms'], row['dispatch_elapsed_ms'])
-                    self.assertGreaterEqual(row['dispatch_finished_at'], row['dispatch_started_at'])
-                return row
-            def event(proc):
-                self.assertTrue(select.select([proc.stdout], [], [], 8)[0], 'listener did not emit an event')
-                line = proc.stdout.readline()
-                self.assertTrue(line, proc.stderr.read() if proc.poll() is not None else 'listener closed')
-                return json.loads(line)
-            try:
-                for env in (manager, deputy, a, b):
-                    proc = subprocess.Popen([BINARY, 'intercom', 'listen'], env=env, stdout=subprocess.PIPE,
-                                            stderr=subprocess.PIPE, bufsize=0)
-                    listeners.append(proc)
-                    self.assertEqual('connected', event(proc)['event'])
-                self.assertIn(b'another process holds', subprocess.run([BINARY, 'intercom', 'listen'],
-                              env=a, capture_output=True, timeout=5).stderr)
-                self.assertEqual(0o600, (channel / 'broker.sock').stat().st_mode & 0o777)
-                self.assertEqual(0o600, (channel / 'session.token').stat().st_mode & 0o777)
-                def frame(body):
-                    with socket.socket(socket.AF_UNIX) as client:
-                        client.settimeout(8)
-                        client.connect(str(channel / 'broker.sock'))
-                        client.sendall(json.dumps(body).encode() + b'\n')
-                        with client.makefile('rb') as response:
-                            return json.loads(response.readline())
-                self.assertEqual('UnsupportedVersion', frame(dict(v=2, op='list'))['error'])
-                self.assertEqual('ListenerNotRegistered', frame(dict(v=1, op='list', token='main'))['error'])
-                duplicate = dict(v=1, op='register', name='other', session_id='main', pid=os.getpid(), cwd=scratch, kind='worker')
-                self.assertEqual('IdentityHeld', frame(duplicate)['error'])
-                # Keep the old socket open after the recorded owner exits.
-                with subprocess.Popen(['sleep', '30']) as owner, socket.socket(socket.AF_UNIX) as stale:
-                    registration = dict(duplicate, name='ephemeral', session_id='old-session', pid=owner.pid)
-                    stale.connect(str(channel / 'broker.sock'))
-                    stale.sendall(json.dumps(registration).encode() + b'\n')
-                    with stale.makefile('rb') as response:
-                        self.assertTrue(json.loads(response.readline())['ok'])
-                        owner.terminate()
-                        owner.wait(timeout=5)
-                        self.assertTrue(frame(dict(registration, pid=os.getpid()))['ok'])
-                        self.assertEqual(b'', response.readline())
-                roster = command(manager, 'list', '--json')['sessions']
-                self.assertEqual(['deputy', 'manager', 'worker', 'worker'], sorted(p['kind'] for p in roster))
-                self.assertEqual(['manager'], [p['name'] for p in roster if p['self']])
-                request = command(deputy, 'ask', '--to', 'worker-a', '--text', 'status?')
-                msg = event(listeners[2])
-                self.assertEqual((request['id'], True, 'manager-alpha'), (msg['id'], msg['expects_reply'], msg['from']))
-                self.assertFalse(command(b, 'reply', '--id', request['id'], '--text', 'wrong', code=1)['ok'])
-                command(a, 'reply', '--id', request['id'], '--text', 'ready')
-                self.assertEqual(request['id'], event(listeners[1])['reply_to'])
-                self.assertEqual('runtime_error', command(a, 'reply', '--id', request['id'], '--text', 'again', '--json', code=1)['status'])
-                command(a, 'send', '--to', 'worker-b', '--no-wake', '--text', '-', input=b'worker message\n')
-                self.assertTrue(event(listeners[3])['no_wake'])
-                command(b, 'send', '--to', 'main', '--text', 'done')
-                self.assertEqual('done', event(listeners[0])['text'])
-                # A project reviewer retains the worker wire identity. Two waking
-                # packets must drain separately without consuming the owner's cursor.
-                for head in ('r2', 'r3'):
-                    packet = 'review atlas task r1..' + head + ' docs=b1'
-                    command(deputy, 'send', '--to', 'worker-b', '--text', packet)
-                    self.assertEqual(packet, event(listeners[3])['text'])
-                    burst = [json.loads(s) for s in self.run_cli('events', '--wait', env=b).splitlines()]
-                    self.assertEqual([packet], [v['text'] for v in burst if v.get('text', '').startswith('review atlas')])
-                    command(b, 'send', '--to', 'manager-alpha', '--text', packet + ' clear')
-                    self.assertEqual(packet + ' clear', event(listeners[1])['text'])
-                records = [json.loads(s) for s in self.run_cli('events', '--wait', env=manager).splitlines()]
-                for row in records:
-                    self.assertGreater(row['enqueued_at'], 0)
-                    self.assertGreaterEqual(row['age_ms'], 0)
-                self.assertEqual(['done'], [v['text'] for v in records if v.get('event') == 'message'])
-                listeners[3].terminate()
-                listeners[3].wait(timeout=5)
-                deadline = time.monotonic() + 5
-                while len(command(manager, 'list')['sessions']) == 4 and time.monotonic() < deadline:
-                    time.sleep(.02)
-                self.assertFalse(command(manager, 'send', '--to', 'worker-b', '--text', 'offline', code=1)['ok'])
-                # A broker crash must not require manual removal of its socket or lock.
-                old_pid = int((channel / 'broker.pid').read_text())
-                os.kill(old_pid, signal.SIGKILL)
-                for proc in listeners[:3]:
-                    self.assertEqual('disconnected', event(proc)['event'])
-                    self.assertEqual('connected', event(proc)['event'])
-                self.assertNotEqual(old_pid, int((channel / 'broker.pid').read_text()))
-                self.assertEqual(3, len(command(manager, 'list')['sessions']))
-            finally:
-                for proc in listeners:
-                    proc.terminate()
-                    proc.wait(timeout=5)
-                    proc.stdout.close()
-                    proc.stderr.close()
-                pidfile = channel / 'broker.pid'
-                if pidfile.exists():
-                    os.kill(int(pidfile.read_text()), signal.SIGTERM)
+    def claim(self, name, session, pid):
+        started = subprocess.check_output(["/bin/ps", "-p", str(pid), "-o", "lstart="], text=True).strip()
+        path = self.state / "workers/runs" / (name + ".json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(name=name, agent_session_id=session, generation=1, claimed_at=time.time(),
+            claim=dict(pid=pid, started=started, session_id="group", block_id="pane"))))
+        return dict(self.env, JEEVES_WORKER_NAME=name, JEEVES_WORKER_SESSION_ID=session, JEEVES_WORKER_PID=str(pid))
+
+    def test_intercom_mailboxes(self):
+        self.config.update(identity=dict(name="manager", session_id="main"))
+        self.save_config()
+        deputy = dict(self.env, JEEVES_DEPUTY="alpha")
+        directory = self.state / "deputies/alpha"
+        directory.mkdir(parents=True)
+        (directory / "manager.json").write_text("{}")
+        a = self.claim("worker-a", "first", os.getpid())
+        b = self.claim("worker-b", "second", os.getpid())
+
+        def command(env, *args, **kw):
+            row = json.loads(self.run_cli("intercom", *args, env=env, **kw))
+            self.assertGreater(row["command_started_at"], 0)
+            self.assertGreaterEqual(row["command_finished_at"], row["command_started_at"])
+            if row.get("ok"):
+                self.assertGreaterEqual(row["elapsed_ms"], row["dispatch_elapsed_ms"])
+                self.assertGreaterEqual(row["dispatch_finished_at"], row["dispatch_started_at"])
+            return row
+
+        def receive(env):
+            event = json.loads(self.run_cli("events", "--wait", env=env))
+            self.assertGreaterEqual(event["age_ms"], 0)
+            return event
+
+        roster = command(self.env, "list", "--json")["sessions"]
+        self.assertEqual(["deputy", "manager", "worker", "worker"], sorted(p["kind"] for p in roster))
+        self.assertEqual(["manager"], [p["name"] for p in roster if p["self"]])
+        request = command(deputy, "ask", "--to", "worker-a", "--text", "status?")
+        self.assertEqual("stored, recipient live", request["delivery"])
+        msg = receive(a)
+        self.assertEqual((request["id"], True, "manager-alpha", "main-deputy-alpha"),
+                         (msg["id"], msg["expects_reply"], msg["from"], msg["from_id"]))
+        reply = ["intercom", "reply", "--id", request["id"], "--text", "ready", "--json"]
+        self.run_cli(*reply, env=b, code=1)
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda _: subprocess.run([BINARY, *reply], env=a, capture_output=True, timeout=5), range(2)))
+        self.assertEqual([0, 1], sorted(p.returncode for p in results))
+        self.assertEqual(request["id"], receive(deputy)["reply_to"])
+        self.assertEqual("runtime_error", json.loads(self.run_cli(*reply, env=a, code=1))["status"])
+        command(a, "send", "--to", "worker-b", "--no-wake", "--text", "-", input=b"worker message\n")
+        self.assertTrue(receive(b)["no_wake"])
+        self.assertEqual("stored", command(b, "send", "--to", "main", "--text", "done")["delivery"])
+        for head in ("r2", "r3"):
+            packet = "review atlas task r1.." + head + " docs=b1"
+            command(deputy, "send", "--to", "worker-b", "--text", packet)
+            self.assertEqual(packet, receive(b)["text"])
+            command(b, "send", "--to", "manager-alpha", "--text", packet + " clear")
+            self.assertEqual(packet + " clear", receive(deputy)["text"])
+        self.assertEqual("done", receive(self.env)["text"])
+        self.assertEqual(b"", self.run_cli("events"))
+        expired = command(a, "ask", "--to", "main", "--text", "old")
+        inbox = self.state / "intercom/inbox.jsonl"
+        rows = [json.loads(line) for line in inbox.read_text().splitlines()]
+        rows[-1]["enqueued_at"] -= 601
+        inbox.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        self.run_cli("intercom", "reply", "--id", expired["id"], "--text", "late", code=1)
+
+    def test_watchdog_mailbox_and_stale_worker_claim(self):
+        self.config.update(identity=dict(name="manager", session_id="main"))
+        self.save_config()
+        (self.state / "watchdog.json").write_text(json.dumps(dict(agent_session_id="watchdog-run")))
+        dog = dict(self.env, JEEVES_WORKER_NAME="Jeeves watchdog", JEEVES_WORKER_SESSION_ID="watchdog-run",
+                   JEEVES_WORKER_PID=str(os.getpid()))
+        self.run_cli("worker", "attach", env=dog)
+        self.run_cli("intercom", "send", "--to", "Jeeves watchdog", "--text", "check")
+        self.assertEqual("check", json.loads(self.run_cli("events", env=dog))["text"])
+        stale = self.claim("review", "first", os.getpid())
+        path = self.state / "workers/runs/review.json"
+        record = json.loads(path.read_text())
+        record["claim"]["started"] = "different process"
+        path.write_text(json.dumps(record))
+        self.run_cli("intercom", "send", "--to", "main", "--text", "stale", env=stale, code=1)
+        receipt = json.loads(self.run_cli("intercom", "send", "--to", "review", "--text", "queued"))
+        self.assertEqual("stored", receipt["delivery"])
+
+    def test_concurrent_intercom_writers(self):
+        self.config.update(identity=dict(name="manager", session_id="main"))
+        self.save_config()
+        def send(n):
+            text = str(n) + "\n" + "x" * 20000
+            receipt = json.loads(self.run_cli("intercom", "send", "--to", "main", "--text", text))
+            return receipt["id"], text
+        with ThreadPoolExecutor(12) as pool:
+            sent = list(pool.map(send, range(48)))
+        records = [json.loads(line) for line in self.run_cli("events").splitlines()]
+        self.assertCountEqual(sent, [(row["id"], row["text"]) for row in records])
 
     @unittest.skipUnless(shutil.which("pi"), "Pi CLI not installed")
     def test_real_pi_loads_managed_and_explicit_extension(self):
@@ -2168,8 +2147,7 @@ print("agy-preserved")
         (worker / "intercom/inbox.jsonl").write_bytes(b'{"worker":1}\n')
         (worker / "events.jsonl").write_bytes(b'{"not-worker-inbox":1}\n')
         (self.state / "events.jsonl").write_bytes(b'{"manager":1}\n')
-        env = dict(self.env, JEEVES_WORKER_NAME="Synthetic Worker", JEEVES_WORKER_SESSION_ID=session,
-                   JEEVES_WORKER_PID=str(owner.pid))
+        env = self.claim("synthetic", session, owner.pid)
         self.assertEqual(b'{"worker":1}\n', self.run_cli("events", env=env))
         self.assertEqual(b"", self.run_cli("events", env=env))
         self.assertFalse((self.state / "events-cursor.json").exists())
@@ -2190,10 +2168,25 @@ print("agy-preserved")
                     break
                 self.assertLess(time.monotonic(), deadline, "worker monitor did not acquire event lock")
                 time.sleep(0.01)
-        owner.terminate()
-        owner.wait(timeout=5)
+        receipt = self.state / "workers/runs/synthetic.json"
+        record = json.loads(receipt.read_text())
+        record["generation"] += 1
+        temp = receipt.with_suffix(".tmp")
+        temp.write_text(json.dumps(record))
+        temp.replace(receipt)
         _, err = monitor.communicate(timeout=5)
         self.assertEqual(0, monitor.returncode, err)
+        self.assertIsNone(owner.poll())
+        with subprocess.Popen([BINARY, "events", "--follow", "--poll", "0.1"], env=env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0) as current:
+            with (worker / "intercom/inbox.jsonl").open("ab") as stream:
+                stream.write(b'{"worker":2}\n')
+            self.assertTrue(select.select([current.stdout], [], [], 5)[0])
+            self.assertEqual(b'{"worker":2}\n', current.stdout.readline())
+            owner.terminate()
+            owner.wait(timeout=5)
+            _, err = current.communicate(timeout=5)
+            self.assertEqual(0, current.returncode, err)
         self.assertEqual(b'{"manager":1}\n', self.run_cli("events"))
 
     def watch(self, n, env=None):

@@ -6,45 +6,186 @@ const Runtime = @import("runtime.zig").Runtime;
 const state = @import("util").files;
 
 const eql = std.mem.eql;
-const wire = @import("intercom_wire.zig");
+const workers = @import("workers.zig");
+const scopes = @import("worker_intercom.zig");
+const start = @import("start.zig");
+const watchdog = @import("watchdog.zig");
+const Str = []const u8;
+const limit = 256 * 1024;
+const inbox = "intercom/inbox.jsonl";
+const Peer = struct {
+    name: Str,
+    id: Str,
+    cwd: Str,
+    kind: Str,
+    pid: i32 = 0,
+    model: Str = "jeeves",
+    status: Str = "offline",
+    attached: bool = false,
+    self: bool = false,
+};
+const Target = struct { peer: Peer, path: Str, claim: ?workers.Claim = null };
 
-pub fn intercom(original: Instance, args: []const []const u8, out: *std.Io.Writer) !void {
-    const r = original.r;
-    if (args.len == 0) return r.usage("usage: jeeves intercom <listen|list|send|ask|reply|broker>", .{});
-    const scope = try @import("worker_intercom.zig").resolve(original);
-    const i = scope.instance;
-    const sub = args[0];
-    if (eql(u8, sub, "list") or eql(u8, sub, "send") or eql(u8, sub, "ask") or eql(u8, sub, "reply")) {
-        return nativeClient(i, sub, args[1..], out);
+fn manager(i: Instance) !?Target {
+    const receipt = try start.readReceipt(i);
+    const heartbeat = try @import("watch.zig").readHeartbeat(i);
+    const main = i.deputy.len == 0;
+    if (!main and receipt == null and heartbeat == null) return null;
+    var pid: i32 = if (receipt) |rec| rec.pid else 0;
+    if (heartbeat) |h| {
+        if (h.enabled and h.pid > 1 and start.alive(h.pid)) pid = h.pid;
     }
-    if (eql(u8, sub, "broker") and args.len == 1) return @import("intercom_broker.zig").run(i);
-    if (!eql(u8, sub, "listen")) return r.usage("usage: jeeves intercom <listen|list|send|ask|reply|broker>", .{});
-    if (args.len != 1) return r.usage("unexpected argument: {s}", .{args[1]});
-    try @import("detection.zig").validateIntercom(i);
-    const listener = try state.lock(r, try i.state("intercom/listen.lock"), false);
-    defer listener.close(r.io);
-    defer if (scope.owner) |owner| {
-        if (!owner.alive()) cleanup(i);
+    return .{ .path = try i.state(inbox), .peer = .{
+        .name = i.config.identity.name,
+        .id = i.config.identity.session_id,
+        .cwd = i.root,
+        .kind = if (main) "manager" else "deputy",
+        .pid = pid,
+    } };
+}
+
+fn worker(i: Instance, name: Str, session: Str, kind: Str, cwd: Str, claim: ?workers.Claim, attached: bool) !Target {
+    const scope = try scopes.workerScope(i, name, session);
+    return .{ .path = try scope.state(inbox), .claim = claim, .peer = .{
+        .name = name,
+        .id = scope.config.identity.session_id,
+        .kind = kind,
+        .cwd = cwd,
+        .pid = if (claim) |c| c.pid else 0,
+        .attached = attached,
+    } };
+}
+
+fn roster(original: Instance) ![]Target {
+    var main = original;
+    main.deputy = "";
+    main.config.state_dir = main.base_state;
+    main.config.identity.name = main.main_name;
+    main.config.identity.session_id = main.main_session_id;
+    const r = main.r;
+    var targets: std.array_list.Managed(Target) = .init(r.a);
+    try targets.append((try manager(main)).?);
+    const path = try main.state("deputies");
+    if (std.Io.Dir.cwd().openDir(r.io, path, .{ .iterate = true })) |dir_| {
+        var dir = dir_;
+        defer dir.close(r.io);
+        var it = dir.iterate();
+        while (try it.next(r.io)) |entry| {
+            if (entry.kind != .directory) continue;
+            const deputy = try @import("instance.zig").deputyScope(main, entry.name);
+            if (try manager(deputy)) |peer| try targets.append(peer);
+        }
+    } else |err| if (err != error.FileNotFound) return err;
+    for (try workers.loadAll(main)) |rec| {
+        if (rec.agent_session_id.len != 0) try targets.append(try worker(main, rec.name, rec.agent_session_id, @tagName(rec.role), rec.cwd, rec.claim, rec.attached_at != null));
+    }
+    if (try r.read(try main.state("watchdog.json"))) |bytes| {
+        const run = try r.json(watchdog.Run, bytes);
+        if (run.agent_session_id) |session| try targets.append(try worker(main, watchdog.tab, session, "watchdog", main.root, run.claim, run.attached_at != null));
+    }
+    return targets.items;
+}
+
+fn live(i: Instance, target: Target) bool {
+    if (target.peer.pid <= 1) return false;
+    const guard = i.r.guardDiagnostic();
+    defer guard.deinit();
+    if (target.claim) |c| return c.alive(i) catch false;
+    return start.managerAlive(i, target.peer.pid);
+}
+
+const Ask = struct { from_id: Str = "", enqueued_at: f64 = 0, expects_reply: bool = false, id: Str = "", reply_to: ?Str = null };
+
+// Scan complete records only. Keep memory bounded even for a long-lived manager.
+fn find(r: *Runtime, path: Str, id: Str, answer: bool) !?Ask {
+    const file = std.Io.Dir.cwd().openFile(r.io, path, .{}) catch |err| switch (err) {
+        error.FileNotFound => return null,
+        else => return err,
     };
-    if (scope.owner != null) {
-        // Watchdogs and workers launched before claims still need a listener.
-        const guard = r.guardDiagnostic();
-        defer guard.deinit();
-        @import("workers.zig").attach(original, .{}) catch {};
+    defer file.close(r.io);
+    const buf = try r.a.alloc(u8, limit);
+    var reader = std.Io.File.Reader.init(file, r.io, buf);
+    while (true) {
+        const line = reader.interface.takeDelimiterInclusive('\n') catch |err| switch (err) {
+            error.EndOfStream => return null,
+            else => return err,
+        };
+        if (std.mem.indexOf(u8, line, id) == null) continue;
+        const row = try std.json.parseFromSliceLeaky(Ask, r.a, line, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+        if (answer) {
+            if (eql(u8, row.reply_to orelse "", id)) return row;
+        } else if (row.expects_reply and eql(u8, row.id, id)) return row;
     }
-    const listen = @import("intercom_listener.zig").listen;
-    if (scope.owner) |owner| try @import("worker_intercom.zig").runUntilExit(owner, r, listen, .{ scope, out }) else try listen(scope, out);
+}
+
+const Result = struct {
+    ok: bool = true,
+    v: u8 = 1,
+    sessions: ?[]Peer = null,
+    delivery: ?Str = null,
+    id: ?Str = null,
+    command_started_at: f64 = 0,
+    command_finished_at: f64 = 0,
+    elapsed_ms: i64 = 0,
+    dispatch_started_at: f64 = 0,
+    dispatch_finished_at: f64 = 0,
+    dispatch_elapsed_ms: i64 = 0,
+};
+
+fn dispatch(i: Instance, targets: []Target, sub: Str, to: ?Str, id: ?Str, message: Str, silent: bool) !Result {
+    const r = i.r;
+    const sender = i.config.identity;
+    if (eql(u8, sub, "list")) {
+        const rows = try r.a.alloc(Peer, targets.len);
+        for (targets, rows) |target, *row| {
+            row.* = target.peer;
+            row.self = eql(u8, row.id, sender.session_id);
+            if (live(i, target)) row.status = "live";
+        }
+        return .{ .sessions = rows };
+    }
+    const ask = if (id) |key| (try find(r, try i.state(inbox), key, false)) orelse return r.fail("unknown inbound ask", .{}) else null;
+    const dest = if (ask) |a| a.from_id else to.?;
+    var matched: ?Target = null;
+    for (targets) |target| {
+        if (eql(u8, target.peer.id, dest) or (ask == null and eql(u8, target.peer.name, dest))) {
+            if (matched != null) return r.fail("ambiguous intercom peer: {s}", .{dest});
+            matched = target;
+        }
+    }
+    const target = matched orelse return r.fail("unknown intercom peer: {s}", .{dest});
+    const online = live(i, target);
+    var random: [16]u8 = undefined;
+    try r.io.randomSecure(&random);
+    const key = try std.fmt.allocPrint(r.a, "{x}", .{&random});
+    const held = try state.lock(r, target.path, true);
+    defer held.close(r.io);
+    if (ask) |a| {
+        if (try find(r, target.path, id.?, true) != null) return r.fail("ask already answered", .{});
+        if (r.now() - a.enqueued_at >= 600) return r.fail("ask expired", .{});
+    }
+    const now = r.now();
+    const event = .{ .v = 1, .event = "message", .enqueued_at = now, .at = try @import("util").rfc3339.formatTime(r, @intFromFloat(now)), .id = key, .from = sender.name, .from_id = sender.session_id, .cwd = if (r.env.get("JEEVES_WORKER_NAME") != null) try std.process.currentPathAlloc(r.io, r.a) else i.root, .reply_to = id, .expects_reply = eql(u8, sub, "ask"), .no_wake = silent, .text = message };
+    const bytes = try std.json.Stringify.valueAlloc(r.a, event, .{ .emit_null_optional_fields = false });
+    if (bytes.len >= limit) return r.fail("message must fit in a 256 KiB JSON line", .{});
+    const line = try std.mem.concat(r.a, u8, &.{ bytes, "\n" });
+    try held.writePositionalAll(r.io, line, try held.length(r.io));
+    return .{ .id = key, .delivery = if (online) "stored, recipient live" else "stored" };
 }
 
 fn readStdinText(r: *Runtime) ![]const u8 {
     var buffer: [4096]u8 = undefined;
     var reader = std.Io.File.Reader.init(.stdin(), r.io, &buffer);
-    const raw = try reader.interface.allocRemaining(r.a, .limited(wire.limit));
+    const raw = try reader.interface.allocRemaining(r.a, .limited(limit));
     return std.mem.trimEnd(u8, raw, " \t\r\n");
 }
 
-fn nativeClient(i: Instance, sub: []const u8, rest: []const []const u8, out: *std.Io.Writer) !void {
-    const r = i.r;
+pub fn intercom(original: Instance, args: []const Str, out: *std.Io.Writer) !void {
+    const r = original.r;
+    const sub = if (args.len == 0) "" else args[0];
+    if (!eql(u8, sub, "list") and !eql(u8, sub, "send") and !eql(u8, sub, "ask") and !eql(u8, sub, "reply"))
+        return r.usage("usage: jeeves intercom <list|send|ask|reply>", .{});
+    const rest = args[1..];
     const command = r.command_timer.?;
     r.report_timing = true;
     var to: ?[]const u8 = null;
@@ -79,55 +220,25 @@ fn nativeClient(i: Instance, sub: []const u8, rest: []const []const u8, out: *st
         }
         if (eql(u8, key, "to")) to = val else if (eql(u8, key, "id")) id = val else text_val = val;
     }
-    var req: wire.Request = .{ .v = 1, .op = .list };
+    var message: Str = "";
     if (!eql(u8, sub, "list")) {
         if (eql(u8, sub, "reply")) {
-            req.op = .reply;
-            req.id = id orelse return r.usage("--id is required", .{});
-        } else {
-            req.op = .send;
-            req.to = to orelse return r.usage("--to is required", .{});
-            req.expectsReply = eql(u8, sub, "ask");
-            req.noWake = no_wake;
-        }
+            if (id == null or id.?.len == 0) return r.usage("--id is required", .{});
+        } else if (to == null or to.?.len == 0) return r.usage("--to is required", .{});
         const raw = text_val orelse "";
-        if (raw.len == 0) return r.usage("--text is required (use - to read stdin)", .{});
-        req.text = if (eql(u8, raw, "-")) try readStdinText(r) else raw;
+        message = if (eql(u8, raw, "-")) try readStdinText(r) else raw;
+        if (message.len == 0) return r.usage("--text is required (use - to read stdin)", .{});
     }
-    req.token = (try r.read(try i.state("intercom/session.token"))) orelse return r.fail("the Jeeves intercom listener is not running; start `jeeves intercom listen` first", .{});
-    const addr = try wire.address(i);
-    const dispatch = @import("runtime.zig").Timer.start(r.io);
-    const stream = addr.connect(r.io) catch return r.fail("the Jeeves intercom listener is not running; start `jeeves intercom listen` first", .{});
-    defer stream.close(r.io);
-    try wire.write(stream, r.io, try wire.json(r.a, req));
-    var rb: [4096]u8 = undefined;
-    var reader = stream.reader(r.io, &rb);
-    const trimmed = try wire.firstLine(&reader.interface, r.a, r.io);
-    const dispatch_ms = dispatch.elapsed(r.io);
-    const dispatch_end = r.now();
-    var parsed = r.json(std.json.Value, trimmed) catch return r.fail("invalid listener response: {s}", .{trimmed[0..@min(200, trimmed.len)]});
-    if (!(parsed == .object and parsed.object.contains("error") and @import("cli.zig").wantsJson(rest))) {
-        if (parsed == .object) {
-            try parsed.object.put(r.a, "command_started_at", .{ .float = command.started_at });
-            try parsed.object.put(r.a, "dispatch_started_at", .{ .float = dispatch.started_at });
-            try parsed.object.put(r.a, "dispatch_finished_at", .{ .float = dispatch_end });
-            try parsed.object.put(r.a, "dispatch_elapsed_ms", .{ .integer = dispatch_ms });
-            try parsed.object.put(r.a, "command_finished_at", .{ .float = r.now() });
-            try parsed.object.put(r.a, "elapsed_ms", .{ .integer = command.elapsed(r.io) });
-            try std.json.Stringify.value(parsed, .{}, out);
-        } else try out.writeAll(trimmed);
-        try out.writeByte('\n');
-        try out.flush();
-    }
-    const ok = parsed == .object and parsed.object.get("ok") != null and parsed.object.get("ok").? == .bool and parsed.object.get("ok").?.bool;
-    if (!ok) {
-        const msg = if (parsed == .object) if (parsed.object.get("error")) |e| if (e == .string) e.string else "intercom request failed" else "intercom request failed" else "intercom request failed";
-        return r.fail("{s}", .{msg});
-    }
-}
-
-fn cleanup(i: Instance) void {
-    const held = state.lock(i.r, i.state("events.lock") catch return, true) catch return;
-    defer held.close(i.r.io);
-    std.Io.Dir.cwd().deleteTree(i.r.io, i.config.state_dir) catch {};
+    const scope = try scopes.resolve(original);
+    try @import("detection.zig").validateIntercom(original);
+    const timer = @import("runtime.zig").Timer.start(r.io);
+    var result = try dispatch(scope.instance, try roster(original), sub, to, id, message, no_wake);
+    result.dispatch_started_at = timer.started_at;
+    result.dispatch_finished_at = r.now();
+    result.dispatch_elapsed_ms = timer.elapsed(r.io);
+    result.command_started_at = command.started_at;
+    result.command_finished_at = r.now();
+    result.elapsed_ms = command.elapsed(r.io);
+    try std.json.Stringify.value(result, .{ .emit_null_optional_fields = false }, out);
+    try out.writeByte('\n');
 }

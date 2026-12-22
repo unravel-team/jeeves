@@ -28,6 +28,7 @@ pub const Instance = struct {
     deputy: []const u8 = "",
     main_actor: []const u8,
     main_name: []const u8,
+    main_session_id: []const u8 = "",
     main_manager_tab: []const u8,
 
     pub fn state(i: Instance, name: []const u8) ![]const u8 {
@@ -127,7 +128,7 @@ pub fn resolve(r: *Runtime, selection_: ?[]const u8) !Instance {
     inline for (.{ "identity", "rex" }) |section| inline for (@typeInfo(@TypeOf(@field(c, section))).@"struct".field_names) |field| {
         if (@field(@field(c, section), field).len == 0) @field(@field(c, section), field) = @field(@field(defaults, section), field);
     };
-    const i: Instance = .{ .r = r, .root = root, .config = c, .base_state = c.state_dir, .main_actor = c.identity.actor, .main_name = c.identity.name, .main_manager_tab = c.rex.manager_tab };
+    const i: Instance = .{ .r = r, .root = root, .config = c, .base_state = c.state_dir, .main_actor = c.identity.actor, .main_name = c.identity.name, .main_session_id = c.identity.session_id, .main_manager_tab = c.rex.manager_tab };
     const deputy = r.env.get("JEEVES_DEPUTY") orelse "";
     return if (deputy.len != 0) deputyScope(i, deputy) else i;
 }

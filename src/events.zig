@@ -15,9 +15,7 @@ pub const Mode = enum { once, follow, wait };
 
 pub fn run(original: Instance, out: *std.Io.Writer, mode: Mode, poll: f64, include_projects: bool) !void {
     const scope = try @import("worker_intercom.zig").resolve(original);
-    if (scope.owner) |owner| {
-        try @import("worker_intercom.zig").runUntilExit(owner, original.r, drain, .{ scope.instance, out, mode, poll, true, false });
-    } else try drain(scope.instance, out, mode, poll, false, include_projects);
+    try drain(scope.instance, out, mode, poll, scope.owner, include_projects);
 }
 
 fn loadCursors(r: *Runtime, checkpoint: []const u8) !std.StringHashMap(CursorEntry) {
@@ -89,7 +87,8 @@ fn deliver(r: *Runtime, out: *std.Io.Writer, mode: Mode, bytes: []const u8) !voi
     try out.writeByte('\n');
 }
 
-fn drain(i: Instance, out: *std.Io.Writer, mode: Mode, poll: f64, worker: bool, include_projects: bool) !void {
+fn drain(i: Instance, out: *std.Io.Writer, mode: Mode, poll: f64, owner: ?@import("worker_intercom.zig").Owner, include_projects: bool) !void {
+    const worker = owner != null;
     const r = i.r;
     const held = try state.lock(r, try i.state("events.lock"), false);
     defer held.close(r.io);
@@ -103,6 +102,7 @@ fn drain(i: Instance, out: *std.Io.Writer, mode: Mode, poll: f64, worker: bool, 
     defer line.deinit();
     var next_deadline_check: f64 = 0;
     while (true) {
+        if (owner) |w| if (!try w.current(i)) return;
         if (!worker and r.now() >= next_deadline_check) {
             next_deadline_check = r.now() + 2;
             var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
@@ -151,6 +151,7 @@ fn drain(i: Instance, out: *std.Io.Writer, mode: Mode, poll: f64, worker: bool, 
             if (advanced) {
                 // Flush output before checkpointing the durable cursor (at-least-once delivery),
                 // batching fsyncs per drained burst instead of per single line.
+                if (owner) |w| if (!try w.current(i)) return;
                 try out.flush();
                 try cursors.put(path, .{ .inode = current_inode, .offset = offset });
                 cursor_dirty = true;
@@ -174,6 +175,13 @@ fn drain(i: Instance, out: *std.Io.Writer, mode: Mode, poll: f64, worker: bool, 
         }
         if (mode == .once) return;
         if (mode == .wait and emitted) return;
-        try std.Io.sleep(r.io, .fromNanoseconds(@intFromFloat(poll * 1e9)), .awake);
+        // Fence long polls promptly even when no mail arrives.
+        var remaining = poll;
+        if (owner) |w| while (remaining > 1) {
+            try std.Io.sleep(r.io, .fromSeconds(1), .awake);
+            if (!try w.current(i)) return;
+            remaining -= 1;
+        };
+        try std.Io.sleep(r.io, .fromNanoseconds(@intFromFloat(remaining * 1e9)), .awake);
     }
 }

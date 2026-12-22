@@ -6,7 +6,7 @@ const state = @import("util").files;
 const host = @import("terminal_host.zig");
 const deputies = @import("deputies.zig");
 const template = @import("template.zig");
-const tab = "Jeeves watchdog";
+pub const tab = "Jeeves watchdog";
 const Category = enum { @"stall-or-drift", @"over-engineering", @"under-specified-major-call" };
 const Alert = struct { revision: []const u8, category: Category };
 pub const Task = struct { assignee: []const u8, coordinator: []const u8, id: []const u8, inbox: []const u8, title: []const u8, already_alerted: []const Alert = &.{} };
@@ -43,7 +43,10 @@ fn delivered(i: Instance, inbox: []const u8, task: []const u8) ![]const Alert {
     }
     return keys.items;
 }
+const workers = @import("workers.zig");
 pub const Run = struct {
+    claim: ?workers.Claim = null,
+    attached_at: ?f64 = null,
     agent: ?@import("agents.zig").Agent = null,
     agent_session_id: ?[]const u8 = null,
     block_id: ?[]const u8 = null,
@@ -55,6 +58,25 @@ pub const Run = struct {
     terminal: ?host.Ownership = null,
     window_id: ?[]const u8 = null,
 };
+// The watchdog runs outside worker exec. Bind its owner to this run only.
+pub fn attach(i: Instance) !void {
+    const r = i.r;
+    const held = try state.lock(r, try i.state("watchdog.lock"), true);
+    defer held.close(r.io);
+    const path = try i.state("watchdog.json");
+    var run = try r.json(Run, try r.readRequired(path));
+    const pid = std.fmt.parseInt(i32, r.env.get("JEEVES_WORKER_PID") orelse "", 10) catch 0;
+    if (pid <= 1 or !std.mem.eql(u8, run.agent_session_id orelse return error.InvalidIdentity, r.env.get("JEEVES_WORKER_SESSION_ID") orelse ""))
+        return r.fail("watchdog identity does not match the current run", .{});
+    if (run.claim) |owner| {
+        if (owner.pid == pid and try owner.alive(i)) return;
+        return r.fail("watchdog already claimed", .{});
+    }
+    run.claim = .{ .pid = pid, .started = try workers.birth(i, pid), .session_id = run.session_id orelse "", .block_id = run.block_id orelse "" };
+    run.attached_at = r.now();
+    try state.atomicJSON(r, path, run);
+}
+
 pub fn dispatch(i: Instance) !Run {
     const r = i.r;
     try deputies.mainOnly(i);

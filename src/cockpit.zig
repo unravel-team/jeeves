@@ -45,7 +45,10 @@ fn dispatch(i: Instance, o: Options, view: Str) !bool {
             _ = try h.api("block.method", .{ .session_id = here.group, .block_id = id, .method = "show", .args = args });
             _ = try h.api("session.focus_block", .{ .session_id = here.group, .block_id = id });
         } else {
-            _ = try h.api("session.new_split", .{ .session_id = here.group, .anchor_id = here.pane, .direction = "horizontal", .side = "after", .focus = true, .layout = .{ .block = .{ .flavor = board, .options = args } } });
+            const response = try h.api("session.new_split", .{ .session_id = here.group, .anchor_id = here.pane, .direction = "horizontal", .side = "after", .focus = true, .layout = .{ .block = .{ .flavor = board, .options = args } } });
+            const split = try i.r.json(struct { block_ids: []Str }, response);
+            if (split.block_ids.len != 1 or split.block_ids[0].len == 0) return false;
+            _ = try h.api("session.focus_block", .{ .session_id = here.group, .block_id = split.block_ids[0] });
         }
         return true;
     }

@@ -31,7 +31,8 @@ The last three fields are booleans. The command determines the view:
 projects/unread → reports, tasks/status → work, local-changes → local-changes,
 housekeeping → housekeeping. If that board already exists in the caller's
 window, the CLI calls block.method with method show and the same object as
-args, then session.focus_block. The plugin replaces the previous filters.
+args. For both new and reused boards, the CLI calls session.focus_block.
+The plugin replaces the previous filters.
 It rejects a switch while you review a reply or review an action.
 
 | Key | View | Commands |
@@ -44,7 +45,55 @@ It rejects a switch while you review a reply or review an action.
 The palette opens these views directly. It does not require a client prompt.
 If Rex has not drawn a frame, the board requests a 100 by 24 grid. A connected client supplies its own dimensions.
 
-Press `p` in Local Changes or `x` in Housekeeping to review the command.
+## Move around the board
+
+The CLI and palette use the same controls. The header shows the current
+row, scope, focus and refresh time. At 90 columns or more, the list and
+detail pane appear side by side. In narrower blocks, only the focused
+pane appears.
+
+| Key | Action |
+| --- | --- |
+| `n`, `j`, Down / `p`, `k`, Up | Next / previous row or detail line |
+| `g` / `G` | First / last |
+| Space, PageDown / `b`, PageUp | Next / previous page |
+| Tab | Switch list and detail |
+| Enter | Open a project, report or file. On other rows, switch panes. |
+| `l`, Right / `h`, Left, Backspace | Enter a project, report or detail / go back |
+| `/` | Filter the list. Enter applies the filter. Esc restores the previous selection. |
+| `R` | Refresh |
+| `?` | Show keys for the current view. Close with `?`, `q` or Esc. |
+| `q` | Back one level. At the root, close only the board. |
+
+In a text field, letters are literal. Esc cancels input. In reply review,
+`q` or Esc asks whether to discard the draft. Press `y` to discard or
+`n` to keep it.
+
+## Read reports and open files
+
+Press `i` for projects. Press `u` for unread entries and decisions.
+In that list, press `f` to choose a project. On a report entry, press
+`m` once to mark just that entry Read. Jeeves checks the file revision,
+updates the index and selects the next entry when available. If the
+revision changed, press `R` and check the selection before trying again.
+Press `r` to reply, Enter to review, `e` to edit or `s` to send.
+Attached clients can see and submit drafts. Never type secrets.
+
+Press `o` on an entry for project files. Open progress.md or decisions.md
+and press `v` to cycle through All, Unread and Read. In Work, `t` cycles
+task groups. Use `w` to select a linked worker and `o` for worker evidence.
+
+On an artifact, Enter or `o` opens a revision-checked copy. Markdown opens
+in a focused split with `glow -p`, or `less -R` if Glow is absent. Press
+`q` to exit the pager and return to the board. HTML, images and PDFs use
+`rex open` to open the copy on the connected client's computer. Only if
+Rex is absent or no client is connected does Jeeves try local `open` or
+`xdg-open`. Other files open in a focused Rex viewer. Press `B` on an
+artifact to focus its export directory.
+
+## Review actions
+
+Press `P` in Local Changes or `x` in Housekeeping to review the command.
 Check the target before you press `y`. Any other key cancels. The board
 checks its placement and passes separate arguments to the local CLI.
 The CLI rechecks the checkout or cleanup target. The board then reloads

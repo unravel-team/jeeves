@@ -71,7 +71,9 @@ elif command == "api":
         out = {}
     elif method == "block_creator.list":
         out = dict(creators=s.get("creators", []))
-    elif method in ("block.method", "session.focus_block", "session.new_split"):
+    elif method == "session.new_split":
+        out = dict(block_ids=["new-board"])
+    elif method in ("block.method", "session.focus_block"):
         out = {}
     elif method == "session.view":
         sid = params["session_id"]

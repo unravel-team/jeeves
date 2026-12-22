@@ -69,7 +69,15 @@ the terminal. Press Enter to browse a project or `u` to read unread entries
 and decisions. Use 1 for Reports, 2 for Work, 3 for Local Changes and
 4 for Housekeeping. See [daily commands](docs/cli-cockpit.md).
 
-Press `m` to preview one unread entry and `y` to move it to Log. Press `r` to
+Use `n`/`p` or `j`/`k` to move, Tab to switch panes, `/` to filter,
+`R` to refresh and `?` for keys. Press `q` to go back or close the board.
+Use `P` to review a push or `x` to review cleanup. Press `y` to confirm.
+
+Press Enter to open a file. Markdown artifacts use a focused `glow -p`
+split or `less -R`. Press `q` to return. HTML, images and PDFs open
+on the connected client with `rex open`.
+In a report file, `v` cycles All, Unread and Read.
+Press `m` once to mark the selected entry Read. Press `r` to
 reply, Enter to review, then `s` to send. Use `e` to edit or Esc to cancel.
 
 **Never type secrets or credentials in a shared Rex session.** Rex displays

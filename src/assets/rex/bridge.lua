@@ -98,7 +98,49 @@ return function(rex,home,exe)
     end
     return anchor,preview,pane,packet
   end
+  local native={html=true,htm=true,png=true,svg=true,pdf=true,jpg=true,jpeg=true,
+    webp=true,gif=true,bmp=true,tif=true,tiff=true,avif=true,heic=true}
+  local function installed(tool)
+    -- Only constant tool names enter the probe. Paths always travel as argv.
+    local result=rex.exec({'/bin/sh','-c','command -v '..tool},{timeout=3})
+    assert(result and not result.timed_out,'Cannot check for '..tool)
+    return result.ok and result.code==0
+  end
+  local function open_native(path,ext)
+    local done=false
+    if installed('rex') then
+      local r=rex.exec({'rex','open','--autostart=false',path},{timeout=30})
+      assert(r and not r.timed_out,'rex open timed out')
+      done=r.ok and r.code==0
+      local err=(r.stderr or ''):lower()
+      assert(done or err:find('no connected client',1,true) or err:find('no client connected',1,true)
+        or err:find('no clients connected',1,true) or err:find('no app connected',1,true)
+        or err:find('no apps connected',1,true),'rex open failed')
+    end
+    if not done then
+      local system=rex.exec({'uname','-s'},{timeout=3})
+      local tool=system and system.stdout:match('^Darwin') and 'open' or 'xdg-open'
+      local r=rex.exec({tool,path},{timeout=10})
+      assert(r and r.ok and r.code==0,tool..' failed')
+    end
+    return 'Opened '..path:match('[^/]+$')..((ext=='html' or ext=='htm') and ' in browser' or ' in default app')
+  end
   function api.preview(ctx,host,view,path,browse)
+    local function focus(id)
+      assert(id and id~='','Missing viewer block')
+      api.call('session.focus_block',{session_id=ctx.session_id,block_id=id})
+    end
+    local ext=(path:match('%.([^./]+)$') or ''):lower()
+    if not browse and native[ext] then return open_native(path,ext) end
+    if not browse and (ext=='md' or ext=='markdown') then
+      local command=installed('glow') and {'glow','-p',path} or {'less','-R',path}
+      local made=api.call('session.new_split',{session_id=ctx.session_id,anchor_id=ctx.block_id,
+        direction='horizontal',side='after',focus=true,layout={block={
+          flavor='com.superlogical.terminal.shell',label='Jeeves Markdown',
+          options={command=command,exit={on_completion=true,quick_exit_threshold_ms=0}}}}})
+      focus(made.block_ids[1])
+      return
+    end
     local label = 'Jeeves evidence'
     local directory = path:match('^(.+)/[^/]+$')
     local parent,leaf = directory:match('([^/]+)/([^/]+)$')
@@ -114,24 +156,26 @@ return function(rex,home,exe)
         if target then anchor,preview,pane,packet=target,file_id,existing,old end
       end
     end
-    -- This packet is already open. Leave keyboard focus on the cockpit.
-    if browse and pane then return end
+    if browse and pane then focus(pane); return end
     if preview and not browse then
       local item={kind='file',path=path,name=path:match('[^/]+$')}
       local opened=api.call('com.superlogical.viewer.open',{session_id=ctx.session_id,
         block_id=preview,args={items={item},index=0}})
       assert(not opened.declined,'Viewer declined this file')
-      return opened
+      focus(preview)
+      return
     end
     local layout = browse and folder(directory,folder_label) or file(path)
     if anchor then
       local made = api.call('session.new_split',{session_id=ctx.session_id,anchor_id=anchor,
-        direction='horizontal',side='after',focus=false,layout=layout})
+        direction='horizontal',side='after',focus=true,layout=layout})
       -- One packet browser serves a window. Close the earlier one last: it can be the anchor.
       if browse and packet then api.call('block.close',{session_id=ctx.session_id,block_id=packet}) end
-      return made
+      focus(made.block_ids[1])
+      return
     end
-    return api.call('session.new_window',{session_id=ctx.session_id,window_label=label,focus=false,layout=layout})
+    local made=api.window(ctx.session_id,label,layout)
+    focus(made.block_ids[1])
   end
   return api
 end

@@ -43,7 +43,6 @@ local function load(fx)
   elseif fx.view=='reports' then
     local file=api.run({'report',fx.project,fx.file,'--json'})
     data.reports={}
-    data.document=file.document.text or ''
     for _,entry in ipairs(file.unread) do push(data.reports,entry) end
     for _,entry in ipairs(file.log) do push(data.reports,entry) end
   elseif fx.view=='decisions' then
@@ -86,6 +85,10 @@ local function execute(ctx,host,fx)
     return load(fx)
   end
   placement(ctx,host)
+  if fx.type=='close' then
+    api.call('block.close',{session_id=ctx.session_id,block_id=ctx.block_id})
+    return {}
+  end
   if fx.type=='diff' then
     local diff=api.run({'local-changes','diff',fx.path,'--json'})
     assert(diff.action=='diff' and diff.path==fx.path and diff.head==fx.head,'Repository changed. Refresh with R.')
@@ -99,8 +102,7 @@ local function execute(ctx,host,fx)
   if fx.type=='jump' then return jump(ctx,host,fx.worker) end
   if fx.type=='export' then
     local path = api.export(fx.item)
-    api.preview(ctx,host,placement(ctx,host),path,fx.browser)
-    return {}
+    return {notice=api.preview(ctx,host,placement(ctx,host),path,fx.browser)}
   end
   assert(fx.type=='write' and fx.host==host)
   local result = api.run(fx.argv,fx.stdin)
@@ -154,7 +156,8 @@ local styles = {
   divider=rex.tui.style{fg='#74bdb2'},selected=rex.tui.style{fg='#172532',bg='#99dcec',bold=true},
   footer=rex.tui.style{fg='#a2c4e8'},notice=rex.tui.style{fg='#ffc673',bold=true},
 }
-local keys = {esc='Escape',up='Up',down='Down',enter='Enter',tab='Tab',
+local keys = {left='Left',right='Right',space=' ',['shift+/']='?',
+  esc='Escape',up='Up',down='Down',enter='Enter',tab='Tab',
   pageup='PageUp',pagedown='PageDown',backspace='Backspace'}
 local options = {session_id='string',host_id='string',view='string?',command='string?',project='string?',
   decisions='boolean?',needs_you='boolean?',commits='boolean?'}
@@ -188,8 +191,10 @@ rex.block_type{
     end
   end,
   key=function(self,e)
-    local k = keys[e.key] or (e.text and e.text~='' and e.text or e.key)
-    apply(self,core.reduce(self.cache.model,{key=k,text=e.text}))
+    local shifted=e.key:match('^shift%+([a-z])$')
+    local text=e.text and e.text~='' and e.text or nil
+    local k=keys[e.key] or text or (shifted and shifted:upper()) or e.key
+    apply(self,core.reduce(self.cache.model,{key=k,text=text}))
   end,
   methods={summary=method('summary',{}),refresh=method('refresh',{}),
     show=method('show',{view='string',command='string?',session_id='string?',host_id='string?',

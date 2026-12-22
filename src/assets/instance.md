@@ -369,13 +369,14 @@ Use `state` for the managed files and `rex_config` for the configuration checks.
 In a local Rex terminal, daily commands open or reuse a board in the same
 tab. Use `--plain` for terminal output. Press 1–4 to switch views:
 
-1. Reports: use `u` for unread entries and decisions, `p` to select a
+1. Reports: use `u` for unread entries and decisions, `f` to select a
    project in that list and `i` for the project browser. Use `o` on a file
-   for a preview or `b` for its export directory.
+   for a preview or `B` for its export directory. Inside a report,
+   press `v` to cycle All, Unread and Read.
 2. Work: select a worker and press `J` to focus its verified local pane
    in the same session. **Jump to worker** opens this list.
 3. Local Changes: review the commits and recent file statistics.
-   Press `p` to review a push. The commit ID guards against a changed
+   Press `P` to review a push. The commit ID guards against a changed
    checkout. It does not select which bookmarks the repository pushes.
 4. Housekeeping: press `x` to review the safe action for the selected item.
 
@@ -383,15 +384,23 @@ For push and cleanup, check the full command and target. Press `y` to
 proceed. Any other key cancels. Check the refreshed list after the command.
 A successful push command can leave local commits.
 
-Use `/` to filter, Enter or Tab for details, `R` to refresh and `?` for help.
+Use `n`/`p`, `j`/`k` or arrows to move. Use `g`/`G` for the first or last
+row and Space/`b` to page. Press Tab to switch panes and Enter to open
+the selection. Use `/` to filter, `R` to refresh and `?` for help.
+Press `q` to go back one level or close the board at the root.
+
+Markdown artifacts open in a focused `glow -p` split, or `less -R` without
+Glow. Press `q` to return. HTML, PDFs and images use `rex open` on the
+connected client. If Rex or a client is absent, Jeeves tries the local
+default app. Other artifacts open in a focused Rex viewer.
 Other connected clients can confirm actions. Use a trusted session.
 
 **Never type secrets or credentials in a shared Rex session.** Rex displays
 `self:input` on the block grid. Attached clients can read and submit a draft.
 Use a session you trust. Key presses do not prove who sent a reply.
 
-- To mark one Unread entry read, press m. Check the project and entry.
-  Press y to move it to Log and update the index. Escape cancels.
+- Check the project and entry first. Press `m` once to mark the selected
+  Unread entry Read and update the index. There is no confirmation.
 - To reply to a report or decision, press r. Type one line and press Enter
   to review it. Press e to edit, s to send once or Escape to cancel.
 - If the report changed, the board keeps your draft. Press R to reload.

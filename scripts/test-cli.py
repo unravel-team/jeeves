@@ -533,7 +533,10 @@ class CLI(unittest.TestCase):
         self.env.pop("REX_SESSION_ID")
         self.env.pop("REX_BLOCK_ID")
         self.env["REX_BLOCK"] = "shell"
-        split = invoke()["session.new_split"]
+        calls = invoke()
+        split = calls["session.new_split"]
+        self.assertTrue(split["focus"])
+        self.assertEqual("new-board", calls["session.focus_block"]["block_id"])
         self.assertEqual("shell", split["anchor_id"])
         self.assertEqual("work", split["layout"]["block"]["options"]["view"])
         blocks.append(dict(block_id="board", creator_name=creator, flavor=creator+".board"))

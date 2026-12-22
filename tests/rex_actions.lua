@@ -24,6 +24,7 @@ local responses = {
 local definition,writes = nil,{}
 local failure,commands,timer = nil,{},nil
 local extra,new_windows,split,opened = nil,0,nil,nil
+local glow,external,open_error=true,{},nil
 local function snapshot()
   return {session_id='s',active_window_id='window:w',windows={{window_id='window:w',label='Cockpit',layers={{blocks=blocks}}},extra}}
 end
@@ -62,8 +63,10 @@ rex = {
     end
     if method=='session.new_split' then
       split=args
-      blocks[#blocks+1]=args.layout.block.options.working_dir and browser(args.layout.block) or preview()
-      return {block_ids={'preview'}}
+      local block=args.layout.block
+      if block.options.command then return {block_ids={'pager'}} end
+      blocks[#blocks+1]=block.options.working_dir and browser(block) or preview()
+      return {block_ids={blocks[#blocks].block_id}}
     end
     if method=='session.new_window' then
       window=args
@@ -86,6 +89,17 @@ rex = {
     assert(method=='session.focus_block'); focus=args.block_id; return true
   end,
   exec=function(argv,options)
+    if argv[1]=='uname' then return {ok=true,code=0,stdout='Darwin\n'} end
+    if argv[1]=='/bin/sh' then
+      assert(argv[2]=='-c' and (argv[3]=='command -v glow' or argv[3]=='command -v rex') and not argv[4])
+      local present=glow or argv[3]=='command -v rex'
+      return {ok=present,code=present and 0 or 1}
+    end
+    if argv[1]=='rex' or argv[1]=='open' or argv[1]=='xdg-open' then
+      external[#external+1]=argv
+      if argv[1]=='rex' and open_error then return {ok=false,code=1,stderr=open_error} end
+      return {ok=true,code=0}
+    end
     assert(argv[1]==exe and argv[#argv-1]=='--home' and argv[#argv]==home and (argv[#argv-2]=='--json' or argv[#argv-2]=='--yes'))
     count=count+1
     commands[#commands+1]=argv[2]
@@ -116,7 +130,7 @@ assert(not pcall(actions.jeeves_reader,{session_id='s',server='remote'}))
 assert(not pcall(actions.jeeves_reader,{session_id='s',host_id='other'}))
 registered=true
 assert(actions.jeeves_open(ctx))
-assert(window.layout.block.options.command=='projects' and focus=='new')
+assert(window.focus and window.layout.block.options.command=='projects' and focus=='new')
 blocks={board('one')}
 for name,expected in pairs({reader='projects',decisions='unread',jump='tasks',work='tasks',
     changes='local-changes',housekeeping='housekeeping',open='projects'}) do
@@ -162,7 +176,7 @@ local input=self.input
 self.input=function() return nil,'no_client' end
 keys('r'); assert(draw():find('no_client'))
 self.input=input
-keys('r','e','s','s','m','y','y')
+keys('r','e','s','s','m')
 assert(#writes==2 and not next(self.state))
 assert(writes[1].cmd=='report reply demo decisions --entry note --if-revision rev --stdin --json')
 assert(writes[1].stdin=='detailsdetails')
@@ -177,24 +191,64 @@ keys('esc','y','1','enter','down','down')
 assert(commands[1]=='projects' and commands[2]=='artifacts')
 assert(definition.methods.summary.run(self,{}).selected_id=='paper')
 local prior=new_windows
-opened=nil
-keys('o','o')
-assert(split.anchor_id=='one' and split.focus==false and new_windows==prior)
-assert(opened==exported(rev))
-keys('b','b')
-assert(#blocks==3 and blocks[3].label=='Jeeves evidence/abcdef01abcd' and split.focus==false)
-assert(focus=='one' and new_windows==prior)
--- Another revision replaces the packet browser. The cockpit keeps focus.
-responses.artifacts.items[1].revision=later
-responses.artifact={item={id='paper',revision=later},viewer_path=exported(later)}
-keys('R','b')
-assert(#blocks==3 and blocks[3].label=='Jeeves evidence/123456781234' and split.focus==false)
-assert(focus=='one' and new_windows==prior)
+local function file(name,revision)
+  responses.artifacts.items[1].path='research/'..name
+  responses.artifacts.items[1].revision=revision
+  local path='/private/evidence/'..revision..'/'..name
+  responses.artifact={item={id='paper',revision=revision},viewer_path=path}
+  keys('R')
+  return path
+end
+for _,name in ipairs({'one $(false); "x".md','draft.MARKDOWN'}) do
+  local path=file(name,rev)
+  for _,present in ipairs({true,false}) do
+    glow=present
+    focus=nil
+    keys('enter')
+    assert(split and split.anchor_id=='one' and split.focus and focus=='pager')
+    local b=split.layout.block
+    assert(b.flavor=='com.superlogical.terminal.shell' and b.options.exit.on_completion)
+    local argv=b.options.command
+    assert(#argv==3 and argv[3]==path)
+    assert(argv[1]==(present and 'glow' or 'less') and argv[2]==(present and '-p' or '-R'))
+  end
+end
+split=nil
+for _,ext in ipairs({'html','HTM','png','svg','pdf','jpg','webp'}) do
+  local name='draft $x.'..ext
+  local path=file(name,rev)
+  keys('o')
+  local argv=external[#external]
+  assert(argv[1]=='rex' and argv[2]=='open' and argv[#argv]==path)
+  assert(draw():find('Opened '..name,1,true) and not split and new_windows==prior)
+end
+open_error='no connected client'
+keys('o')
+assert(external[#external][1]=='open' or external[#external][1]=='xdg-open')
+open_error='permission denied'
+keys('o')
+assert(external[#external][1]=='rex' and draw():find('failed'))
+open_error=nil
+local plain=file('notes.txt',rev)
+keys('o')
+assert(split.anchor_id=='one' and split.focus and focus=='preview' and new_windows==prior)
+focus=nil
+keys('o')
+assert(opened==plain and focus=='preview')
+keys('shift+b')
+focus=nil
+keys('shift+b')
+assert(#blocks==3 and blocks[3].label=='Jeeves evidence/abcdef01abcd' and split.focus)
+assert(focus==blocks[3].block_id and new_windows==prior)
+plain=file('notes.txt',later)
+keys('shift+b')
+assert(#blocks==3 and blocks[3].label=='Jeeves evidence/123456781234' and split.focus)
+assert(focus==blocks[3].block_id and new_windows==prior)
 blocks={board('one'),{block_id='shell',host_id='h',flavor='com.superlogical.terminal.shell'}}
 opened,split=nil,nil
 keys('o','o')
 assert(not split and new_windows==prior+1 and window.window_label=='Jeeves evidence')
-assert(not window.focus and opened==exported(later))
+assert(window.focus and opened==plain and focus=='preview')
 blocks={}
 local previous=window
 definition.key(self,{key='o'})
@@ -206,9 +260,10 @@ for n=2,20 do
 end
 dispatch('local-changes','local-changes')
 assert(draw():find('Ship it') and draw():find('file | 1 +',1,true))
-keys('p'); assert(draw():find('jeeves local%-changes push'))
+keys('p'); assert(not draw():find('jeeves local%-changes push'))
+keys('shift+p'); assert(draw():find('jeeves local%-changes push'))
 keys('n','y'); assert(draw():find('Ship it'))
-keys('p'); draw(); keys('y')
+keys('shift+p'); draw(); keys('y')
 assert(draw():find('push completed') and draw():find('No local%-only commits'))
 keys('4','x'); assert(draw():find('close%-tab') and draw():find('tab:1'))
 keys('y'); assert(draw():find('close%-tab completed') and draw():find('No cleanup candidates'))
@@ -249,3 +304,5 @@ assert(focus=='one' and definition.methods.summary.run(self,{}).stale)
 responses.housekeeping.schema=2
 keys('4')
 assert(draw():find('Invalid Jeeves response') and definition.methods.summary.run(self,{}).stale)
+keys('q')
+assert(#blocks==1 and blocks[1].block_id=='live')

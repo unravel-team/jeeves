@@ -30,7 +30,11 @@ local function reader(ctx)
     local options = {{id='progress',title='Progress'},{id='decisions',title='Decisions'}}
     if asks then options[1],options[2] = options[2],options[1] end
     local items = api.run({'artifacts',project,'--json'}).items
-    for n,item in ipairs(items) do options[n+2]={id=item.id,title=item.source..' '..n..' ('..item.bytes..' bytes)'} end
+    for n,item in ipairs(items) do
+      local name = item.path:match('[^/]+$')
+      if not name or #name>100 or name:find('%c') then name='Item '..n end
+      options[n+2]={id=item.id,title=item.source..': '..name..' ('..item.bytes..' bytes)'}
+    end
     local id,n = pick('Open '..project,options)
     if not id then return end
     if n <= 2 then
@@ -48,6 +52,15 @@ end
 local function open(ctx,view,id)
   local host,snapshot = api.session(ctx)
   local boards = api.blocks(snapshot,host,creator,board)
+  for _,win in ipairs(snapshot.windows) do
+    for _,layer in ipairs(win.layers) do
+      for _,b in ipairs(layer.blocks) do
+        if b.flavor==board and not boards[b.block_id] then
+          error('Cockpit on another host or unavailable. Use jeeves_reader on the manager host.')
+        end
+      end
+    end
+  end
   local choices = {}
   for block,window in pairs(boards) do choices[#choices+1]={id=block,title=window..' / '..block} end
   local target

@@ -9,7 +9,7 @@ local responses = {
   projects={index={text='Index'},projects={{project='demo',unread=0,decisions=1}}},
   unread={entries={{project='demo',kind='decisions',section='unread',revision='rev',id='note',text='Read "this"'}}},
   overview={workers={},tasks={{id='t1',title='Example',groups={'active'},owner='op',assignee='agent',status='open'}},warnings={},observed_at='now'},
-  artifacts={items={{id='paper',source='research',project='demo',bytes=20,revision='abc'}}},
+  artifacts={items={{id='paper',source='research',project='demo',path='research/paper.md',bytes=20,revision='abc'}}},
   artifact={item={id='paper',revision='abc'},viewer_path='/private/evidence/abc'},
   report={document={},unread={},log={}},
 }
@@ -65,7 +65,7 @@ blocks={board('one'),board('two')}; choices={'two'}; actions.jeeves_open(ctx); a
 blocks={board('one')}; choices={'t','t1'}; actions.jeeves_filter(ctx)
 assert(show.block_id=='one' and show.args.id=='t1' and focus=='one')
 dofile(dir..'/cockpit_plugin.lua')
-local self={options=window.layout.block.options,cache={},state={},after=function() end}
+local self={id='one',options=window.layout.block.options,cache={},state={},after=function() end}
 definition.create(self)
 local summary=definition.methods.summary.run(self,{})
 assert(not summary.stale and summary.view=='decisions' and summary.selected_id=='note')
@@ -77,3 +77,10 @@ assert(count==before and rows[2]:find('Read "this"'))
 for _,k in ipairs({'r','s','esc','m','y'}) do definition.key(self,{key=k}) end
 definition.draw(self,frame)
 assert(table.concat(rows):find('mark%-read') and count==before and not next(self.state))
+definition.key(self,{key='esc'})
+definition.key(self,{key='4'})
+assert(definition.methods.summary.run(self,{}).selected_id=='paper')
+blocks={}
+local previous=window
+definition.key(self,{key='o'})
+assert(window==previous and definition.methods.summary.run(self,{}).stale)

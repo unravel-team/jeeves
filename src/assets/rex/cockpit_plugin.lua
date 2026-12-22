@@ -31,15 +31,24 @@ local function load(fx)
       end
     end
   end
+  assert(type(overview.observed_at)=='string' and type(data.workers)=='table')
   return {data=data,at=overview.observed_at,warning=overview.warnings[1]}
+end
+-- Stored creation options are not proof of current placement. Recheck both
+-- ends before a focus or an export, including after a slow CLI observation.
+local function placement(ctx,host)
+  local now,view = api.session(ctx)
+  assert(now==host and api.blocks(view,host,'org.jeeves.cockpit','org.jeeves.cockpit.board')[ctx.block_id],
+    'Cockpit moved or unavailable')
+  return view
 end
 local function jump(ctx,host,w)
   local fresh = api.run({'overview','--json'})
   for _,x in ipairs(fresh.workers) do
     if x.name==w.name and x.task_id==w.task_id and x.backend=='rex' and x.live=='running' and
        x.host_id==host and x.session_id==ctx.session_id and x.window_id==w.window_id and x.block_id==w.block_id then
-      local now,view = api.session(ctx)
-      assert(now==host and api.blocks(view,host,'com.superlogical.terminal','com.superlogical.terminal.shell')[w.block_id]==w.window_id)
+      local view = placement(ctx,host)
+      assert(w.window_id and w.window_id~='' and api.blocks(view,host,'com.superlogical.terminal','com.superlogical.terminal.shell')[w.block_id]==w.window_id)
       api.call('session.focus_block',{session_id=ctx.session_id,block_id=w.block_id})
       return {}
     end
@@ -47,14 +56,17 @@ local function jump(ctx,host,w)
   error('Worker moved')
 end
 local function execute(ctx,host,fx)
-  assert(api.session(ctx)==host,'Wrong host')
-  if fx.type=='load' then return load(fx) end
+  if fx.type=='load' then
+    assert(api.session(ctx)==host,'Wrong host')
+    return load(fx)
+  end
+  placement(ctx,host)
   if fx.type=='jump' then return jump(ctx,host,fx.worker) end
   if fx.type=='export' then
     local path = api.export(fx.item)
     -- A board can move into a managed window. Never split that window.
     local layout = fx.browser and api.browser(path:match('^(.+)/[^/]+$')) or api.viewer(path)
-    assert(api.session(ctx)==host)
+    placement(ctx,host)
     api.window(ctx.session_id,'Jeeves evidence',layout)
     return {}
   end
@@ -66,7 +78,7 @@ end
 local function apply(self,fx)
   local m = self.cache.model
   while fx do
-    local ok,result = pcall(execute,{session_id=m.opts.session,host_id=m.opts.host},m.opts.host,fx)
+    local ok,result = pcall(execute,{session_id=m.opts.session,host_id=m.opts.host,block_id=self.id},m.opts.host,fx)
     if not ok then result={} end
     result.ok,result.type,result.seq = ok,'result',fx.seq
     fx = core.reduce(m,result)

@@ -55,8 +55,11 @@ return function(rex,home,exe)
   end
   function api.export(x)
     local obj = api.run({'artifact',x.project,x.id,'--if-revision',x.revision,'--json'})
+    local name = x.path:match('[^/]+$')
+    assert(name and name~='.' and name~='..' and not name:find('%c'),'Unsafe evidence name')
+    local suffix = '/evidence/'..x.revision..'/'..name
     assert(obj.item.id==x.id and obj.item.revision==x.revision and obj.viewer_path and
-      obj.viewer_path:sub(1,1)=='/' and obj.viewer_path:match('/evidence/(%x+)$')==x.revision,'Export unavailable')
+      obj.viewer_path:sub(1,1)=='/' and obj.viewer_path:sub(-#suffix)==suffix,'Export unavailable')
     return obj.viewer_path
   end
   function api.window(session,label,layout)

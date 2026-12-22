@@ -10,7 +10,7 @@ local responses = {
   unread={entries={{project='demo',kind='decisions',section='unread',revision='rev',id='note',text='Read "this"'}}},
   overview={workers={},tasks={{id='t1',title='Example',groups={'active'},owner='op',assignee='agent',status='open'}},warnings={},observed_at='now'},
   artifacts={items={{id='paper',source='research',project='demo',path='research/paper.md',bytes=20,revision='abc'}}},
-  artifact={item={id='paper',revision='abc'},viewer_path='/private/evidence/abc'},
+  artifact={item={id='paper',revision='abc'},viewer_path='/private/evidence/abc/paper.md'},
   report={document={},unread={},log={}},
 }
 local definition,writes = nil,{}
@@ -65,7 +65,7 @@ assert(not window and count==0)
 choices={'reader','demo','decisions'}; actions.jeeves_open(ctx)
 assert(window.layout.split.after.block.options.path==home..'/projects/demo/decisions.md')
 choices={'demo','paper'}; actions.jeeves_reader(ctx)
-assert(window.layout.split.before.block.options.working_dir=='/private/evidence')
+assert(window.layout.split.before.block.options.working_dir=='/private/evidence/abc')
 registered=true; actions.jeeves_decisions(ctx)
 assert(window.window_label=='Jeeves Cockpit' and show.args.view=='decisions' and focus=='new')
 blocks={board('one'),board('two')}; choices={'two'}; actions.jeeves_open(ctx); assert(focus=='two')

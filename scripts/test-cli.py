@@ -1764,6 +1764,7 @@ class CLI(unittest.TestCase):
         self.assertIsNone(open_item(second)["text"])
         self.assertIsNone(open_item(first, env=dict(self.env, JEEVES_FORWARDED="1"))["viewer_path"])
         copy = Path(page["viewer_path"])
+        self.assertEqual(("evidence", first["revision"], "a.md"), copy.parts[-3:])
         self.assertEqual(0o400, copy.stat().st_mode & 0o777)
         text.write_text("changed")
         self.assertTrue(open_item(first, code=1)["message"].startswith("stale:"))

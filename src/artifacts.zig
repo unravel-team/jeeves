@@ -77,7 +77,20 @@ fn identifier(i: Instance, s: Source) !Str {
 fn before(_: void, a: Source, b: Source) bool {
     return if (eql(u8, a.source, b.source)) std.mem.lessThan(u8, a.path, b.path) else std.mem.lessThan(u8, a.source, b.source);
 }
-fn viewer(i: Instance, rev: Str, bytes: Str) !?Str {
+fn expire(i: Instance, root: std.Io.Dir, revision: Str) !void {
+    const io = i.r.io;
+    var dir = try root.openDir(io, revision, .{ .follow_symlinks = false, .iterate = true });
+    defer dir.close(io);
+    var it = dir.iterate();
+    const now = std.Io.Clock.real.now(io).toSeconds();
+    while (try it.next(io)) |entry| {
+        if (entry.kind != .file) continue;
+        const stat = try dir.statFile(io, entry.name, .{ .follow_symlinks = false });
+        if (now - stat.mtime.toSeconds() >= 86400) try dir.deleteFile(io, entry.name);
+    }
+    root.deleteDir(io, revision) catch {}; // Only empty revision directories.
+}
+fn viewer(i: Instance, item: Item, bytes: Str) !?Str {
     const r = i.r;
     if (r.env.get("JEEVES_FORWARDED") != null or r.env.get("SSH_CONNECTION") != null) return null;
     const path = try r.path(&.{ i.base_state, "evidence" });
@@ -87,15 +100,19 @@ fn viewer(i: Instance, rev: Str, bytes: Str) !?Str {
     try d.setPermissions(r.io, .fromMode(0o700));
     var it = d.iterate();
     while (try it.next(r.io)) |e| {
-        if (e.kind != .file or e.name.len != 64 or !full(e.name)) continue;
-        const stat = d.statFile(r.io, e.name, .{ .follow_symlinks = false }) catch continue;
-        if (std.Io.Clock.real.now(r.io).toSeconds() - stat.mtime.toSeconds() >= 86400) d.deleteFile(r.io, e.name) catch {};
+        if (e.kind == .directory and e.name.len == 64 and full(e.name)) expire(i, d, e.name) catch {};
     }
-    var copy = try d.createFileAtomic(r.io, rev, .{ .replace = true, .permissions = .fromMode(0o400) });
+    const name = std.fs.path.basename(item.path);
+    try safe.validate(name);
+    for (name) |ch| if (std.ascii.isControl(ch)) return error.UnsafePath;
+    d.createDir(r.io, item.revision, .fromMode(0o700)) catch |err| if (err != error.PathAlreadyExists) return err;
+    var dir = try d.openDir(r.io, item.revision, .{ .follow_symlinks = false });
+    defer dir.close(r.io);
+    var copy = try dir.createFileAtomic(r.io, name, .{ .replace = true, .permissions = .fromMode(0o400) });
     defer copy.deinit(r.io);
     try copy.file.writeStreamingAll(r.io, bytes);
     try copy.replace(r.io);
-    return try r.path(&.{ path, rev });
+    return try r.path(&.{ path, item.revision, name });
 }
 fn verifyDiff(i: Instance, s: Source, bytes: Str) !void {
     const claim = s.claim.?;
@@ -155,7 +172,7 @@ fn build(i: Instance, o: Options) !Str {
             end -= 1;
         };
         const next: ?usize = if (!binary and end < bytes.len) end else null;
-        return std.json.Stringify.valueAlloc(r.a, .{ .status = "ok", .schema = 1, .item = item, .offset = o.offset, .text = if (binary) null else bytes[o.offset..end], .next = next, .viewer_path = try viewer(i, item.revision, bytes) }, .{});
+        return std.json.Stringify.valueAlloc(r.a, .{ .status = "ok", .schema = 1, .item = item, .offset = o.offset, .text = if (binary) null else bytes[o.offset..end], .next = next, .viewer_path = try viewer(i, item, bytes) }, .{});
     }
     if (o.command == .artifact) return r.fail("stale: artifact no longer available", .{});
     return std.json.Stringify.valueAlloc(r.a, .{ .status = "ok", .schema = 1, .items = items.items }, .{});

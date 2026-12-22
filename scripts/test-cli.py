@@ -678,7 +678,7 @@ elif 'status' in sys.argv: print("The working copy has no changes")
         self.assertEqual({"name", "actor", "session_id"}, set(config["identity"]))
         self.housekeeping_fixture()
         report = json.loads(self.run_cli("housekeeping", "--json"))
-        self.assertEqual({"tabs", "workspaces", "errors", "items", "status"}, set(report))
+        self.assertEqual({"tabs", "workspaces", "errors", "items", "status", "schema"}, set(report))
         row = report["workspaces"][0]
         self.assertTrue({"repo", "name", "path", "exists", "clean", "open_beads"}.issubset(set(row)))
         self.assertEqual({"id", "status", "labels", "assignee", "title"}, set(row["open_beads"][0]))

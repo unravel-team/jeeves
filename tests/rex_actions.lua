@@ -2,7 +2,7 @@
 -- Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 -- Exercise the exact include printed by setup. No Rex process or network.
 local include,wrapper,exe,home = arg[1],arg[2],arg[3],arg[4]
-local actions,choices,blocks,titles = {},{},{},{}
+local actions,blocks = {},{}
 local ctx = {session_id='s',host_id='h'}
 local rev,later = string.rep('abcdef01',8),string.rep('12345678',8)
 local function exported(revision) return '/private/evidence/'..revision..'/paper.md' end
@@ -14,12 +14,18 @@ local responses = {
   artifacts={items={{id='paper',source='research',project='demo',path='research/paper.md',bytes=20,revision=rev}}},
   artifact={item={id='paper',revision=rev},viewer_path=exported(rev)},
   report={document={},unread={},log={}},
+  ['local-changes']={repositories={{repo='/tmp/demo path',path='/tmp/demo path',vcs='jj',ahead_count=1,
+    commits={{id='abcdef01',subject='Ship it'}},error='',head=rev,remote=true}}},
+  diff={action='diff',path='/tmp/demo path',head=rev,summary='file | 1 +'},
+  push={action='push',path='/tmp/demo path',head=rev},
+  housekeeping={errors={},items={{kind='tab',summary='Done',status='idle',path='',id='tab:1',safe_actions={'close-tab'}}}},
+  act={action='close-tab',target='tab:1'},
 }
 local definition,writes = nil,{}
 local failure,commands,timer = nil,{},nil
 local extra,new_windows,split,opened = nil,0,nil,nil
 local function snapshot()
-  return {session_id='s',windows={{window_id='window:w',label='Cockpit',layers={{blocks=blocks}}},extra}}
+  return {session_id='s',active_window_id='window:w',windows={{window_id='window:w',label='Cockpit',layers={{blocks=blocks}}},extra}}
 end
 local function preview()
   return {block_id='preview',host_id='h',flavor='com.superlogical.viewer.file',label='Jeeves preview'}
@@ -39,19 +45,10 @@ rex = {
   tui={style=function() return function(s) return s end end},
   block_type=function(spec) definition=spec end,
   json={decode=function(key)
-    local obj=assert(responses[key]); obj.status='ok'; obj.schema=1; return obj
+    local obj=assert(responses[key]); obj.status='ok'; obj.schema=obj.schema or 1; return obj
   end},
   action=function(x) actions[x.name]=x.run end,
-  ui={pick=function(prompt)
-    for _,item in ipairs(prompt.items) do
-      assert(not item.title:find('block:') and not item.title:find('window:'))
-      titles[item.id]=item.title
-    end
-    local answer=table.remove(choices,1)
-    if not answer then return nil,'timeout' end
-    for _,item in ipairs(prompt.items) do if item.id==answer then return answer end end
-    error('Unexpected choice')
-  end,input=function() return table.remove(choices,1) end},
+  ui={pick=function() error('No prompt client') end,input=function() error('No prompt client') end},
   call=function(method,args)
     if method=='server.status' then return {host_id='h'} end
     if method=='block_creator.list' then return {creators=registered and {{name='org.jeeves.cockpit',host_id='h',flavors={{flavor='org.jeeves.cockpit.board'}}}} or {}} end
@@ -89,7 +86,7 @@ rex = {
     assert(method=='session.focus_block'); focus=args.block_id; return true
   end,
   exec=function(argv,options)
-    assert(argv[1]==exe and argv[#argv-1]=='--home' and argv[#argv]==home and argv[#argv-2]=='--json')
+    assert(argv[1]==exe and argv[#argv-1]=='--home' and argv[#argv]==home and (argv[#argv-2]=='--json' or argv[#argv-2]=='--yes'))
     count=count+1
     commands[#commands+1]=argv[2]
     if failure then return failure end
@@ -99,38 +96,43 @@ rex = {
       responses.report.result=options.stdin and 'saved' or 'moved'
       responses.report.notification=options.stdin and 'pending'
     else assert(not options.stdin) end
-    return {ok=true,code=0,stdout=argv[2]}
+    local key=argv[2]
+    if argv[3]=='diff' then
+      assert(argv[4]=='/tmp/demo path'); key='diff'
+    elseif argv[3]=='push' then
+      assert(#argv==9 and argv[4]=='/tmp/demo path' and argv[5]=='--if-head' and argv[6]==rev and argv[7]=='--yes')
+      key='push'; responses['local-changes'].repositories={}
+    elseif argv[3]=='act' then
+      assert(#argv==10 and table.concat(argv,' ',2,8)=='housekeeping act --kind close-tab --target tab:1 --yes')
+      key='act'; responses.housekeeping.items={}
+    end
+    return {ok=true,code=0,stdout=key..'\n'}
   end,
 }
 assert((loadstring or load)(include))()
-actions.jeeves_choose(ctx); actions.jeeves_filter(ctx); actions.jeeves_open(ctx)
-assert(not window and count==0)
+local ok,err=pcall(actions.jeeves_reader,ctx)
+assert(not ok and err:find('unavailable') and not window)
 assert(not pcall(actions.jeeves_reader,{session_id='s',server='remote'}))
 assert(not pcall(actions.jeeves_reader,{session_id='s',host_id='other'}))
-assert(not window and count==0)
-choices={'reader','demo','decisions'}; actions.jeeves_open(ctx)
-assert(window.layout.split.after.block.options.path==home..'/projects/demo/decisions.md')
-choices={'demo','progress'}; actions.jeeves_reader(ctx)
-assert(new_windows==1 and opened==home..'/projects/demo/progress.md' and focus=='preview')
-choices={'demo','paper'}; actions.jeeves_reader(ctx)
-assert(new_windows==2 and window.layout.split.before.block.options.working_dir=='/private/evidence/'..rev)
-assert(window.layout.split.before.block.label=='Jeeves evidence/abcdef01abcd')
-extra=nil
-registered=true; actions.jeeves_decisions(ctx)
-assert(window.window_label=='Jeeves Cockpit' and show.args.view=='decisions' and focus=='new')
-blocks={board('block:one'),board('block:two')}; choices={'block:two'}; actions.jeeves_open(ctx)
-assert(focus=='block:two' and titles[focus]:find('Cockpit'))
-choices={'bad input'}
-local ok,err=pcall(actions.jeeves_filter,ctx)
-assert(not ok and err:find('public ID'))
-blocks={board('one')}; choices={'t','t1'}; actions.jeeves_filter(ctx)
-assert(titles.t1=='t1: Example [active]' and titles.paper:find('20 B'))
-assert(show.block_id=='one' and show.args.id=='t1' and focus=='one')
+registered=true
+assert(actions.jeeves_open(ctx))
+assert(window.layout.block.options.command=='projects' and focus=='new')
+blocks={board('one')}
+for name,expected in pairs({reader='projects',decisions='unread',jump='tasks',work='tasks',
+    changes='local-changes',housekeeping='housekeeping',open='projects'}) do
+  show=nil
+  assert(actions['jeeves_'..name](ctx))
+  assert(show.block_id=='one' and show.args.command==expected and focus=='one')
+end
+blocks={board('one'),board('two')}
+assert(not pcall(actions.jeeves_open,ctx))
+blocks={board('one')}
 assert((loadstring or load)(wrapper))()
-local self={id='one',options=window.layout.block.options,cache={},state={},after=function(_,_,callback) timer=callback end}
+local paints=0
+local self={id='one',redraw=function() paints=paints+1 end,options=window.layout.block.options,cache={},state={},after=function(_,_,callback) timer=callback end}
 definition.create(self)
 local summary=definition.methods.summary.run(self,{})
-assert(not summary.stale and summary.view=='decisions' and summary.selected_id=='note')
+assert(not summary.stale and summary.view=='reports' and paints>0)
 local before=count
 local rows={}
 local frame={width=100,height=8,print=function(_,x,y,text)
@@ -138,18 +140,28 @@ local frame={width=100,height=8,print=function(_,x,y,text)
   return x+width(text)
 end}
 definition.draw(self,frame)
-assert(count==before and rows[2]:find('Read "this"'))
+assert(count==before and rows[2]:find('Demo'))
 function self:input(prompt)
   return prompt.text..'details'
 end
 local function keys(...)
   for _,k in ipairs({...}) do definition.key(self,{key=k}) end
 end
-local notes=responses.unread.entries
-responses.unread.entries={}
-keys('1')
-responses.unread.entries=notes
-assert(definition.methods.show.run(self,{view='decisions',id='note'}).selected_id=='note')
+local function draw()
+  definition.draw(self,frame)
+  return table.concat(rows,'\n')
+end
+local function dispatch(view,cmd,project)
+  return definition.methods.show.run(self,{session_id='s',host_id='h',command=cmd,view=view,
+    decisions=cmd=='unread',needs_you=false,commits=false,project=project or ''})
+end
+keys('enter'); assert(draw():find('progress.md') and draw():find('decisions.md') and draw():find('paper.md'))
+keys('backspace'); assert(draw():find('Demo'))
+assert(dispatch('reports','unread').view=='reports' and paints>1 and draw():find('Read "this"'))
+local input=self.input
+self.input=function() return nil,'no_client' end
+keys('r'); assert(draw():find('no_client'))
+self.input=input
 keys('r','e','s','s','m','y','y')
 assert(#writes==2 and not next(self.state))
 assert(writes[1].cmd=='report reply demo decisions --entry note --if-revision rev --stdin --json')
@@ -161,11 +173,8 @@ keys('s')
 assert(#writes==2 and definition.methods.summary.run(self,{}).stale)
 blocks={board('one')}
 commands={}
-keys('esc','y','4')
-definition.draw(self,frame)
-assert(#commands==0 and rows[2]:find('Choose a project'))
-keys('p','down','enter')
-assert(#commands==1 and commands[1]=='artifacts')
+keys('esc','y','1','enter','down','down')
+assert(commands[1]=='projects' and commands[2]=='artifacts')
 assert(definition.methods.summary.run(self,{}).selected_id=='paper')
 local prior=new_windows
 opened=nil
@@ -195,7 +204,15 @@ for n=2,20 do
   responses.overview.tasks[n]={id='t'..n,project='demo',title='Example '..n,groups={'active'},
     owner='team',assignee='worker',status='open'}
 end
-keys('3')
+dispatch('local-changes','local-changes')
+assert(draw():find('Ship it') and draw():find('file | 1 +',1,true))
+keys('p'); assert(draw():find('jeeves local%-changes push'))
+keys('n','y'); assert(draw():find('Ship it'))
+keys('p'); draw(); keys('y')
+assert(draw():find('push completed') and draw():find('No local%-only commits'))
+keys('4','x'); assert(draw():find('close%-tab') and draw():find('tab:1'))
+keys('y'); assert(draw():find('close%-tab completed') and draw():find('No cleanup candidates'))
+dispatch('work','status')
 definition.draw(self,frame)
 local function selected() return definition.methods.summary.run(self,{}).selected_id end
 keys('pagedown'); assert(selected()=='t7')
@@ -220,3 +237,15 @@ assert(rows[8]:find('timed out'))
 failure=nil
 keys('R')
 assert(not definition.methods.summary.run(self,{}).stale)
+responses.overview.workers={{task_id='t1',name='alpha',role='worker',agent='pi',attention_state='working',
+  host_id='h',session_id='s',window_id='window:w',block_id='live',backend='rex',live='running'}}
+blocks[2]={block_id='live',host_id='h',creator_name='com.superlogical.terminal',flavor='com.superlogical.terminal.shell'}
+keys('R','g','J')
+assert(focus=='live')
+focus='one'
+responses.overview.workers={}
+keys('J')
+assert(focus=='one' and definition.methods.summary.run(self,{}).stale)
+responses.housekeeping.schema=2
+keys('4')
+assert(draw():find('Invalid Jeeves response') and definition.methods.summary.run(self,{}).stale)

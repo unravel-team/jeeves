@@ -54,16 +54,18 @@ Run `jeeves tasks` to see the request. See [onboarding](docs/onboarding.md) to a
 
 Jeeves keeps idle projects in Beads and `projects/` without reminders. To resume work, tell the manager what you authorize. To request closure, use `jeeves intake --drop`.
 
-## Optional Rex reader and cockpit
+## Optional Rex cockpit
 
 On the manager host, run `jeeves rex setup --dry-run` to preview the files.
-Run `jeeves rex setup` and add the printed actions line to the Rex server's
-`init.lua`. After you reload Rex, choose **Jeeves: Browse reports and research**
-in the palette. The reader uses the built-in browser and viewer. It does not
-need a custom block.
+Run `jeeves rex setup` and follow the printed instructions for both
+`init.lua` and `jeeves_cockpit.lua`. Reload Rex and choose **Jeeves: Open Reports**.
 
-The optional cockpit adds Decisions, Reports, Tasks and Research. Press
-`m` to preview one unread entry and `y` to move it to Log. Press `r` to
+In a local Rex terminal, run `jeeves projects` to open the board beside
+the terminal. Press Enter to browse a project or `u` to read unread entries
+and decisions. Use 1 for Reports, 2 for Work, 3 for Local Changes and
+4 for Housekeeping. See [daily commands](docs/cli-cockpit.md).
+
+Press `m` to preview one unread entry and `y` to move it to Log. Press `r` to
 reply, Enter to review, then `s` to send. Use `e` to edit or Esc to cancel.
 
 **Never type secrets or credentials in a shared Rex session.** Rex displays
@@ -74,8 +76,7 @@ approval, send input to a terminal or create a version control commit.
 
 See [setup and removal](src/assets/instance.md#optional-rex-cockpit)
 before enabling the cockpit. Run `jeeves rex status` to check the four managed
-files and the lines in `init.lua` and `jeeves_cockpit.lua`. If you only use the
-reader, ignore the cockpit checks. Jeeves never edits your Rex configuration.
+files and the lines in `init.lua` and `jeeves_cockpit.lua`. Jeeves never edits your Rex configuration.
 Remove the includes and plugin declaration and reload Rex before you run
 `jeeves rex remove`.
 

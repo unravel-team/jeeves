@@ -337,42 +337,42 @@ Status also checks for the two literal `dofile` calls and the cockpit
 declaration. It reads `$XDG_CONFIG_HOME/rex`. If `XDG_CONFIG_HOME` is empty
 or unset, it reads `$HOME/.config/rex`. It does not run Lua or check the running server.
 If a line points to an old path, correct it instead of adding a second call.
-If you only use the reader, ignore the two cockpit checks. When all three
+When all three
 checks and all four files pass, the summary says `current and wired`.
 
 In JSON schema 2, `files` replaces `assets` and `current` replaces `installed`.
 Use `state` for the managed files and `rex_config` for the configuration checks.
 
-1. Add only the printed `actions.lua` line to the server's
+1. Add the printed actions and plugin lines to the server's
    `$XDG_CONFIG_HOME/rex/init.lua` (normally `~/.config/rex/init.lua`).
-   Run `rex config reload --json` yourself and check the diagnostics.
-2. Choose **Jeeves: Browse reports and research** (`jeeves_reader`). Select
-   the index or a project, then a report or an exported item. Rex opens a
-   separate window. The browser can accept drops. Do not drag files into it.
-   The viewer does not mark a report as read.
-3. Optional preview: create `jeeves_cockpit.lua` beside `init.lua` with the
-   printed wrapper line. Do not overwrite an existing module. Add the printed
-   `rex.plugin` line to `init.lua`. Reload again. Check diagnostics, key
-   bindings, `rex api call server.status` and `rex block types --json`.
-   Look for `org.jeeves.cockpit.board`. A new configuration generation does
-   not prove that the plugin loaded. Check for plugin errors in `server.status`.
-   The board was tested on an isolated Rex 1.1.0-preview.2 server.
-4. Choose **Jeeves: Open cockpit** (`jeeves_open`). Check
-   `rex block call -s SESSION -b BLOCK summary` with the actual IDs. If the
-   board fails, remove its declaration and reload. Keep the standalone reader.
+2. Create `jeeves_cockpit.lua` beside `init.lua` with the printed wrapper
+   line. Do not overwrite an existing module.
+3. Run `rex config reload --json` and check the diagnostics. Check
+   `rex api call server.status` for plugin errors. Look for
+   `org.jeeves.cockpit.board` in `rex block types --json`.
+4. Choose **Jeeves: Open Reports**. Press Enter to open a project.
+   Select a report or evidence file and press Enter again. Use Backspace
+   to go back. **Browse reports and research** opens the same browser.
 
-Use `jeeves_decisions` to open Decisions or `jeeves_choose` to pick a view.
-Use `jeeves_filter` only for public task or project IDs. Other connected
-clients can see prompts and answer them. Never enter a private reply there.
+In a local Rex terminal, daily commands open or reuse a board in the same
+tab. Use `--plain` for terminal output. Press 1–4 to switch views:
 
-If unread decisions, progress requests or needs-you tasks exist, the board
-starts on Decisions. Otherwise it starts on Reports.
-Use 1–4 for Reports, Decisions, Tasks and Research. Press p to choose a
-project, / to filter, Enter to read and Escape to return. Use i for the index,
-u for Unread and l for the selected project's Log. Use t for task groups,
-w for workers and J to focus a verified local worker in the same session.
-Use o for evidence and b for the export directory. Press R to refresh or
-? for help. A stale view cannot jump or open evidence.
+1. Reports: use `u` for unread entries and decisions, `p` to select a
+   project in that list and `i` for the project browser. Use `o` on a file
+   for a preview or `b` for its export directory.
+2. Work: select a worker and press `J` to focus its verified local pane
+   in the same session. **Jump to worker** opens this list.
+3. Local Changes: review the commits and recent file statistics.
+   Press `p` to review a push. The commit ID guards against a changed
+   checkout. It does not select which bookmarks the repository pushes.
+4. Housekeeping: press `x` to review the safe action for the selected item.
+
+For push and cleanup, check the full command and target. Press `y` to
+proceed. Any other key cancels. Check the refreshed list after the command.
+A successful push command can leave local commits.
+
+Use `/` to filter, Enter or Tab for details, `R` to refresh and `?` for help.
+Other connected clients can confirm actions. Use a trusted session.
 
 **Never type secrets or credentials in a shared Rex session.** Rex displays
 `self:input` on the block grid. Attached clients can read and submit a draft.

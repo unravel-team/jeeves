@@ -12,37 +12,47 @@ local function push(list,x) list[#list+1]=x end
 local function load(fx)
   local data,warning = {},nil
   if fx.catalog then data.projects=api.run({'projects','--json'}).projects end
-  local decisions = fx.auto or fx.view=='decisions'
-  if fx.view=='tasks' or (decisions and fx.section=='unread') then
+  if fx.view=='tasks' or (fx.view=='decisions' and fx.decisions) then
     local overview = api.run({'overview','--json'})
-    data.tasks,data.workers=overview.tasks,overview.workers
+    data.tasks,data.workers,data.health=overview.tasks,overview.workers,overview.health
     warning=overview.warnings[1]
   end
-  if fx.view=='research' then
+  if fx.view=='local-changes' then
+    data[fx.view]={}
+    for _,x in ipairs(api.run({'local-changes','--json'}).repositories) do
+      if x.ahead_count>0 or x.error~='' then push(data[fx.view],x) end
+    end
+  elseif fx.view=='housekeeping' then
+    local inventory=api.run({'housekeeping','--json'})
+    warning=inventory.errors[1]
+    data.housekeeping={}
+    for _,x in ipairs(inventory.items) do
+      if x.status~='busy' and x.status~='protected' and x.status~='retained' then push(data.housekeeping,x) end
+    end
+  elseif fx.view=='research' then
+    local argv = {'artifacts',fx.project}
+    if fx.worker then push(argv,'--worker'); push(argv,fx.worker) end
+    push(argv,'--json')
     data.research={}
-    if fx.project then
-      local argv = {'artifacts',fx.project}
-      if fx.worker then push(argv,'--worker'); push(argv,fx.worker) end
-      push(argv,'--json')
-      data.research=api.run(argv).items
+    if not fx.worker then
+      for _,name in ipairs({'progress','decisions'}) do
+        push(data.research,{id=name,document=name,project=fx.project})
+      end
     end
-  elseif decisions or fx.view=='reports' then
-    local entries
-    if fx.section=='log' then
-      entries=api.run({'report',fx.project,decisions and 'decisions' or 'progress','--json'}).log
-    else
-      local argv={'unread'}
-      if fx.project then push(argv,fx.project) end
-      if decisions then push(argv,'--decisions') end
-      push(argv,'--json')
-      entries=api.run(argv).entries
-    end
+    for _,item in ipairs(api.run(argv).items) do push(data.research,item) end
+  elseif fx.view=='reports' then
+    local file=api.run({'report',fx.project,fx.file,'--json'})
     data.reports={}
-    if decisions then data.decisions={} end
-    for _,x in ipairs(entries) do
-      if x.kind=='progress' then push(data.reports,x) end
-      if decisions and (x.kind=='decisions' or x.needs_you) then push(data.decisions,x) end
-    end
+    data.document=file.document.text or ''
+    for _,entry in ipairs(file.unread) do push(data.reports,entry) end
+    for _,entry in ipairs(file.log) do push(data.reports,entry) end
+  elseif fx.view=='decisions' then
+    local argv={'unread'}
+    if fx.project then push(argv,fx.project) end
+    if fx.decisions then push(argv,'--decisions') end
+    if fx.needs_you then push(argv,'--needs-you') end
+    push(argv,'--json')
+    data.decisions=api.run(argv).entries
     for _,x in ipairs(data.tasks or {}) do
       for _,g in ipairs(x.groups) do if g=='needs-you' then push(data.decisions,x) end end
     end
@@ -76,10 +86,20 @@ local function execute(ctx,host,fx)
     return load(fx)
   end
   placement(ctx,host)
+  if fx.type=='diff' then
+    local diff=api.run({'local-changes','diff',fx.path,'--json'})
+    assert(diff.action=='diff' and diff.path==fx.path and diff.head==fx.head,'Repository changed. Refresh with R.')
+    return {summary=diff.summary}
+  end
+  if fx.type=='act' then
+    local r=api.run(fx.argv)
+    assert(r.action==fx.action and (r.target or r.path)==fx.target and r.head==fx.head,'Unexpected action receipt')
+    return {}
+  end
   if fx.type=='jump' then return jump(ctx,host,fx.worker) end
   if fx.type=='export' then
     local path = api.export(fx.item)
-    api.preview(ctx,host,placement(ctx,host),path,nil,fx.browser)
+    api.preview(ctx,host,placement(ctx,host),path,fx.browser)
     return {}
   end
   assert(fx.type=='write' and fx.host==host)
@@ -95,8 +115,8 @@ local function apply(self,fx)
   while fx do
     local ok,result
     if fx.type=='input' then
-      local draft = self:input{title='Shared reply: no secrets. Enter to review, Esc to cancel',text=fx.draft}
-      ok,result = true,{draft=draft}
+      local draft,why = self:input{title='Shared reply: no secrets. Enter to review, Esc to cancel',text=fx.draft}
+      ok,result = not why,{draft=draft,reason=why}
     else
       local co = coroutine.create(execute)
       local ctx = {session_id=m.opts.session,host_id=m.opts.host,block_id=self.id}
@@ -125,6 +145,7 @@ local function method(name,args)
     local response,fx = core.rpc(self.cache.model,name,values)
     if not response then error(fx) end
     apply(self,fx)
+    if fx then self:redraw() end
     return response
   end}
 end
@@ -135,19 +156,29 @@ local styles = {
 }
 local keys = {esc='Escape',up='Up',down='Down',enter='Enter',tab='Tab',
   pageup='PageUp',pagedown='PageDown',backspace='Backspace'}
+local options = {session_id='string',host_id='string',view='string?',command='string?',project='string?',
+  decisions='boolean?',needs_you='boolean?',commits='boolean?'}
 rex.block_type{
   name='org.jeeves.cockpit.board',title='Jeeves Cockpit',
-  options={session_id='string',host_id='string'},
+  options=options,
   create=function(self)
     local m,fx = core.init{host=self.options.host_id,session=self.options.session_id,
-      width=rex.text.width}
+      width=rex.text.width,launch=self.options}
     self.cache.model=m
     apply(self,fx)
+    self:redraw()
+    -- A headless session has no client to supply the initial grid size.
+    self:after(0.05,function(block)
+      if not block.cache.drawn then
+        rex.call('block.method',{session_id=m.opts.session,block_id=block.id,method='resize',args={columns=100,rows=24}})
+      end
+    end)
     self:after(10,poll)
   end,
   draw=function(self,frame)
     local m = self.cache.model
     if not m then return end
+    self.cache.drawn=frame.width>0 and frame.height>0
     for n,row in ipairs(core.rows(m,frame.width,frame.height)) do
       local col = 1
       for _,span in ipairs(row) do
@@ -161,5 +192,6 @@ rex.block_type{
     apply(self,core.reduce(self.cache.model,{key=k,text=e.text}))
   end,
   methods={summary=method('summary',{}),refresh=method('refresh',{}),
-    show=method('show',{view='string',project='string?',id='string?'})},
+    show=method('show',{view='string',command='string?',session_id='string?',host_id='string?',
+      project='string?',decisions='boolean?',needs_you='boolean?',commits='boolean?'})},
 }

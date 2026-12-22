@@ -43,9 +43,10 @@ return function(rex,home,exe)
     for _,a in ipairs(argv) do cmd[#cmd+1]=a end
     cmd[#cmd+1]='--home'
     cmd[#cmd+1]=home
-    local result = rex.exec(cmd,{timeout=5,stdin=stdin})
+    local timeout = (argv[1]=='local-changes' or argv[1]=='housekeeping' or argv[1]=='overview') and 60 or 5
+    local result = rex.exec(cmd,{timeout=timeout,stdin=stdin})
     local command = 'Jeeves '..argv[1]
-    if result and result.timed_out then error(command..' timed out after 5s',0) end
+    if result and result.timed_out then error(command..' timed out after '..timeout..'s',0) end
     if result and result.code==1 and argv[1]=='report' then
       local ok,failure = pcall(rex.json.decode,result.stdout)
       if ok and failure and failure.status=='runtime_error' and failure.message:match('^stale:') then error('stale',0) end
@@ -53,7 +54,7 @@ return function(rex,home,exe)
     if not result or not result.ok or result.code~=0 then
       error(command..' failed'..(result and result.code and ' (exit '..result.code..')' or ''),0)
     end
-    local obj = rex.json.decode(result.stdout)
+    local obj = rex.json.decode((result.stdout:gsub('[\r\n]+$','')))
     assert(type(obj)=='table' and obj.status=='ok' and obj.schema==1,'Invalid Jeeves response')
     return obj
   end
@@ -97,22 +98,20 @@ return function(rex,home,exe)
     end
     return anchor,preview,pane,packet
   end
-  function api.preview(ctx,host,view,path,root,browse)
-    local label = root and 'Jeeves reports' or 'Jeeves evidence'
-    local directory = root or path:match('^(.+)/[^/]+$')
+  function api.preview(ctx,host,view,path,browse)
+    local label = 'Jeeves evidence'
+    local directory = path:match('^(.+)/[^/]+$')
     local parent,leaf = directory:match('([^/]+)/([^/]+)$')
     -- Twelve characters of the 64-character revision identify a packet in a pane title.
     if parent=='evidence' then leaf=leaf:sub(1,12) end
-    local folder_label = directory==home..'/projects' and 'Jeeves projects' or 'Jeeves '..parent..'/'..leaf
+    local folder_label = 'Jeeves '..parent..'/'..leaf
     local anchor,preview,pane,packet
     for _,win in ipairs(view.windows) do
-      if not root then
-        local board,beside,existing,old=destination(win,host,ctx.block_id,folder_label)
-        if board then anchor,preview,pane,packet=board,beside,existing,old; break end
-      end
+      local board,beside,existing,old=destination(win,host,ctx.block_id,folder_label)
+      if board then anchor,preview,pane,packet=board,beside,existing,old; break end
       if win.label==label then
         local target,file_id,existing,old=destination(win,host,nil,folder_label)
-        if target and (not root or existing) then anchor,preview,pane,packet=target,file_id,existing,old end
+        if target then anchor,preview,pane,packet=target,file_id,existing,old end
       end
     end
     -- This packet is already open. Leave keyboard focus on the cockpit.
@@ -122,19 +121,17 @@ return function(rex,home,exe)
       local opened=api.call('com.superlogical.viewer.open',{session_id=ctx.session_id,
         block_id=preview,args={items={item},index=0}})
       assert(not opened.declined,'Viewer declined this file')
-      if root then return api.call('session.focus_block',{session_id=ctx.session_id,block_id=preview}) end
       return opened
     end
     local layout = browse and folder(directory,folder_label) or file(path)
     if anchor then
       local made = api.call('session.new_split',{session_id=ctx.session_id,anchor_id=anchor,
-        direction='horizontal',side='after',focus=root~=nil,layout=layout})
+        direction='horizontal',side='after',focus=false,layout=layout})
       -- One packet browser serves a window. Close the earlier one last: it can be the anchor.
       if browse and packet then api.call('block.close',{session_id=ctx.session_id,block_id=packet}) end
       return made
     end
-    if root then layout={split={direction='horizontal',ratio=0.35,before=folder(root,folder_label),after=layout}} end
-    return api.call('session.new_window',{session_id=ctx.session_id,window_label=label,focus=root~=nil,layout=layout})
+    return api.call('session.new_window',{session_id=ctx.session_id,window_label=label,focus=false,layout=layout})
   end
   return api
 end

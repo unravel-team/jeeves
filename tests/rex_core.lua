@@ -6,7 +6,7 @@ local question = {project='demo',id='a',revision='one',kind='decisions',section=
 local function snapshot(x)
   return {projects={{project='demo'}},reports={},decisions={x},tasks={},workers={},research={}}
 end
-local opts = {host='local',session='s',home='/home/demo',exe='/bin/jeeves'}
+local opts = {launch={view='reports',command='unread',decisions=true},host='local',session='s',home='/home/demo',exe='/bin/jeeves'}
 local m,load = core.init(opts)
 local function result(fx,data)
   return core.reduce(m,{type='result',ok=data~=nil,seq=fx.seq,data=data,at='12:00'})
@@ -99,8 +99,9 @@ key('m'); assert(grid(80):find('Log')); key('Escape'); assert(not key('y'))
 key('m'); local move = key('y'); assert(move.argv[2]=='mark-read' and not key('y'))
 local after = result(move,{}); result(after,snapshot())
 assert(not core.rpc(m,'summary',{}).selected_id and not key('m'))
-local a,b = key('1'),key('2')
-result(b,snapshot(question)); result(a,snapshot())
+local a,b = key('2'),key('1')
+result(b,snapshot()); result(a,snapshot())
+result(key('u'),snapshot(question))
 assert(core.rpc(m,'summary',{}).selected_id=='a')
 for _,args in ipairs({{view='bogus'},{view='reports',id='a'},{view='tasks',project='other'},
   {view='decisions',send=true},{view='tasks',id=string.rep('a',257)}}) do assert(not core.rpc(m,'show',args)) end
@@ -128,7 +129,7 @@ key('Escape'); key('y')
 local tasks = snapshot()
 tasks.tasks={{id='issue',title='work',groups={'active'},owner='operator',assignee='worker',status='open'}}
 tasks.workers={{task_id='issue',name='alice',agent='agent',role='worker',live='running',backend='rex',host_id='wrong',session_id='s',window_id='w',block_id='b'}}
-result(key('3'),tasks); key('w'); assert(not key('J'))
+result(key('2'),tasks); key('w'); assert(not key('J'))
 assert(grid(80):find('not on this Rex host'))
 tasks.workers[1].host_id='local'
 tasks.workers[1].session_id='other'
@@ -140,10 +141,10 @@ tasks.workers[1].live='running'
 result(key('R'),tasks); key('w'); key('o')
 core.reduce(m,{type='result',ok=true,seq=core.reduce(m,{type='poll'}).seq,data=tasks,at='12:01'})
 local workers = grid(120,40)
-assert(workers:find('no project') and workers:find('%* issue') and workers:find('alice, agent, worker, running, this session'))
+assert(workers:find('no project') and workers:find('alice %(agent%)  work') and workers:find('alice, agent, worker, running, this session'))
 assert(not workers:find('session:') and not workers:find('window:') and not workers:find('block:'))
-assert(key('J').worker.block_id=='b')
-result(key('2'),newer); result(key('3'),tasks); key('w'); result(key('R'),nil); key('w'); assert(not key('J'))
+local jump=key('J'); assert(jump.worker.block_id=='b'); result(jump,{})
+result(key('u'),newer); result(key('2'),tasks); key('w'); result(key('R'),nil); key('w'); assert(not key('J'))
 assert(grid(80):find('Refresh with R'))
 m,load=core.init(opts)
 result(load,realistic)
@@ -154,7 +155,7 @@ local active = snapshot()
 for i=1,100 do
   active.tasks[i]={id='row-'..i,title='Task '..i,groups={'active'},status='open',owner='',assignee=''}
 end
-result(key('3'),active)
+result(key('2'),active)
 local function first_row()
   local _,rows=grid(120,24)
   return rows[2][1].text
@@ -175,7 +176,8 @@ many.projects={}
 for i=1,47 do
   many.projects[i]={project=i==1 and 'demo' or 'p'..i,title='Sample '..i,unread=i,decisions=2,needs_you=3}
 end
-result(key('1'),many)
+many.decisions=many.reports
+result(key('u'),many)
 grid(80,24)
 key('G'); assert(grid(80,24):find('100/100'))
 key('g'); assert(grid(80,24):find('1/100'))
@@ -194,19 +196,20 @@ assert(grid(80):find('No rows match ab') and grid(80):match('^[^\n]+filter: ab')
 key('Backspace'); key('Escape')
 key('?'); key('G'); assert(grid(80):find('Host: local'))
 key('g'); assert(grid(80):find('Jeeves cockpit'))
-key('Escape'); key('i')
+key('Escape'); result(key('i'),many)
 assert(grid(80,24):match('> Sample 1 %(demo%)%s+1%s+2%s+3'))
 key('j'); assert(grid(80):find('> Sample 2 '))
 key('k'); result(key('Enter'),many)
+result(key('u'),many)
 key('p'); assert(grid(80):find('> Sample 1 '))
 key('PageDown'); assert(grid(80):find('> Sample 9 '))
 key('G'); assert(grid(80):find('> Sample 47 '))
 key('g'); key('p'); key('4'); key('6'); assert(grid(80):find('> Sample 46 '))
 key('Escape'); key('?')
-local response,fx=core.rpc(m,'show',{view='decisions'})
-assert(response and fx.project=='demo'); result(fx,many)
-key('/'); response,fx=core.rpc(m,'show',{view='reports'})
-assert(response and fx.project=='demo')
+local response,fx=core.rpc(m,'show',{view='reports',command='unread',needs_you=true,project='demo'})
+assert(response and fx.project=='demo' and fx.needs_you); result(fx,many)
+key('/'); response,fx=core.rpc(m,'show',{view='reports',command='unread',project=''})
+assert(response and not fx.project and not fx.needs_you)
 for i=100,6,-1 do many.reports[i]=nil end
 result(fx,many)
 key('j'); key('j'); key('m')
@@ -214,14 +217,65 @@ local reload=result(key('y'),{})
 table.remove(many.reports,3); result(reload,many)
 assert(grid(80):find('3/4') and core.rpc(m,'summary',{}).selected_id=='4')
 many.reports[1].section='log'
+key('p'); key('Down'); result(key('Enter'),many)
 result(key('l'),many); key('m'); assert(grid(80):find('Already in Log'))
-key('b'); assert(grid(80):find('Research'))
+local browse=key('b')
 many.research={}
 for _,name in ipairs({'design.md','diagram.pdf'}) do
   table.insert(many.research,{project='demo',id=name,path='architecture/'..name,bytes=2411725,
     source='architecture',revision=string.rep('a',64)})
 end
-result(key('4'),many)
+result(browse,many)
 local files=grid(120,40)
 assert(files:find('2.3 MB  design.md') and files:find('diagram.pdf'))
 assert(files:find('Revision aaaaaaaaaaaa') and not files:find(string.rep('a',13)))
+
+-- Rows follow attention, not worker order. A jump selects that worker directly.
+local work={tasks={},workers={},health={manager='running',deputies=2,running=1,unknown=0}}
+for i,state in ipairs({'dormant','working','needs_review','suspect','failed','trust_blocked'}) do
+  local id='issue-'..i
+  work.tasks[i]={id=id,project='demo',title='Check '..i,status='in_progress',groups={'active'}}
+  work.workers[i]={name='agent'..i,agent='pi',role='worker',task_id=id,attention_state=state,
+    progress_age=180,suspect='',live='running',backend='rex',host_id='local',session_id='s',block_id='b'..i}
+end
+result(key('2'),work)
+local board=grid(120,20)
+assert(board:find('Manager running | Deputies 1/2') and board:find('1 need you | 1 failed | 1 suspect | 1 working'))
+assert(board:find('last progress 3m ago') and board:find('agent6, pi, worker'))
+for i=6,1,-1 do
+  assert(core.rpc(m,'summary',{}).selected_id=='issue-'..i)
+  key('Down')
+end
+key('g')
+local focus=key('J'); assert(focus.worker.block_id=='b6'); result(focus,{})
+
+local path='/tmp/one repo; echo test'
+local repo={repo=path,path=path,head=string.rep('b',40),vcs='jj',remote=true,ahead_count=1,
+  error='',commits={{id='bbbbbbbb',subject='Local change'}}}
+local diff=result(key('3'),{['local-changes']={repo}})
+assert(diff.type=='diff' and diff.path==path)
+core.reduce(m,{type='result',seq=diff.seq,ok=true,summary='sample | 2 ++'})
+assert(grid(120):find('sample | 2 ++',1,true))
+key('p'); assert(grid(30,3):find('Enlarge')); assert(not key('y'))
+key('p'); assert(grid(160):find(path,1,true) and grid(160):find(repo.head))
+assert(not core.rpc(m,'show',{view='work'}))
+assert(not key('4') and not key('y'))
+key('p'); grid(160)
+local push=key('y')
+assert(push.argv[3]==path and push.argv[5]==repo.head and not key('y'))
+result(result(push,nil),{['local-changes']={}})
+assert(grid(80):find('Outcome unknown'))
+
+local row={kind='workspace',status='landed',path=path,id=path,summary='one',safe_actions={}}
+result(key('4'),{housekeeping={row}})
+key('x'); assert(grid(100):find('No safe action') and not key('y'))
+for _,action in ipairs({'close-tab','kill-session','forget-workspace','trash-workspace'}) do
+  row.safe_actions={action}
+  result(key('R'),{housekeeping={row}})
+  key('x'); assert(grid(160):find(action,1,true)); key('Escape'); assert(not key('y'))
+  key('x'); grid(160)
+  local fx=key('y')
+  assert(fx.argv[4]==action and fx.argv[6]==path)
+  result(result(fx,{}),{housekeeping={}})
+  assert(grid(100):find(action..' completed',1,true) and grid(100):find('No cleanup candidates'))
+end

@@ -43,14 +43,17 @@ pub fn run(i: Instance) !Result {
     defer held.close(r.io);
     const path = try i.state("manager.json");
     var receipt: start.Receipt = if (try r.read(path)) |bytes| try r.json(start.Receipt, bytes) else .{};
+    var birth: []const u8 = "";
     receipt.pid = 0;
     const live = try start.inspect(i);
     if (live.manager) |manager| {
         if (std.mem.eql(u8, host.callerPane(i), manager.block_id)) return r.fail("stop cannot run inside the manager pane; run it from another terminal", .{});
         // Validate the live candidate without changing the receipt on refusal.
-        receipt = (try restart.target(i, manager, 0, "")).receipt;
+        const target = try restart.target(i, manager, 0, "");
+        receipt = target.receipt;
+        birth = target.birth;
     } else if (receipt.phase.len == 0) return .{ .phase = "not-running", .note = "No live manager and no startup receipt; nothing changed." };
-    const tab = try restart.retire(i, receipt, "the manager tab stays open");
+    const tab = try restart.retire(i, receipt, birth, "the manager tab stays open");
     const note = if (receipt.pid != 0) "Terminated the manager and removed its startup receipt." else "No live manager; removed the stale startup receipt.";
     var result: Result = .{
         .phase = if (receipt.pid != 0) "stopped" else "cleared",

@@ -146,24 +146,43 @@ const Observation = struct {
     terminal: host.Host,
     groups: []host.Session,
     cache: std.StringHashMap(?host.Session),
+    listed: std.StringHashMap(?std.StringHashMap(void)),
     fn init(t: host.Host) !Observation {
-        return .{ .terminal = t, .groups = try t.groups(), .cache = .init(t.i.r.a) };
+        return .{ .terminal = t, .groups = try t.groups(), .cache = .init(t.i.r.a), .listed = .init(t.i.r.a) };
+    }
+    // A failed call stays failed for this observation, including later
+    // checks for detached panes belonging to a different worker.
+    fn snapshot(o: *Observation, group: []const u8) !?host.Session {
+        const slot = try o.cache.getOrPut(group);
+        if (!slot.found_existing) {
+            slot.value_ptr.* = null;
+            slot.value_ptr.* = try o.terminal.snapshot(group);
+        }
+        return slot.value_ptr.*;
     }
     fn membership(o: *Observation, rec: Receipt) !Presence {
         const t = o.terminal;
-        if (!rec.terminal.same(t.owned) or rec.session_id.len == 0 or rec.block_id.len == 0 or rec.window_id.len == 0) return .uncertain;
+        if (!rec.terminal.same(t.owned) or rec.session_id.len == 0 or rec.block_id.len == 0 or rec.window_id.len == 0 or (t.socket == null and t.host_id.len == 0)) return .uncertain;
         for (o.groups) |group| if (eql(u8, group.session_id, rec.session_id)) {
-            const slot = try o.cache.getOrPut(rec.session_id);
-            if (!slot.found_existing) {
-                slot.value_ptr.* = null;
-                slot.value_ptr.* = try t.snapshot(rec.session_id);
-            }
-            const s = slot.value_ptr.* orelse return .uncertain;
+            const s = try o.snapshot(group.session_id) orelse return .uncertain;
             for (s.windows) |w| for (w.layers) |l| for (l.blocks) |b| {
                 if (eql(u8, b.block_id, rec.block_id)) return if (eql(u8, w.window_id, rec.window_id) and b.classify(t) == .terminal) .present else .uncertain;
             };
         };
-        return if (try t.gone(rec.block_id)) .absent else .uncertain;
+        for (o.groups) |group| {
+            const s = try o.snapshot(group.session_id) orelse return .uncertain;
+            for (s.windows) |w| for (w.layers) |l| for (l.blocks) |b| {
+                if (eql(u8, b.block_id, rec.block_id)) return .uncertain;
+            };
+            const slot = try o.listed.getOrPut(group.session_id);
+            if (!slot.found_existing) {
+                slot.value_ptr.* = null;
+                slot.value_ptr.* = try t.listedBlocks(group.session_id);
+            }
+            const ids = slot.value_ptr.* orelse return .uncertain;
+            if (ids.contains(rec.block_id)) return .uncertain;
+        }
+        return .absent;
     }
 };
 fn projectLabel(cwd: []const u8) []const u8 {
@@ -366,7 +385,7 @@ pub fn list(i: Instance) ![]Listed {
     var out: std.array_list.Managed(Listed) = .init(r.a);
     for (records) |rec| {
         var live: []const u8 = "unknown";
-        if (eql(u8, rec.phase, "launching") or rec.block_id.len == 0) {
+        if (eql(u8, rec.phase, "launching")) {
             live = "unconfirmed";
         } else if (observation) |*o| {
             const guard = r.guardDiagnostic();
@@ -435,6 +454,7 @@ pub fn stop(i: Instance, name: []const u8, keep_tab: bool) !StopResult {
     const path = try receiptPath(i, name);
     const bytes = (try r.read(path)) orelse return r.fail("no recorded worker named {s}", .{name});
     const rec = try r.json(Receipt, bytes);
+    if (!eql(u8, rec.name, name) or !eql(u8, rec.phase, "launched")) return r.fail("worker receipt is not a confirmed launch; inspect before retrying", .{});
     if (rec.block_id.len > 0 and eql(u8, host.callerPane(i), rec.block_id)) {
         return r.fail("worker stop cannot run inside the worker's own pane", .{});
     }
@@ -464,13 +484,14 @@ pub fn stop(i: Instance, name: []const u8, keep_tab: bool) !StopResult {
         const prog = if (p.argv0.len > 0) p.argv0 else p.name;
         if (p.pid <= 1 or prog.len == 0 or (terminal.socket != null and !eql(u8, observed.location.tab, rec.window_id))) return r.fail("cannot confirm worker foreground; kept its receipt", .{});
         if (@import("detection.zig").shellProgram(std.fs.path.basename(prog)) == null) {
-            if (!eql(u8, p.cwd, rec.cwd) or !eql(u8, std.fs.path.basename(prog), rec.agent.program) or !start.managerAlive(i, p.pid)) return r.fail("worker foreground changed; refusing signal", .{});
+            const expected = std.fs.path.basename(agents.executable(i.config, rec.agent.program));
+            if (!eql(u8, p.cwd, rec.cwd) or !eql(u8, std.fs.path.basename(prog), expected) or !start.managerAlive(i, p.pid)) return r.fail("worker foreground changed; refusing signal", .{});
             const pid = try std.fmt.allocPrint(r.a, "{d}", .{p.pid});
             const ps = &[_][]const u8{ "-p", pid, "-o", "lstart=" };
             const birth = try i.command("/bin/ps", ps);
             const comm = std.mem.trim(u8, try i.command("/bin/ps", &.{ "-p", pid, "-o", "comm=" }), " \r\n\t");
             const again = (try terminal.foreground(rec.session_id, try terminal.guard(rec.session_id, rec.window_id, rec.block_id, rec.title))).foreground;
-            if (!eql(u8, std.fs.path.basename(comm), rec.agent.program) or again.pid != p.pid or !eql(u8, again.cwd, p.cwd) or birth.len == 0 or !eql(u8, birth, try i.command("/bin/ps", ps))) return r.fail("worker PID changed; refusing signal", .{});
+            if (!eql(u8, std.fs.path.basename(comm), expected) or !eql(u8, again.argv0, p.argv0) or !eql(u8, again.name, p.name) or again.pid != p.pid or !eql(u8, again.cwd, p.cwd) or birth.len == 0 or !eql(u8, birth, try i.command("/bin/ps", ps))) return r.fail("worker PID changed; refusing signal", .{});
             terminated_pid = p.pid;
             try std.posix.kill(p.pid, .TERM);
             const deadline = r.now() + (i.config.restart.timeout_seconds orelse 30);

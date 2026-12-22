@@ -67,11 +67,11 @@ fn pause(i: Instance, deadline: f64, comptime message: []const u8) !void {
 /// Ends a recorded manager: terminates `receipt.pid` when it is set, waits for the
 /// manager's jobs, and removes the receipt. Returns true when the recorded tab
 /// still exists unaltered, so the caller can close it. The caller holds startup.lock.
-pub fn retire(i: Instance, receipt: start.Receipt, comptime outcome: []const u8) !bool {
+pub fn retire(i: Instance, receipt: start.Receipt, birth: []const u8, comptime outcome: []const u8) !bool {
     const r = i.r;
     const deadline = r.now() + (i.config.restart.timeout_seconds orelse 60);
     if (receipt.pid > 1) {
-        _ = try (try host.read(i)).guard(receipt.session_id, receipt.window_id, receipt.block_id, i.config.rex.manager_tab);
+        _ = try target(i, receipt, receipt.pid, birth);
         try std.posix.kill(receipt.pid, .TERM);
         while (start.managerAlive(i, receipt.pid)) try pause(i, deadline, "old manager did not exit; " ++ outcome);
     }
@@ -92,6 +92,7 @@ pub fn retire(i: Instance, receipt: start.Receipt, comptime outcome: []const u8)
     }
     var tab = false;
     const terminal = try host.read(i);
+    if (receipt.block_id.len != 0 and !receipt.terminal.same(terminal.owned)) return r.fail("manager receipt is outside pinned terminal ownership", .{});
     for (try terminal.groups()) |group| if (eql(u8, group.session_id, receipt.session_id)) {
         const s = try terminal.snapshot(group.session_id);
         for (s.windows) |w| if (eql(u8, w.window_id, receipt.window_id)) {
@@ -137,7 +138,7 @@ fn restart(i: Instance, finish_pid: i32, stamp: []const u8) !Result {
         // this invocation and reports its own result in restart.json and restart.log.
         return .{ .requested = .{ .helper_pid = child.id.?, .log = log_path } };
     }
-    if (try retire(i, receipt, "no replacement launched")) try (try host.mutation(i)).closeTab(receipt.session_id, receipt.window_id, receipt.block_id, i.config.rex.manager_tab);
+    if (try retire(i, receipt, t.birth, "no replacement launched")) try (try host.mutation(i)).closeTab(receipt.session_id, receipt.window_id, receipt.block_id, i.config.rex.manager_tab);
     try removeReceipt(i);
     const result = try start.startLocked(i, false);
     if (!eql(u8, result.phase, "launched")) return r.fail("old manager still visible in the terminal; inspect before retrying", .{});

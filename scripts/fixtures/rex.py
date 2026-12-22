@@ -61,7 +61,11 @@ elif command == "api":
     else:
         raise AssertionError(args)
 elif command == "block":
-    out = processes[value("-b")]
+    assert args[-1] in ("com.superlogical.terminal.process", "com.superlogical.terminal.title")
+    if value("-b") in s.get("fail_process", []):
+        path.write_text(json.dumps(s))
+        sys.exit("synthetic process failure")
+    out = dict(title="Shell") if args[-1].endswith(".title") else processes[value("-b")]
 elif command == "new":
     sid = f"session:{len(sessions) + 1}"
     sessions[sid] = dict(label=args[1], windows=[])

@@ -117,16 +117,17 @@ pub fn hostTabs(i: Instance, terminal: host.Host, all: []Issue, errors: *std.arr
                 var message: []const u8 = "";
                 const p = if (probe != .terminal) host.Snapshot{} else terminal.foreground(s.session_id, b) catch |err| blk: {
                     message = vcs.errorText(i, err);
+                    try errors.append(message);
                     break :blk host.Snapshot{};
                 };
-                const title = if (probe != .terminal) b.label else terminal.title(s.session_id, b) catch |err| blk: {
+                const title = if (probe != .terminal or message.len != 0) b.label else terminal.title(s.session_id, b) catch |err| blk: {
                     message = vcs.errorText(i, err);
                     try errors.append(message);
                     break :blk "";
                 };
                 const program = std.fs.path.basename(if (p.foreground.argv0.len > 0) p.foreground.argv0 else p.foreground.name);
                 var args: []const u8 = "";
-                if (p.foreground.pid > 0) {
+                if (message.len == 0 and p.foreground.pid > 0) {
                     args = i.command("ps", &.{ "-o", "args=", "-p", try std.fmt.allocPrint(i.r.a, "{d}", .{p.foreground.pid}) }) catch |err| blk: {
                         _ = vcs.errorText(i, err);
                         break :blk "";
@@ -141,7 +142,7 @@ pub fn hostTabs(i: Instance, terminal: host.Host, all: []Issue, errors: *std.arr
                     .bash, .fish, .zsh => !std.mem.startsWith(u8, program, "--"),
                     else => false,
                 } else std.mem.eql(u8, program, "login");
-                try blocks.append(.{ .creator_name = b.creator_name, .flavor = b.flavor, .host_id = b.host_id, .availability = b.availability, .probe = if (message.len != 0) .failed else probe, .block_id = b.block_id, .own = own, .program = program, .idle_shell = idle, .cwd = p.foreground.cwd, .args = args, .title = title, .@"error" = message });
+                try blocks.append(.{ .creator_name = b.creator_name, .flavor = b.flavor, .host_id = b.host_id, .availability = b.availability, .probe = if (message.len != 0) .failed else probe, .block_id = b.block_id, .own = own, .program = program, .idle_shell = message.len == 0 and idle, .cwd = if (message.len == 0) p.foreground.cwd else "", .args = args, .title = title, .@"error" = message });
             };
             try windows.append(.{ .label = w.label, .window_id = w.window_id, .blocks = blocks.items, .beads = try references(i, all, needles.items, false, true), .protected = protected });
         }

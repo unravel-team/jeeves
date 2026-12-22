@@ -1681,6 +1681,33 @@ class CLI(unittest.TestCase):
         self.read_json("artifacts", "a", code=1)
         self.read_json("artifacts", "../a", code=2)
 
+    def test_inventory_classifies_all_layers_before_probing(self):
+        self.housekeeping_fixture()
+        rex = Path(self.env["JEEVES_TEST_REX"])
+        terminal = dict(creator_name="com.superlogical.terminal", flavor="com.superlogical.terminal.shell",
+                        ui=["terminal"], host_id="local")
+        layers = [dict(blocks=[dict(terminal, block_id="shell", availability=None),
+                               dict(terminal, block_id="remote", host="away"),
+                               dict(terminal, block_id="retry", availability={"state": "blocked"}),
+                               dict(terminal, block_id="failed")]),
+                  dict(floating=True, blocks=[dict(terminal, block_id="custom", creator_name="org.jeeves.cockpit",
+                                                   flavor="org.jeeves.cockpit.board", label="Board"),
+                                              dict(terminal, block_id="bad", creator_name="")])]
+        window = dict(window_id="w", layers=layers, label="Other")
+        rex.write_text(json.dumps(dict(sessions=dict(s=dict(label="demo", windows=[window])),
+                      processes=dict(shell=dict(foreground=dict(pid=os.getpid(), argv0="fish", cwd=str(self.root)))),
+                      fail_process=["failed"])))
+        result = json.loads(self.run_cli("housekeeping"))
+        tab = result["tabs"][0]["windows"][0]
+        self.assertTrue(tab["protected"])
+        self.assertEqual(["terminal", "remote", "unavailable", "failed", "nonterminal", "unknown"],
+                         [b["probe"] for b in tab["blocks"]])
+        self.assertEqual("Board", tab["blocks"][4]["title"])
+        self.assertTrue(all(not b["cwd"] and not b["idle_shell"] for b in tab["blocks"][1:]))
+        self.assertIn("synthetic process failure", tab["blocks"][3]["error"])
+        calls = [c for c in json.loads(rex.read_text())["calls"] if c[0] == "block"]
+        self.assertEqual(["shell", "shell", "failed"], [c[c.index("-b")+1] for c in calls])
+
     def test_mixed_manager_probe_targets(self):
         self.runtime_fixture()
         self.run_cli("start")

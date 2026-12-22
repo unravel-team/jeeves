@@ -96,7 +96,9 @@ pub fn rex(i: Instance, comptime T: type, autostart: bool, args: []const []const
 }
 fn strict(i: Instance, comptime T: type, bytes: Str) !T {
     // Unlike Runtime.json, do not erase nulls or accept duplicate keys.
-    return std.json.parseFromSliceLeaky(T, i.r.a, bytes, .{ .ignore_unknown_fields = true }) catch return i.r.fail("invalid Rex snapshot; inspect the terminal", .{});
+    const raw = std.json.parseFromSliceLeaky(std.json.Value, i.r.a, bytes, .{}) catch return i.r.fail("invalid Rex snapshot; inspect the terminal", .{});
+    if (T == std.json.Value) return raw;
+    return std.json.parseFromValueLeaky(T, i.r.a, raw, .{ .ignore_unknown_fields = true }) catch return i.r.fail("invalid Rex snapshot; inspect the terminal", .{});
 }
 fn unique(set: *std.StringHashMap(void), id: Str) !void {
     if (std.mem.trim(u8, id, " \r\n\t").len == 0 or (try set.getOrPut(id)).found_existing) return error.InvalidRexIdentity;
@@ -112,10 +114,15 @@ pub const Host = struct {
     }
     pub fn groups(h: Host) ![]Session {
         if (h.socket) |s| return @import("terminal_herdr.zig").groups(h.i, s);
-        const listing = try strict(h.i, struct { sessions: ?[]Session }, try rex(h.i, Str, false, &.{ "ls", "--json" }));
-        const sessions = listing.sessions orelse return &.{};
+        const Summary = struct { session_id: Str, label: Str = "" };
+        const listing = try strict(h.i, struct { sessions: ?[]Summary }, try rex(h.i, Str, false, &.{ "ls", "--json" }));
+        const summaries = listing.sessions orelse return &.{};
+        const sessions = try h.i.r.a.alloc(Session, summaries.len);
         var ids = std.StringHashMap(void).init(h.i.r.a);
-        for (sessions) |s| try unique(&ids, s.session_id);
+        for (summaries, sessions) |s, *dest| {
+            try unique(&ids, s.session_id);
+            dest.* = .{ .session_id = s.session_id, .label = s.label };
+        }
         return sessions;
     }
     fn api(h: Host, method: Str, params: anytype) !Str {
@@ -140,6 +147,14 @@ pub const Host = struct {
         }
         return .{ .session_id = group, .label = view.label, .windows = result };
     }
+    pub fn listedBlocks(h: Host, group: Str) !std.StringHashMap(void) {
+        var ids = std.StringHashMap(void).init(h.i.r.a);
+        if (h.socket != null) return ids;
+        const all = try strict(h.i, struct { session_id: ?Str = null, blocks: []struct { block_id: Str } }, try h.api("session.list_blocks", .{ .session_id = group }));
+        if (all.session_id) |sid| if (!eql(u8, group, sid)) return error.InvalidRexIdentity;
+        for (all.blocks) |p| try unique(&ids, p.block_id);
+        return ids;
+    }
     pub fn gone(h: Host, id: Str) !bool {
         if (id.len == 0) return false;
         for (try h.groups()) |g| {
@@ -147,10 +162,7 @@ pub const Host = struct {
             for (s.windows) |w| for (w.layers) |l| for (l.blocks) |b| {
                 if (eql(u8, b.block_id, id)) return false;
             };
-            if (h.socket != null) continue;
-            const all = try strict(h.i, struct { blocks: []struct { block_id: Str } }, try h.api("session.list_blocks", .{ .session_id = g.session_id }));
-            var ids = std.StringHashMap(void).init(h.i.r.a);
-            for (all.blocks) |p| try unique(&ids, p.block_id);
+            const ids = try h.listedBlocks(g.session_id);
             if (ids.contains(id)) return false;
         }
         return true;
@@ -177,8 +189,10 @@ pub const Host = struct {
         if (block.classify(h) != .terminal) return h.i.r.fail("cannot inspect possible manager: {s} block", .{@tagName(block.classify(h))});
         const pane = block.block_id;
         if (h.socket) |s| return @import("terminal_herdr.zig").foreground(h.i, s, group, pane);
-        const raw = try rex(h.i, std.json.Value, false, &.{ "block", "call", "-s", group, "-b", pane, "com.superlogical.terminal.process" });
+        const raw = try strict(h.i, std.json.Value, try rex(h.i, Str, false, &.{ "block", "call", "-s", group, "-b", pane, "com.superlogical.terminal.process" }));
+        if (raw != .object or !raw.object.contains("foreground")) return h.i.r.fail("invalid Rex process response for {s}", .{pane});
         var p = try h.i.r.json(Snapshot, try std.json.Stringify.valueAlloc(h.i.r.a, raw, .{}));
+        if (raw.object.get("foreground").? != .null and (p.foreground.pid <= 0 or (p.foreground.argv0.len == 0 and p.foreground.name.len == 0))) return h.i.r.fail("incomplete Rex process response for {s}", .{pane});
         p.raw = raw;
         return p;
     }
@@ -186,7 +200,7 @@ pub const Host = struct {
         if (block.classify(h) != .terminal) return h.i.r.fail("cannot inspect possible manager: {s} block", .{@tagName(block.classify(h))});
         const pane = block.block_id;
         if (h.socket) |s| return @import("terminal_herdr.zig").title(h.i, s, group, pane);
-        return (try rex(h.i, struct { title: []const u8 = "" }, false, &.{ "block", "call", "-s", group, "-b", pane, "com.superlogical.terminal.title" })).title;
+        return (try strict(h.i, struct { title: Str }, try rex(h.i, Str, false, &.{ "block", "call", "-s", group, "-b", pane, "com.superlogical.terminal.title" }))).title;
     }
     pub fn launch(h: Host, spec: Launch) !Created {
         if (h.socket) |s| return @import("terminal_herdr_launch.zig").launch(h.i, s, spec);

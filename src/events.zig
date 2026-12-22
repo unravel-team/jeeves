@@ -101,7 +101,19 @@ fn drain(i: Instance, out: *std.Io.Writer, mode: Mode, poll: f64, worker: bool, 
     defer proj_watcher.deinit();
     var line: std.array_list.Managed(u8) = .init(std.heap.smp_allocator);
     defer line.deinit();
+    var next_deadline_check: f64 = 0;
     while (true) {
+        if (!worker and r.now() >= next_deadline_check) {
+            next_deadline_check = r.now() + 2;
+            var arena = std.heap.ArenaAllocator.init(std.heap.smp_allocator);
+            defer arena.deinit();
+            var scoped: Runtime = .{ .a = arena.allocator(), .io = r.io, .env = r.env };
+            var current = i;
+            current.r = &scoped;
+            const workers = @import("workers.zig");
+            // An unreadable worker receipt must not interrupt intercom delivery.
+            if (workers.loadAll(current)) |records| workers.checkDeadlines(current, records) catch {} else |_| {}
+        }
         var cursor_dirty = false;
         var emitted = false;
         for (if (worker) paths[1..] else paths[0..]) |path| {

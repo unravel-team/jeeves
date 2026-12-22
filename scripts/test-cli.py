@@ -1914,11 +1914,20 @@ sys.stdin.readline()
                                 JEEVES_WORKER_SESSION_ID=rec["agent_session_id"])
                 self.run_cli("worker", "attach", env=dict(identity, JEEVES_WORKER_PID=str(os.getpid())), code=1)
                 self.assertEqual(rec, json.loads(path.read_text()))
+                self.assertEqual(b"", self.run_cli("events"))
+                rec["claimed_at"] -= 61
+                path.write_text(json.dumps(rec))
+                alert = json.loads(self.run_cli("events"))
+                self.assertEqual(("worker-unattached", "review", "review.1", "block:1", 1),
+                                 tuple(alert[k] for k in ("event", "worker", "task_id", "block_id", "generation")))
+                self.assertEqual("unattached", json.loads(self.run_cli("worker", "list", "--json"))["workers"][0]["live"])
+                self.assertEqual(b"", self.run_cli("events"))
                 self.run_cli("worker", "attach", "--id", rec["agent_session_id"], "--path", "/synthetic/log", env=identity)
                 attached = json.loads(path.read_text())
                 self.assertEqual(dict(id=rec["agent_session_id"], path="/synthetic/log", source="hook"), attached["native"])
                 self.run_cli("worker", "attach", env=identity)
                 self.assertEqual(attached, json.loads(path.read_text()))
+                self.assertNotIn(b"unattached", self.run_cli("worker", "list"))
             finally:
                 for child in (first, second):
                     child.kill()

@@ -279,6 +279,11 @@ The pane runs `jeeves worker exec` with a single-use claim. The prompt stays in 
 private receipt until the pane claims it. The claim records the process ID, start
 time and pane. A second copy of the command cannot start another agent.
 The Pi extension starts the listener and reads incoming events.
+The listener records attachment for the current worker. A session hook can run
+`jeeves worker attach --id ID --path ABSOLUTE_PATH` in the worker environment.
+After 60 seconds without attachment, `worker list` shows `unattached`.
+The coordinator receives a `worker-unattached` event with the task and pane.
+Inspect the pane. Only the operator can answer a trust prompt.
 Manager and deputy receipts also record an agent session ID. For agy this is
 a Jeeves launch ID, not the native conversation ID.
 Pi retains the descriptive session IDs. Claude receives UUIDs derived from the unique run ID.

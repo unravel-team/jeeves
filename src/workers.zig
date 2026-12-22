@@ -53,7 +53,10 @@ pub const Receipt = struct {
     generation: u64 = 0,
     claim: ?Claim = null,
     native: ?Native = null,
+    claimed_at: ?f64 = null,
     attached_at: ?f64 = null,
+    alerted_generation: ?u64 = null,
+    deputy: []const u8 = "",
     role: Role = .worker,
     extra_dirs: []const []const u8 = &.{},
     title: []const u8 = "",
@@ -349,6 +352,7 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
 
     var receipt: Receipt = .{
         .name = opts.name,
+        .deputy = i.deputy,
         .title = title,
         .task_id = opts.task,
         .coordinator = if (opts.review) |job| job.coordinator else i.config.identity.name,
@@ -434,6 +438,7 @@ pub fn exec(i: Instance, name: []const u8, nonce: []const u8) !void {
         rec.block_id = r.env.get("REX_BLOCK") orelse rec.block_id;
         rec.window_id = r.env.get("REX_WINDOW") orelse rec.window_id;
         rec.generation += 1;
+        rec.claimed_at = r.now();
         rec.attached_at = null;
         rec.claim = .{ .pid = pid, .started = try birth(i, pid), .session_id = rec.session_id, .block_id = rec.block_id };
         rec.nonce = null;
@@ -491,10 +496,47 @@ pub fn attach(i: Instance, opts: AttachOptions) !void {
     try state.atomicJSON(r, try receiptPath(i, name), rec);
 }
 
+fn overdue(rec: Receipt, now: f64) bool {
+    return rec.claim != null and rec.attached_at == null and now - (rec.claimed_at orelse rec.started_at) >= 60;
+}
+
+// Both list and the existing coordinator event reader can notice a missed attach.
+// Re-read only candidates under the claim lock: attach or another reader may have won.
+pub fn checkDeadlines(i: Instance, records: []const Receipt) !void {
+    const r = i.r;
+    const now = r.now();
+    for (records) |seen| {
+        if (!overdue(seen, now) or seen.alerted_generation == seen.generation) continue;
+        const held = try state.lock(r, try r.path(&.{ i.base_state, "workers.lock" }), true);
+        defer held.close(r.io);
+        try validName(r, seen.name);
+        const path = try receiptPath(i, seen.name);
+        var rec = try r.json(Receipt, (try r.read(path)) orelse continue);
+        if (!eql(u8, rec.name, seen.name) or !overdue(rec, now) or rec.alerted_generation == rec.generation) continue;
+        const events = if (rec.deputy.len == 0) try r.path(&.{ i.base_state, "events.jsonl" }) else blk: {
+            try @import("instance.zig").validDeputy(r, rec.deputy);
+            break :blk try r.path(&.{ i.base_state, "deputies", rec.deputy, "events.jsonl" });
+        };
+        try state.appendJSON(r, events, .{
+            .event = "worker-unattached",
+            .worker = rec.name,
+            .task_id = rec.task_id,
+            .coordinator = rec.coordinator,
+            .session_id = rec.session_id,
+            .block_id = rec.block_id,
+            .generation = rec.generation,
+            .enqueued_at = now,
+        });
+        rec.alerted_generation = rec.generation;
+        try state.atomicJSON(r, path, rec);
+    }
+}
+
 pub fn list(i: Instance) ![]Listed {
     const r = i.r;
     const records = try loadAll(i);
     if (records.len == 0) return &.{};
+    try checkDeadlines(i, records);
     var observation: ?Observation = blk: {
         const guard = r.guardDiagnostic();
         defer guard.deinit();
@@ -503,7 +545,9 @@ pub fn list(i: Instance) ![]Listed {
     var out: std.array_list.Managed(Listed) = .init(r.a);
     for (records) |rec| {
         var live: []const u8 = "unknown";
-        if (eql(u8, rec.phase, "launching")) {
+        if (overdue(rec, r.now())) {
+            live = "unattached";
+        } else if (eql(u8, rec.phase, "launching")) {
             live = "unconfirmed";
         } else if (observation) |*o| {
             const guard = r.guardDiagnostic();

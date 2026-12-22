@@ -34,7 +34,7 @@ If you run 1.x, follow the [upgrade checklist](docs/install.md#upgrade-from-1x) 
 
 ## Quick start
 
-On the manager Mac, install Rex for terminal tabs. Install Beads Rust (`br`), jj or Git, and your agent CLI. Jeeves supports Claude Code, Antigravity CLI (`agy`), and Pi for every role. Jeeves includes native intercom for local messages and a bundled Pi extension. Intercom needs no separate Node.js service or package.
+On the manager Mac, install Rex for terminal tabs. Install Beads Rust (`br`), jj or Git, and your agent CLI. Jeeves supports Claude Code, Antigravity CLI (`agy`), and Pi for every role. Jeeves includes native intercom for local messages and a bundled Pi extension. Messages wait in local mailboxes, even for offline peers. Use `jeeves intercom list` to find peers and `jeeves events --follow` or `--wait` to receive messages. No listener daemon is needed.
 
 1. Run `jeeves doctor`. Fix any required failures. Read the [permission guide](docs/permissions.md) before you start an agent. Doctor checks for tools and policy files, not whether your agent enforces the rules.
 2. Run `jeeves init` to create your private home at `~/jeeves`. The directory must not already exist. Review `AGENTS.md` and `prompts/manager.md`. Init leaves the `agents` section out of `config/jeeves.json`. Built-in choices apply unless you add overrides.

@@ -8,7 +8,7 @@ All paths in this guide are relative to `src/` unless noted otherwise.
 
 `tasks.zig` queries Beads. `views.zig` presents task and status reports through `table.zig`. `intake.zig` files requests. `intake_editor.zig` collects a local draft before local or remote filing.
 
-`intercom_client.zig` sends client requests. `intercom_wire.zig` defines the JSON frames, `intercom_broker.zig` routes them, and `intercom_listener.zig` records incoming messages. Worker messaging uses its own scope. It does not change task ownership.
+`intercom_client.zig` resolves peers from receipts and appends messages to locked inbox files. `worker_intercom.zig` checks the worker claim and selects its mailbox. Messaging does not change task ownership.
 
 `start.zig`, `stop.zig`, and `restart.zig` manage the main manager. Startup and restart share the startup lock. `deputies.zig` manages ownership transfers, and `workers.zig` launches and tracks workers.
 

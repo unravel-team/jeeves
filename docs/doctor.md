@@ -49,7 +49,7 @@ The result reports the shell path and its source.
 The shell must be executable.
 Doctor does not start an interactive shell or read its startup files.
 
-Jeeves includes its own intercom broker. Doctor does not start it.
+Intercom uses local mailboxes. Doctor does not write to them.
 
 When jj is available, Git is optional. Otherwise, jj is optional and Git is required.
 SSH and rem are optional installation checks.
@@ -99,12 +99,12 @@ Clear `JEEVES_HOST` to inspect a local installation.
 Doctor only reads files, runs version and Rex skill status requests, and reads the macOS account's login shell.
 Each request has a time limit and retains at most 4096 output bytes.
 The command removes inherited agent identity from these subprocesses and preserves the rest of the login environment.
-It does not contact a terminal server, start a broker, extract assets, launch a model, create state, or change permissions.
+It does not contact a terminal server, extract assets, launch a model, create state, or change permissions.
 Installed executables remain responsible for their own behavior during a version request.
 
 A passing result does not prove that the Rex server is running, Claude Code supports Monitor, authentication works, or the manager has folder trust.
 Those facts need separately approved runtime checks.
-The intercom integration test checks messaging with a private broker.
+The intercom integration test checks messaging with private mailboxes.
 
 The default Python CLI suite tests noisy and silent version probes against doctor's shorter deadline.
 The Zig `doctor-read-only` scenario checks unchanged home and runtime files.
@@ -120,4 +120,4 @@ A fake `dscl` tests account-shell selection, a missing account shell, and lookup
 The Rex fake rejects `--version`, as the real Rex CLI does.
 Remote cases include doctor in fish and sh routing checks.
 See [development](development.md#standalone-and-differential-integration) for the default and optional test boundaries.
-Tests use no live manager, model, broker identity, or user ledger.
+Tests use no live manager, model, mailbox identity, or user ledger.

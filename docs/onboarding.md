@@ -93,14 +93,14 @@ jeeves doctor
 ```
 
 Doctor checks tools, the login shell, and recognizable permission evidence.
-It does not create a home, contact a terminal server, start a broker, launch an agent, or repair anything.
+It does not create a home, contact a terminal server, launch an agent, or repair anything.
 A required failure returns exit status 1 and a repair hint. Fix it before continuing.
 Optional failures do not change the exit status. Read the permission warnings anyway.
 Doctor cannot prove authentication, folder trust, effective policy, or Monitor support.
 See [doctor](doctor.md) for the exact checks and limits.
 
 The [update command](../README.md#update) replaces only `jeeves`. It does not restart running managers.
-Review any running-home switch separately. Never run two manager versions against one state directory or broker identity.
+Review any running-home switch separately. Never run two manager versions against one state directory or mailbox identity.
 
 ## 4. Review permissions before starting agents
 
@@ -237,7 +237,7 @@ Do not rename the manager tab or add unrelated panes. Recovery depends on exact 
 If Claude asks for folder trust or authentication, review the prompt yourself.
 Do not change policy just to get past it.
 
-The manager reads your home instructions and starts the watcher and intercom listener as background jobs.
+The manager reads your home instructions and starts the watcher and event reader.
 It also starts Monitors for events and report edits.
 Before reporting ready, it runs `tasks`, reads each active Bead, and inspects each recorded worker's process and a short screen capture.
 Its short ready message names the running helpers, gives one line per active worker, and lists follow-up work.
@@ -454,7 +454,7 @@ The command rejects conflicting ownership and missing folders.
 It transfers active assignees and records launch intent before opening the deputy tab.
 It does not start replacement implementation workers.
 The manager must tell existing workers their new coordinator name over intercom.
-Each deputy has its own watcher, listener, cursors, and state directory.
+Each deputy has its own watcher, event reader, cursors, and state directory.
 Shared folders stay with the main manager.
 
 To return ownership, ask the deputy for a committed handoff, then close its tab through approved controls.
@@ -539,7 +539,7 @@ The onboarding workflow is checked with the CLI's existing process suites, tempo
 They exercise installer downloads, doctor, init, service approval, manager startup, requests, reports, deputies, and remote routing.
 Installer checks use fake GitHub responses. Launch tests use a fake Rex CLI.
 Remote checks use fake SSH and actual fish/sh parsing.
-Intercom tests use a private native broker and real listeners.
+Intercom tests use private mailboxes and real event readers.
 No live model, real SSH connection, host service, installed host binary, or existing Jeeves home changes during these checks.
 These tests do not prove agent judgment, effective permission enforcement, or a live first-run experience.
 Read [the integration contracts](integration-tests.md) for the offline coverage map.

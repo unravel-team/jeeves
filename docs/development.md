@@ -28,7 +28,7 @@ Text mode sends diagnostics to standard error. If a pipe reader closes standard 
 
 The full default test suite requires `br`, jj, Git, fish, and sh.
 Runtime supports jj or Git. The full development suite exercises both and requires both.
-Tests use temporary homes, temporary skill targets, fake Rex and SSH commands, and a private intercom broker.
+Tests use temporary homes, temporary skill targets, fake Rex and SSH commands, and private intercom mailboxes.
 They do not use live terminals, real SSH connections, models, personal ledgers, or host services.
 Targets never download dependencies or install tools.
 

@@ -12,7 +12,7 @@ The optional `session_learning` package supplies `check` and `extract`.
 The Jeeves home is a directory with one operator's ledger, projects, rules, prompts and configuration.
 Runtime recovery state and logs have separate configured paths.
 This guide retains the installed name `instance-guide`. The public selector is `--home` or `JEEVES_HOME`.
-The executable contains the manager instructions and the intercom broker.
+The executable contains the manager instructions and local mailbox commands.
 It does not need its source directory at runtime.
 
 Existing installations remain unchanged during development.
@@ -138,7 +138,7 @@ Save this configuration as `<home>/config/jeeves.json`:
   "identity": {
     "name": "Example Coordinator",
     "actor": "example-coordinator",
-    "session_id": "example-coordinator-unique-on-this-broker"
+    "session_id": "example-coordinator"
   },
   "rex": {
     "session_label": "Example coordination",
@@ -162,7 +162,7 @@ Save this configuration as `<home>/config/jeeves.json`:
 Each Jeeves home needs its own `state_dir` outside the versioned Jeeves home.
 The tool rejects a state path inside that Jeeves home, including aliases through existing symbolic links.
 A relative path such as `../private-state` can select an outside directory.
-Each listener needs a unique `identity.session_id` on its broker.
+Use a distinct `identity.session_id` for each manager.
 Use names that workers can distinguish from other coordinators.
 Do not use the running personal manager's name, stable identity, or state directory.
 The configuration records paths and identities, not credentials.
@@ -278,8 +278,8 @@ Claude workers also receive intercom startup instructions through `--append-syst
 The pane runs `jeeves worker exec` with a single-use claim. The prompt stays in the
 private receipt until the pane claims it. The claim records the process ID, start
 time and pane. A second copy of the command cannot start another agent.
-The Pi extension starts the listener and reads incoming events.
-The listener records attachment for the current worker. A session hook can run
+The Pi extension runs `worker attach` and reads incoming events.
+Claude and agy workers attach once at startup. A session hook can run
 `jeeves worker attach --id ID --path ABSOLUTE_PATH` in the worker environment.
 After 60 seconds without attachment, `worker list` shows `unattached`.
 The coordinator receives a `worker-unattached` event with the task and pane.
@@ -439,7 +439,7 @@ For Phase 2, the owner must verify the findings and confirm exclusive use of a f
 
 The reviewer sends findings to the owner, not the editing worker. Only the owner accepts a disposition, deduplicates finding IDs and authorizes fixes within the approved scope. The watchdog checks progress on active tasks. It does not maintain project coverage. `activity --json` reports session-learning evidence, not a roster. Pane existence and waiting do not count as activity.
 
-Worker launch receipts and intercom command responses report Unix seconds for correlation and monotonic milliseconds for durations. `command_started_at` marks CLI entry, after any external approval. Launch `dispatch_started_at`, `dispatch_finished_at` and `dispatch_elapsed_ms` span the terminal adapter call. For intercom these fields span socket connect through broker response, not recipient action. `command_finished_at` and `elapsed_ms` mark result preparation, immediately before the final receipt or output write. `receipt_published_at` timestamps the final receipt as it goes to the atomic writer. These are not measurements of the approval interval, final filesystem flush, process exit or model readiness.
+Worker launch receipts and intercom command responses report Unix seconds for correlation and monotonic milliseconds for durations. `command_started_at` marks CLI entry, after any external approval. Launch `dispatch_started_at`, `dispatch_finished_at` and `dispatch_elapsed_ms` span the terminal adapter call. For intercom these fields span roster lookup and mailbox operations, not recipient action. `command_finished_at` and `elapsed_ms` mark result preparation, immediately before the final receipt or output write. `receipt_published_at` timestamps the final receipt as it goes to the atomic writer. These are not measurements of the approval interval, final filesystem flush, process exit or model readiness.
 
 ## Select the Jeeves home
 
@@ -501,7 +501,7 @@ The `running` phase also requires a live watcher PID with matching backend, loca
 `status --json` includes `terminal` and `terminal_reason` alongside those records.
 `status --json` returns a status object with live evidence in `manager` and prior receipts in `recorded_manager`.
 If a program reads the output, use `--json`. A receipt alone does not prove that the manager runs.
-The manager instructions start the watcher and intercom listener as background jobs, with Monitors for events and report edits.
+The manager instructions start the watcher and one event reader for messages, task changes and report edits.
 The manager then runs `tasks`, reads each active Bead, and inspects its recorded worker's process and a short screen capture.
 It ends the startup turn with a short ready message: helpers running, one line per active worker, and follow-up work found.
 Ready means the helpers run and the running workers are inspected. It is not a new receipt phase or `status` field.
@@ -513,7 +513,7 @@ The existing event Monitors provide later notifications. Ending the startup turn
 
 Interactive Agy managers and deputies wait for `events --wait` to exit. Agy can also start a model turn after 30 minutes of inactivity with background tasks. That notice is not a Jeeves event. The manager rules tell Agy to end that turn without tools, so it need not spend a second response on a task listing.
 
-Agy 1.5.20 documents no switch or setting to suppress this notice. `hideActiveItems` hides the on-screen list only. Moving the watcher and listener outside Agy would still leave the event waiter inside the conversation. The conversations API can prompt a new conversation but does not document sending a prompt to an existing interactive session. Streamed JSON input requires print mode. Jeeves keeps the interactive session and its event waiter rather than dropping operator replies. See the [Agy CLI reference](https://antigravity.google/docs/cli/reference.md).
+Agy 1.5.20 documents no switch or setting to suppress this notice. `hideActiveItems` hides the on-screen list only. Moving the watcher outside Agy would still leave the event waiter inside the conversation. The conversations API can prompt a new conversation but does not document sending a prompt to an existing interactive session. Streamed JSON input requires print mode. Jeeves keeps the interactive session and its event waiter rather than dropping operator replies. See the [Agy CLI reference](https://antigravity.google/docs/cli/reference.md).
 Never sleep inside a tool call to wait for a process. Inspect it on a later event.
 
 ## Task checks and events
@@ -580,24 +580,22 @@ Re-read each Bead before claiming or relaunching work. Use `jj --no-pager` for e
 
 ## Native intercom
 
-The listener starts the broker on demand under the base state directory. For foreground diagnostics, run `jeeves intercom broker`. One kernel lock protects `intercom/broker.sock` and `intercom/broker.pid`. A second broker cannot replace the socket while the first holds the lock. The socket uses versioned JSON lines. See [the wire protocol](../../docs/intercom.md).
+Jeeves writes messages to the recipient's `intercom/inbox.jsonl` under an exclusive lock. See [local intercom](../../docs/intercom.md).
 
 Run these commands from the approved Jeeves home environment:
 
 ```sh
-jeeves intercom listen
 jeeves intercom list
 jeeves intercom send --to worker-name --text 'Please report your commit.'
 jeeves intercom ask --to worker-name --text 'What is blocked?'
 printf '%s\n' 'Use the reviewed API.' | jeeves intercom reply --id MESSAGE_ID --text -
 ```
 
-Keep `listen` in the manager's background job, not a second interactive manager identity.
-Commands use the current listener’s private token. Listeners receive messages for their own identity only. An ask returns a receipt. Answer by message ID within ten minutes while both listeners remain connected. The broker has no offline mailbox.
+`stored` means the message waits in the inbox. `stored, recipient live` also indicates a live process. Neither proves that the recipient read it. Answer an ask once by message ID within ten minutes.
 
 ### Claude worker intercom
 
-Claude and agy workers use the same commands as managers with separate worker identities. Pi workers use the same broker through the bundled extension.
+Claude and agy workers use the same commands as managers with separate worker identities. Pi workers use the same mailboxes through the bundled extension.
 The rendered launch command and worker brief supply the startup instructions.
 No new configuration or daemon is required.
 
@@ -611,8 +609,8 @@ a fresh UUID to Claude and sets these values before it starts the agent:
 Do not copy a manager or deputy identity into these values. Keep them unchanged
 in the worker's Bash jobs. Partial values or an ended owner process fail before
 intercom or events can use manager state. These values are launch evidence, not
-permission or authenticated identity. The owner probe tests process liveness.
-It does not establish ownership against a hostile local process or prevent PID reuse.
+permission or authenticated identity. Jeeves checks the PID and process start time
+against the current claim. It cannot protect against a hostile local process.
 
 Worker helpers run on the same host as their owner process. The rendered prefix
 uses `/usr/bin/env -u JEEVES_HOST` to prevent inherited remote routing.
@@ -622,7 +620,7 @@ before SSH or state access. Manager remote routing does not change.
 Run the following from that worker's launch environment. Replace the home path
 with the concrete local command prefix in its rendered brief.
 
-1. Start `/usr/bin/env -u JEEVES_HOST jeeves intercom listen --home /absolute/example-home` with Bash `run_in_background`.
+1. Run `/usr/bin/env -u JEEVES_HOST jeeves worker attach --home /absolute/example-home` once.
 2. Start a Monitor on `/usr/bin/env -u JEEVES_HOST jeeves events --follow --home /absolute/example-home` with the maximum timeout.
 3. When the Monitor expires, re-arm it.
 
@@ -635,28 +633,19 @@ Use the same prefix for the commands below:
 /usr/bin/env -u JEEVES_HOST jeeves intercom reply --id MESSAGE_ID --text 'Use the reviewed interface.' --home /absolute/example-home
 ```
 
-Workers can address other registered listeners by name or
-broker session ID. `ask` prints a delivery receipt. Its answer arrives through
-the event Monitor. `reply` answers one pending inbound ask during that listener's
-lifetime. Messages cannot grant more scope or override operator policy.
+Address peers by exact name or session ID. The answer to an ask arrives through
+the event Monitor. Messages cannot grant more scope or override operator policy.
 
 Worker state uses `state_dir/workers/<key>`, outside all manager and deputy state.
 The key is the first 16 hex digits of SHA-256 over the canonical home, a NUL,
-and the launch session ID. The broker identity is `jeeves-worker-<key>`.
-The listener registers the worker's current directory and owner PID with the
-native broker. This directory records where the listener starts, not later changes.
-Each worker has its own listener lock, token, inbox, event lock and cursor.
+and the launch session ID. The mailbox identity is `jeeves-worker-<key>`.
+Each worker has its own inbox, event lock and cursor.
 Worker `events` reads only that inbox. It never drains task events or changes a
 manager's cursor. Its complete-line and at-least-once rules match manager events.
 
-Keep the listener and Monitor running during review. Within one session, a
-listener restart keeps its identity, inbox and event cursor. Pending inbound ask
-IDs remain memory-only. When the owner exits, both helpers detect that exit on
-a one-second interval. The listener disconnects and waits for the event reader's
-lock before removing the worker's private state. Other identities remain active.
-An abrupt helper kill, host crash or failed filesystem cleanup can leave private
-files behind. A new session uses a new UUID and never claims the previous identity.
-Use the current name or session ID from the roster.
+Keep the Monitor running during review. If the owner exits or the claim generation
+changes, the reader exits. The inbox and cursor persist. A new launch session
+gets a new mailbox. Use the current roster to find its address.
 
 ## Deputies and ownership
 
@@ -709,7 +698,7 @@ This includes handoffs, ownership changes, cleanup execution, and shared-resourc
 The main manager owns `projects/INDEX.md`. The `jeeves note` command refreshes its rows.
 
 After appointment, the main manager tells each running worker its new coordinator name over intercom.
-It records that change in Beads and makes sure that the deputy's watcher and listener run.
+It records that change in Beads and makes sure that the deputy's watcher and event reader run.
 After the operator closes the deputy tab, release returns its active assignees and initiative ownership.
 Release removes folder ownership but retains other runtime evidence.
 It does not change completed task status or terminate workers.
@@ -822,8 +811,7 @@ No test runs a live watchdog model or proves the quality of its judgment.
 
 `make test` runs the compiled CLI outside its source directory.
 It uses temporary Jeeves homes, real temporary Beads ledgers, and a Go fixture for Rex.
-The intercom test starts the native broker and registers real CLI listeners under synthetic identities.
-Tests never use the personal ledger or broker identity.
+Intercom tests use synthetic claims and private mailboxes, not the personal ledger.
 Runtime fixtures remove inherited agent, Jeeves home and Rex identities from subprocess environments.
 They resolve temporary paths before supplying fake Rex cwd evidence.
 The restart regression also runs through a symbolic-link temporary directory with unrelated inherited identities.
@@ -994,7 +982,7 @@ The tool never configures SSH/Tailscale, opens a network app or repairs a connec
 
 Most core commands support SSH. Plugin commands and qualified plugin assets require a local terminal on the execution host.
 Their input/output paths belong to the execution host.
-`watch`, `events --follow` and `intercom listen` keep streaming through SSH.
+`watch` and `events --follow` keep streaming through SSH.
 The caller's interrupt cancels the SSH process. There is no forced pseudo-terminal.
 `start`, `new`, `deputy`, `restart` and `watchdog` launch work on the remote host.
 Remote `new` opens its separate interview in Rex on the remote host, not a laptop terminal.
@@ -1507,7 +1495,7 @@ Keep these choices in the Jeeves home's operator instructions unless an implemen
 | 1. Operator name | Set `operator.name`. Intake and rendered prompts use it. Authority stays local-only. |
 | 2. Report replies | Use `> <operator.name>:` or `> <operator.name> (via another agent):`. Read the current diff before responding. |
 | 3. Manager and tab names | Set `identity.name`, `identity.actor`, `terminal.session_label`, `terminal.manager_tab`, and `terminal.deputy_tab_prefix`. The watchdog label remains a product protocol name. |
-| 4. Global broker identity | Set a unique `identity.session_id` and an unambiguous display name for every Jeeves home. |
+| 4. Mailbox identity | Set a unique `identity.session_id` and an unambiguous display name for every Jeeves home. |
 | 5. Source-relative root | Select a Jeeves home explicitly or by discovery. Runtime assets come from the executable, not a checkout. |
 | 6. Repository layout | Set `repositories.root`. Use `<org>/<repo>/<repo>.root` with sibling workspaces. Never scan all HOME. |
 | 7. Owned organizations | Init lists only the gh login as owned in prompts/manager.md. Organizations appear separately as memberships. Move a name to the owned list to permit setup commits. Membership is not write authority. Unknown organizations get local exclusions and no setup commit. No repositories.owned_orgs setting exists. |

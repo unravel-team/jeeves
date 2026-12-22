@@ -27,7 +27,7 @@ pub const LaunchOptions = struct {
 };
 
 pub const Source = enum { assigned, environment, hook };
-const Native = struct { id: []const u8, path: []const u8 = "", source: Source };
+const Native = struct { cwd: ?[]const u8 = null, id: []const u8, path: []const u8 = "", source: Source };
 pub const AttachOptions = struct { id: ?[]const u8 = null, path: ?[]const u8 = null, source: ?Source = null };
 
 pub const Claim = struct {
@@ -89,6 +89,11 @@ pub const Receipt = struct {
 };
 
 pub const Listed = struct {
+    generation: u64,
+    pid: ?i32,
+    attached: bool,
+    resumable: bool,
+    resume_reason: []const u8,
     backend: []const u8,
     host_id: ?[]const u8,
     role: Role,
@@ -339,7 +344,9 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         if (!same_project and !eql(u8, rec.name, opts.name) and (read_only or rec.read_only or !eql(u8, rec.cwd, cwd))) continue;
         if (!rec.terminal.same(terminal.owned)) return r.fail("worker {s} belongs to another terminal; inspect its receipt", .{rec.name});
         const live = (if (rec.claim) |owner| try owner.alive(i) else false) or try observation.membership(rec) != .absent;
-        const launching = eql(u8, rec.phase, "launching");
+        const launching = eql(u8, rec.phase, "launching") or eql(u8, rec.phase, "resuming");
+        if (eql(u8, rec.name, opts.name) and eql(u8, rec.phase, "dormant"))
+            return r.fail("worker {s} is dormant; resume it or stop it first", .{rec.name});
         if (eql(u8, rec.name, opts.name) and (live or launching)) {
             return r.fail("worker {s} already has an active or unconfirmed launch (pane {s}); inspect or stop it first", .{ rec.name, rec.block_id });
         }
@@ -435,6 +442,135 @@ pub fn readWorker(i: Instance, name: []const u8) !Receipt {
     return rec;
 }
 
+const conversation = @import("worker_conversation.zig");
+const Decision = enum {
+    ready,
+    running,
+    deaf,
+    pending,
+    inspect,
+    missing,
+    agy_id,
+    plugin,
+    occupied,
+
+    fn reason(d: Decision) []const u8 {
+        return switch (d) {
+            .ready => "yes",
+            .running => "worker already running",
+            .deaf => "alive but deaf",
+            .pending => "unclaimed intent; wait 60 seconds",
+            .inspect => "unknown owner or remote host; inspect the worker receipt and pane",
+            .missing => "No saved conversation. No worker started.",
+            .agy_id => "No agy conversation ID recorded from ANTIGRAVITY_CONVERSATION_ID. No worker started.",
+            .plugin => "plugin review workers cannot resume",
+            .occupied => "another worker holds this working copy",
+        };
+    }
+};
+
+fn decision(i: Instance, rec: Receipt, observation: ?*Observation, records: []const Receipt) !Decision {
+    const o = observation orelse return .inspect;
+    const t = o.terminal;
+    if (!rec.terminal.same(t.owned) or t.host_id.len == 0 or
+        (rec.host_id.len != 0 and !eql(u8, rec.host_id, t.host_id))) return .inspect;
+    for (o.groups) |group| if (eql(u8, group.session_id, rec.session_id)) {
+        const s = try o.snapshot(group.session_id) orelse return .inspect;
+        for (s.windows) |w| for (w.layers) |l| for (l.blocks) |b| {
+            if (eql(u8, b.block_id, rec.block_id) and b.classify(t) != .terminal) return .inspect;
+        };
+    };
+    if (rec.claim) |owner| {
+        if (owner.pid <= 0 or owner.started.len == 0) return .inspect;
+        if (try owner.alive(i)) return if (rec.attached_at != null) .running else .deaf;
+    } else if (rec.nonce == null) return .inspect;
+    // Older plugin jobs used a reserved review-<40 hex> identity without a marker.
+    const legacy_job = rec.options == null and rec.name.len == 47 and std.mem.startsWith(u8, rec.name, "review-") and std.mem.indexOfNone(u8, rec.name[7..], "0123456789abcdef") == null;
+    if (rec.plugin_review or legacy_job or (rec.pending != null and rec.pending.?.persona != null)) return .plugin;
+    if (rec.nonce) |nonce| {
+        if (nonce.len == 0 or !(eql(u8, rec.phase, "resuming") or eql(u8, rec.phase, "launching") or eql(u8, rec.phase, "launched"))) return .inspect;
+        if (i.r.now() - rec.started_at <= 60) return .pending;
+    } else if (!eql(u8, rec.phase, "launched") and !eql(u8, rec.phase, "dormant")) return .inspect;
+    if (rec.agent_session_id.len == 0 or rec.generation == std.math.maxInt(u64)) return .inspect;
+    if (eql(u8, rec.agent.program, "agy") and (rec.native == null or rec.native.?.source != .environment or rec.native.?.id.len == 0)) return .agy_id;
+    if (!conversation.verified(i.r, rec)) return .missing;
+    if (rec.role == .reviewer and rec.options == null) return .inspect;
+    for (records) |other| {
+        if (eql(u8, other.name, rec.name) or !eql(u8, other.cwd, rec.cwd)) continue;
+        if ((other.read_only or rec.read_only) and !(other.role == .reviewer and rec.role == .reviewer)) continue;
+        if (other.nonce != null or !other.terminal.same(t.owned) or
+            (if (other.claim) |owner| try owner.alive(i) else try o.membership(other) != .absent)) return .occupied;
+    }
+    return .ready;
+}
+
+pub fn recover(i: Instance, name: []const u8, park: bool) !Receipt {
+    const r = i.r;
+    const command = r.command_timer orelse @import("runtime.zig").Timer.start(r.io);
+    const held = try state.lock(r, try r.path(&.{ i.base_state, "workers.lock" }), true);
+    defer held.close(r.io);
+    var rec = try readWorker(i, name);
+    var observation = try Observation.init(try host.read(i));
+    const result = try decision(i, rec, &observation, try loadAll(i));
+    if (result == .deaf) return r.fail("{s} (pane {s})", .{ result.reason(), rec.block_id });
+    if (result != .ready) return r.fail("{s}", .{result.reason()});
+    if (park) {
+        if (rec.claim == null or rec.nonce != null) return r.fail("cannot park an unclaimed intent", .{});
+        rec.phase = "dormant";
+        rec.note = "Owner exited. Conversation retained for review.";
+        try state.atomicJSON(r, try receiptPath(i, name), rec);
+        return rec;
+    }
+    if (rec.session_label.len == 0) rec.session_label = projectLabel(rec.cwd);
+    if (rec.title.len == 0) rec.title = name;
+    rec.session_id = "";
+    for (observation.groups) |group| if (eql(u8, group.label, rec.session_label)) {
+        if (rec.session_id.len != 0) return r.fail("multiple sessions named '{s}'; inspect before retrying", .{rec.session_label});
+        rec.session_id = group.session_id;
+    };
+    if (rec.options == null) {
+        rec.options = .{ .read_only = rec.read_only, .rules_dir = try r.path(&.{ i.base_state, "workers/agy", name }) };
+    }
+    if (!eql(u8, rec.phase, "resuming")) rec.generation += 1;
+    rec.phase = "resuming";
+    rec.alerted_generation = null;
+    rec.host_id = observation.terminal.host_id;
+    rec.pending = null;
+    rec.claim = null;
+    rec.attached_at = null;
+    rec.claimed_at = null;
+    rec.window_id = "";
+    rec.block_id = "";
+    rec.started_at = r.now();
+    rec.command_started_at = command.started_at;
+    rec.command_finished_at = null;
+    rec.elapsed_ms = null;
+    rec.dispatch_started_at = null;
+    rec.dispatch_finished_at = null;
+    rec.dispatch_elapsed_ms = null;
+    rec.receipt_published_at = null;
+    rec.note = "Resume intent; waiting for a new claim.";
+    return dispatchWorker(i, observation.terminal, rec, command);
+}
+
+// A lost dispatch reply may leave only REX_BLOCK. Location is useful for
+// inspection, but it is not evidence of process ownership.
+fn locateClaim(i: Instance, rec: *Receipt) !void {
+    if (rec.block_id.len == 0 or (rec.session_id.len != 0 and rec.window_id.len != 0)) return;
+    const terminal = try host.read(i);
+    if (!rec.terminal.same(terminal.owned)) return;
+    for (try terminal.groups()) |group| {
+        if (rec.session_id.len != 0 and !eql(u8, rec.session_id, group.session_id)) continue;
+        for ((try terminal.snapshot(group.session_id)).windows) |w| for (w.layers) |l| for (l.blocks) |b| {
+            if (eql(u8, b.block_id, rec.block_id) and b.classify(terminal) == .terminal) {
+                rec.session_id = group.session_id;
+                rec.window_id = w.window_id;
+                return;
+            }
+        };
+    }
+}
+
 pub fn exec(i: Instance, name: []const u8, nonce: []const u8) !void {
     const r = i.r;
     if (nonce.len == 0) return r.usage("worker exec requires --claim", .{});
@@ -444,36 +580,48 @@ pub fn exec(i: Instance, name: []const u8, nonce: []const u8) !void {
         const held = try state.lock(r, try r.path(&.{ i.base_state, "workers.lock" }), true);
         defer held.close(r.io);
         rec = try readWorker(i, name);
-        if (!eql(u8, nonce, rec.nonce orelse "") or rec.pending == null or
-            !(eql(u8, rec.phase, "launching") or eql(u8, rec.phase, "launched")))
+        const resuming = eql(u8, rec.phase, "resuming");
+        if (!eql(u8, nonce, rec.nonce orelse "") or
+            (if (resuming) rec.options == null or rec.pending != null else rec.pending == null or
+                !(eql(u8, rec.phase, "launching") or eql(u8, rec.phase, "launched"))))
             return r.fail("worker claim invalid or already consumed", .{});
         if (rec.claim) |owner| if (try owner.alive(i)) return r.fail("worker already has a live owner", .{});
         rec.session_id = r.env.get("REX_SESSION") orelse rec.session_id;
         rec.block_id = r.env.get("REX_BLOCK") orelse rec.block_id;
         rec.window_id = r.env.get("REX_WINDOW") orelse rec.window_id;
-        rec.phase = "launched";
-        rec.generation += 1;
+        {
+            const guard = r.guardDiagnostic();
+            defer guard.deinit();
+            locateClaim(i, &rec) catch {};
+        }
+        if (resuming) {
+            if (!conversation.verified(r, rec)) return r.fail("{s}", .{Decision.missing.reason()});
+        } else rec.generation += 1;
         rec.claimed_at = r.now();
         rec.attached_at = null;
         rec.claim = .{ .pid = pid, .started = try birth(i, pid), .session_id = rec.session_id, .block_id = rec.block_id };
         rec.nonce = null;
         var saved = rec;
-        if (!rec.plugin_review) saved.options = rec.pending.?.options;
+        saved.note = "Worker claimed this generation; check attachment before sending work.";
+        saved.phase = "launched";
+        if (!resuming and !rec.plugin_review) saved.options = rec.pending.?.options;
         saved.pending = null;
         try state.atomicJSON(r, try receiptPath(i, name), saved);
     }
-    const pending = rec.pending.?;
     var context = i;
     context.config.identity.name = rec.coordinator;
     // Resolved selections omit empty strings on disk. Do not reapply program defaults.
     rec.agent.model = rec.agent.model orelse "";
     rec.agent.thinking = rec.agent.thinking orelse "";
-    const argv = try agents.workerArgvWithRules(context, rec.agent, name, rec.agent_session_id, pending.prompt, pending.options);
+    const argv = if (rec.pending) |pending|
+        try agents.workerArgvWithRules(context, rec.agent, name, rec.agent_session_id, pending.prompt, pending.options)
+    else
+        try agents.resumeArgv(context, rec.agent, name, rec.native.?.id, rec.native.?.path, rec.options.?);
     var env = try @import("process.zig").cleanEnv(r);
     try env.put("JEEVES_WORKER_NAME", name);
     try env.put("JEEVES_WORKER_SESSION_ID", rec.agent_session_id);
     try env.put("JEEVES_WORKER_PID", try std.fmt.allocPrint(r.a, "{d}", .{pid}));
-    if (pending.persona) |persona| {
+    if (if (rec.pending) |p| p.persona else null) |persona| {
         try env.put("REM_PERSONA", persona);
         try env.put("JEEVES_BIN", try std.process.executablePathAlloc(r.io, r.a));
     }
@@ -502,6 +650,8 @@ pub fn attach(i: Instance, opts: AttachOptions) !void {
     const source = if (agy) Source.environment else opts.source orelse if (opts.id != null or opts.path != null) Source.hook else if (env_id != null or env_path != null) Source.environment else Source.assigned;
     if (path.len != 0 and !std.fs.path.isAbsolute(path)) return r.usage("worker attach requires an absolute transcript path", .{});
     if (rec.native) |*native| {
+        if (rec.generation > 1 and eql(u8, rec.agent.program, "pi") and path.len == 0)
+            return r.fail("resumed Pi worker must confirm its transcript path", .{});
         if (((agy or opts.id != null) and !eql(u8, id, native.id)) or (path.len != 0 and native.path.len != 0 and !eql(u8, path, native.path)))
             return r.fail("worker already attached to another conversation", .{});
         if (native.path.len == 0 and path.len != 0) {
@@ -509,14 +659,14 @@ pub fn attach(i: Instance, opts: AttachOptions) !void {
             native.source = source;
         } else if (rec.attached_at != null) return;
     } else if (id.len != 0) {
-        rec.native = .{ .id = id, .path = path, .source = source };
+        rec.native = .{ .cwd = if (agy and !rec.plugin_review) rec.cwd else null, .id = id, .path = path, .source = source };
     }
     if (rec.attached_at == null) rec.attached_at = r.now();
     try state.atomicJSON(r, try receiptPath(i, name), rec);
 }
 
 fn overdue(rec: Receipt, now: f64) bool {
-    return rec.claim != null and rec.attached_at == null and now - (rec.claimed_at orelse rec.started_at) >= 60;
+    return !eql(u8, rec.phase, "dormant") and rec.claim != null and rec.attached_at == null and now - (rec.claimed_at orelse rec.started_at) >= 60;
 }
 
 // Both list and the existing coordinator event reader can notice a missed attach.
@@ -564,7 +714,16 @@ pub fn list(i: Instance) ![]Listed {
     var out: std.array_list.Managed(Listed) = .init(r.a);
     for (records) |rec| {
         var live: []const u8 = "unknown";
-        if (overdue(rec, r.now())) {
+        const result = blk: {
+            const guard = r.guardDiagnostic();
+            defer guard.deinit();
+            break :blk decision(i, rec, if (observation) |*o| o else null, records) catch Decision.inspect;
+        };
+        if (eql(u8, rec.phase, "dormant")) {
+            live = "dormant";
+        } else if (eql(u8, rec.phase, "resuming")) {
+            live = "resuming";
+        } else if (overdue(rec, r.now())) {
             live = "unattached";
         } else if (eql(u8, rec.phase, "launching")) {
             live = "unconfirmed";
@@ -578,6 +737,11 @@ pub fn list(i: Instance) ![]Listed {
             };
         }
         try out.append(.{
+            .generation = rec.generation,
+            .pid = if (rec.claim) |owner| owner.pid else null,
+            .attached = result == .running,
+            .resumable = result == .ready,
+            .resume_reason = result.reason(),
             .backend = rec.terminal.backend,
             .host_id = if (observation != null and observation.?.terminal.host_id.len > 0 and !eql(u8, live, "unknown") and rec.terminal.same(observation.?.terminal.owned)) observation.?.terminal.host_id else null,
             .title = rec.title,
@@ -605,18 +769,22 @@ pub fn listTable(i: Instance, items: []const Listed, width: usize) ![]const u8 {
     if (items.len == 0) return "No recorded workers.\n";
     var rows: std.array_list.Managed([]const []const u8) = .init(a);
     for (items) |item| {
-        const row = try a.alloc([]const u8, 7);
+        const row = try a.alloc([]const u8, 11);
         row[0] = try table.cell(a, item.name);
         row[1] = try table.cell(a, item.task_id);
         row[2] = try table.cell(a, item.live);
         row[3] = try table.cell(a, if (item.read_only) "ro" else "rw");
         row[4] = try table.cell(a, item.coordinator);
         row[5] = @tagName(item.role);
-        row[6] = try table.cell(a, item.cwd);
+        row[6] = try std.fmt.allocPrint(a, "{d}", .{item.generation});
+        row[7] = if (item.pid) |pid| try std.fmt.allocPrint(a, "{d}", .{pid}) else "-";
+        row[8] = if (item.attached) "yes" else "no";
+        row[9] = item.resume_reason;
+        row[10] = try table.cell(a, item.cwd);
         try rows.append(row);
     }
     var output: std.Io.Writer.Allocating = .init(a);
-    try table.render(a, &.{ "WORKER", "TASK", "LIVE", "MODE", "COORDINATOR", "ROLE", "CWD" }, rows.items, width, 6, &.{ 0, 2, 3 }, &output.writer);
+    try table.render(a, &.{ "WORKER", "TASK", "LIVE", "MODE", "COORDINATOR", "ROLE", "GEN", "PID", "ATTACHED", "RESUME", "CWD" }, rows.items, width, 10, &.{ 0, 2, 3, 9 }, &output.writer);
     return output.written();
 }
 

@@ -44,7 +44,7 @@ pub const Command = enum {
     prompt,
 };
 
-pub const WorkerAction = enum { launch, exec, attach, list, stop };
+pub const WorkerAction = enum { launch, exec, attach, @"resume", park, list, stop };
 
 pub const Options = struct {
     command: Command = .help,
@@ -231,7 +231,7 @@ fn parseDeputy(r: *Runtime, original: Options, args: []const []const u8) !Option
 
 fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Options {
     var o = original;
-    if (args.len == 0) return flagError(r, .worker, "worker requires a subcommand: launch, exec, attach, list, or stop", .{});
+    if (args.len == 0) return flagError(r, .worker, "worker requires a subcommand: launch, exec, attach, resume, park, list, or stop", .{});
     if (eql(u8, args[0], "--help") or eql(u8, args[0], "-h")) {
         r.prelude = @import("usage.zig").forCommand(.worker);
         return r.usage("help requested", .{});
@@ -239,7 +239,7 @@ fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Option
     o.worker_action = std.meta.stringToEnum(WorkerAction, args[0]) orelse return flagError(r, .worker, "unknown worker subcommand: {s}", .{args[0]});
     const rest = args[1..];
     var n: usize = 0;
-    if (o.worker_action == .stop or o.worker_action == .exec) {
+    if (o.worker_action == .@"resume" or o.worker_action == .park or o.worker_action == .stop or o.worker_action == .exec) {
         if (rest.len == 0 or std.mem.startsWith(u8, rest[0], "-")) return flagError(r, .worker, "worker {s} requires a worker name", .{@tagName(o.worker_action)});
         o.name = rest[0];
         n = 1;
@@ -257,6 +257,7 @@ fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Option
             return r.usage("help requested", .{});
         }
         switch (o.worker_action) {
+            .@"resume", .park => return flagError(r, .worker, "unknown flag --{s}", .{f.key}),
             .attach => {
                 const value = try needValue(r, .worker, rest, &n, f.key, f.value);
                 if (eql(u8, f.key, "id")) {

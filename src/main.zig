@@ -110,6 +110,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
         },
         .intercom => try @import("intercom_client.zig").intercom(i, options.rest, out),
         .worker => switch (options.worker_action) {
+            .@"resume", .park => try writeJSON(out, try workers.recover(i, options.name, options.worker_action == .park)),
             .attach => try workers.attach(i, options.attach),
             .exec => try workers.exec(i, options.name, options.claim),
             .launch => try writeJSON(out, try workers.launch(i, options.worker_launch)),

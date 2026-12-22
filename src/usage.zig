@@ -16,7 +16,7 @@ pub fn forCommand(command: Command) []const u8 {
         .watch => "Usage: jeeves [--home PATH] watch [--interval SECONDS] [--checks N] [--watchdog-interval SECONDS]\n",
         .events => "Usage: jeeves [--home PATH] events [--follow | --wait] [--poll SECONDS] [--no-projects]\n",
         .intercom => "Usage: jeeves [--home PATH] intercom <list|send|ask|reply> [--to PEER] [--id MSG_ID] [--text TEXT|-] [--no-wake] [--json]\n",
-        .worker => "Usage: jeeves [--home PATH] worker <launch|exec|attach|list|stop> [options]\n  launch --name NAME --task ID --cwd PATH --brief PATH [--role worker|reviewer] [--add-dir PATH]... [--session NAME] [--title TEXT] [--read-only] [--prompt TEXT]\n  list [--json] [--width N]\n  exec NAME --claim NONCE\n  attach [--id ID] [--path PATH] [--source assigned|environment|hook]\n  stop NAME [--keep-tab]\n",
+        .worker => "Usage: jeeves [--home PATH] worker <launch|exec|attach|resume|park|list|stop> [options]\n  launch --name NAME --task ID --cwd PATH --brief PATH [--role worker|reviewer] [--add-dir PATH]... [--session NAME] [--title TEXT] [--read-only] [--prompt TEXT]\n  list [--json] [--width N]\n  resume NAME\n  park NAME\n  exec NAME --claim NONCE\n  attach [--id ID] [--path PATH] [--source assigned|environment|hook]\n  stop NAME [--keep-tab]\n",
         .deputy => "Usage: jeeves [--home PATH] deputy NAME EPIC... [--projects FOLDER]...\n",
         .release => "Usage: jeeves [--home PATH] release NAME\n",
         .watchdog => "Usage: jeeves [--home PATH] watchdog\n",

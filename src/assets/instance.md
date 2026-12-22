@@ -331,6 +331,67 @@ A missing marker or an error after creation retains known IDs in `terminal-pendi
 and `terminal-launches/<token>/launch.json`.
 It sends no more input and blocks further launches until operator inspection resolves the record.
 This brake does not expire with the normal startup grace period.
+### Optional Rex cockpit
+
+Use a private manager account and a local session on the manager host.
+The actions reject routed sessions. Do not load the files on a laptop to
+read another host's files. Use the CLI over SSH instead. Run setup locally
+with no `JEEVES_HOST`. Select the same home each time.
+
+```sh
+jeeves rex setup --dry-run
+jeeves rex setup
+jeeves rex status
+```
+
+Each command also accepts `--json`. Setup pins the absolute Jeeves executable
+and home. It writes Lua files and a SHA-256 receipt under the instance state
+directory in `rex/`. It does not start Rex, edit `init.lua`, bind keys or reload
+the server. Status checks files, not the running server. Run setup again for
+missing or outdated files. If status says modified, inspect the files first.
+Jeeves will not replace or remove edits, links or unrelated files.
+
+1. Add only the printed `actions.lua` line to the server's
+   `$XDG_CONFIG_HOME/rex/init.lua` (normally `~/.config/rex/init.lua`).
+   Run `rex config reload --json` yourself and check the diagnostics.
+2. Choose **Jeeves: Browse reports and research** (`jeeves_reader`). Select
+   the index or a project, then a report or an exported item. Rex opens a
+   separate window. The browser can accept drops. Do not drag files into it.
+   The viewer does not mark a report as read.
+3. Optional preview: create `jeeves_cockpit.lua` beside `init.lua` with the
+   printed wrapper line. Do not overwrite an existing module. Add the printed
+   `rex.plugin` line to `init.lua`. Reload again. Check diagnostics, key
+   bindings, `rex api call server.status` and `rex block types --json`.
+   Look for `org.jeeves.cockpit.board`. A new configuration generation does
+   not prove that the plugin loaded. The preview.2 callback probe used a
+   counter. The complete integration has only been tested with a fake Rex.
+4. Choose **Jeeves: Open cockpit** (`jeeves_open`). Check
+   `rex block call -s SESSION -b BLOCK summary` with the actual IDs. If the
+   board fails, remove its declaration and reload. Keep the standalone reader.
+
+Use `jeeves_decisions` to open Decisions or `jeeves_choose` to pick a view.
+Use `jeeves_filter` only for public task or project IDs. Other connected
+clients can see prompts and answer them. Never enter a private reply there.
+
+If unread decisions, progress requests or needs-you tasks exist, the board
+starts on Decisions. Otherwise it starts on Reports.
+Use 1–4 for Reports, Decisions, Tasks and Research. Press p to choose a
+project, / to filter, Enter to read and Escape to return. Use i for the index,
+u for Unread and l for the selected project's Log. Use t for task groups,
+w for workers and J to focus a verified local worker in the same session.
+Use o for evidence and b for the export directory. Press R to refresh or
+? for help. A stale view cannot jump or open evidence.
+
+**Keep writes in a trusted terminal.** Another client read pending
+input in the preview probe. The board shows the selected command for m
+(mark read) or r (reply). Review the entry and revision before running it.
+Supply reply text on standard input. A saved reply is not an approval.
+If the outcome is unclear, read the report again before retrying.
+
+To uninstall, remove the actions line and any plugin declaration from
+`init.lua`. Reload and check the diagnostics. Remove the wrapper you created.
+Then run `jeeves rex remove` (or `jeeves rex remove --json`).
+
 ### Mixed Rex windows
 
 Jeeves checks the creator, shell flavor, availability and server host ID before

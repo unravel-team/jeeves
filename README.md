@@ -54,6 +54,20 @@ Run `jeeves tasks` to see the request. See [onboarding](docs/onboarding.md) to a
 
 Jeeves keeps idle projects in Beads and `projects/` without reminders. To resume work, tell the manager what you authorize. To request closure, use `jeeves intake --drop`.
 
+## Optional Rex reader and cockpit
+
+On the manager host, run `jeeves rex setup --dry-run` to preview the files.
+Run `jeeves rex setup` and add the printed actions line to the Rex server's
+`init.lua`. After you reload Rex, choose **Jeeves: Browse reports and research**
+in the palette. The reader uses the built-in browser and viewer. It does not
+need a custom block.
+
+The optional read-only cockpit adds Decisions, Reports, Tasks and Research.
+The full board has offline tests but no end-to-end Rex test yet. Keep replies
+in a trusted terminal. See [setup and removal](src/assets/instance.md#optional-rex-cockpit)
+before enabling it. Use `jeeves rex status` to check the files. Remove the
+includes and reload Rex before running `jeeves rex remove`.
+
 ## Review a project against its requirements
 
 On request, the manager or owning deputy can keep one read-only reviewer beside a project's editing worker. The reviewer compares delivered changes with the requirements in the review brief. If a review needs other repositories or documentation directories, the owner can pass `--add-dir PATH` once for each one. It reports cited findings to the owner. It does not change files or open fixes.

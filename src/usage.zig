@@ -77,7 +77,7 @@ pub fn forCommand(command: Command) []const u8 {
         .overview => "Usage: jeeves overview --json\n",
         .artifacts => "Usage: jeeves artifacts PROJECT [--worker NAME] --json\n",
         .artifact => "Usage: jeeves artifact PROJECT ID --if-revision REV [--offset N] --json\n",
-        .read => "Usage: jeeves [--home PATH] read PROJECT [--decisions | --all] [--json]\n       jeeves read --closed [--dry-run] [--project PROJECT] [--decisions | --all] [--json]\nMove unread progress to Log. --decisions selects only decisions; --all selects both.\n",
+        .read => "Usage: jeeves [--home PATH] read PROJECT [--decisions | --all] [--json]\n       jeeves read --closed [--dry-run] [--project PROJECT] [--decisions | --all] [--json]\nMark unread progress read. --decisions selects only decisions. --all selects both.\n",
         .unread => "Usage: jeeves [--home PATH] unread [PROJECT] [--decisions] [--needs-you] [--plain | --json]\n",
         .housekeeping => "Usage: jeeves [--home PATH] housekeeping [--plain | --json]\n       jeeves housekeeping act --kind close-tab|kill-session|trash-workspace --target ID --yes [--expect landed|forgotten] [--json]\n",
         .@"local-changes" => "Usage: jeeves [--home PATH] local-changes [--plain | --json] [--commits]\n       jeeves local-changes diff PATH --json\n",

@@ -20,7 +20,7 @@ const help =
     \\
     \\Daily commands:
     \\  projects, tasks, unread       Open project, task or unread report blocks in Rex.
-    \\  read                          Move unread reports to Log by project or closed task.
+    \\  read                          Mark unread reports read by project or closed task.
     \\  intake, new, note             File a request, start an interview or write a note.
     \\  start, stop, restart, status  Control the manager and check its health.
     \\

@@ -287,7 +287,7 @@ fn basic(h: *Harness) !void {
     var sections = std.mem.tokenizeSequence(u8, help.stdout, "\n\n");
     _ = sections.next();
     for ([_][]const []const u8{
-        &.{ "Daily commands:", "projects, tasks, unread", "intake, new, note", "start, stop, restart, status" },
+        &.{ "Daily commands:", "projects, tasks, unread", "Mark unread reports read", "intake, new, note", "start, stop, restart, status" },
         &.{ "Setup commands:", "init", "doctor", "update", "rex", "skill" },
         &.{ "Plugins:", "housekeeping", "local-changes", "plugin", "spring-cleaning", "session-learning" },
         &.{ "Automation commands:", "worker", "events", "watch", "intercom", "deputy", "release", "guard", "jeeves help agent", "jeeves help remote" },

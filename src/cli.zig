@@ -169,7 +169,13 @@ fn pluginFlagEnd(args: []const []const u8) usize {
 
 pub fn wantsJson(args: []const []const u8) bool {
     var rest = args;
-    if (rest.len > 2 and eql(u8, rest[0], "--home")) rest = rest[2..] else if (rest.len > 1 and std.mem.startsWith(u8, rest[0], "--home=")) rest = rest[1..];
+    while (rest.len > 0) {
+        if (rest.len > 2 and (eql(u8, rest[0], "--home") or eql(u8, rest[0], "--color"))) {
+            rest = rest[2..];
+        } else if (std.mem.startsWith(u8, rest[0], "--home=") or std.mem.startsWith(u8, rest[0], "--color=")) {
+            rest = rest[1..];
+        } else break;
+    }
     if (rest.len != 0 and eql(u8, rest[0], "plugin")) rest = rest[1..][0..pluginFlagEnd(rest[1..])];
     var enabled = false;
     for (rest) |arg| {
@@ -559,15 +565,44 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
         var positional = false;
         var k: usize = 0;
         while (k < cmd_args.len) : (k += 1) {
-            const arg = cmd_args[k];
-            if (eql(u8, arg, "--closed")) o.closed = true else if (eql(u8, arg, "--decisions")) o.decisions = true else if (eql(u8, arg, "--all")) o.all = true else if (eql(u8, arg, "--dry-run")) o.dry_run = true else if (eql(u8, arg, "--json")) o.json = true else {
-                if (o.project.len != 0) return r.usage("read expects one project", .{});
-                positional = !eql(u8, arg, "--project");
-                o.project = if (positional) arg else try needValue(r, .read, cmd_args, &k, "project", null);
+            const raw = cmd_args[k];
+            if (eql(u8, raw, "--")) {
+                if (k + 1 == cmd_args.len) break;
+                if (k + 2 != cmd_args.len or o.project.len != 0) return flagError(r, .read, "read expects one project", .{});
+                positional = true;
+                o.project = cmd_args[k + 1];
                 try reports.validFolder(r, o.project);
+                break;
             }
+            if (!flagShaped(raw)) {
+                if (o.project.len != 0) return flagError(r, .read, "read expects one project", .{});
+                positional = true;
+                o.project = raw;
+                try reports.validFolder(r, o.project);
+                continue;
+            }
+            const f = splitFlag(raw);
+            if (isHelp(f.key)) {
+                r.prelude = @import("usage.zig").forCommand(.read);
+                return r.usage("help requested", .{});
+            }
+            if (eql(u8, f.key, "closed")) {
+                o.closed = try parseBool(r, .read, f.key, f.value);
+            } else if (eql(u8, f.key, "decisions")) {
+                o.decisions = try parseBool(r, .read, f.key, f.value);
+            } else if (eql(u8, f.key, "all")) {
+                o.all = try parseBool(r, .read, f.key, f.value);
+            } else if (eql(u8, f.key, "dry-run")) {
+                o.dry_run = try parseBool(r, .read, f.key, f.value);
+            } else if (eql(u8, f.key, "json")) {
+                o.json = try parseBool(r, .read, f.key, f.value);
+            } else if (eql(u8, f.key, "project")) {
+                if (o.project.len != 0) return flagError(r, .read, "read expects one project", .{});
+                o.project = try needValue(r, .read, cmd_args, &k, f.key, f.value);
+                try reports.validFolder(r, o.project);
+            } else return flagError(r, .read, "unknown flag --{s}", .{f.key});
         }
-        if (positional == o.closed or (o.dry_run and !o.closed) or (o.decisions and o.all)) return r.usage("use read PROJECT or read --closed [--project PROJECT] [--dry-run]; choose --all or --decisions", .{});
+        if (positional == o.closed or (o.dry_run and !o.closed) or (o.decisions and o.all)) return flagError(r, .read, "use read PROJECT or read --closed [--project PROJECT] [--dry-run]; choose --all or --decisions", .{});
         return o;
     }
     var rest = cmd_args;

@@ -77,8 +77,8 @@ In a text field, letters are literal. Esc cancels input. In reply review,
 
 Press `i` for projects. Projects that need you come first, followed by
 unread or active projects. Press `a` to include quiet projects.
-Press `M` to move all unread progress and decisions in the selected
-project to Log. For multiple entries, press `y` to confirm.
+Press `M` to mark all unread progress and decisions in the selected
+project Read. For multiple entries, press `y` to confirm.
 Press `c` to archive closed-task progress across projects.
 
 The CLI equivalent is `jeeves read PROJECT --all`. Omit `--all` for

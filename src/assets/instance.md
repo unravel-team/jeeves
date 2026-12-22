@@ -50,7 +50,7 @@ Initialization requires `br` and either `jj` or `git` on PATH.
 If jj is installed, Jeeves prefers it. Otherwise, it uses Git. There is no version-control setting.
 Existing Git-only repositories stay Git without creating jj metadata.
 It detects other tool paths without installing anything.
-A missing terminal host or agent CLI produces warnings, not a refusal.
+If the Rex CLI or an agent CLI is missing, init warns you and continues.
 Run `jeeves doctor` from the new home before starting the manager.
 Intercom needs no package installation.
 The operator name comes from `jj user.name`, then `git user.name`, then `$USER`.
@@ -116,7 +116,7 @@ Tests use a temporary HOME and fake launchctl. They never load a host service.
 ## Prerequisites and configuration
 
 Jeeves supports Apple Silicon macOS only, for both local managers and remote clients.
-Use Rex or Herdr, the selected agents, and Beads.
+Use Rex, the selected agents, and Beads.
 The release installer refuses Linux and other systems before GitHub login or downloads.
 Use the existing login environment and permission policies.
 Do not replace PATH or change policies to make startup work.
@@ -170,7 +170,7 @@ The configuration records paths and identities, not credentials.
 Paths resolve against the Jeeves home root unless they are absolute or start with `~/`.
 Each `tools` value is one executable path or PATH name, not a shell command.
 The tool does not split arguments or evaluate shell fragments in these fields.
-Rex uses its configured login shell. Herdr uses a native login-shell pane and a private child launcher.
+Rex uses its configured login shell.
 The launcher does not supply PATH, a permission mode, or a replacement parent shell.
 It removes inherited agent identity from subprocesses and the terminal launch arguments.
 It removes `PI_SESSION_ID`, `PI_SESSION_FILE`, `PI_PARENT_SESSION_ID`, `CLAUDECODE` and `JEEVES_DEPUTY`.
@@ -180,8 +180,8 @@ It preserves the remaining login environment.
 
 Instance resolution requires `state_dir` and a regular JSON configuration file.
 Task queries also require `tools.br` and an initialized Beads ledger.
-A new manager launch requires the operator name, log directory, selected terminal host, Claude Code, and intercom configuration.
-Status needs the selected terminal host and Claude Code executable.
+A new manager launch requires the operator name, log directory, Rex, Claude Code, and intercom configuration.
+Status needs Rex and the configured manager executable.
 Intercom needs a stable session identity.
 
 The default identity name is `Jeeves`, and the default actor is `jeeves`.
@@ -292,45 +292,16 @@ See [the design note](design/agent-selection.md) for the launch audit and decisi
 
 Use `terminal.session_label`, `terminal.manager_tab`, `terminal.deputy_tab_prefix`, and `terminal.app` to name the session, tabs, and application. The same keys under `rex` still work. If both are set, `terminal` takes precedence.
 
-The optional `terminal.backend` value accepts only `rex` or `herdr`.
-For example, add `"terminal": {"backend": "herdr"}` to select Herdr explicitly.
-For automatic detection, omit it. Jeeves prefers installed Rex. Otherwise, it uses the sole installed Herdr.
-If neither is installed, startup and doctor report the missing prerequisite.
-An explicit choice never falls back after a missing CLI, transport error or protocol failure.
-There are no backend flags on individual lifecycle commands.
+Jeeves supports only Rex. Omit `terminal.backend` or set it to `rex`.
+If Rex is missing, install its CLI on the execution host.
 
 The first terminal mutation writes private, home-wide `state_dir/terminal.json` ownership.
 It pins the backend and local Unix server, including for deputy and learning helpers.
 Later PATH changes do not change that ownership.
-A different explicit backend or observed server blocks the operation.
-Manager receipts and watcher heartbeats also carry the backend and server scope.
-Do not delete ownership to force a switch. Inspect the live resources and receipts first.
-There is no automatic receipt migration or installed-home switch.
+If the server changes or a receipt names another backend, Jeeves refuses the operation.
+Inspect the live resources and receipts before retrying. Never relabel an old receipt to use its pane IDs in Rex.
+Jeeves does not migrate receipts.
 
-Herdr targets 0.9.5 and public protocol 22.
-Put its CLI on the execution host's existing PATH.
-The first launch must run inside an existing local Herdr pane with caller IDs and an absolute socket path.
-Jeeves resolves the caller with `pane current --pane <caller-id>`. It never guesses from UI focus.
-Once the home owns a local server, helpers outside the pane can use that pinned server.
-Jeeves never attaches to, starts or stops a Herdr server.
-`start --open-app` fails before terminal effects for Herdr.
-A Herdr-only login LaunchAgent cannot bootstrap the first server. Ordinary init remains non-launching.
-
-Herdr creates a native shell tab before it sends input.
-The same account login shell must be the sole foreground process and group in two observations.
-Each pair is 100 milliseconds apart, within a three-second admission window.
-OS executable and login arguments must agree with the account shell.
-This is bounded idle evidence, not proof of prompt readiness or an empty input buffer.
-Only a short quoted absolute launcher path reaches the shell.
-The private executable preserves long prompts as argv and removes actual inherited agent identity.
-It runs the sanitized agent as a child without replacing the parent shell.
-
-The launcher writes an exact random token and PID before it executes the payload.
-Jeeves requires that marker within three seconds before confirming dispatch.
-A missing marker or an error after creation retains known IDs in `terminal-pending.json`
-and `terminal-launches/<token>/launch.json`.
-It sends no more input and blocks further launches until operator inspection resolves the record.
-This brake does not expire with the normal startup grace period.
 ### Optional Rex cockpit
 
 Use a private manager account and a local session on the manager host.
@@ -445,10 +416,6 @@ The reviewer sends findings to the owner, not the editing worker. Only the owner
 
 Worker launch receipts and intercom command responses report Unix seconds for correlation and monotonic milliseconds for durations. `command_started_at` marks CLI entry, after any external approval. Launch `dispatch_started_at`, `dispatch_finished_at` and `dispatch_elapsed_ms` span the terminal adapter call. For intercom these fields span socket connect through broker response, not recipient action. `command_finished_at` and `elapsed_ms` mark result preparation, immediately before the final receipt or output write. `receipt_published_at` timestamps the final receipt as it goes to the atomic writer. These are not measurements of the approval interval, final filesystem flush, process exit or model readiness.
 
-A marker proves launcher execution, not a ready model or completed work.
-Live Herdr acceptance remains a separate approved disposable-session test.
-The fake transport and test-owned PTY tests do not prove Herdr timing or focus behavior.
-
 ## Select the Jeeves home
 
 The selection order is `--home PATH`, then `JEEVES_HOME`, then the nearest ancestor with `config/jeeves.json`.
@@ -474,7 +441,7 @@ The selected Jeeves home becomes the working directory for terminal and Beads su
 ## Start and inspect a manager
 
 Do not run `start` without approval for a visible interactive manager launch.
-It creates a terminal through the selected backend and starts ordinary interactive Claude Code.
+It creates a terminal in Rex and starts ordinary interactive Claude Code.
 It does not install a service, change permissions, or complete a task.
 
 After approving a disposable Jeeves home launch, use:
@@ -484,8 +451,7 @@ jeeves start --home /absolute/example-home
 jeeves status --home /absolute/example-home
 ```
 
-For Rex, `start --open-app` also opens the app named by `rex.app`.
-For Herdr, that flag fails before terminal effects.
+`start --open-app` also opens the app named by `rex.app`.
 Without that flag, the command does not open an app.
 Startup requires a local Unix terminal endpoint.
 It rejects duplicate sessions or matching managers.
@@ -493,22 +459,20 @@ It reuses only a matching tab label, executable basename, and Jeeves home workin
 It sends no input to a reused manager.
 
 The startup receipt is `state_dir/manager.json`.
-Its `launching` phase records intent before the terminal host creates a terminal.
+Its `launching` phase records intent before Rex creates a terminal.
 Its `launched` phase means that the adapter confirmed dispatch and returned terminal identifiers.
-Herdr also requires the private launcher marker described above.
 If Jeeves finds no matching manager, a recent receipt blocks a duplicate attempt for the configured grace period.
-For a `launched` receipt, Jeeves can skip the wait only after it finds the recorded pane absent from the entire pinned terminal host.
-A pane moved to another session still blocks this shortcut. Manager reuse remains limited to the configured coordination session or workspace.
+For a `launched` receipt, Jeeves can skip the wait only after it finds the recorded pane absent from all sessions on the pinned Rex server.
+A pane moved to another session still blocks this shortcut. Manager reuse remains limited to the configured coordination session.
 A missing pane does not prove that its process exited. Inspect the terminal and any detached processes before recovery.
 An inspection error stops startup. It does not prove that the pane is gone.
 
 A `launching` receipt has no confirmed pane, so Jeeves cannot skip the grace period on that evidence.
 If the launch is uncertain, inspect the terminal before retrying. After inspection, use `jeeves stop` to clear a stale startup receipt.
-This does not clear Herdr's separate unresolved-launch record or permit dispatch while that record still blocks it.
 
 A matching live manager without a live watcher reports `existing-unmanaged-claude`.
-The `running` phase also requires a live watcher PID with matching backend, local server, session, tab and pane identifiers.
-`status` shows the selected backend and reason, then a bordered table for live manager, recorded manager and watcher heartbeat.
+The `running` phase also requires a live watcher PID with matching backend, local server, session and block identifiers.
+`status` shows Rex and the selection reason, then a bordered table for live manager, recorded manager and watcher heartbeat.
 `status --json` includes `terminal` and `terminal_reason` alongside those records.
 `status --json` returns a status object with live evidence in `manager` and prior receipts in `recorded_manager`.
 If a program reads the output, use `--json`. A receipt alone does not prove that the manager runs.
@@ -772,7 +736,7 @@ Run it from a terminal outside the manager pane. If a local call comes from the 
 SSH does not forward that pane identity for a remote call. Do not rely on this refusal for remote homes.
 Do not use stop against a running Jeeves home during development.
 
-Stop never signals a PID from the saved receipt. It looks for a manager in the configured coordination session or workspace.
+Stop never signals a PID from the saved receipt. It looks for a manager in the configured coordination session.
 It rechecks the exact pane in the named manager tab, the configured executable, and the Jeeves home working directory.
 It also requires a live PID, a matching OS process name, and an OS start time. It has no prior start time to compare.
 An extra pane blocks stop. Refusal does not rewrite `state_dir/manager.json`.
@@ -791,7 +755,7 @@ With no manager and no receipt, stop changes nothing and reports phase `not-runn
 Stop prints one JSON result for these phases. If the terminal rejects the close,
 stop keeps the receipt for inspection. It exits zero with `tab_closed: false`
 and a note with the cause. Stop writes no separate result file.
-Removing the receipt ends the startup grace period. Herdr still reads `terminal-pending.json` before dispatch.
+Removing the receipt ends the startup grace period.
 
 Stop does not terminate deputies or workers, change task ownership, or unload the login LaunchAgent.
 The login job runs at load and does not restart the manager on exit. A later login or explicit kickstart can run startup.
@@ -1010,7 +974,7 @@ Their input/output paths belong to the execution host.
 `watch`, `events --follow` and `intercom listen` keep streaming through SSH.
 The caller's interrupt cancels the SSH process. There is no forced pseudo-terminal.
 `start`, `new`, `deputy`, `restart` and `watchdog` launch work on the remote host.
-Remote `new` opens its separate interview through the remote terminal backend, not a laptop terminal.
+Remote `new` opens its separate interview in Rex on the remote host, not a laptop terminal.
 Routing grants no new launch or work authority.
 
 No arguments, help, version and skill commands stay local.
@@ -1212,10 +1176,7 @@ The tool rejects HOME itself and the filesystem root as repository trees.
 Repository links cannot escape the configured tree. No command searches HOME.
 
 Run `jeeves housekeeping` to print JSON with tabs, workspaces, and errors.
-For Rex, it reads every visible session using `tools.rex`, without starting Rex.
-For Herdr, it inventories running local socket namespaces from `session list --json` and includes the owned or caller socket.
-It never starts a server. Unavailable servers remain explicit errors.
-Herdr session IDs include socket scope. Short workspace, tab or pane IDs cannot establish cross-server ownership.
+It reads every visible session using `tools.rex`, without starting Rex. An unavailable server produces an explicit error.
 Tabs contain window and block IDs, foreground program, cwd, title, and matching exported Beads.
 The resolved current pane, configured manager tab, configured deputy-prefix labels, and Jeeves watchdog label are protected.
 Intake origin-pane lines do not establish worker ownership.
@@ -1529,17 +1490,17 @@ Keep these choices in the Jeeves home's operator instructions unless an implemen
 | 7. Owned organizations | Init lists only the gh login as owned in prompts/manager.md. Organizations appear separately as memberships. Move a name to the owned list to permit setup commits. Membership is not write authority. Unknown organizations get local exclusions and no setup commit. No repositories.owned_orgs setting exists. |
 | 8. Clone procedure | Init writes jj git clone or git clone instructions into prompts/manager.md, using the configured source-root layout. Review security before running cloned code. There is no private clone helper or clone-command setting. |
 | 9. Repository setup | Use `tools.br` for Beads. The manager must obtain an approved setup procedure before modifying a repository. On a clean owned repository, that procedure can include `br init`, reviewed ignore entries, and a separate setup commit. For external repositories, use local exclusions and no setup commit. Never run setup on dirty work. `tools.bv` is not implemented. If the procedure uses `bv --robot-triage`, require an installed `bv`. |
-| 10. Shell and PATH | Use the selected terminal login environment. Core launches never force fish or replace PATH. A fish-specific operator clone procedure requires fish. |
+| 10. Shell and PATH | Use the Rex login environment. Core launches never force fish or replace PATH. A fish-specific operator clone procedure requires fish. |
 | 11. Python entry points | The core and extractor use Zig. No Python fallback exists. |
 | 12. Tool locations | Configure executable paths or PATH names. Remote transport uses the caller's `JEEVES_SSH`, not home configuration. |
-| 13. Apps and network | macOS is required. For Rex, `start --open-app` uses `rex.app` on the execution host. Herdr rejects that flag. If needed, open Tailscale yourself. Use existing SSH routing or an operator-owned wrapper via JEEVES_SSH. No automatic network repair occurs. |
+| 13. Apps and network | macOS is required. `start --open-app` uses `rex.app` on the execution host. If needed, open Tailscale yourself. Use existing SSH routing or an operator-owned wrapper via JEEVES_SSH. No automatic network repair occurs. |
 | 14. Runtime paths | Set separate `state_dir` and `log_dir`. Never reuse another Jeeves home's state. Rendered briefs carry the selected paths. |
 | 15. Timing | Set watch, startup, and watchdog intervals as documented above. |
 | 16. Monitor support | Use one event reader for the selected program. Pi starts its own reader. Do not add idle model polling. |
 | 17. Inherited identity | Remove inherited Pi/intercom/Claude and deputy identities as documented above. Preserve tools, PATH and permissions. Pass a deputy's own identity intentionally. |
 | 18. Intercom installation | Included in the Jeeves executable. |
 | 19. Project shortcuts | The `projects` configuration map is not implemented. Use an explicit `Project:` path in the task or `--project`. Never guess a shortcut's destination. |
-| 20. Session provenance | Claude uses `CLAUDE_CODE_SESSION_ID` and the standard `~/.claude/projects` convention. Pi uses `PI_SESSION_ID` and `PI_SESSION_FILE`. Rex uses `REX_SESSION` and `REX_BLOCK`. Herdr records its supplied session, socket, workspace, tab and pane values as untrusted source evidence. `provenance.claude_projects_dir` is not implemented. Missing provenance is not a transcript. |
+| 20. Session provenance | Claude uses `CLAUDE_CODE_SESSION_ID` and the standard `~/.claude/projects` convention. Pi uses `PI_SESSION_ID` and `PI_SESSION_FILE`. Rex uses `REX_SESSION` and `REX_BLOCK`. `provenance.claude_projects_dir` is not implemented. Missing provenance is not a transcript. |
 | 21. Remote destination | Set `JEEVES_HOST`, `JEEVES_REMOTE_BIN` and `JEEVES_HOME`. Remote executable and home paths are absolute on the remote host. No destination is supplied. |
 | 22. Remote project mapping | Caller cwd maps relative to each machine's HOME. For different layouts, use an explicit destination-host `--project`. Never change network configuration. |
 | 23. Remote quoting | The configured remote shell must be fish or sh. Argument boundaries and stdin survive transport. No shell substitution is intended. |

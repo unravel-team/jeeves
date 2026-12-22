@@ -28,7 +28,7 @@ Text mode sends diagnostics to standard error. If a pipe reader closes standard 
 
 The full default test suite requires `br`, jj, Git, fish, and sh.
 Runtime supports jj or Git. The full development suite exercises both and requires both.
-Tests use temporary homes, temporary skill targets, fake Rex/Herdr/SSH, test-owned shells, and a private intercom broker.
+Tests use temporary homes, temporary skill targets, fake Rex and SSH commands, and a private intercom broker.
 They do not use live terminals, real SSH connections, models, personal ledgers, or host services.
 Targets never download dependencies or install tools.
 
@@ -77,7 +77,7 @@ When a fixture supplies `FIXTURE_NOW`, the launcher replaces only the standard `
 The installed executable has no clock flag or environment override.
 Build the two optional packages with `zig build spring-cleaning` and `zig build session-learning`. Neither target installs into your home. Run `scripts/test-release.py` to build and validate all archives in a temporary directory.
 
-The learning tests use fake session files, Beads and terminal hosts. They do not read personal sessions or write memory.
+The learning tests use fake session files, Beads and Rex. They do not read personal sessions or write memory.
 Read [the inactivity contract](../src/assets/instance.md#session-learning) for signals, exclusions and approval requirements.
 
 Compilation alone does not prove execution on another architecture.

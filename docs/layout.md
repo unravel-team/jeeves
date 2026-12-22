@@ -15,15 +15,11 @@ All paths in this guide are relative to `src/` unless noted otherwise.
 ## Terminal host contracts
 
 `terminal.zig` still owns output width, not terminal host control.
-`terminal_host.zig` owns the fixed two-host boundary, normalized topology, selection, ownership pin, Rex transport, and backend-specific guidance.
-A launch returns one group, tab and pane. If the adapter cannot identify all three, the launch intent stays open. Rex resolves the pane of a new session against its session snapshot. Herdr uses its verified launcher record. The host keeps the provider payload separate for interview output.
-`terminal_herdr.zig` owns public CLI envelopes, a bounded Unix-socket ping, socket-qualified group IDs, and strict process evidence.
-`terminal_herdr_launch.zig` owns login-shell admission, private launchers, dispatch markers, and the shared unresolved-launch brake.
-`terminal_inventory.zig` discovers running local Herdr servers for read-only inventory. It cannot retarget lifecycle mutations.
-Startup, restart, deputies, watchdog, interviews, learning, watching, and inventory retain their domain decisions.
-They use normalized records rather than Herdr response fields.
-The two known hosts do not need a plugin registry or a public interface.
-Herdr errors suppress argv and arbitrary server text because those can contain prompts or credentials.
+`terminal_host.zig` reads Rex sessions, windows and blocks. It checks the local server against the ownership record in `terminal.json`.
+A launch must identify one session, window and block. For a new session, Jeeves verifies the block against a session snapshot.
+If it cannot identify all three, the launch intent stays open. Interviews also receive the original Rex response.
+Before a close, Jeeves checks every layer for other blocks. It calls `block.close` with the session and block IDs, never a window label.
+`inventory.zig` reads Rex without starting it and protects mixed windows from cleanup.
 
 ## Inventory and plugins
 

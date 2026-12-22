@@ -18,7 +18,7 @@ Invalid command arguments return status 2.
 
 ## Required and optional items
 
-The required executables are the selected terminal host, selected agents, br, and either jj or Git.
+The required executables are Rex, the selected agents, br, and either jj or Git.
 Doctor reports each agent role, program, executable path, model, and thinking level.
 It reports manager, deputy, worker, reviewer and watchdog roles. The project reviewer defaults to Claude independently of the worker.
 It marks each model and thinking level as a built-in default or configuration.
@@ -27,10 +27,8 @@ Deputies inherit the manager selection. Watchdogs inherit the worker selection.
 Every role supports Claude Code, Antigravity CLI, and Pi. Doctor requires Pi only when a role selects it.
 Unknown programs fail the home configuration result.
 See [agent selection](../src/assets/instance.md#agent-selection) for configuration and limits.
-Doctor reports the backend and selection reason. It uses pinned home ownership, then an explicit `terminal.backend` choice.
-Without either, it prefers an installed Rex. If only Herdr is installed, it selects Herdr.
-An explicit or pinned host never falls back to another host. A conflict or an invalid choice fails.
-Herdr-only installations do not need Rex. Doctor does not create or repair terminal ownership.
+Doctor reports whether the home has a pinned Rex server, explicitly names `rex` in `terminal.backend`, or uses automatic detection.
+Other backend values fail the check. Doctor does not create or repair terminal ownership.
 See [terminal selection and ownership](../src/assets/instance.md#terminal-selection-and-ownership) for runtime limits.
 Doctor uses the same tool detection as initialization and runtime commands.
 If jj is available, doctor prefers it. Otherwise, Git is required.
@@ -39,8 +37,7 @@ Doctor uses `rex version` for Rex and `ssh -V` for SSH.
 If the Rex version check passes, doctor reads `rex skill status --json` for the selected agents.
 If Rex cannot confirm a current loader, doctor prints a warning. Agents can read `rex skill show` without setup.
 Operators can preview optional changes with `rex skill setup --dry-run`. Doctor never runs setup.
-It uses `--version` for Herdr, Pi, Claude Code, br, jj, Git, and rem.
-The Herdr adapter targets 0.9.5 and requires public protocol 22 at runtime.
+It uses `--version` for Pi, Claude Code, br, jj, Git, and rem.
 Doctor reports only the CLI version. It does not connect to a socket or check the running server protocol.
 On macOS, doctor uses `dscl` to read `UserShell` for the current account.
 If that lookup fails, including a permission-policy refusal, it uses `SHELL`.
@@ -105,7 +102,7 @@ The command removes inherited agent identity from these subprocesses and preserv
 It does not contact a terminal server, start a broker, extract assets, launch a model, create state, or change permissions.
 Installed executables remain responsible for their own behavior during a version request.
 
-A passing result does not prove that the selected terminal server is running, Claude Code supports Monitor, authentication works, or the manager has folder trust.
+A passing result does not prove that the Rex server is running, Claude Code supports Monitor, authentication works, or the manager has folder trust.
 Those facts need separately approved runtime checks.
 The intercom integration test checks messaging with a private broker.
 
@@ -115,7 +112,6 @@ Agent-selection scenarios check reported roles, models, thinking levels, unsuppo
 These tests run executable commands with fake tools and temporary homes.
 
 The optional pinned Go suite adds its unchanged `TestDoctor`, `TestCLI`, and `TestRemoteShellTransport` cases against Zig.
-Those cases cover Rex-only, Herdr-only, both-host and neither-host installations, explicit choices, and invalid choices.
 They cover missing tools, unusable executables, configured paths, selected-home errors, exit status, and unchanged HOME contents.
 Permission cases cover absent, empty, malformed, user, project, local, and unrelated configuration files.
 Mode and hook cases cover recognized keys, null values, unrelated hook events, and suppression of configured values in output.

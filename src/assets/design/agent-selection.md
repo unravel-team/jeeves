@@ -39,4 +39,4 @@ Pi workers use the same identity wrapper. Jeeves passes a verified installed ext
 ## Evidence and limits
 
 The agent-selection [integration scenarios](../../../docs/integration-tests.md#agent-selection) exercise launch arguments, models, thinking levels, identities, prompts, and receipts.
-They compare executable behavior with fake terminal hosts. They do not prove authentication or policy enforcement in a live agent.
+They compare executable behavior with a fake Rex CLI. They do not prove authentication or policy enforcement in a live agent.

@@ -4,8 +4,7 @@
 Copyright (C) 2026 Unravel.tech, Vedang Manerikar -->
 
 This guide takes you from a new installation to reviewing a worker's result.
-Jeeves uses Rex or Herdr for terminal tabs. If both are available, Jeeves prefers Rex.
-The [Herdr section](#optional-herdr-terminal-host) explains its first-launch requirements and safety limits.
+Jeeves uses Rex for terminal tabs.
 Follow steps 1 through 9 for the first local workflow. Deputies and a second Mac are optional.
 
 Jump to [requirements](#2-prepare-the-mac), [installation](#3-install-jeeves-and-run-doctor), [home creation](#5-create-your-jeeves-home),
@@ -59,7 +58,7 @@ Prepare these requirements on the Mac that will run the manager:
 
 | Requirement | What Jeeves uses |
 |---|---|
-| [Rex and its `rex` CLI](https://www.superlogical.com/rex/docs/automate/agent-skill), or [Herdr and its `herdr` CLI](https://herdr.dev) | Visible interactive terminals and process inspection. Rex is the default preference. Herdr targets 0.9.5 and public protocol 22. |
+| [Rex and its `rex` CLI](https://www.superlogical.com/rex/docs/automate/agent-skill) | Visible interactive terminals and process inspection. |
 | [Claude Code, `claude`](https://code.claude.com/docs/en/quickstart) | The default agent for the manager and request interviews. A Claude manager needs background jobs and Monitor support. |
 | [Pi, `pi`](https://pi.dev/docs/latest/quickstart) | Optional for any role. Jeeves supplies its intercom extension. |
 | [Beads Rust, `br`](https://github.com/Dicklesworthstone/beads_rust) | Task creation, queries, claims, and review status. Use this Rust implementation, not another `bd` implementation. |
@@ -68,12 +67,12 @@ Prepare these requirements on the Mac that will run the manager:
 | `curl` | Public HTTPS release downloads. |
 
 Use each tool's own installation and authentication procedure.
-For Rex, run `rex skill show` to read the guide for the installed version. It works offline without setup in Claude Code, Pi, and Antigravity.
+Run `rex skill show` to read the guide for the installed version. It works offline without setup in Claude Code, Pi, and Antigravity.
 If you want Rex to install its optional loader or hooks, preview the changes with `rex skill setup --dry-run`.
 Only run `rex skill setup` if you approve those changes. Jeeves does not install them.
 Make sure that your selected agents can run interactively with your chosen model access.
 Keep credentials in those tools' supported credential stores, not a Jeeves brief.
-The selected terminal host must use your working login environment.
+Rex must use your working login environment.
 See [the intercom protocol](intercom.md) for message delivery and identity rules.
 
 Zig and Go are not required for a release installation.
@@ -132,7 +131,7 @@ jeeves init
 
 If `~/jeeves` does not exist, initialization creates it.
 It requires `br` and either jj or Git. It detects the operator name and runtime tools.
-Init warns if it finds neither terminal host or a selected agent is missing. It does not install tools.
+If Rex or a selected agent is missing, init prints a warning. It does not install tools.
 It creates a new ledger, commits a neutral baseline, and leaves an empty jj change or clean Git worktree.
 Ordinary initialization creates no service and launches no manager.
 
@@ -195,36 +194,11 @@ Selection uses `--home`, then `JEEVES_HOME`, then the nearest ancestor with `con
 With none of these, it uses an existing `~/jeeves`.
 An invalid explicit home or nearest marker fails without selecting another home.
 
-### Optional Herdr terminal host
+### Rex ownership
 
-If Herdr is your chosen interactive terminal host, use it instead of Rex.
-With no explicit choice or existing ownership, Jeeves prefers installed Rex and otherwise selects installed Herdr.
-If both hosts are installed, choose Herdr by editing the new home's `config/jeeves.json` before the first launch.
-Add this top-level field without replacing the rest of the file:
-
-```json
-"terminal": {"backend": "herdr"}
-```
-
-Run `jeeves doctor --home ~/jeeves` again.
-Its `terminal backend` check reports the backend and reason: automatic detection, `explicit terminal.backend`, or `pinned ownership`.
-It checks the selected CLI's version. A passing doctor does not prove a running or compatible server.
-An explicit choice never falls back to the other host after an error.
-
-Before the first `start`, use Herdr's own workflow to enter an existing local Herdr pane.
-That pane must supply `HERDR_ENV=1`, `HERDR_PANE_ID`, and an absolute `HERDR_SOCKET_PATH`.
-Do not invent these values to imitate a caller pane.
-Run the step 6 commands from that pane with Herdr 0.9.5 on its existing PATH.
-Jeeves never runs bare `herdr` or attaches to, starts, or stops a Herdr server.
-It uses the caller-selected server and records backend/server ownership in the home's private state directory.
-Later helpers can use that recorded server outside the pane. A conflicting backend or server is an error.
-Do not delete ownership records to force a switch.
-
-For Herdr, `start --open-app` fails before terminal effects.
-A Herdr-only login service cannot bootstrap the first server. Use manual startup for the first workflow.
-If startup leaves `terminal-pending.json`, inspect the recorded pane and launch evidence before another attempt.
-Jeeves blocks further launches rather than sending more input after an uncertain dispatch.
-A launcher marker proves execution of the launcher, not a ready model or completed work.
+Jeeves records the local Rex server on the first terminal change. No backend setting is required.
+If Jeeves reports an unsupported terminal backend, inspect the old receipts and live sessions before you retry.
+Do not change the backend in a receipt to reuse pane IDs.
 Read [terminal selection and ownership](../src/assets/instance.md#terminal-selection-and-ownership) for recovery limits.
 The [module map](layout.md) records implementation owners.
 See [automated proof and limits](../src/assets/instance.md#automated-proof-and-limits) for what the tests cover.
@@ -256,9 +230,8 @@ jeeves status --home ~/jeeves
 jeeves tasks --home ~/jeeves
 ```
 
-For Rex, open its application yourself to view the session.
-The optional `start --open-app` form also opens the configured Rex application. Herdr rejects this flag.
-Startup creates or reuses one matching manager in the selected host.
+Open Rex to view the session. To open the configured application at startup, run `jeeves start --open-app`.
+Startup creates or reuses one matching manager in Rex.
 It does not send input to a reused manager.
 Do not rename the manager tab or add unrelated panes. Recovery depends on exact terminal and process evidence.
 If Claude asks for folder trust or authentication, review the prompt yourself.
@@ -394,7 +367,7 @@ Pass a readable tab title such as `--title "Review storage tests"` to `jeeves wo
 Without a title, the tab uses the worker name. Use that name for `worker stop`.
 Rex uses the working directory name as the session label. For `atlas/atlas.root` and `atlas/atlas.review`, it uses `atlas`.
 Use `--session NAME` to select a different Rex session. If no session matches, the worker opens in the first tab of a new session.
-If several labels match exactly, launch stops without choosing one. Herdr keeps workers in the coordination workspace.
+If several labels match exactly, launch stops without choosing one.
 For example: “Start the documentation task in this working copy. Use a visible worker. Local commits only. Stop for my review.”
 Ask before expanding the approved scope.
 
@@ -526,7 +499,7 @@ With `JEEVES_HOST` nonempty, operational commands run on the manager Mac.
 `--home` overrides `JEEVES_HOME` and names a remote path.
 Help, version, skill, and update commands stay local. Clear `JEEVES_HOST` before inspecting a local installation with doctor.
 Bare intake finishes the second Mac's editor before SSH files the request remotely.
-`new` opens its interview through the manager Mac's selected terminal backend, not a terminal on the second Mac.
+`new` opens its interview in Rex on the manager Mac, not a terminal on the second Mac.
 
 Caller project paths map relative to each Mac's HOME.
 If layouts differ, use an explicit manager-Mac `--project` path or `--no-project`.
@@ -564,7 +537,7 @@ Optional [session learning](../src/assets/instance.md#session-learning) requires
 
 The onboarding workflow is checked with the CLI's existing process suites, temporary homes, and fakes.
 They exercise installer downloads, doctor, init, service approval, manager startup, requests, reports, deputies, and remote routing.
-Installer checks use fake GitHub responses. Launches use fake Rex or Herdr and test-owned PTY shells.
+Installer checks use fake GitHub responses. Launch tests use a fake Rex CLI.
 Remote checks use fake SSH and actual fish/sh parsing.
 Intercom tests use a private native broker and real listeners.
 No live model, real SSH connection, host service, installed host binary, or existing Jeeves home changes during these checks.

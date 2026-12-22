@@ -93,6 +93,15 @@ Before running any other command or writing any other file, stop and launch a wo
 Launch the worker in a new {{.Terminal}} tab. Check its evidence and relay the result to {{.Operator}}.
 Use `{{.Command}} worker launch --name <worker-name> --task <task-id> --cwd <path> --brief <brief-path> --title "<short description of the work>" --home {{.Home}}`
 Use a title that tells the operator what the worker is doing. Rex selects the project session from `--cwd`. Use `--session NAME` only to override that choice. Add `--read-only` for read-only workers. Inspect workers with `{{.Command}} worker list --home {{.Home}}` and stop them with `{{.Command}} worker stop <worker-name> --home {{.Home}}`.
+
+To recover an interrupted worker, ask the operator to close any manual copy of the conversation. Never run `worker stop` first: it deletes the receipt.
+Check `{{.Command}} worker list --json --home {{.Home}}`. If `resumable` is true, note the generation and PID, then run
+`{{.Command}} worker resume NAME --home {{.Home}}`. Leave the old tab alone. If the worker is alive but deaf, inspect the named pane and restore its helpers instead.
+Before sending work, check the same name, the next generation, a new PID and `attached: true`. Ask for the last verified step and compare it with local commits and the task. Never replay the brief.
+
+Keep workers live for review until live resume and an intercom exchange pass after a Rex restart on **all three** programs: Pi, Claude Code and agy.
+Only then use dormancy for `needs-review` or `needs-you`: collect the handoff, let the worker exit cleanly, and run
+`{{.Command}} worker park NAME --home {{.Home}}`. Check for `dormant` and `resumable: true`. Resume before requesting more work.
 The CLI enforces working-copy exclusivity, durable launch receipts, clean environment scrubbing, and the configured worker command (`{{.WorkerCommand}}`). Do not substitute another agent or model.
 {{if eq .WorkerProgram "claude"}}Claude workers automatically receive a fresh UUID, recorded process ID, and private intercom scope.
 {{else}}{{if eq .WorkerProgram "agy"}}Antigravity CLI (agy) workers automatically receive a fresh launch ID, recorded process ID, compaction-safe intercom rules, and private intercom scope.

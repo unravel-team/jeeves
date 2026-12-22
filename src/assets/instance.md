@@ -415,6 +415,26 @@ It does not prove agent health. A missing launch confirmation gives
 `unconfirmed`. A moved or detached pane or a failed check gives `unknown`.
 Only confirmed absence gives `pane-gone`.
 
+### Recover an interrupted worker
+
+Ask the operator to close any manual copy of the conversation first. Jeeves cannot detect a copy opened outside Jeeves. Both copies can write the same transcript.
+
+1. Run `jeeves worker list --json`. Record the worker name, PID and generation. Check `resumable` and `resume_reason`.
+2. If the worker can resume, run `jeeves worker resume NAME`. Do not run `worker stop` first. Stop deletes the receipt.
+3. Run `jeeves worker list --json` again. Wait for the same name, the next generation, a new PID and `attached: true`. A dispatch receipt alone does not prove attachment.
+4. Ask for the last verified step. Compare it with the task and local commits before sending work. Check for messages that failed while the worker was down.
+
+Resume opens a new Rex tab. It never types into or closes the old pane. It keeps the worker identity and directory and does not send the task brief again.
+Pi opens the recorded session file without a prompt. Claude Code uses the assigned UUID. agy needs the conversation ID captured from `ANTIGRAVITY_CONVERSATION_ID` at attachment.
+Claude Code and agy receive only a fixed request to start the event reader, report the last verified step and wait.
+
+If the worker is alive but deaf, inspect the named pane and restore its helpers. For an unclaimed intent, wait 60 seconds and check again. A late tab cannot reuse a replaced claim.
+Inspect unknown owners, old receipts without claims and remote hosts manually. Plugin review jobs cannot resume. If the saved conversation is missing, damaged or ambiguous, arrange a new attempt. Never select the latest conversation by time.
+
+**Dormant workers.** Keep workers live until all three programs (Pi, Claude Code and agy) pass a live Rex restart, resume and intercom exchange. The following procedure applies only after that verification.
+For a task waiting on `needs-review` or `needs-you`, collect a handoff and let the worker exit cleanly. Run `jeeves worker park NAME`.
+Park does not stop a process or close a tab. It preserves the receipt and conversation. Check that the list shows `dormant` and `resumable: true`. When review continues, use the recovery steps above.
+
 ### Project reviewer
 
 The owning coordinator launches a reviewer only when requested. Use the project directory or a dedicated sibling `jj` workspace. Supply an existing requirements directory and a private brief. Use a separate task directory for packets outside those roots.

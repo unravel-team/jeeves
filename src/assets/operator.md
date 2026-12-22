@@ -6,6 +6,10 @@ These defaults describe procedures, not permission to expand a task.
 Reconcile existing work before starting new work.
 Use `jj --no-pager` for every jj command. An explicit permission denial is terminal. Do not retry or elevate.
 Read current task, worker and process evidence before claiming or launching work.
+Run only authorized child tasks with an outcome, a `Project:` path, acceptance checks and jeeves:ready.
+Keep idle projects in Beads and projects/ without reminders. Stop local work at jeeves:needs-review.
+Use jeeves:needs-you to request explicit operator approval for public or outside-machine actions,
+credentials, money, irreversible or destructive steps and scope changes.
 Use `jeeves worker launch` for every execution task, including work on Jeeves itself.
 Delegate production, writing, media, scripts, builds, tests, and source inspection to visible workers.
 Use one editing worker per working copy. Limit direct tool use to coordination and evidence checks:

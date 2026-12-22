@@ -349,7 +349,7 @@ Launch writes `<base_state>/workers/runs/NAME.json` before terminal dispatch and
 
 Wait for the reviewer's ready message. Forward code and reference changes with pinned local revisions and private packet paths. A watcher does not see remote-only pushes. On reconnect reconcile the last accepted Bead comment, disjoint pending ranges and completed worker handoffs. Recompute comparisons after rewrites. Stop and relaunch to transfer owners. Stop removes the launch receipt, not the Bead comments.
 
-The reviewer sends findings to the owner, not the editing worker. Only the owner accepts a disposition, deduplicates finding IDs and authorizes fixes within drive scope. The watchdog checks progress on active tasks. It does not maintain project coverage. `activity --json` reports session-learning evidence, not a roster. Pane existence and waiting do not count as activity.
+The reviewer sends findings to the owner, not the editing worker. Only the owner accepts a disposition, deduplicates finding IDs and authorizes fixes within the approved scope. The watchdog checks progress on active tasks. It does not maintain project coverage. `activity --json` reports session-learning evidence, not a roster. Pane existence and waiting do not count as activity.
 
 Worker launch receipts and intercom command responses report Unix seconds for correlation and monotonic milliseconds for durations. `command_started_at` marks CLI entry, after any external approval. Launch `dispatch_started_at`, `dispatch_finished_at` and `dispatch_elapsed_ms` span the terminal adapter call. For intercom these fields span socket connect through broker response, not recipient action. `command_finished_at` and `elapsed_ms` mark result preparation, immediately before the final receipt or output write. `receipt_published_at` timestamps the final receipt as it goes to the atomic writer. These are not measurements of the approval interval, final filesystem flush, process exit or model readiness.
 
@@ -438,7 +438,7 @@ Never sleep inside a tool call to wait for a process. Inspect it on a later even
 ## Task checks and events
 
 `tasks` reads Beads without changing tasks or creating runtime state.
-The default view has Ready, Active, Inbox and Revisit sections, with task IDs, titles, owners, projects and labels.
+The default view has Ready, Active and Inbox sections, with task IDs, titles, owners, projects and labels.
 Each nonempty section has a bordered table. IDs, owners and projects stay on one line.
 The ID, Owner, Project and Labels columns fit their longest values. The Title column gets at least 24 columns.
 Project uses the first line that starts with `Project:` in the task description.
@@ -449,26 +449,26 @@ These lookups apply only to the human view. JSON, watcher queries and events do 
 Each label starts on a separate line, with no comma. A label wider than its column wraps without truncation.
 Active lists every in-progress task across all actors.
 Owner shows the deputy name, `main`, or the assignee for work assigned to another actor.
-Ready, Inbox and Revisit keep their manager-specific rules.
+Ready and Inbox keep their manager-specific rules.
 An empty section prints `(none)`.
 Both `tasks` and `status` use the width of stdout's terminal. Pipes and unknown widths use 100 columns.
 Remote mode forwards the reader's local width through the internal `--width` argument. No remote terminal is required.
 If those column widths cannot fit, each section stacks field names above values in one column.
 If an ID, owner or project cannot fit even there, the view requests a wider terminal or `--json`.
 Both views require at least 11 columns.
-`tasks --json` returns a status object with these task fields: `ready`, `active`, `inbox` and `revisit`.
+`tasks --json` returns a status object with these task fields: `ready`, `active` and `inbox`.
 If a program reads the output, use `--json`. This flag also passes through remote mode unchanged.
 Ready work must have `jeeves:ready`, no assignee, and no blocking dependency.
-In JSON and watcher queries, each manager sees ready, active and tracked work owned by its epic labels.
+In JSON and watcher queries, each manager sees ready and active work owned by its epic labels.
 The main manager owns work without a deputy label.
 Active work must also belong to that manager's configured actor.
-The response also contains open inbox requests and tracked items whose deferred dates are due.
+Only the main manager sees open inbox requests.
 An inbox record grants no execution authority.
 
 The watcher writes a heartbeat and appends JSON lines to `state_dir/events.jsonl`.
-When at least one list contains work, a change to ready, active, inbox or due revisit writes a `tasks` event.
+When at least one list contains work, a change to ready, active or inbox writes a `tasks` event.
 It ignores row order and edits that affect only fields the event does not show.
-When all four lists are empty, the watcher saves their fingerprint without adding an event. If the same work returns, it emits a new event.
+When all three lists are empty, the watcher saves their fingerprint without adding an event. If the same work returns, it emits a new event.
 Each manager's heartbeat preserves the last comparison across watcher restarts.
 The first check without a saved comparison reports any existing work.
 The watchdog still checks active work.
@@ -727,7 +727,7 @@ Its embedded brief names each task's coordinator and intercom inbox.
 It checks the Bead, brief, decisions, worker pane, commits, diff and recent intercom messages. Only the owning coordinator receives an alert:
 
 - `stall-or-drift`: inspect and steer or recover.
-- `over-engineering`: consider the simpler alternative within drive authority.
+- `over-engineering`: consider the simpler alternative within the approved scope.
 - `under-specified-major-call`: record an in-scope decision in `projects/<project>/decisions.md`. Otherwise park only that task with `jeeves:needs-you` and ask the operator.
 
 The watchdog skips healthy work, settled choices and questions the worker already raised. Each task gets up to 12 distinct delivered revision/category pairs from the last 64 KiB of its coordinator inbox. Older alerts can age out. The watchdog does not message workers or approve new scope.
@@ -809,15 +809,15 @@ If both variables are empty, the command fails with instructions to set one.
 # Use your existing editor setting, or set one that waits for the edit to finish:
 export EDITOR='emacsclient -c'
 jeeves intake --home /absolute/example-home
-# Prefill track mode instead:
-jeeves intake --track --no-project --home /absolute/example-home
+# To request closure of an existing project:
+jeeves intake --drop --project /absolute/project --home /absolute/example-home
 ```
 
-The template has `mode:`, `title:`, `project:`, and `brief:` fields.
+The template has `drop:`, `title:`, `project:`, and `brief:` fields.
 Comments above each field explain what to write. A commented example at the end shows a complete request.
 The example is help only and never becomes part of the filed request.
-Mode defaults to `drive`. Use `track` to record without execution authority, or `drop` to stop tracking an initiative.
-`--track`, `--drive`, `--drop`, `--project`, and `--no-project` prefill the template.
+Leave `drop: no` for a project request. Set `drop: yes` only to request closure.
+`--drop`, `--project`, and `--no-project` prefill the template.
 Otherwise, project inference uses the same rules as flag intake.
 Clear the project field to suppress inference for this request.
 Write the brief after `brief:`, across as many lines as needed.
@@ -840,10 +840,10 @@ Use an editor invocation that waits until the file is saved and closed. Do not u
 Editor output goes to stderr so that stdout remains the JSON response.
 
 If either `--title` or `--brief` is present, intake uses the existing flag flow, even when its value is empty.
-A title, a nonempty brief, and exactly one mode are required for that flow:
+Supply both a title and a nonempty brief:
 
 ```sh
-jeeves intake --track \
+jeeves intake --no-project \
   --title 'Explore a local tool' --words 'Keep this for later' --brief - --home /absolute/example-home <<'BRIEF'
 Goal: Explore a local tool for reviewing synthetic records.
 Context: The project has no repository yet.
@@ -851,18 +851,21 @@ Done means: A decision about whether to start an implementation.
 BRIEF
 ```
 
-Use `--drive` for authorized local work through review. Track grants no execution
-authority. “Stop tracking X” or “drop X” maps to `--drop`, with the same title,
-brief, words and project options. It files a request labeled `jeeves:drop` with
-event mode `drop`. The manager finds the initiative and checks its workers before stopping them and closing their tabs.
+To close a project, use `--drop` with the same title, brief, words and project options.
+This adds the `jeeves:drop` label. The manager finds the initiative and checks its workers before stopping them and closing their tabs.
 It closes the initiative and open tasks with your words as the reason.
 It asks about unclear matches and routes deputy-owned work to that deputy.
 It adds a final progress entry, keeps the repository, reports and Beads history,
 and closes the request with the initiative ID.
-No intake mode launches, stops or closes anything itself, or adds jeeves:ready. The response contains
-a request ID. The new open Bead has inbox and mode labels. An inbox event wakes
-the running manager. If appending the event fails, the error includes the saved ID.
+Intake never launches, stops or closes work or adds `jeeves:ready`.
+It files an open Bead with `jeeves:inbox`. The response and inbox event include the request ID and a `drop` boolean.
+The event wakes the running manager. If appending the event fails, the error includes the saved ID.
 Do not refile that request. Ask the manager to read the existing record.
+
+Jeeves keeps idle projects in Beads and `projects/` without reminders. Old project labels grant no authority.
+Execution requires an authorized child task with an outcome, a `Project:` path, acceptance checks and `jeeves:ready`.
+Local work stops at `jeeves:needs-review`. The manager uses `jeeves:needs-you` for actions that need your explicit approval.
+These include public or outside-machine actions, credentials, money, irreversible or destructive steps and scope changes.
 
 The description preserves `--words` verbatim and records caller cwd, session,
 transcript path, and terminal session/pane where available. It never reads transcript
@@ -895,7 +898,7 @@ jeeves tasks
 jeeves status
 jeeves unread
 jeeves intake
-jeeves intake --track --title 'Review later' --brief 'A self-contained brief.'
+jeeves intake --title 'Review later' --brief 'A self-contained brief.'
 jeeves new 'Discuss a project'
 ```
 
@@ -1369,7 +1372,7 @@ Keep these choices in the Jeeves home's operator instructions unless an implemen
 | 12. Tool locations | Configure executable paths or PATH names. Remote transport uses the caller's `JEEVES_SSH`, not home configuration. |
 | 13. Apps and network | macOS is required. For Rex, `start --open-app` uses `rex.app` on the execution host. Herdr rejects that flag. If needed, open Tailscale yourself. Use existing SSH routing or an operator-owned wrapper via JEEVES_SSH. No automatic network repair occurs. |
 | 14. Runtime paths | Set separate `state_dir` and `log_dir`. Never reuse another Jeeves home's state. Rendered briefs carry the selected paths. |
-| 15. Timing | Set watch, startup, and watchdog intervals as documented above. `intake.revisit_days` is not implemented. The manager's default Track revisit is two days. Record a different operator-approved date explicitly in Beads. |
+| 15. Timing | Set watch, startup, and watchdog intervals as documented above. |
 | 16. Monitor support | Use one event reader for the selected program. Pi starts its own reader. Do not add idle model polling. |
 | 17. Inherited identity | Remove inherited Pi/intercom/Claude and deputy identities as documented above. Preserve tools, PATH and permissions. Pass a deputy's own identity intentionally. |
 | 18. Intercom installation | Included in the Jeeves executable. |

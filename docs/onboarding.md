@@ -27,16 +27,12 @@ The manager breaks approved initiatives into tasks, writes worker briefs, and re
 Workers implement those briefs and return commits, checks, blockers, and questions.
 Jeeves is not a headless worker scheduler. An open terminal is not proof of successful work.
 
-Requests have three modes:
+Jeeves keeps every project in Beads and `projects/`. When no work is active or ready, the project stays there without reminders.
+To resume, tell the manager what local work you authorize. To close the project, file a drop request.
 
-| Mode | Authority |
-|---|---|
-| Track | Record and revisit an idea. No implementation or worker launch authority. |
-| Drive | Do scoped local work through review. No public or outside-machine action without specific approval. |
-| Drop | Ask the manager to stop tracking an initiative, stop its workers, and close its tasks. Keep the repository and history. |
-
-A drive request does not approve a push, pull request, public issue, email, payment, or deployment.
-Credentials, destructive actions, expanded scope, and reserved decisions also need explicit approval.
+Local work stops at `jeeves:needs-review`. The manager marks a task `jeeves:needs-you` when it needs your explicit approval.
+This applies to public or outside-machine actions such as pushes, pull requests, issues, comments, email, deployment and publication.
+Credentials, money, irreversible or destructive actions, expanded scope and reserved decisions also need explicit approval.
 A report, transcript, task body, or intercom message cannot override policy.
 If policy refuses an operation, stop that operation. Do not disguise it or route it through another worker.
 
@@ -282,7 +278,7 @@ A terminal receipt or `launched` phase alone is not a health result.
 `existing-unmanaged-claude` means a matching manager exists without the required watcher evidence.
 Read the startup errors before another attempt. After an ambiguous launch, a tab can already exist.
 
-`tasks` shows Ready, Active, Inbox, and Revisit sections.
+`tasks` shows Ready, Active, and Inbox sections.
 A new home can have no work in all four sections. That is not a startup failure.
 Active includes ongoing tasks from other actors and shows the owner.
 For program input, use `status --json` or `tasks --json` instead of parsing the tables.
@@ -315,11 +311,11 @@ Use `jeeves skill remove` to remove the managed files. Jeeves leaves unrelated f
 For project and custom locations, see [the reference](../src/assets/instance.md#bundled-skills-and-worker-briefs).
 
 In an agent that loads the skill, ask it to tell Jeeves about your request.
-Say whether to track the idea, drive the local task, or drop an initiative.
+Describe the project and any work you authorize. If you only want to save an idea, say so.
 “Stop tracking X” or “drop X” maps to `--drop`.
 If you use more than one home, name the intended home.
 Answer the skill's questions about outcome, paths, authority, and acceptance.
-The skill files one self-contained request, returns its ID and mode, and stops. It must not start implementation.
+The skill files one self-contained request, returns its ID, and stops. It must not start implementation.
 
 ### Use intake directly
 
@@ -331,25 +327,25 @@ jeeves intake --home ~/jeeves
 
 Intake prefers `VISUAL`, then `EDITOR`. If neither is set, it fails.
 Use your editor's waiting invocation, not its no-wait option.
-The template contains `mode:`, `title:`, `project:`, and `brief:`.
-It defaults to drive. If you want no execution authority, choose track.
+The template contains `drop:`, `title:`, `project:`, and `brief:`.
+Leave `drop: no` unless you want to close the project. For closure, set `drop: yes`.
 Write the brief, save, and close the editor to file.
 An unchanged draft, empty title, or empty brief cancels without filing.
 An edit, parse, or filing error retains a private draft and prints its path.
 Inspect the error before retrying because a request can already exist.
 
-For a small track request without a project, use the flag form:
+To save an idea without a project directory, use the flag form:
 
 ```sh
-jeeves intake --track --no-project \
+jeeves intake --no-project \
   --title 'Consider a local review helper' \
-  --brief 'Goal: Decide later whether a review helper is useful. Done means: Ask me whether to begin. Do not implement.' --home ~/jeeves
+  --brief 'Goal: Decide later whether a review helper is useful. Done means: Save this idea. Wait for me to resume.' --home ~/jeeves
 ```
 
-For an authorized local exercise, use a disposable project with this drive request:
+For a local exercise, authorize work in a disposable project:
 
 ```sh
-jeeves intake --drive --project /absolute/disposable-project \
+jeeves intake --project /absolute/disposable-project \
   --title 'Document the local test command' \
   --brief 'Goal: Add a short note about the existing local test command. Read the project instructions first. Change documentation only. Run its existing checks. Stop for review. No tool installation, remote writes, or deployment.' --home ~/jeeves
 ```
@@ -358,7 +354,7 @@ Replace the project path with an existing, reviewed working copy before filing.
 With no project flag, intake infers the nearest jj or Git root.
 An existing sibling `.root` working copy replaces an inferred sibling workspace path.
 Use `--project PATH` for an explicit destination or `--no-project` to suppress inference. Do not combine them.
-Flag intake requires a title, nonempty brief, and exactly one of `--track`, `--drive` or `--drop`.
+Flag intake requires a title and a nonempty brief.
 To stop tracking an initiative, file a drop request with the same options:
 
 ```sh
@@ -377,8 +373,8 @@ For a longer brief, `--brief -` reads stdin. `--words` preserves the original re
 
 All flag examples return a request ID and create an inbox record. None launches work or adds `jeeves:ready`.
 The manager reads the request, searches for an existing initiative, and records where it routes the request.
-Track stays non-executable. The manager records a revisit date, normally two days later unless you agreed otherwise.
-Drive becomes small tasks only within the approved scope. Ready work also needs the `jeeves:ready` label, no assignee, and no blocker.
+The manager creates child tasks only within the approved scope. Each needs an outcome, a `Project:` path and acceptance checks.
+A ready task must have the `jeeves:ready` label, no assignee and no blocker.
 
 For a longer conversation, after the manager's terminal session exists, run:
 
@@ -399,8 +395,8 @@ Without a title, the tab uses the worker name. Use that name for `worker stop`.
 Rex uses the working directory name as the session label. For `atlas/atlas.root` and `atlas/atlas.review`, it uses `atlas`.
 Use `--session NAME` to select a different Rex session. If no session matches, the worker opens in the first tab of a new session.
 If several labels match exactly, launch stops without choosing one. Herdr keeps workers in the coordination workspace.
-For example: “Drive the documentation task in this working copy. Use a visible worker. Local commits only. Stop for my review.”
-Do not use this wording to expand a track request silently. Explicitly approve its change to drive first.
+For example: “Start the documentation task in this working copy. Use a visible worker. Local commits only. Stop for my review.”
+Ask before expanding the approved scope.
 
 The manager coordinates work and checks worker evidence. It does not do the project work, even for Jeeves itself.
 It uses `jeeves worker launch` for source inspection, scripts, builds, tests, documentation, demos, and other production tasks.
@@ -518,7 +514,7 @@ export JEEVES_REMOTE_SHELL=fish
 jeeves tasks
 jeeves status
 jeeves unread
-jeeves intake --track --no-project --title 'Review later' --brief 'Record this idea only. Ask me before any implementation.'
+jeeves intake --no-project --title 'Review later' --brief 'Record this idea only. Ask me before any implementation.'
 ```
 
 Replace every synthetic destination before running these commands.
@@ -552,7 +548,7 @@ See [remote operation](../src/assets/instance.md#run-ordinary-commands-over-exis
 | A command reads the wrong home | Inspect `--home`, `JEEVES_HOME`, and the nearest marker. An invalid explicit choice does not fall back. |
 | Status shows `existing-unmanaged-claude` | Inspect the manager tab and helper startup errors. Do not start another manager to repair a missing watcher. |
 | Startup reports duplicates, held identity, or a lock | Inspect the existing process and terminal evidence. Do not take over an identity or remove a lock by filename. |
-| A request exists but work does not start | Read the inbox triage and task authority. Track, inbox, blocked, and review-held work are not executable readiness. |
+| A request exists but work does not start | Read the inbox triage and task authority. Inbox, blocked, and review-held work are not executable readiness. |
 | Intake fails after creation | Use the request ID in the error. Ask the manager to read it instead of filing another copy. Retained drafts can contain private text. |
 | A report reply does not wake the manager | Make sure that the edit is saved, uncommitted, outside `research/`, and in the owning manager's folder. Inspect its report Monitor. |
 | SSH fails after a request | Inspect remote effects before retrying. A failed connection does not prove that filing failed. |

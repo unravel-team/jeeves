@@ -1,5 +1,7 @@
 # Jeeves architecture at 2.2.140
 
+This is a historical snapshot. For current commands, see [onboarding](../onboarding.md). Jeeves now files project requests without a mode and leaves idle projects quiet.
+
 Read `architecture.html` for the diagram-led tour of commit `90f66f11`. Read `design.html` for the data model, component contracts, failure behavior, risks and coverage. Both pages work offline. Select a figure to enlarge it.
 
 ## Rebuild both pages

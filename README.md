@@ -47,10 +47,12 @@ For Rex, `rex skill show` prints the terminal guide without setup. If you want i
 To try a request without approving work, run this command:
 
 ```sh
-jeeves intake --track --no-project --title 'Review the test guide' --brief 'Ask me before making any changes.'
+jeeves intake --no-project --title 'Review the test guide' --brief 'Ask me before making any changes.'
 ```
 
 Run `jeeves tasks` to see the request. See [onboarding](docs/onboarding.md) to approve local work and review a result.
+
+Jeeves keeps idle projects in Beads and `projects/` without reminders. To resume work, tell the manager what you authorize. To request closure, use `jeeves intake --drop`.
 
 ## Review a project against its requirements
 

@@ -1141,7 +1141,7 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     try contains(deputy_instructions, "Leave inbox triage to the main manager.");
     try assertDeputyUpdateProtocol(deputy_instructions);
     for ([_][]const u8{ instructions, deputy_instructions }) |protocol| {
-        for ([_][]const u8{ "`stall-or-drift`: inspect", "`over-engineering`: within drive authority", "`under-specified-major-call`", "projects/<project>/decisions.md", "park only that task with `jeeves:needs-you`" }) |rule| try contains(protocol, rule);
+        for ([_][]const u8{ "`stall-or-drift`: inspect", "`over-engineering`: within the approved scope", "`under-specified-major-call`", "projects/<project>/decisions.md", "park only that task with `jeeves:needs-you`" }) |rule| try contains(protocol, rule);
     }
     try contains(deputy_instructions, "Do not send update notes to the main manager.");
     const watchdog = try json(h.a, (try h.run(&.{"watchdog"}, "", 0)).stdout);

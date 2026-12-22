@@ -102,9 +102,9 @@ pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !voi
     const rows = try items(i, data);
     if (o.id.len > 0) {
         try act(i, data, rows, o.id, o.kind);
-        try std.json.Stringify.value(.{ .status = "ok", .action = o.kind, .target = o.id }, .{}, out);
+        try std.json.Stringify.value(.{ .status = "ok", .schema = 1, .action = o.kind, .target = o.id }, .{}, out);
     } else if (o.json) {
-        try std.json.Stringify.value(.{ .status = "ok", .items = rows, .tabs = data.tabs, .workspaces = data.workspaces, .errors = data.errors }, .{}, out);
+        try std.json.Stringify.value(.{ .status = "ok", .schema = 1, .items = rows, .tabs = data.tabs, .workspaces = data.workspaces, .errors = data.errors }, .{}, out);
     } else {
         try out.writeAll("Kind\tStatus\tTarget\tSummary\n");
         for (rows) |row| try out.print("{s}\t{s}\t{s}\t{s}\n", .{ row.kind, row.status, row.id, row.summary });

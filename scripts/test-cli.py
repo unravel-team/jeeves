@@ -554,10 +554,10 @@ elif sys.argv[-1]=='push': Path('sent').touch()
         git.chmod(0o700)
         self.config.update(repositories=dict(root=str(self.root/"src")), tools=dict(git=str(git)))
         self.save_config()
-        repo, = json.loads(self.run_cli("local-changes", "--json"))["repositories"]
+        repo, = self.read_json("local-changes")["repositories"]
         self.assertEqual("change", repo["commits"][0]["description"])
         self.assertEqual(1, repo["ahead_count"])
-        self.assertIn("change", json.loads(self.run_cli("local-changes", "diff", repo["path"], "--json"))["summary"])
+        self.assertIn("change", self.read_json("local-changes", "diff", repo["path"])["summary"])
         args = ("local-changes", "push", str(self.home))
         self.run_cli(*args, "--yes", code=2)
         self.run_cli(*args, "--if-head", repo["head"], code=2)
@@ -612,7 +612,7 @@ elif 'status' in sys.argv: print("The working copy has no changes")
 """)
         self.run_cli("housekeeping", "act", "--kind", "forget-workspace", "--target", str(path), "--yes")
         self.assertTrue(path.exists())
-        item, = json.loads(self.run_cli("housekeeping", "--json"))["items"]
+        item, = self.read_json("housekeeping")["items"]
         self.assertEqual(["trash-workspace"], item["safe_actions"])
         self.run_cli(*args, "--yes")
         self.assertTrue((trash/path.name/".jj").exists())
@@ -1829,6 +1829,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
             tool.write_text("#!/bin/sh\necho invoked >> \"$HOME/unexpected-actions\"\nexit 1\n")
             tool.chmod(0o700)
         first, second = self.read_json("unread")["entries"]
+        self.assertEqual(self.read_json("unread", "alpha", "--decisions"), self.read_json("projects", "alpha"))
         args = self.change_args(second)
         reply = self.read_json(*args, input="yes\r\n\r\n## Log\n- **fake** 界".encode())
         self.assertEqual("pending", reply["notification"])
@@ -1995,6 +1996,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         (runs / "worker.json").write_text(json.dumps(dict(name="w", task_id="missing", block_id="b",
             agent=dict(program="pi"), terminal=dict(backend="rex", server="unix://offline"))))
         view = self.read_json("overview")
+        self.assertEqual(dict(manager="unknown", deputies=1, running=0, unknown=1), view["health"])
         self.assertEqual(["p.1", "a", "q"], [t["id"] for t in view["tasks"]])
         self.assertEqual(["needs-you", "needs-review", "active"], view["tasks"][0]["groups"])
         self.assertNotIn("private brief", json.dumps(view))

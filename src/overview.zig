@@ -8,7 +8,28 @@ const tasks = @import("tasks.zig");
 const Task = struct { id: Str, title: Str, status: Str, assignee: Str, owner: Str, project: ?Str, labels: []const Str, groups: []const Str, updated_at: ?Str };
 const progress = @import("progress.zig");
 const Worker = struct { attached: bool, generation: u64, resumable: bool, progress_age: f64, suspect: Str, attention_state: Str, name: Str, task_id: Str, role: @import("workers.zig").Role, agent: Str, coordinator: Str, read_only: bool, phase: Str, live: Str, backend: Str, host_id: ?Str, session_id: Str, window_id: Str, block_id: Str };
-const Overview = struct { status: Str = "ok", schema: u8 = 1, observed_at: Str, tasks: []Task, workers: []Worker, warnings: []const Str };
+const Health = struct { manager: Str, deputies: usize = 0, running: usize = 0, unknown: usize = 0 };
+fn live(i: Instance) Str {
+    const guard = i.r.guardDiagnostic();
+    defer guard.deinit();
+    const inspection = @import("start.zig").inspect(i) catch return "unknown";
+    return if (inspection.manager != null) "running" else "offline";
+}
+fn health(i: Instance, owners: tasks.Owners) !Health {
+    var result = Health{ .manager = live(i) };
+    if (i.deputy.len != 0) return result;
+    var seen = std.StringHashMap(void).init(i.r.a);
+    var it = owners.valueIterator();
+    while (it.next()) |name| {
+        if ((try seen.getOrPut(name.*)).found_existing) continue;
+        result.deputies += 1;
+        const state = live(try @import("instance.zig").deputyScope(i, name.*));
+        if (eql(u8, state, "running")) result.running += 1;
+        if (eql(u8, state, "unknown")) result.unknown += 1;
+    }
+    return result;
+}
+const Overview = struct { health: Health, status: Str = "ok", schema: u8 = 1, observed_at: Str, tasks: []Task, workers: []Worker, warnings: []const Str };
 pub fn project(labels: []const Str) ?Str {
     var found: ?Str = null;
     for (labels) |label| if (std.mem.startsWith(u8, label, "project:")) {
@@ -59,7 +80,7 @@ pub fn run(i: Instance) !Overview {
     std.mem.sort(Task, rows.items, {}, before);
     var warnings: std.array_list.Managed(Str) = .init(a);
     const workers = try workerRows(i, rows.items, owners, &warnings);
-    return .{ .observed_at = try @import("util").rfc3339.formatTime(i.r, @intFromFloat(i.r.now())), .tasks = rows.items, .workers = workers, .warnings = warnings.items };
+    return .{ .health = try health(i, owners), .observed_at = try @import("util").rfc3339.formatTime(i.r, @intFromFloat(i.r.now())), .tasks = rows.items, .workers = workers, .warnings = warnings.items };
 }
 pub fn activeWorkers(i: Instance, active: []tasks.Issue) ![]Worker {
     var warnings: std.array_list.Managed(Str) = .init(i.r.a);

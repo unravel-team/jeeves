@@ -132,7 +132,7 @@ pub fn run(i: Instance) ![]Row {
 fn head(i: Instance, path: Str, jj: bool) !Str {
     return std.mem.trim(u8, if (jj) try jjRead(i, path, &.{ "log", "--no-graph", "-r", "@", "-T", "commit_id" }) else try vcs.gitRead(i, path, &.{ "rev-parse", "HEAD" }), " \r\n");
 }
-const Result = struct { status: Str = "ok", path: Str, head: Str, action: Str, summary: Str = "" };
+const Result = struct { schema: u8 = 1, status: Str = "ok", path: Str, head: Str, action: Str, summary: Str = "" };
 pub fn action(i: Instance, path: Str, expected: Str) !Result {
     for (try repositories(i, try vcs.repositoryTree(i), try inventory.issues(i))) |repo| {
         if (!std.mem.eql(u8, repo, path)) continue;

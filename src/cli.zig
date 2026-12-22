@@ -519,7 +519,7 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
         }
     }
     var rest = cmd_args;
-    if ((o.command == .note or o.command == .unread) and rest.len > 0 and rest[0].len > 0 and rest[0][0] != '-') {
+    if ((o.command == .note or o.command == .unread or o.command == .projects) and rest.len > 0 and rest[0].len > 0 and rest[0][0] != '-') {
         o.project = rest[0];
         rest = rest[1..];
     }

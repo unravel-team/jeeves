@@ -89,7 +89,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
         .@"local-changes" => {
             if (options.id.len > 0) return writeJSON(out, try @import("local_changes.zig").action(i, options.id, options.revision));
             const rows = try @import("local_changes.zig").run(i);
-            if (options.json) try writeJSON(out, .{ .status = "ok", .repositories = rows }) else try @import("local_changes.zig").table(i, rows, options.commits, out);
+            if (options.json) try writeJSON(out, .{ .status = "ok", .schema = 1, .repositories = rows }) else try @import("local_changes.zig").table(i, rows, options.commits, out);
         },
         .activity => try writeJSON(out, try @import("home_activity.zig").project(i)),
         .tasks => {
@@ -131,7 +131,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
             try out.writeAll(try reports.note(i, options.project, text, options.note));
         },
         .unread => try out.writeAll(try reports.unread(i, options.project, options.decisions, options.needs_you, options.json)),
-        .projects => try out.writeAll(try reports.projects(i, options.json)),
+        .projects => try out.writeAll(if (options.project.len == 0) try reports.projects(i, options.json) else try reports.unread(i, options.project, true, false, options.json)),
         .report => switch (options.report_action) {
             .read => try writeJSON(out, try reports.report(i, options.project, options.kind)),
             .mark, .reply => try out.writeAll(try reports.change(i, options, if (options.report_action == .reply) try @import("operator_replies.zig").input(r) else null)),

@@ -80,7 +80,7 @@ return function(rex,home,exe)
   -- Inspect every layer. A renamed terminal window is not a reader, and a
   -- cockpit that moved next to a managed shell must not acquire new panes.
   local function destination(win,host,board,folder_label)
-    local anchor,preview,pane
+    local anchor,preview,pane,packet
     for _,layer in ipairs(win.layers) do
       for _,b in ipairs(layer.blocks) do
         if b.host_id~=host or (b.host and b.host~='') or b.availability then return end
@@ -88,31 +88,35 @@ return function(rex,home,exe)
         elseif b.flavor==viewer or b.flavor==browser then
           if not board then anchor=anchor or b.block_id end
           if b.flavor==viewer and b.label=='Jeeves preview' then preview=b.block_id end
-          if b.flavor==browser and b.label==folder_label then pane=b.block_id end
+          if b.flavor==browser then
+            if b.label==folder_label then pane=b.block_id
+            elseif (b.label or ''):find('^Jeeves evidence/') then packet=b.block_id end
+          end
         else return end
       end
     end
-    return anchor,preview,pane
+    return anchor,preview,pane,packet
   end
   function api.preview(ctx,host,view,path,root,browse)
     local label = root and 'Jeeves reports' or 'Jeeves evidence'
     local directory = root or path:match('^(.+)/[^/]+$')
-    local folder_label = directory==home..'/projects' and 'Jeeves projects' or
-      'Jeeves '..directory:match('([^/]+/[^/]+)$')
-    local anchor,preview,pane
+    local parent,leaf = directory:match('([^/]+)/([^/]+)$')
+    -- Twelve characters of the 64-character revision identify a packet in a pane title.
+    if parent=='evidence' then leaf=leaf:sub(1,12) end
+    local folder_label = directory==home..'/projects' and 'Jeeves projects' or 'Jeeves '..parent..'/'..leaf
+    local anchor,preview,pane,packet
     for _,win in ipairs(view.windows) do
       if not root then
-        local board,beside,existing=destination(win,host,ctx.block_id,folder_label)
-        if board then anchor,preview,pane=board,beside,existing; break end
+        local board,beside,existing,old=destination(win,host,ctx.block_id,folder_label)
+        if board then anchor,preview,pane,packet=board,beside,existing,old; break end
       end
       if win.label==label then
-        local target,file_id,existing=destination(win,host,nil,folder_label)
-        if target and (not root or existing) then anchor,preview,pane=target,file_id,existing end
+        local target,file_id,existing,old=destination(win,host,nil,folder_label)
+        if target and (not root or existing) then anchor,preview,pane,packet=target,file_id,existing,old end
       end
     end
-    if browse and pane then
-      return api.call('session.focus_block',{session_id=ctx.session_id,block_id=pane})
-    end
+    -- This packet is already open. Leave keyboard focus on the cockpit.
+    if browse and pane then return end
     if preview and not browse then
       local item={kind='file',path=path,name=path:match('[^/]+$')}
       local opened=api.call('com.superlogical.viewer.open',{session_id=ctx.session_id,
@@ -123,8 +127,11 @@ return function(rex,home,exe)
     end
     local layout = browse and folder(directory,folder_label) or file(path)
     if anchor then
-      return api.call('session.new_split',{session_id=ctx.session_id,anchor_id=anchor,
+      local made = api.call('session.new_split',{session_id=ctx.session_id,anchor_id=anchor,
         direction='horizontal',side='after',focus=root~=nil,layout=layout})
+      -- One packet browser serves a window. Close the earlier one last: it can be the anchor.
+      if browse and packet then api.call('block.close',{session_id=ctx.session_id,block_id=packet}) end
+      return made
     end
     if root then layout={split={direction='horizontal',ratio=0.35,before=folder(root,folder_label),after=layout}} end
     return api.call('session.new_window',{session_id=ctx.session_id,window_label=label,focus=root~=nil,layout=layout})

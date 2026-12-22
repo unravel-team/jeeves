@@ -4,13 +4,15 @@
 local include,wrapper,exe,home = arg[1],arg[2],arg[3],arg[4]
 local actions,choices,blocks,titles = {},{},{},{}
 local ctx = {session_id='s',host_id='h'}
+local rev,later = string.rep('abcdef01',8),string.rep('12345678',8)
+local function exported(revision) return '/private/evidence/'..revision..'/paper.md' end
 local count,window,focus,show,registered = 0,nil,nil,nil,false
 local responses = {
   projects={index={text='Index'},projects={{project='demo',title='Demo',unread=0,decisions=1,needs_you=0}}},
   unread={entries={{project='demo',kind='decisions',section='unread',revision='rev',id='note',text='Read "this"'}}},
   overview={workers={},tasks={{id='t1',title='Example',project='demo',groups={'active'},owner='op',assignee='agent',status='open'}},warnings={},observed_at='now'},
-  artifacts={items={{id='paper',source='research',project='demo',path='research/paper.md',bytes=20,revision='abc'}}},
-  artifact={item={id='paper',revision='abc'},viewer_path='/private/evidence/abc/paper.md'},
+  artifacts={items={{id='paper',source='research',project='demo',path='research/paper.md',bytes=20,revision=rev}}},
+  artifact={item={id='paper',revision=rev},viewer_path=exported(rev)},
   report={document={},unread={},log={}},
 }
 local definition,writes = nil,{}
@@ -23,7 +25,7 @@ local function preview()
   return {block_id='preview',host_id='h',flavor='com.superlogical.viewer.file',label='Jeeves preview'}
 end
 local function browser(block)
-  return {block_id='browser',host_id='h',flavor=block.flavor,label=block.label}
+  return {block_id='browser:'..block.label,host_id='h',flavor=block.flavor,label=block.label}
 end
 local function board(id)
   return {block_id=id,creator_name='org.jeeves.cockpit',flavor='org.jeeves.cockpit.board',host_id='h'}
@@ -78,6 +80,12 @@ rex = {
       return {block_ids={'new'}}
     end
     if method=='block.method' then assert(args.method=='show'); show=args; return true end
+    if method=='block.close' then
+      for n,b in ipairs(blocks) do
+        if b.block_id==args.block_id then table.remove(blocks,n); return {} end
+      end
+      error('Unknown block')
+    end
     assert(method=='session.focus_block'); focus=args.block_id; return true
   end,
   exec=function(argv,options)
@@ -105,7 +113,8 @@ assert(window.layout.split.after.block.options.path==home..'/projects/demo/decis
 choices={'demo','progress'}; actions.jeeves_reader(ctx)
 assert(new_windows==1 and opened==home..'/projects/demo/progress.md' and focus=='preview')
 choices={'demo','paper'}; actions.jeeves_reader(ctx)
-assert(new_windows==2 and window.layout.split.before.block.options.working_dir=='/private/evidence/abc')
+assert(new_windows==2 and window.layout.split.before.block.options.working_dir=='/private/evidence/'..rev)
+assert(window.layout.split.before.block.label=='Jeeves evidence/abcdef01abcd')
 extra=nil
 registered=true; actions.jeeves_decisions(ctx)
 assert(window.window_label=='Jeeves Cockpit' and show.args.view=='decisions' and focus=='new')
@@ -162,14 +171,21 @@ local prior=new_windows
 opened=nil
 keys('o','o')
 assert(split.anchor_id=='one' and split.focus==false and new_windows==prior)
-assert(opened=='/private/evidence/abc/paper.md')
+assert(opened==exported(rev))
 keys('b','b')
-assert(#blocks==3 and focus=='browser' and new_windows==prior)
+assert(#blocks==3 and blocks[3].label=='Jeeves evidence/abcdef01abcd' and split.focus==false)
+assert(focus=='one' and new_windows==prior)
+-- Another revision replaces the packet browser. The cockpit keeps focus.
+responses.artifacts.items[1].revision=later
+responses.artifact={item={id='paper',revision=later},viewer_path=exported(later)}
+keys('R','b')
+assert(#blocks==3 and blocks[3].label=='Jeeves evidence/123456781234' and split.focus==false)
+assert(focus=='one' and new_windows==prior)
 blocks={board('one'),{block_id='shell',host_id='h',flavor='com.superlogical.terminal.shell'}}
 opened,split=nil,nil
 keys('o','o')
 assert(not split and new_windows==prior+1 and window.window_label=='Jeeves evidence')
-assert(not window.focus and opened=='/private/evidence/abc/paper.md')
+assert(not window.focus and opened==exported(later))
 blocks={}
 local previous=window
 definition.key(self,{key='o'})

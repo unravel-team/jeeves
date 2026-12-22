@@ -17,6 +17,22 @@ local function clean(s)
     :gsub('\27%[[0-?]*[ -/]*[@-~]',''):gsub('\194[\128-\159]','')
     :gsub('[%z\1-\8\11-\31\127]',''):gsub('\t','  ')
 end
+-- A strong marker counts only at a word edge: a line end, whitespace,
+-- punctuation or a code slot. x**2 and foo__bar stay literal.
+local function edge(c) return c=='' or c:find('[%s%p\1]') end
+local function strong(s,mark,inside,keep)
+  local out,pos = {},1
+  while true do
+    local a = s:find(mark,pos,true)
+    if not a then break end
+    local z = edge(s:sub(a-1,a-1)) and s:find(mark,a+2,true)
+    local word = z and edge(s:sub(z+2,z+2)) and s:sub(a+2,z-1):match(inside)
+    if word then out[#out+1],pos = s:sub(pos,a-1)..(keep and keep(word) or word),z+2
+    else out[#out+1],pos = s:sub(pos,a),a+1 end
+  end
+  out[#out+1] = s:sub(pos)
+  return table.concat(out)
+end
 local function prose(s)
   -- clean removes control bytes, so these temporary code slots cannot collide.
   local code = {}
@@ -24,12 +40,12 @@ local function prose(s)
     code[#code+1]=span
     return '\1'..#code..'\1'
   end)
-  return s:gsub('%*%*([^*/%s][^*\n]-)%*%*','%1')
-    :gsub('__([^_\n]+)__',function(word)
-      -- Ambiguous lowercase dunder names are more useful intact.
-      return word:match('^[a-z][a-z0-9]*$') and '__'..word..'__' or word
-    end)
-    :gsub('%[([^%]\n]+)%]%(([^%)\n]+)%)','%1 (%2)')
+  s = strong(s,'**','^[^*/%s][^*\n]*$')
+  s = strong(s,'__','^[^_\n]+$',function(word)
+    -- Ambiguous lowercase dunder names are more useful intact.
+    return word:match('^[a-z][a-z0-9]*$') and '__'..word..'__' or word
+  end)
+  return s:gsub('%[([^%]\n]+)%]%(([^%)\n]+)%)','%1 (%2)')
     :gsub('\1(%d+)\1',function(n) return code[tonumber(n)] end)
 end
 local function report(x)

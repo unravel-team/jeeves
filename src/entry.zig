@@ -34,7 +34,7 @@ pub fn timedMain(init: std.process.Init, comptime name: []const u8, comptime run
         if (err == error.DiagnosticPrinted) std.process.exit(1);
         const code: u8 = if (err == error.Usage) 2 else 1;
         const message = r.diagnostic orelse @import("errors.zig").reason(err);
-        if (@import("cli.zig").wantsJson(args[1..])) {
+        if (r.json_output orelse @import("cli.zig").wantsJson(args[1..])) {
             std.json.Stringify.value(.{ .status = if (code == 2) "usage_error" else "runtime_error", .message = message, .command_started_at = if (r.report_timing) timer.?.started_at else null, .command_finished_at = if (r.report_timing) r.now() else null, .elapsed_ms = if (r.report_timing) timer.?.elapsed(r.io) else null }, .{ .emit_null_optional_fields = false }, &stdout.interface) catch return outputFailure(&stdout);
             stdout.interface.writeByte('\n') catch return outputFailure(&stdout);
             stdout.interface.flush() catch return outputFailure(&stdout);
@@ -42,8 +42,8 @@ pub fn timedMain(init: std.process.Init, comptime name: []const u8, comptime run
         }
         var err_buffer: [1024]u8 = undefined;
         var stderr = std.Io.File.Writer.initStreaming(.stderr(), init.io, &err_buffer);
-        if (r.prelude) |prelude| stderr.interface.writeAll(prelude) catch {};
-        stderr.interface.print(name ++ ": {s}\n", .{message}) catch {};
+        if (r.prelude) |prelude| @import("usage.zig").write(&stderr.interface, r.error_color, prelude) catch {};
+        stderr.interface.print("{f} {s}\n", .{ r.error_color.paint(.red, name ++ ":"), message }) catch {};
         stderr.interface.flush() catch {};
         std.process.exit(code);
     };

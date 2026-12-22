@@ -3,6 +3,7 @@
 # Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 """Public process and storage contracts on synthetic homes."""
 import fcntl
+import re
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import datetime
@@ -975,7 +976,8 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.save_config()
         env = dict(self.env, PATH=str(tools), SHELL="/bin/sh")
         files = ("AGENTS.md", "prompts/manager.md", "projects/INDEX.md")
-        report = json.loads(self.run_cli("doctor", "--json", env=env, code=1))
+        report = json.loads(self.run_cli("--color=always", "doctor", "--json", env=env, code=1))
+        self.assertIn(b"\x1b[31mmissing\x1b[0m", self.run_cli("--color=always", "doctor", env=env, code=1))
         self.assertEqual("runtime_error", report["status"])
         self.assertIn("required prerequisites", report["message"])
         guard = next(c for c in report["checks"] if c["name"] == "Jeeves guard hooks")
@@ -1129,6 +1131,9 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         setup = json.loads(self.run_cli('rex', 'setup', '--json'))
         self.assertEqual('missing', setup['rex_config']['actions'])
         self.assertIn('needs Rex config', status())
+        colored = self.run_cli("--color=always", "rex", "status")
+        self.assertIn(b"\x1b[33mneeds Rex config\x1b[0m", colored)
+        self.assertIn(b"\x1b[32mcurrent\x1b[0m", colored)
         config = self.root / '.config/rex'
         config.mkdir(parents=True)
         init = config / 'init.lua'
@@ -1513,6 +1518,49 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         actual = self.run_cli("tasks", "--home", str(self.home), "--json=true", env=deputy)
         self.assertEqual(dict(status="ok", workers=[], ready=[nested], active=[], inbox=[]), json.loads(actual))
 
+    def test_help_colors(self):
+        env = dict(self.env, TERM="xterm", NO_COLOR="")
+        plain = self.run_cli("--help", env=env)
+        self.assertEqual(plain, self.run_cli(env=env))
+        self.assertNotIn(b"\x1b[", plain)
+        forced = self.run_cli("--color", "always", "--help", env=dict(env, NO_COLOR="1", TERM="dumb"))
+        self.assertIn(b"\x1b[1mDaily commands:\x1b[0m", forced)
+        self.assertIn(b"\x1b[36mprojects, tasks, unread\x1b[0m", forced)
+        self.assertIn(b"\x1b[36m--color WHEN\x1b[0m", forced)
+        self.assertEqual(plain, re.sub(rb"\x1b\[\d+m", b"", forced))
+        for args, expected in [(("help", "agent"), b"\x1b[36mworker"),
+                               (("help", "remote"), b"\x1b[36mJEEVES_HOST"),
+                               (("worker", "--help"), b"\x1b[36m--name\x1b[0m")]:
+            self.assertIn(expected, self.run_cli(*args, "--color=always"))
+        error = subprocess.run([BINARY, "--color=always", "tasks", "--bad"], env=env,
+                               capture_output=True, timeout=10)
+        self.assertEqual(2, error.returncode)
+        self.assertIn(b"\x1b[31mjeeves:\x1b[0m", error.stderr)
+        self.assertIn(b"\x1b[1mUsage:\x1b[0m", error.stderr)
+        self.run_cli("--color", "sometimes", code=2)
+        self.run_cli("--color", code=2)
+        for flags, overrides, enabled in [((), {}, True), ((), {"NO_COLOR": "1"}, False),
+                                          ((), {"TERM": "dumb"}, False), (("--color=never",), {}, False)]:
+            with self.subTest(flags=flags, overrides=overrides):
+                output = self.terminal_output(*flags, "--help", env=dict(env, **overrides))
+                expected = forced if enabled else plain
+                self.assertEqual(expected.replace(b"\n", b"\r\n"), output)
+
+    def test_color_machine_and_human_views(self):
+        self.housekeeping_fixture()
+        for args in (("status",), ("worker", "list"), ("projects",), ("unread",), ("tasks",),
+                     ("rex", "status"), ("rex", "setup", "--dry-run"), ("housekeeping",), ("local-changes",)):
+            with self.subTest(args=args):
+                prefix = ("--home", str(self.home), "--color", "always", *args)
+                machine = self.run_cli(*prefix, "--json")
+                self.assertNotIn(b"\x1b[", machine)
+                json.loads(machine)
+                flags = () if args[0] in ("worker", "rex") else ("--plain",)
+                self.assertIn(b"\x1b[", self.run_cli(*prefix, *flags))
+        error = self.run_cli("--color=always", "tasks", "--bad", "--json", code=2)
+        self.assertEqual("usage_error", json.loads(error)["status"])
+        self.assertNotIn(b"\x1b[", error)
+
     def test_human_tasks(self):
         empty = b"\nReady\n  (none)\n\nActive\n  (none)\n\nInbox\n  (none)\n"
         self.assertEqual(empty, self.run_cli("tasks"))
@@ -1526,13 +1574,20 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
                 self.run_cli("tasks", "--width", str(width), code=1)
                 continue
             output = self.run_cli("tasks", "--width", str(width))
+            colored = self.run_cli("--color", "always", "tasks", "--width", str(width))
+            self.assertIn(b"\x1b[36mdemo.1\x1b[0m", colored)
+            self.assertEqual(output, re.sub(rb"\x1b\[\d+m", b"", colored))
             self.assertNotIn(b"TASK", output)
             self.assertIn(b"other", output)
             self.assertNotIn(b"\x1b", output)
+        output = self.terminal_output("tasks", env=dict(self.env, NO_COLOR="1"))
+        self.assertEqual(self.run_cli("tasks", "--width", "40").replace(b"\n", b"\r\n"), output)
+
+    def terminal_output(self, *args, env):
         master, slave = os.openpty()
         try:
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 40, 0, 0))
-            process = subprocess.Popen([BINARY, "tasks"], env=self.env, stdout=slave, stderr=subprocess.PIPE)
+            process = subprocess.Popen([BINARY, *args], env=env, stdout=slave, stderr=subprocess.PIPE)
             self.addCleanup(lambda: process.poll() is None and process.kill())
             os.close(slave)
             slave = None
@@ -1549,7 +1604,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
                 output += chunk
             self.assertEqual(0, process.wait(timeout=5), process.stderr.read())
             process.stderr.close()
-            self.assertEqual(self.run_cli("tasks", "--width", "40").replace(b"\n", b"\r\n"), output)
+            return output
         finally:
             os.close(master)
             if slave is not None:

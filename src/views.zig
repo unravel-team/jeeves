@@ -38,9 +38,9 @@ pub fn tasksTable(i: Instance, width: usize) ![]const u8 {
     var output: std.Io.Writer.Allocating = .init(a);
     const out = &output.writer;
     inline for (.{ "ready", "active", "inbox" }, .{ "Ready", "Active", "Inbox" }) |field, heading| {
-        try out.print("\n{s}\n", .{heading});
+        try out.print("\n{f}\n", .{i.r.color.paint(.bold, heading)});
         const items = @field(t, field);
-        if (items.len == 0) try out.writeAll("  (none)\n") else {
+        if (items.len == 0) try i.r.color.write(out, .dim, "  (none)\n") else {
             var rows: std.array_list.Managed([]const []const u8) = .init(a);
             for (items) |item| {
                 var who = tasks.owner(item.id, owners);
@@ -68,7 +68,7 @@ pub fn tasksTable(i: Instance, width: usize) ![]const u8 {
                 row[4] = try std.mem.join(a, "\n", safe);
                 try rows.append(row);
             }
-            try table.render(a, &.{ "ID", "TITLE", "OWNER", "PROJECT", "LABELS" }, rows.items, width, 1, &.{ 0, 2, 3, 4 }, out);
+            try table.render(a, &.{ "ID", "TITLE", "OWNER", "PROJECT", "LABELS" }, rows.items, width, 1, &.{ 0, 2, 3, 4 }, i.r.color, &.{ .cyan, .plain, .cyan, .cyan, .dim }, out);
         }
     }
     return output.written();
@@ -114,6 +114,6 @@ pub fn statusTable(i: Instance, status: @import("start.zig").Status, width: usiz
     } else try Add.row(a, &rows, "Heartbeat", "none");
     try Add.row(a, &rows, "Note", status.note);
     var output: std.Io.Writer.Allocating = .init(a);
-    try table.render(a, &.{ "STATUS", "VALUE" }, rows.items, width, 1, &.{}, &output.writer);
+    try table.render(a, &.{ "STATUS", "VALUE" }, rows.items, width, 1, &.{}, i.r.color, &.{ .cyan, .status }, &output.writer);
     return output.written();
 }

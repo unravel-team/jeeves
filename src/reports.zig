@@ -159,7 +159,7 @@ fn entries(r: *Runtime, d: Doc, folder: Str, kind: Str, section: Str, strict: bo
                 if (!slot.found_existing) slot.value_ptr.* = 0;
                 const id = try safe.key(r, &.{ folder, kind, section, text, try std.fmt.allocPrint(r.a, "{d}", .{slot.value_ptr.*}) });
                 slot.value_ptr.* += 1;
-                try result.append(.{ .project = folder, .kind = kind, .section = section, .id = id, .revision = d.revision, .text = text, .needs_you = std.mem.indexOf(u8, try std.ascii.allocLowerString(r.a, text), "needs you") != null });
+                try result.append(.{ .project = folder, .kind = kind, .section = section, .id = id, .revision = d.revision, .text = text, .needs_you = std.ascii.findIgnoreCase(text, "needs you") != null });
             }
             if (boundary) {
                 if (strict and pos != d.text.len and !(eql(u8, section, "unread") and eql(u8, trimSpace(line), "## Log"))) return r.fail("invalid: unexpected report heading", .{});
@@ -198,14 +198,22 @@ pub fn unread(i: Instance, project: Str, decisions: bool, needs: bool, json: boo
             var selected = List.init(i.r.a);
             const parsed = try parse(i, folder, kind, try readReport(i, folder, kind), false);
             for (parsed.unread) |entry| if (!needs or entry.needs_you) {
-                try all.append(entry);
-                try selected.append(trimSpace(entry.text));
+                if (json) {
+                    try all.append(entry);
+                } else {
+                    const body = trimSpace(entry.text);
+                    const marker = if (entry.needs_you) std.ascii.findIgnoreCase(body, "needs you") else null;
+                    if (marker) |pos| {
+                        const end = pos + "needs you".len;
+                        try selected.append(try std.fmt.allocPrint(i.r.a, "{s}{f}{s}", .{ body[0..pos], i.r.color.paint(.yellow, body[pos..end]), body[end..] }));
+                    } else try selected.append(body);
+                }
             };
-            if (selected.items.len > 0) try result.append(try std.fmt.allocPrint(i.r.a, "## {s} / {s}.md\n\n{s}", .{ folder, kind, try std.mem.join(i.r.a, "\n\n", selected.items) }));
+            if (selected.items.len > 0) try result.append(try std.fmt.allocPrint(i.r.a, "{f} {f} / {s}.md\n\n{s}", .{ i.r.color.paint(.bold, "##"), i.r.color.paint(.cyan, folder), kind, try std.mem.join(i.r.a, "\n\n", selected.items) }));
         }
     }
     if (json) return lineJSON(i.r, .{ .status = "ok", .schema = 1, .entries = all.items });
-    if (result.items.len == 0) return "Nothing unread.\n";
+    if (result.items.len == 0) return std.fmt.allocPrint(i.r.a, "{f}\n", .{i.r.color.paint(.green, "Nothing unread.")});
     return std.mem.concat(i.r.a, u8, &.{ try std.mem.join(i.r.a, "\n\n", result.items), "\n" });
 }
 fn lineJSON(r: *Runtime, value: anytype) !Str {
@@ -237,17 +245,19 @@ pub fn projects(i: Instance, json: bool) !Str {
     var rows: std.array_list.Managed([5]Str) = .init(r.a);
     try rows.append(.{ "PROJECT", "UNREAD", "DECISIONS", "NEEDS YOU", "TITLE" });
     for (items.items) |p| try rows.append(.{ p.project, try std.fmt.allocPrint(r.a, "{d}", .{p.unread}), try std.fmt.allocPrint(r.a, "{d}", .{p.decisions}), try std.fmt.allocPrint(r.a, "{d}", .{p.needs_you}), p.title });
+    const columns = @import("table.zig").columns;
     var widths = [_]usize{ 0, 0, 0, 0 };
     for (rows.items) |row| for (&widths, 0..) |*w, n| {
-        w.* = @max(w.*, row[n].len);
+        w.* = @max(w.*, columns(row[n]));
     };
     var out: std.Io.Writer.Allocating = .init(r.a);
-    for (rows.items) |row| {
-        for (widths, 0..) |width, n| {
-            try out.writer.writeAll(row[n]);
-            try out.writer.splatByteAll(' ', width - row[n].len + 2);
+    for (rows.items, 0..) |row, index| {
+        for (row, 0..) |value, n| {
+            const style: @import("color.zig").Style = if (index == 0) .bold else if (n == 0) .cyan else if (n == 3 and !std.mem.eql(u8, value, "0")) .yellow else .plain;
+            try r.color.write(&out.writer, style, value);
+            if (n < widths.len) try out.writer.splatByteAll(' ', widths[n] - columns(value) + 2);
         }
-        try out.writer.print("{s}\n", .{row[4]});
+        try out.writer.writeByte('\n');
     }
     return out.written();
 }

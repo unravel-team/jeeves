@@ -10,27 +10,45 @@ const reports = @import("reports.zig");
 const workers = @import("workers.zig");
 test {
     _ = workers;
+    _ = @import("table.zig");
     _ = @import("plugin_archive.zig");
 }
 const version = @import("build_options").version;
 
 const help =
-    \\Usage: jeeves [--home PATH] <command> [options]
+    \\Usage: jeeves [options] <command> [command options]
     \\
     \\Daily commands:
-    \\  tasks, status          See work and manager health.
-    \\  start, stop, restart   Manage the interactive manager.
-    \\  intake, new            File a request or start an interview.
-    \\  projects, unread, note Read and write project reports.
-    \\  rex                    Set up, check or remove optional Rex actions.
-    \\  rex setup [--dry-run]  Reload local Rex config and restart the loaded cockpit
-    \\                         after setup. Dry run previews only. Add --json for details.
-    \\  housekeeping           Inventory terminal tabs and workspaces.
-    \\  local-changes          List local-only commits.
-    \\  init, doctor, update   Set up, check, or update Jeeves.
+    \\  projects, tasks, unread       Open project, task or unread report blocks in Rex.
+    \\  intake, new, note             File a request, start an interview or write a note.
+    \\  start, stop, restart, status  Control the manager and check its health.
     \\
-    \\Use <command> --help for options; --version prints the build version.
-    \\See 'jeeves help agent' for worker and automation commands or 'jeeves help remote' for SSH.
+    \\Setup commands:
+    \\  init                          Create a Jeeves home.
+    \\  doctor                        Check tools and configuration.
+    \\  update                        Check for or install a release.
+    \\  rex                           Set up, check or remove the Rex cockpit.
+    \\  skill                         Show, install, check or remove skills.
+    \\
+    \\Plugins:
+    \\  housekeeping                  Inspect terminal tabs and workspaces.
+    \\  local-changes                 Find commits not backed up on a remote.
+    \\  plugin                        Manage plugins and run their commands.
+    \\  spring-cleaning               Optional cleanup review (plugin ID: spring_cleaning).
+    \\  session-learning              Optional session review (plugin ID: session_learning).
+    \\
+    \\Automation commands:
+    \\  worker, deputy, release       Manage workers and delegate projects.
+    \\  events, watch, intercom       Monitor work and exchange local messages.
+    \\  guard                         Audit tool calls.
+    \\  jeeves help agent             See all automation commands.
+    \\  jeeves help remote            Learn how to run commands over SSH.
+    \\
+    \\Options:
+    \\  --home PATH                   Select a Jeeves home.
+    \\  --color WHEN                  Use auto, always or never (default: auto).
+    \\  -h, --help                    Show help for Jeeves or a command.
+    \\  --version                     Print the build version.
     \\
 ;
 const agent_help =
@@ -38,14 +56,15 @@ const agent_help =
     \\  report, overview           Read full reports and task groups as JSON.
     \\  artifacts, artifact        List and open project evidence as JSON.
     \\  worker, deputy, release    Launch workers or project reviewers; transfer or recover ownership.
-    \\  brief, handoff, home     Write coordination files and commit owned paths.
-    \\  guard                    Audit tool calls or report counts.
+    \\  brief, handoff, home       Write coordination files and commit owned paths.
+    \\  guard                      Audit tool calls or report counts.
     \\  activity, watch, watchdog  Read activity, monitor tasks, and check workers.
     \\  events, intercom           Read events and exchange local messages.
     \\  plugin, skill, prompt      Manage packages and read worker-brief or reviewer-brief.
     \\
 ;
 const remote_help =
+    \\Remote commands:
     \\JEEVES_HOST declares remote operation for all commands except local commands. Plugin commands refuse remote operation.
     \\Set JEEVES_REMOTE_BIN and JEEVES_HOME to absolute remote-host paths.
     \\JEEVES_REMOTE_SHELL selects sh (default) or fish quoting. JEEVES_SSH defaults to ssh.
@@ -62,12 +81,17 @@ fn writeJSON(out: *std.Io.Writer, value: anytype) !void {
 }
 
 fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
-    const args = try cli.globalArgs(r, original);
+    const colors = try cli.colorArgs(r, original);
+    r.error_color = .forFile(colors.mode, r.io, r.env, .stderr());
+    const args = try cli.globalArgs(r, colors.args);
+    r.json_output = cli.wantsJson(args);
+    if (r.json_output.?) r.error_color = .{} else r.color = .forFile(colors.mode, r.io, r.env, .stdout());
+    const usage = @import("usage.zig");
     if (try @import("remote.zig").route(r, args, out)) return;
-    if (cli.helpCommand(args)) |command| return out.writeAll(if (command == .help) help else @import("usage.zig").forCommand(command));
+    if (cli.helpCommand(args)) |command| return usage.write(out, r.color, if (command == .help) help else usage.forCommand(command));
     var options = try cli.parse(r, args);
     switch (options.command) {
-        .help => return out.writeAll(if (options.rest.len == 0) help else if (std.mem.eql(u8, options.rest[0], "agent")) agent_help else remote_help),
+        .help => return usage.write(out, r.color, if (options.rest.len == 0) help else if (std.mem.eql(u8, options.rest[0], "agent")) agent_help else remote_help),
         .version => return out.writeAll("jeeves " ++ version ++ "\n"),
         .update => return @import("update.zig").run(r, options.rest, out),
         .init => return @import("initialize.zig").run(r, options.initialize, out),
@@ -102,8 +126,8 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
             } else try out.writeAll(try @import("views.zig").tasksTable(i, options.width));
         },
         .events => {
-            const mode: events.Mode = if (options.follow) .follow else if (options.wait) .wait else .once;
-            try events.run(i, out, mode, options.poll, options.include_projects);
+            const event_mode: events.Mode = if (options.follow) .follow else if (options.wait) .wait else .once;
+            try events.run(i, out, event_mode, options.poll, options.include_projects);
         },
         .watch => {
             const count = try @import("watch.zig").run(i, options.interval orelse i.config.watch.interval_seconds orelse 600, options.checks, options.watchdog_interval orelse i.config.watchdog.interval_seconds orelse 3600);

@@ -176,21 +176,22 @@ pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !voi
         try std.json.Stringify.value(.{ .status = "ok", .schema = 2, .directory = path, .state = b.state, .summary = summary, .files = b.assets, .rex_config = checks, .include = include, .wrapper = wrapper, .plugin = config.plugin, .dry_run = o.dry_run, .live = live }, .{ .emit_null_optional_fields = false }, out);
         return out.writeByte('\n');
     }
-    try out.print("Rex: {s}{s}\n", .{ summary, if (o.dry_run) " (dry run)" else "" });
-    for (b.assets) |a| try out.print("{s}: {s}\n", .{ a.name, @tagName(a.state) });
+    const color = r.color;
+    try out.print("{f} {f}{s}\n", .{ color.paint(.bold, "Rex:"), color.paint(if (blocked) .red else .status, summary), if (o.dry_run) " (dry run)" else "" });
+    for (b.assets) |a| try out.print("{f}: {f}\n", .{ color.paint(.cyan, a.name), color.paint(.status, @tagName(a.state)) });
     if (live) |l| {
-        try out.print("Rex config reload: {s}\norg.jeeves.cockpit restart: {s}\n", .{ l.reload, l.restart });
+        try out.print("Rex config reload: {f}\norg.jeeves.cockpit restart: {f}\n", .{ color.paint(.status, l.reload), color.paint(.status, l.restart) });
         if (l.reason) |reason| try out.print("Skipped: {s}.\n", .{reason});
     }
     if (blocked) try out.print("Inspect {s} for edits, unrelated files, unsafe permissions or links.\n", .{path});
-    if (!removing and (b.state == .missing or b.state == .outdated)) try out.writeAll("Run: jeeves rex setup\n");
+    if (!removing and (b.state == .missing or b.state == .outdated)) try out.print("Run: {f}\n", .{color.paint(.cyan, "jeeves rex setup")});
     if (removing and checks.actions != .current and checks.plugin != .current and checks.wrapper != .current) return;
     try out.print("Rex config: {s}\n", .{checks.directory});
     inline for (.{ checks.actions, checks.wrapper, checks.plugin }, .{ "init.lua (actions)", "jeeves_cockpit.lua", "init.lua (cockpit)" }, .{ include, wrapper, config.plugin }) |state, label, line| {
         if (removing) {
             if (state == .current) try out.print("Remove from {s}:\n{s}\n", .{ label, line });
         } else {
-            try out.print("{s}: {s}\n", .{ label, if (state == .not_configured) "not configured" else @tagName(state) });
+            try out.print("{f}: {f}\n", .{ color.paint(.cyan, label), color.paint(.status, if (state == .not_configured) "not configured" else @tagName(state)) });
             if (state == .conflict) try out.writeAll("  Check permissions and links.\n");
             if (!blocked and (state == .missing or state == .not_configured)) try out.print("  {s}\n", .{line});
         }

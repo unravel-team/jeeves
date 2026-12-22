@@ -106,9 +106,11 @@ pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !voi
     } else if (o.json) {
         try std.json.Stringify.value(.{ .status = "ok", .schema = 1, .items = rows, .tabs = data.tabs, .workspaces = data.workspaces, .errors = data.errors }, .{}, out);
     } else {
-        try out.writeAll("Kind\tStatus\tTarget\tSummary\n");
-        for (rows) |row| try out.print("{s}\t{s}\t{s}\t{s}\n", .{ row.kind, row.status, row.id, row.summary });
-        for (data.errors) |msg| try out.print("error: {s}\n", .{msg});
+        const color = i.r.color;
+        try color.write(out, .bold, "Kind\tStatus\tTarget\tSummary");
+        try out.writeByte('\n');
+        for (rows) |row| try out.print("{s}\t{f}\t{f}\t{s}\n", .{ row.kind, color.paint(.status, row.status), color.paint(.cyan, row.id), row.summary });
+        for (data.errors) |msg| try out.print("{f} {s}\n", .{ color.paint(.red, "error:"), msg });
         return;
     }
     try out.writeByte('\n');

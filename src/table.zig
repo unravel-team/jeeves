@@ -94,15 +94,11 @@ fn wrap(a: Allocator, text: []const u8, width: usize) ![][]const u8 {
     }
     return lines.items;
 }
-fn border(out: *std.Io.Writer, widths: []const usize, left: []const u8, middle: []const u8, right: []const u8) !void {
-    try out.writeAll(left);
-    for (widths, 0..) |w, c| {
-        if (c > 0) try out.writeAll(middle);
-        for (0..w + 2) |_| try out.writeAll("─");
-    }
-    try out.print("{s}\n", .{right});
-}
-fn row(a: Allocator, out: *std.Io.Writer, values: []const []const u8, widths: []const usize) !void {
+const color = @import("color.zig");
+const Palette = color.Palette;
+const Style = color.Style;
+
+fn row(a: Allocator, out: *std.Io.Writer, values: []const []const u8, widths: []const usize, palette: Palette, styles: []const Style) !void {
     const cells = try a.alloc([][]const u8, values.len);
     var height: usize = 0;
     for (values, widths, cells) |v, w, *c| {
@@ -110,17 +106,23 @@ fn row(a: Allocator, out: *std.Io.Writer, values: []const []const u8, widths: []
         height = @max(height, c.len);
     }
     for (0..height) |n| {
-        try out.writeAll("│");
-        for (cells, widths) |c, w| {
+        var padding: usize = 0;
+        for (cells, widths, 0..) |c, w, col| {
             const s = if (n < c.len) c[n] else "";
-            try out.print(" {s}", .{s});
-            try out.splatByteAll(' ', w -| columns(s));
-            try out.writeAll(" │");
+            if (s.len != 0) {
+                try out.splatByteAll(' ', padding);
+                // Classify the full value, then decorate each wrapped fragment separately.
+                const style = if (styles.len == 0) .bold else styles[col];
+                try palette.write(out, if (style == .status) color.statusStyle(values[col]) else style, s);
+                padding = 0;
+            }
+            padding += w -| columns(s);
+            padding += 2;
         }
         try out.writeByte('\n');
     }
 }
-pub fn render(a: Allocator, headers: []const []const u8, rows: []const []const []const u8, width: usize, flexible: usize, fixed: []const usize, out: *std.Io.Writer) anyerror!void {
+pub fn render(a: Allocator, headers: []const []const u8, rows: []const []const []const u8, width: usize, flexible: usize, fixed: []const usize, palette: Palette, styles: []const Style, out: *std.Io.Writer) anyerror!void {
     const cols = headers.len;
     const widths = try a.alloc(usize, cols);
     const desired = try a.alloc(usize, cols);
@@ -139,16 +141,18 @@ pub fn render(a: Allocator, headers: []const []const u8, rows: []const []const [
         widths[c] = desired[c];
         pinned[c] = true;
     }
-    var minimum = 3 * cols + 1;
+    var minimum = 2 * (cols - 1);
     for (widths) |w| minimum += w;
     if (cols > 2 and (width < 32 or width < minimum)) {
-        var fields: std.array_list.Managed([]const []const u8) = .init(a);
-        for (rows) |values| for (headers, values) |name, v| {
-            const one = try a.alloc([]const u8, 1);
-            one[0] = try std.fmt.allocPrint(a, "{s}:\n{s}", .{ name, v });
-            try fields.append(one);
-        };
-        return render(a, &.{headers[0]}, fields.items, width, 0, &.{}, out);
+        for (rows, 0..) |values, index| {
+            if (index > 0) try out.writeByte('\n');
+            for (headers, values, styles) |name, value, style| {
+                try palette.write(out, .bold, name);
+                try out.writeAll(":\n");
+                try row(a, out, &.{value}, &.{width}, palette, &.{style});
+            }
+        }
+        return;
     }
     var remaining = width -| minimum;
     while (remaining > 0) {
@@ -164,11 +168,15 @@ pub fn render(a: Allocator, headers: []const []const u8, rows: []const []const [
         }
         if (!grew) break;
     }
-    try border(out, widths, "┌", "┬", "┐");
-    try row(a, out, headers, widths);
-    for (rows) |values| {
-        try border(out, widths, "├", "┼", "┤");
-        try row(a, out, values, widths);
-    }
-    try border(out, widths, "└", "┴", "┘");
+    try row(a, out, headers, widths, palette, &.{});
+    for (rows) |values| try row(a, out, values, widths, palette, styles);
+}
+
+test "wrapped wide and combining characters keep the next column aligned" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var output: std.Io.Writer.Allocating = .init(a);
+    try render(a, &.{ "ID", "X" }, &.{&.{ "界界é", "ok" }}, 8, 0, &.{}, .{ .enabled = true }, &.{ .cyan, .status }, &output.writer);
+    try std.testing.expectEqualStrings("\x1b[1mID\x1b[0m    \x1b[1mX\x1b[0m\n\x1b[36m界界\x1b[0m  \x1b[32mok\x1b[0m\n\x1b[36mé\x1b[0m\n", output.written());
 }

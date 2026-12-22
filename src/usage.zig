@@ -1,6 +1,51 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const Command = @import("cli.zig").Command;
+const std = @import("std");
+const Palette = @import("color.zig").Palette;
+
+// Help lists separate the command and description with two or more spaces.
+// Command-specific usage also has inline flags inside optional groups.
+pub fn write(out: *std.Io.Writer, color: Palette, help: []const u8) !void {
+    if (!color.enabled) return out.writeAll(help);
+    var lines = std.mem.splitScalar(u8, help, '\n');
+    while (lines.next()) |line| {
+        if (std.mem.endsWith(u8, line, ":")) {
+            try color.write(out, .bold, line);
+        } else if (std.mem.startsWith(u8, line, "  ") and line.len > 2 and line[2] != ' ' and std.mem.indexOf(u8, line[2..], "  ") != null) {
+            const end = 2 + std.mem.indexOf(u8, line[2..], "  ").?;
+            try out.writeAll("  ");
+            try color.write(out, .cyan, line[2..end]);
+            try out.writeAll(line[end..]);
+        } else {
+            var n: usize = 0;
+            var command = false;
+            while (n < line.len) {
+                if (std.ascii.isAlphanumeric(line[n]) or line[n] == '-') {
+                    const start = n;
+                    while (n < line.len and (std.ascii.isAlphanumeric(line[n]) or line[n] == '-' or line[n] == '_')) n += 1;
+                    const word = line[start..n];
+                    if (start == 0 and std.mem.eql(u8, word, "Usage") and n < line.len and line[n] == ':') {
+                        n += 1;
+                        try color.write(out, .bold, "Usage:");
+                    } else if (std.mem.startsWith(u8, word, "--") or std.mem.startsWith(u8, word, "JEEVES_")) {
+                        try color.write(out, .cyan, word);
+                    } else if ((command and std.meta.stringToEnum(Command, word) != null) or start == 2) {
+                        try color.write(out, .cyan, word);
+                        command = false;
+                    } else {
+                        if (std.mem.eql(u8, word, "jeeves")) command = true;
+                        try out.writeAll(word);
+                    }
+                } else {
+                    try out.writeByte(line[n]);
+                    n += 1;
+                }
+            }
+        }
+        if (lines.index != null) try out.writeByte('\n');
+    }
+}
 
 pub fn forCommand(command: Command) []const u8 {
     return switch (command) {
@@ -36,7 +81,7 @@ pub fn forCommand(command: Command) []const u8 {
         .housekeeping => "Usage: jeeves [--home PATH] housekeeping [--plain | --json]\n       jeeves housekeeping act --kind close-tab|kill-session|forget-workspace|trash-workspace --target ID --yes\n",
         .@"local-changes" => "Usage: jeeves [--home PATH] local-changes [--plain | --json] [--commits]\n       jeeves local-changes diff PATH --json\n       jeeves local-changes push PATH --if-head COMMIT --yes\n",
         .plugin => "Usage: jeeves plugin {install SOURCE [--sha256 HEX] | update ID | uninstall ID | list [--available] | status [ID] | enable ID | disable ID} [--scope user|project|local] [--json]\n       jeeves plugin marketplace {add SOURCE | list | update MARKET | remove MARKET}\n       jeeves plugin {validate PATH | link DIR | gc | upgrade ID SOURCE [--sha256 HEX]}\n       jeeves [--home PATH] plugin run ID VERB [ARG ...]\n       jeeves --home PATH plugin schedule {enable|disable} ID [--json]\n       A manual check can launch a declared worker without enabling background checks.\n       jeeves --home PATH plugin resolve ID RUN_KEY {launched|abandoned} [--json]\n",
-        .rex => "Usage: jeeves [--home PATH] rex {setup [--dry-run]|status|remove} [--json]\n",
+        .rex => "Usage: jeeves [--home PATH] rex {setup [--dry-run]|status|remove} [--json]\nSetup reloads local Rex config and restarts the loaded cockpit. Use --dry-run to preview.\n",
         .skill => "Usage: jeeves skill show NAME (including jeeves-pi) | {show|setup|status|remove} ID/NAME | {setup|status|remove} [--project | --target PATH]\n",
         .prompt => "Usage: jeeves [--home PATH] prompt show worker-brief | reviewer-brief | ID/NAME\n",
         .help => "Usage: jeeves help [agent|remote]\n",

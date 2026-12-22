@@ -284,7 +284,20 @@ const Scenario = struct { name: []const u8, run: *const fn (*Harness) anyerror!v
 fn basic(h: *Harness) !void {
     const help = try h.run(&.{"--help"}, "", 0);
     try contains(help.stdout, "Usage: jeeves");
-    try contains(help.stdout, "jeeves help agent");
+    var sections = std.mem.tokenizeSequence(u8, help.stdout, "\n\n");
+    _ = sections.next();
+    for ([_][]const []const u8{
+        &.{ "Daily commands:", "projects, tasks, unread", "intake, new, note", "start, stop, restart, status" },
+        &.{ "Setup commands:", "init", "doctor", "update", "rex", "skill" },
+        &.{ "Plugins:", "housekeeping", "local-changes", "plugin", "spring-cleaning", "session-learning" },
+        &.{ "Automation commands:", "worker", "events", "watch", "intercom", "deputy", "release", "guard", "jeeves help agent", "jeeves help remote" },
+        &.{ "Options:", "--home PATH", "--color WHEN", "auto, always or never", "-h, --help", "--version" },
+    }) |expected| {
+        const section = sections.next() orelse return error.MissingHelpSection;
+        if (!std.mem.startsWith(u8, section, expected[0])) return error.WrongHelpSection;
+        for (expected[1..]) |item| try contains(section, item);
+    }
+    if (std.mem.count(u8, help.stdout, "\n  rex ") != 1 or std.mem.indexOf(u8, help.stdout, "\n  rex setup") != null) return error.DuplicateRexHelp;
     try contains((try h.run(&.{ "help", "agent" }, "", 0)).stdout, "watchdog");
     try contains((try h.run(&.{ "help", "remote" }, "", 0)).stdout, "JEEVES_REMOTE_BIN");
     try contains((try h.run(&.{ "intake", "--help" }, "", 0)).stdout, "--title TEXT");
@@ -317,8 +330,11 @@ fn reports(h: *Harness) !void {
     _ = try h.run(&.{ "note", "alpha", "--decision" }, "- **2001-01-01** Use the small option.\n", 0);
     try contains(try h.read("home/projects/alpha/progress.md"), "NEEDS YOU: choose the small option.");
     try contains(try h.read("home/projects/alpha/decisions.md"), "Use the small option.");
-    try contains((try h.run(&.{"projects"}, "", 0)).stdout, "alpha");
-    const unread = try h.run(&.{ "unread", "alpha", "--decisions", "--needs-you" }, "", 0);
+    const projects = (try h.run(&.{ "--color", "always", "projects", "--plain" }, "", 0)).stdout;
+    try contains(projects, "\x1b[36malpha\x1b[0m");
+    try contains(projects, "\x1b[33m1\x1b[0m");
+    const unread = try h.run(&.{ "unread", "alpha", "--decisions", "--needs-you", "--color=always" }, "", 0);
+    try contains(unread.stdout, "\x1b[33mNEEDS YOU\x1b[0m");
     try contains(unread.stdout, "choose the small option.");
     if (std.mem.indexOf(u8, unread.stdout, "Use the small option.") != null) return error.NeedsYouFilter;
     const before = try h.effects();

@@ -18,7 +18,7 @@ fn emit(r: *Runtime, out: *std.Io.Writer, check: Check, report: *Report) !void {
     defer r.diagnostic = null;
     if (!check.ok and !check.optional) report.missing = true;
     if (report.machine) return report.entries.append(.{ .status = if (check.ok) "ok" else "missing", .name = check.name, .detail = check.detail, .optional = check.optional, .fix = if (check.ok) "" else check.fix });
-    try out.print("{s} {s}{s}: ", .{ if (check.ok) "ok" else "missing", check.name, if (check.optional) " (optional)" else "" });
+    try out.print("{f} {f}{s}: ", .{ r.color.paint(if (check.ok) .green else if (check.optional) .yellow else .red, if (check.ok) "ok" else "missing"), r.color.paint(.cyan, check.name), if (check.optional) " (optional)" else "" });
     var words = std.mem.tokenizeAny(u8, check.detail, " \t\r\n");
     var first = true;
     while (words.next()) |word| {
@@ -106,7 +106,7 @@ fn rexLoaders(i: instance.Instance, out: *std.Io.Writer, diagnostics: *Report) !
             break :current false;
         };
         const entry: Entry = .{ .name = try std.fmt.allocPrint(i.r.a, "Rex skill loader for {s}", .{agent}), .optional = true, .status = if (current) "ok" else "warn", .detail = if (current) "current" else "not confirmed current. Read the guide without setup: rex skill show. To preview optional installation: rex skill setup --dry-run." };
-        if (diagnostics.machine) try diagnostics.entries.append(entry) else try out.print("{s} {s} (optional): {s}\n", .{ entry.status, entry.name, entry.detail });
+        if (diagnostics.machine) try diagnostics.entries.append(entry) else try out.print("{f} {f} (optional): {s}\n", .{ i.r.color.paint(.status, entry.status), i.r.color.paint(.cyan, entry.name), entry.detail });
     }
 }
 fn selectionValue(r: *Runtime, configured: ?[]const u8, builtin: []const u8) ![]const u8 {

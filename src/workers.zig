@@ -785,7 +785,7 @@ pub fn observe(i: Instance, check_owner: bool) ![]Listed {
 
 pub fn listTable(i: Instance, items: []const Listed, width: usize) ![]const u8 {
     const a = i.r.a;
-    if (items.len == 0) return "No recorded workers.\n";
+    if (items.len == 0) return std.fmt.allocPrint(a, "{f}\n", .{i.r.color.paint(.dim, "No recorded workers.")});
     var rows: std.array_list.Managed([]const []const u8) = .init(a);
     for (items) |item| {
         const row = try a.alloc([]const u8, 11);
@@ -803,7 +803,7 @@ pub fn listTable(i: Instance, items: []const Listed, width: usize) ![]const u8 {
         try rows.append(row);
     }
     var output: std.Io.Writer.Allocating = .init(a);
-    try table.render(a, &.{ "WORKER", "TASK", "LIVE", "MODE", "COORDINATOR", "ROLE", "GEN", "PID", "ATTACHED", "RESUME", "CWD" }, rows.items, width, 10, &.{ 0, 2, 3, 9 }, &output.writer);
+    try table.render(a, &.{ "WORKER", "TASK", "LIVE", "MODE", "COORDINATOR", "ROLE", "GEN", "PID", "ATTACHED", "RESUME", "CWD" }, rows.items, width, 10, &.{ 0, 2, 3, 9 }, i.r.color, &.{ .cyan, .cyan, .status, .dim, .cyan, .plain, .dim, .dim, .plain, .plain, .dim }, &output.writer);
     return output.written();
 }
 

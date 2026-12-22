@@ -47,6 +47,9 @@ pub const Timer = struct {
 
 /// One command owns an arena. Domain results and diagnostics live until exit.
 pub const Runtime = struct {
+    color: @import("color.zig").Palette = .{},
+    error_color: @import("color.zig").Palette = .{},
+    json_output: ?bool = null,
     a: std.mem.Allocator,
     io: std.Io,
     env: *const std.process.Environ.Map,

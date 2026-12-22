@@ -144,17 +144,17 @@ pub fn pluginScope(r: *Runtime, args: []const []const u8) !struct { args: []cons
 }
 fn pluginFlagEnd(args: []const []const u8) usize {
     var have_op = false;
-    var home_value = false;
+    var skip_value = false;
     for (args, 0..) |arg, n| {
-        if (home_value) {
-            home_value = false;
+        if (skip_value) {
+            skip_value = false;
             continue;
         }
-        if (eql(u8, arg, "--home")) {
-            home_value = true;
+        if (eql(u8, arg, "--home") or eql(u8, arg, "--color")) {
+            skip_value = true;
             continue;
         }
-        if (std.mem.startsWith(u8, arg, "--home=")) continue;
+        if (std.mem.startsWith(u8, arg, "--home=") or std.mem.startsWith(u8, arg, "--color=")) continue;
         if (eql(u8, arg, "--")) return n;
         if (eql(u8, arg, "--json") or std.mem.startsWith(u8, arg, "--json=")) continue;
         if (!have_op and eql(u8, arg, "run")) return n;
@@ -344,6 +344,38 @@ pub fn helpCommand(argv: []const []const u8) ?Command {
         else => {},
     };
     return null;
+}
+
+const ColorArgs = struct { mode: @import("color.zig").Mode = .auto, args: []const []const u8 };
+
+pub fn colorArgs(r: *Runtime, args: []const []const u8) !ColorArgs {
+    var result: ColorArgs = .{ .args = args };
+    var n: usize = 0;
+    var command = false;
+    var end_flags = args.len;
+    while (n < end_flags) : (n += 1) {
+        const arg = args[n];
+        if (eql(u8, arg, "--")) break;
+        if (eql(u8, arg, "--home")) {
+            n += 1;
+            continue;
+        }
+        if (std.mem.startsWith(u8, arg, "--home=")) continue;
+        const separate = eql(u8, arg, "--color");
+        if (separate or std.mem.startsWith(u8, arg, "--color=")) {
+            if (result.args.len != args.len) return r.usage("duplicate --color", .{});
+            const end = n + @as(usize, if (separate) 2 else 1);
+            if (end > args.len) return r.usage("--color requires auto, always or never", .{});
+            const value = if (separate) args[n + 1] else arg[8..];
+            result.mode = std.meta.stringToEnum(@import("color.zig").Mode, value) orelse return r.usage("--color requires auto, always or never", .{});
+            result.args = try std.mem.concat(r.a, []const u8, &.{ args[0..n], args[end..] });
+            n = end - 1;
+        } else if (!command) {
+            command = true;
+            if (eql(u8, arg, "plugin")) end_flags = n + 1 + pluginFlagEnd(args[n + 1 ..]);
+        }
+    }
+    return result;
 }
 
 // Normalize the home selector before local help, remote routing and parsing.

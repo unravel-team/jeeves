@@ -178,10 +178,13 @@ pub fn table(i: Instance, rows: []Row, details: bool, out: *std.Io.Writer) !void
             return a.commits.len > b.commits.len;
         }
     }.less);
-    try out.writeAll("| Repository | Remote | Unpushed | Oldest | Newest | Local bookmarks | Latest commit |\n|---|---|---:|---|---|---|---|\n");
+    const color = i.r.color;
+    try color.write(out, .bold, "| Repository | Remote | Unpushed | Oldest | Newest | Local bookmarks | Latest commit |");
+    try color.write(out, .dim, "\n|---|---|---:|---|---|---|---|");
+    try out.writeByte('\n');
     for (pending.items) |row| {
         if (row.@"error".len > 0) {
-            try out.print("| {s} | ? | ? | | | | error: {s} |\n", .{ try cell(i, row.repo), try cell(i, row.@"error") });
+            try out.print("| {f} | ? | ? | | | | {f} {s} |\n", .{ color.paint(.cyan, try cell(i, row.repo)), color.paint(.red, "error:"), try cell(i, row.@"error") });
             continue;
         }
         std.mem.sort(Commit, row.commits, {}, struct {
@@ -198,10 +201,10 @@ pub fn table(i: Instance, rows: []Row, details: bool, out: *std.Io.Writer) !void
         var keys = marks.keyIterator();
         while (keys.next()) |key| try names.append(key.*);
         std.mem.sort([]const u8, names.items, {}, vcs.less);
-        try out.print("| {s} | {s} | {d} | {s} | {s} | {s} | {s} |\n", .{ try cell(i, row.repo), if (row.remote) "yes" else "**none**", cs.len, if (cs.len > 0) cs[0].date else "", if (cs.len > 0) cs[cs.len - 1].date else "", try cell(i, try std.mem.join(i.r.a, ", ", names.items)), if (cs.len > 0) try cell(i, cs[cs.len - 1].subject) else "" });
+        try out.print("| {f} | {f} | {d} | {s} | {s} | {s} | {s} |\n", .{ color.paint(.cyan, try cell(i, row.repo)), color.paint(if (row.remote) .plain else .yellow, if (row.remote) "yes" else "**none**"), cs.len, if (cs.len > 0) cs[0].date else "", if (cs.len > 0) cs[cs.len - 1].date else "", try cell(i, try std.mem.join(i.r.a, ", ", names.items)), if (cs.len > 0) try cell(i, cs[cs.len - 1].subject) else "" });
         if (details) for (cs) |c| {
-            try out.print("|  | | | {s} | {s} | {s} | {s} |\n", .{ c.date, c.id, try cell(i, try std.mem.join(i.r.a, ",", c.bookmarks)), try cell(i, c.subject) });
+            try out.print("|  | | | {s} | {f} | {s} | {s} |\n", .{ c.date, color.paint(.cyan, c.id), try cell(i, try std.mem.join(i.r.a, ",", c.bookmarks)), try cell(i, c.subject) });
         };
     }
-    try out.print("\n{d} of {d} tracked repositories have local-only work; {d} are fully pushed.\n", .{ pending.items.len, rows.len, rows.len - pending.items.len });
+    try out.print("\n{d} of {d} tracked repositories have {f}; {d} are {f}.\n", .{ pending.items.len, rows.len, color.paint(if (pending.items.len > 0) .yellow else .plain, "local-only work"), rows.len - pending.items.len, color.paint(.green, "fully pushed") });
 }

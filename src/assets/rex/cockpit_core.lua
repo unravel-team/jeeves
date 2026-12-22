@@ -18,12 +18,25 @@ local function clean(s)
     :gsub('[%z\1-\8\11-\31\127]',''):gsub('\t','  ')
 end
 local function prose(s)
-  return clean(s):gsub('%*%*',''):gsub('__',''):gsub('`','')
+  -- clean removes control bytes, so these temporary code slots cannot collide.
+  local code = {}
+  s = clean(s):gsub('`([^`\n]+)`',function(span)
+    code[#code+1]=span
+    return '\1'..#code..'\1'
+  end)
+  return s:gsub('%*%*([^*/%s][^*\n]-)%*%*','%1')
+    :gsub('__([^_\n]+)__',function(word)
+      -- Ambiguous lowercase dunder names are more useful intact.
+      return word:match('^[a-z][a-z0-9]*$') and '__'..word..'__' or word
+    end)
     :gsub('%[([^%]\n]+)%]%(([^%)\n]+)%)','%1 (%2)')
+    :gsub('\1(%d+)\1',function(n) return code[tonumber(n)] end)
 end
 local function report(x)
-  local date,body = x.text:match('^%s*[%-%*]%s+%*%*(%d%d%d%d%-%d%d%-%d%d)%*%*%s*(.*)')
-  return date or '',body or x.text
+  local date,label,body = x.text:match('^%s*[%-%*]%s+%*%*(%d%d%d%d%-%d%d%-%d%d)([^*\n]*)%*%*%s*(.*)')
+  if not date then return '',x.text end
+  label=label:match('^%s*(.-)%s*$')
+  return date,label=='' and body or label..' '..body
 end
 local function size(bytes)
   if bytes < 1024 then return bytes..' B' end
@@ -36,7 +49,7 @@ local function title(m,x)
   if x.kind then
     local date,body = report(x)
     local project = (m.project or m.view=='decisions') and '' or x.project:sub(1,10)..' '
-    return (date~='' and date:sub(6)..' ' or '')..project..prose(body:match('%S[^\n]*') or '')
+    return (date~='' and date:sub(6)..' ' or '')..project..prose(body:match('%S[^\n]*') or ''):gsub('^#+%s+','')
   end
   if x.source then return size(x.bytes)..'  '..basename(x) end
   local live = false
@@ -426,16 +439,20 @@ local function lines(s,width,measure)
       local heading = line:match('^#+%s+(.+)')
       local style = heading and 'heading' or line:match('^>') and 'quote' or 'text'
       line = heading or line
-      local indent = (line:match('^[%-%*+]%s') and width>3) and '  ' or ''
-      local buf,n = '',0
+      local bullet = line:match('^[%-%*+]%s')
+      local pad = #raw:match('^ *')
+      if not bullet then pad=math.max(0,pad-2) end
+      local prefix = string.rep(' ',math.min(pad,math.floor(width/2)))
+      local indent = prefix..(bullet and width-#prefix>3 and '  ' or '')
+      local buf,n = prefix,#prefix
       local function flush()
         out[#out+1] = {text=buf,style=style}
         buf,n = indent,#indent
       end
       for word in line:gmatch('%S+') do
         local w = measure(word)
-        if n>0 and n+1+w>width then flush()
-        elseif n>0 then buf,n=buf..' ',n+1 end
+        if n>#prefix and n+1+w>width then flush()
+        elseif n>#prefix then buf,n=buf..' ',n+1 end
         if w<=width-n then buf,n=buf..word,n+w
         else
           for c in word:gmatch(scalar) do
@@ -462,10 +479,15 @@ local function detail(m,x)
     return table.concat({'# '..basename(x),x.path,size(x.bytes)..'  Revision '..x.revision:sub(1,12),
       x.base and (x.base..'..'..x.head) or '', 'o viewer / b export directory'},'\n')
   end
-  local updated = (x.updated_at or 'unknown'):sub(1,16):gsub('T',' ')
   local rows = {'# '..x.title,x.id..' / '..(x.project or 'No project'),
-    x.status..' / '..table.concat(x.groups,', ')..' / updated '..updated,
-    'Labels: '..table.concat(x.labels or {},', '),'Owner: '..x.owner..' / assigned: '..x.assignee}
+    x.status..' / '..table.concat(x.groups,', ')}
+  if x.updated_at and x.updated_at~='' then
+    local zone = x.updated_at:match('Z$') and ' UTC' or x.updated_at:match('[+-]%d%d:%d%d$') or ''
+    rows[3]=rows[3]..' / updated '..x.updated_at:sub(1,16):gsub('T',' ')..zone
+  end
+  if x.labels and #x.labels>0 then rows[#rows+1]='Labels: '..table.concat(x.labels,', ') end
+  if x.owner and x.owner~='' then rows[#rows+1]='Owner: '..x.owner end
+  if x.assignee and x.assignee~='' then rows[#rows+1]='Assigned: '..x.assignee end
   for n,w in ipairs(workers(m,x)) do
     local here = w.host_id==m.opts.host and w.session_id==m.opts.session
     rows[#rows+1] = (m.worker == n and '> ' or '')..table.concat({
@@ -474,15 +496,15 @@ local function detail(m,x)
   return table.concat(rows,'\n')
 end
 local help = [[# Jeeves cockpit
-1 Reports  2 Decisions  3 Tasks  4 Research
-p project  i index  / filter  u unread  l log
-j/k move  Enter/Tab switch  Escape back
-PageUp/PageDown scroll  g/G ends  R refresh
-m preview mark-read  y confirm  r reply  Enter review  e edit  s send
+1 Reports | 2 Decisions | 3 Tasks | 4 Research
+p project | i index | / filter | u unread | l log
+j/k move | Enter/Tab switch | Escape back
+PageUp/PageDown scroll | g/G ends | R refresh
+m preview mark-read | y confirm | r reply | Enter review | e edit | s send
 Attached clients can see and answer the shared reply prompt.
 Never type secrets or credentials in a shared Rex session.
 Replies add context and a receipt for manager review. No automatic approval, terminal input or VCS commit.
-t group  * running worker  w select worker  J local focus  o evidence/view  b browse
+t group | * running worker | w select worker | J local focus | o evidence/view | b browse
 No approval or task changes. Running means pane present.]]
 local function screen(m)
   if m.mode=='help' then return help..'\nHost: '..m.opts.host end

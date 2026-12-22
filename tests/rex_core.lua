@@ -50,6 +50,7 @@ for _,width in ipairs({80,120}) do
   assert(screen:find('Decision notes') < screen:find('Progress asks %(1%)'))
   assert(screen:find('  other') and screen:find('  demo') and not screen:find('%*%*'))
 end
+assert(grid(120):find('11:30 UTC'))
 key('j')
 local screen,spans = grid(120,30)
 assert(screen:find('Shipped X %(details%) café') and screen:find('See notes here %(url%)'))
@@ -65,10 +66,21 @@ assert(spans[4][1].style~='heading' and spans[5][1].style~='quote')
 key('Enter')
 local _,focused = grid(120,30)
 assert(focused[2][2].style~=spans[2][2].style)
+local fresh=note(3,'other')
+fresh.kind='decisions'
+fresh.text='- **2026-12-23 Operator decision** **Shipped X**\n  __init__ src/**/*.lua `**literal**`\n    - nested\n      code'
+key('Tab')
+result(key('R'),{decisions={other,fresh}})
+key('g')
+local rendered,parts=grid(120,24)
+assert(parts[2][3].text=='2026-12-23' and parts[3][3].text=='Operator decision Shipped X')
+assert(rendered:find('__init__ src/**/*.lua **literal**',1,true))
+assert(parts[5][3].text=='    - nested' and parts[6][3].text=='    code')
 m,load = core.init(opts)
 result(load,snapshot(question))
 local wide,rows = grid(90)
 assert(wide:find('Decisions') and wide:find(' | ') and wide:find('red'))
+assert(not wide:find('# Question'))
 assert(rows[2][3].style=='heading' and rows[3][3].style=='quote' and not wide:find('\27') and not wide:find('hidden'))
 assert(not grid(89):find('red'))
 key('Enter'); assert(grid(40):find('red')); key('Escape'); assert(not grid(40):find('red'))
@@ -148,6 +160,7 @@ end
 first_row()
 for i=1,40 do key('Down'); first_row() end
 for i=1,6 do key('Up'); first_row() end
+assert(not grid(120):find('Owner:') and not grid(120):find('Labels:'))
 local before=first_row()
 result(core.reduce(m,{type='poll'}),active)
 assert(first_row()==before)

@@ -30,6 +30,7 @@ pub fn timedMain(init: std.process.Init, comptime name: []const u8, comptime run
     var stdout = std.Io.File.Writer.initStreaming(.stdout(), init.io, &buffer);
     runCancelable(run, &r, args[1..], &stdout.interface) catch |err| {
         if (stdout.err) |cause| if (cause == error.BrokenPipe) return;
+        if (err == error.RemoteUsagePrinted) std.process.exit(2);
         if (err == error.DiagnosticPrinted) std.process.exit(1);
         const code: u8 = if (err == error.Usage) 2 else 1;
         const message = r.diagnostic orelse @import("errors.zig").reason(err);

@@ -80,6 +80,7 @@ pub fn run(i: Instance, interval: f64, checks: usize, watchdog_every: f64) !usiz
     const heartbeat_path = try i.state("heartbeat.json");
     const events_path = try i.state("events.jsonl");
     var previous = if (try r.read(heartbeat_path)) |bytes| (try r.json(Heartbeat, bytes)).tasks_fingerprint else null;
+    var previous_replies: ?[64]u8 = null;
     var ticks: std.Io.Group = .init;
     defer ticks.cancel(r.io);
     var count: usize = 0;
@@ -93,6 +94,7 @@ pub fn run(i: Instance, interval: f64, checks: usize, watchdog_every: f64) !usiz
         current.r = &poll_runtime;
         const location = try @import("terminal_host.zig").caller(current);
         var h: Heartbeat = .{ .terminal = location.terminal, .tab_id = location.tab, .pid = std.c.getpid(), .session_id = location.group, .block_id = location.pane, .enabled = true, .checked_at = r.now(), .tasks_fingerprint = previous };
+        if (current.deputy.len == 0) @import("operator_replies.zig").hint(current, events_path, &previous_replies) catch |err| try state.appendJSON(&poll_runtime, events_path, .{ .event = "operator-replies-error", .@"error" = poll_runtime.takeDiagnostic(err), .enqueued_at = r.now() });
         const result = tasks.query(current);
         if (result) |t| {
             h.ready = t.ready.len;

@@ -24,7 +24,7 @@ pub fn forCommand(command: Command) []const u8 {
         .new => "Usage: jeeves [--home PATH] new [TOPIC] [--project PATH|--no-project]\n",
         .note => "Usage: jeeves [--home PATH] note PROJECT [--decision] [--title TEXT] [--whats-new TEXT]\n",
         .projects => "Usage: jeeves [--home PATH] projects [--json]\n",
-        .report => "Usage: jeeves report PROJECT progress|decisions --json\n",
+        .report => "Usage: jeeves report PROJECT progress|decisions --json\n       jeeves report mark-read PROJECT KIND --entry ID --if-revision REV --json\n       jeeves report reply PROJECT KIND --entry ID --if-revision REV --stdin --json\n       jeeves report pending --json\n       jeeves report ack ID --json\n",
         .overview => "Usage: jeeves overview --json\n",
         .artifacts => "Usage: jeeves artifacts PROJECT [--worker NAME] --json\n",
         .artifact => "Usage: jeeves artifact PROJECT ID --if-revision REV [--offset N] --json\n",

@@ -123,7 +123,15 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
         },
         .unread => try out.writeAll(try reports.unread(i, options.project, options.decisions, options.needs_you, options.json)),
         .projects => try out.writeAll(try reports.projects(i, options.json)),
-        .report => try writeJSON(out, try reports.report(i, options.project, options.kind)),
+        .report => switch (options.report_action) {
+            .read => try writeJSON(out, try reports.report(i, options.project, options.kind)),
+            .mark, .reply => try out.writeAll(try reports.change(i, options, if (options.report_action == .reply) try @import("operator_replies.zig").input(r) else null)),
+            .pending => try writeJSON(out, .{ .status = "ok", .schema = 1, .replies = try @import("operator_replies.zig").pending(i) }),
+            .ack => {
+                try @import("operator_replies.zig").ack(i, options.id);
+                try writeJSON(out, .{ .status = "ok", .schema = 1, .result = "acknowledged", .id = options.id });
+            },
+        },
         .overview => try writeJSON(out, try @import("overview.zig").run(i)),
         .artifacts, .artifact => try @import("artifacts.zig").run(i, options, out),
         .deputy => try writeJSON(out, try @import("deputies.zig").appoint(i, options.name, options.epics, options.projects)),

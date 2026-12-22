@@ -1418,6 +1418,156 @@ class CLI(unittest.TestCase):
                             "## Log\n\n* **Old** text\n")
         return progress, index
 
+    def change_args(self, entry, action="reply"):
+        args = ["report", action, entry["project"], entry["kind"], "--entry", entry["id"],
+                "--if-revision", entry["revision"]]
+        return args + (["--stdin"] if action == "reply" else [])
+
+    def test_report_round_trip_and_offline_delivery(self):
+        path, index = self.reports_fixture()
+        path.chmod(0o640)
+        original = index.read_bytes()
+        effects = self.root / "unexpected-actions"
+        for name in ("br","jj","git"):
+            tool = self.root / "tools" / name
+            tool.write_text("#!/bin/sh\necho invoked >> \"$HOME/unexpected-actions\"\nexit 1\n")
+            tool.chmod(0o700)
+        first, second = self.read_json("unread")["entries"]
+        args = self.change_args(second)
+        reply = self.read_json(*args, input="yes\r\n\r\n## Log\n- **fake** 界".encode())
+        self.assertEqual("pending", reply["notification"])
+        self.assertEqual(0o640, path.stat().st_mode & 0o777)
+        self.assertEqual(original, index.read_bytes())
+        after = self.read_json("unread")["entries"]
+        self.assertEqual(first["text"], after[0]["text"])
+        self.assertEqual(reply["entry_id"], after[1]["id"])
+        quote = "> Morgan (via another agent): yes\n> \n> ## Log\n> - **fake** 界"
+        self.assertEqual(second["text"] + "\n" + quote, after[1]["text"])
+        self.assertTrue(self.read_json(*args, input=b"again", code=1)["message"].startswith("stale:"))
+        move = self.change_args(after[1], "mark-read")
+        moved = self.read_json(*move)
+        self.assertEqual(1, moved["remaining"])
+        view = self.read_json("report", "alpha", "progress")
+        self.assertEqual(moved["revision"], view["document"]["revision"])
+        self.assertEqual(moved["entry_id"], view["log"][0]["id"])
+        self.assertEqual([after[1]["text"], "* **Old** text"], [x["text"] for x in view["log"]])
+        self.assertEqual(original.replace(b"(8)", b"(1)").replace(b"decisions.md)", b"decisions.md) (1)"), index.read_bytes())
+        self.read_json(*move, code=1)
+        pending = self.read_json("report", "pending")["replies"]
+        self.assertEqual([quote], [x["text"] for x in pending])
+        rid = pending[0]["id"]
+        receipt = self.state / "operator-replies" / (rid + ".json")
+        self.assertEqual(0o600, receipt.stat().st_mode & 0o777)
+        self.assertFalse(effects.exists())
+        (self.root / "tools/br").write_text(FAKE_BR)
+        for _ in range(2):
+            self.run_cli("watch", "--checks", "2", "--interval", "0")
+            hints = [json.loads(s) for s in self.run_cli("events").splitlines()]
+            self.assertEqual([[rid]], [h["ids"] for h in hints if h["event"] == "operator-replies"])
+        for env in (dict(self.env, JEEVES_DEPUTY="one"), dict(self.env, JEEVES_WORKER_NAME="w")):
+            self.read_json("report", "ack", rid, env=env, code=1)
+            self.read_json("report", "pending", env=env, code=1)
+        for _ in range(2):
+            self.assertEqual("acknowledged", self.read_json("report", "ack", rid)["result"])
+        self.assertFalse(self.read_json("report", "pending")["replies"])
+        self.assertFalse(json.loads(self.rex_state.read_text())["calls"])
+        self.assertFalse((self.home / "created.json").exists())
+        self.assertFalse((self.state / "reports-recovery.json").exists())
+
+    def test_reply_refusals_and_log(self):
+        path, index = self.reports_fixture()
+        original = path.read_bytes(), index.read_bytes()
+        entry = self.read_json("report", "alpha", "progress")["log"][0]
+        args = self.change_args(entry)
+        for data in (b"", b"\n \t", b"\xff", b"\0", b"bad\r", b"\x1b[31m", b"x"*8193):
+            self.read_json(*args, input=data, code=1)
+        self.read_json(*args[:-1], code=2)
+        self.read_json(*self.change_args(entry, "mark-read"), code=1)
+        path.chmod(0o400)
+        self.read_json(*args, input=b"no", code=1)
+        path.chmod(0o600)
+        self.assertEqual(original, (path.read_bytes(), index.read_bytes()))
+        for extra in (b"## Log\n", b"not parsed\n", b"## Unexpected\n"):
+            path.write_bytes(original[0] + extra)
+            selected = self.read_json("unread")["entries"][0]
+            self.read_json(*self.change_args(selected), input=b"yes", code=1)
+            self.assertEqual(original[0] + extra, path.read_bytes())
+        self.assertFalse(self.read_json("report", "pending")["replies"])
+        path.write_bytes(original[0])
+        self.read_json(*args, input=b"x"*8192)
+        self.assertEqual(2, len(self.read_json("unread")["entries"]))
+
+    def test_interrupted_report_recovery(self):
+        path, index = self.reports_fixture()
+        def change(file, updated):
+            name = ".jeeves-test"
+            file.with_name(name).write_bytes(updated)
+            return dict(path=str(file.relative_to(self.home)), stage=name, mode=0o600,
+                        old=hashlib.sha256(file.read_bytes()).hexdigest(), new=hashlib.sha256(updated).hexdigest())
+        moved = path.read_bytes().replace(b"Needs YOU", b"moved")
+        counts = index.read_bytes().replace(b"(8)", b"(1)")
+        journal = self.state / "reports-recovery.json"
+        original = index.read_bytes()
+        journal.write_text(json.dumps([change(path, moved), change(index, counts)]))
+        path.with_name(".jeeves-test").replace(path)
+        index.write_bytes(b"edited")
+        self.assertTrue(self.read_json("projects", code=1)["message"].startswith("repair:"))
+        self.assertEqual(b"edited", index.read_bytes())
+        self.assertTrue(journal.exists())
+        index.write_bytes(original)
+        self.read_json("report", "pending")
+        self.assertEqual(counts, index.read_bytes())
+        self.assertFalse(journal.exists())
+
+    def test_note_and_reply_serialize(self):
+        path, index = self.reports_fixture()
+        args = self.change_args(self.read_json("unread")["entries"][0])
+        with (self.state / "reports.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            children = [subprocess.Popen([BINARY, *cmd], env=self.env, stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE) for cmd in
+                        (["note", "alpha"], [*args, "--json"])]
+            for child in children:
+                child.stdin.write(b"concurrent")
+                child.stdin.close()
+                child.stdin = None
+            time.sleep(.1)
+            self.assertTrue(all(child.poll() is None for child in children))
+        results = [p.communicate(timeout=10) for p in children]
+        self.assertEqual(0, children[0].returncode, results)
+        answer = json.loads(results[1][0])
+        if children[1].returncode:
+            self.assertTrue(answer["message"].startswith("stale:"))
+        saved = int(children[1].returncode == 0)
+        self.assertEqual(1 + saved, path.read_text().count("concurrent"))
+        self.assertEqual(saved, len(self.read_json("report", "pending")["replies"]))
+        self.assertIn("progress.md) (3)", index.read_text())
+
+    def test_remote_report_stdin(self):
+        ssh = self.root / "ssh"
+        ssh.write_text("#!/usr/bin/env python3\nimport os, sys, pathlib\n"
+                       "assert 'secret draft' not in sys.argv[-1]\n"
+                       "pathlib.Path(os.environ['HOME'],'sent').write_bytes(sys.stdin.buffer.read())\n"
+                       "sys.stderr.write('x' * 131072)\n"
+                       "if os.getenv('LOST'): sys.exit(255)\n"
+                       "if os.getenv('STALE'):\n"
+                       " print('{\"status\":\"runtime_error\",\"message\":\"stale: reload\",\"extra\":7}')\n"
+                       " sys.exit(1)\n"
+                       "print('{\"status\":\"ok\",\"schema\":1,\"result\":\"saved\"}')\n")
+        ssh.chmod(0o700)
+        args = "report", "reply", "a", "progress", "--entry", "id", "--if-revision", "rev", "--stdin"
+        for shell in ("sh", "fish"):
+            env = dict(self.env, JEEVES_HOST="synthetic.invalid", JEEVES_REMOTE_BIN="/bin/fixture",
+                       JEEVES_REMOTE_SHELL=shell, JEEVES_SSH=str(ssh))
+            self.read_json(*args, input=b"secret draft\n", env=env)
+            self.assertEqual(b"secret draft\n", (self.root / "sent").read_bytes())
+            self.read_json(*args, input=b"x"*8193, code=1, env=env)
+            self.assertEqual(b"secret draft\n", (self.root / "sent").read_bytes())
+            error = self.read_json(*args, input=b"one shot", code=1, env=dict(env, LOST="1"))
+            self.assertIn("unknown", error["message"])
+            stale = self.read_json(*args, input=b"one shot", code=1, env=dict(env, STALE="1"))
+            self.assertEqual(7, stale["extra"])
+
     def test_report_projections(self):
         progress, index = self.reports_fixture()
         before = progress.read_bytes(), index.read_bytes()

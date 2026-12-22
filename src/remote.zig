@@ -62,15 +62,30 @@ fn forwardInput(r: *Runtime, d: Destination, args: []const []const u8, input: ?s
     var environ = try process.cleanEnv(r);
     const ssh_args = &.{ d.ssh, "--", d.host, command.written() };
     if (json_out) |out| {
-        const result = @import("util").child.runCaptured(r.a, r.io, .{ .argv = ssh_args, .environ_map = &environ, .stdout_limit = .unlimited, .stderr_limit = .unlimited }) catch |err| return r.fail("SSH transport failed: {s}; no local fallback", .{@import("errors.zig").reason(err)});
+        var body: ?[]const u8 = null;
+        if (args.len > 0 and std.mem.eql(u8, args[0], "report")) {
+            const options = try @import("cli.zig").parse(r, args);
+            if (options.report_action == .pending or options.report_action == .ack) {
+                if (env(r, "JEEVES_DEPUTY", "").len != 0) return r.fail("Only the main manager may review replies", .{});
+                for (@import("worker_intercom.zig").keys) |key| if (env(r, key, "").len != 0) return r.fail("Only the main manager may review replies", .{});
+            }
+            if (options.report_action == .reply) body = try @import("operator_replies.zig").input(r);
+        }
+        const result = @import("util").child.runCapturedInput(r.a, r.io, .{ .argv = ssh_args, .environ_map = &environ, .stdout_limit = .unlimited, .stderr_limit = .unlimited }, body) catch |err| return r.fail("SSH transport failed: {s}; no local fallback", .{@import("errors.zig").reason(err)});
         const code = switch (result.term) {
             .exited => |code| code,
             else => 255,
         };
         if (code == 0) return out.writeAll(result.stdout);
+        if (code == 255 and body != null) return r.fail("unavailable: SSH disconnected; reply outcome unknown. Reload before retrying", .{});
         if (code == 255) return r.fail("SSH transport failed: exit status 255: {s}; no local fallback", .{result.stderr});
         const failure = std.json.parseFromSlice(struct { status: []const u8, message: []const u8 }, r.a, result.stdout, .{ .ignore_unknown_fields = true }) catch
             return r.fail("remote command failed: exit status {d}: {s}; no local fallback", .{ code, result.stderr });
+        if (body != null and ((code == 2 and std.mem.eql(u8, failure.value.status, "usage_error")) or (code == 1 and std.mem.eql(u8, failure.value.status, "runtime_error")))) {
+            try out.writeAll(result.stdout);
+            try out.flush();
+            return if (code == 2) error.RemoteUsagePrinted else error.DiagnosticPrinted;
+        }
         if (code == 2 and std.mem.eql(u8, failure.value.status, "usage_error")) return r.usage("{s}", .{failure.value.message});
         return r.fail("{s}", .{failure.value.message});
     }

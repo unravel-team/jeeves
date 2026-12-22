@@ -51,6 +51,7 @@ pub const Options = struct {
     rest: []const []const u8 = &.{},
     initialize: @import("initialize.zig").Options = .{},
     json: bool = false,
+    report_action: enum { read, mark, reply, pending, ack } = .read,
     kind: []const u8 = "",
     id: []const u8 = "",
     revision: []const u8 = "",
@@ -342,17 +343,37 @@ fn parseReader(r: *Runtime, initial: Options, args: []const []const u8) !Options
             o.json = true;
             continue;
         }
+        if (o.command == .report and eql(u8, arg, "--stdin")) continue;
         const value = try needValue(r, o.command, args, &n, f.key, f.value);
         if (value.len == 0) return r.usage("invalid: empty value", .{});
-        if (o.command == .artifacts and eql(u8, f.key, "worker")) o.name = value else if (o.command == .artifact and eql(u8, f.key, "if-revision")) o.revision = value else if (o.command == .artifact and eql(u8, f.key, "offset")) o.offset = std.fmt.parseInt(usize, value, 10) catch return r.usage("invalid: expected byte offset", .{}) else return r.usage("invalid: unexpected flag", .{});
+        if (o.command == .report and eql(u8, f.key, "entry")) o.id = value else if (o.command == .artifacts and eql(u8, f.key, "worker")) o.name = value else if ((o.command == .artifact or o.command == .report) and eql(u8, f.key, "if-revision")) o.revision = value else if (o.command == .artifact and eql(u8, f.key, "offset")) o.offset = std.fmt.parseInt(usize, value, 10) catch return r.usage("invalid: expected byte offset", .{}) else return r.usage("invalid: unexpected flag", .{});
     }
     const p = pos.items;
     if (!o.json) return r.usage("invalid: --json is required", .{});
     switch (o.command) {
         .overview => if (p.len == 0) return o,
-        .report => if (p.len == 2) {
-            o.project = p[0];
-            o.kind = p[1];
+        .report => {
+            const stdin = seen.contains("stdin");
+            if (p.len == 3 and o.id.len != 0 and o.revision.len != 0) {
+                if (eql(u8, p[0], "mark-read") and !stdin) o.report_action = .mark else if (eql(u8, p[0], "reply") and stdin) o.report_action = .reply else return r.usage("invalid: reply requires --stdin; mark-read takes no input", .{});
+                o.project = p[1];
+                o.kind = p[2];
+            } else if (!stdin and o.id.len == 0 and o.revision.len == 0) {
+                if (p.len == 1 and eql(u8, p[0], "pending")) {
+                    o.report_action = .pending;
+                    return o;
+                }
+                if (p.len != 2) return r.usage("invalid: expected project and kind", .{});
+                if (eql(u8, p[0], "ack") and !eql(u8, p[1], "progress") and !eql(u8, p[1], "decisions")) {
+                    o.report_action = .ack;
+                    o.id = p[1];
+                    return o;
+                }
+                o.project = p[0];
+                o.kind = p[1];
+            } else return r.usage("invalid: expected --entry and --if-revision", .{});
+            try reports.validFolder(r, o.project);
+            if (!eql(u8, o.kind, "progress") and !eql(u8, o.kind, "decisions")) return r.usage("invalid: expected progress or decisions", .{});
             return o;
         },
         .artifacts => if (p.len == 1) {

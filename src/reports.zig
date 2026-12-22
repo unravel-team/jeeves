@@ -3,7 +3,8 @@
 const std = @import("std");
 const Instance = @import("instance.zig").Instance;
 const Runtime = @import("runtime.zig").Runtime;
-const state = @import("util").files;
+const store = @import("report_store.zig");
+const replies = @import("operator_replies.zig");
 const List = std.array_list.Managed([]const u8);
 const trim = std.mem.trim;
 const eql = std.mem.eql;
@@ -174,14 +175,22 @@ fn entries(r: *Runtime, d: Doc, folder: Str, kind: Str, section: Str, strict: bo
 fn parse(i: Instance, folder: Str, kind: Str, bytes: Str, strict: bool) !Report {
     const r = i.r;
     if (strict and (countHeading(bytes, "## Unread") != 1 or countHeading(bytes, "## Log") != 1 or findHeading(bytes, "## Unread").?.start >= findHeading(bytes, "## Log").?.start)) return r.fail("invalid: expected one ## Unread followed by one ## Log", .{});
+    if (strict) {
+        var lines = std.mem.splitScalar(u8, bytes[0..findHeading(bytes, "## Unread").?.start], '\n');
+        while (lines.next()) |line| if (std.mem.startsWith(u8, trimSpace(line), "## ") or std.mem.startsWith(u8, line, "- **") or std.mem.startsWith(u8, line, "* **")) return r.fail("invalid: unexpected heading or entry before Unread", .{});
+    }
     const d = try doc(r, try pathFor(i, folder, kind), bytes);
     return .{ .document = d, .unread = try entries(r, d, folder, kind, "unread", strict), .log = try entries(r, d, folder, kind, "log", strict) };
 }
 pub fn report(i: Instance, folder: Str, kind: Str) !Report {
+    const held = try store.lock(i);
+    defer held.close(i.r.io);
     const bytes = (try safe.document(i, try pathFor(i, folder, kind))) orelse return i.r.fail("unavailable: report not found", .{});
     return parse(i, folder, kind, bytes, false);
 }
 pub fn unread(i: Instance, project: Str, decisions: bool, needs: bool, json: bool) !Str {
+    const held = try store.lock(i);
+    defer held.close(i.r.io);
     var result = List.init(i.r.a);
     var all: std.array_list.Managed(Entry) = .init(i.r.a);
     for (try folders(i, project)) |folder| {
@@ -203,6 +212,8 @@ fn lineJSON(r: *Runtime, value: anytype) !Str {
     return std.mem.concat(r.a, u8, &.{ try std.json.Stringify.valueAlloc(r.a, value, .{}), "\n" });
 }
 pub fn projects(i: Instance, json: bool) !Str {
+    const held = try store.lock(i);
+    defer held.close(i.r.io);
     const r = i.r;
     var items: std.array_list.Managed(Project) = .init(r.a);
     for (try folders(i, "")) |folder| {
@@ -240,6 +251,100 @@ pub fn projects(i: Instance, json: bool) !Str {
     }
     return out.written();
 }
+fn updateCount(r: *Runtime, cell: Str, folder: Str, kind: Str, count: usize) !Str {
+    const needle = try std.fmt.allocPrint(r.a, "]({s}/{s}.md)", .{ folder, kind });
+    const start = std.mem.indexOf(u8, cell, needle) orelse return r.fail("invalid: missing report link in index", .{});
+    const at = start + needle.len;
+    if (std.mem.indexOf(u8, cell[at..], needle) != null) return r.fail("invalid: duplicate report link", .{});
+    var end = at;
+    if (std.mem.startsWith(u8, cell[at..], " (")) {
+        end += 2;
+        while (end < cell.len and std.ascii.isDigit(cell[end])) end += 1;
+        if (end == at + 2 or end == cell.len or cell[end] != ')') return r.fail("invalid: malformed report count", .{});
+        end += 1;
+    }
+    const suffix = if (count == 0) "" else try std.fmt.allocPrint(r.a, " ({d})", .{count});
+    return std.mem.concat(r.a, u8, &.{ cell[0..at], suffix, cell[end..] });
+}
+fn updateIndex(r: *Runtime, index: Str, folder: Str, counts: [2]usize) !Str {
+    const needle = try std.fmt.allocPrint(r.a, "]({s}/progress.md)", .{folder});
+    var lines = std.mem.splitScalar(u8, index, '\n');
+    var table = false;
+    var result: ?Str = null;
+    while (lines.next()) |line| {
+        if (isTableSeparator(line)) {
+            table = true;
+            continue;
+        }
+        if (std.mem.indexOf(u8, line, needle) == null) continue;
+        if (!table or result != null) return r.fail("invalid: ambiguous project row in index", .{});
+        const row = trim(u8, line, " \r\t");
+        if (row.len < 2 or row[0] != '|' or row[row.len - 1] != '|' or std.mem.countScalar(u8, row, '|') != 4) return r.fail("invalid: expected three index columns", .{});
+        var cells = std.mem.splitScalar(u8, row[1 .. row.len - 1], '|');
+        _ = cells.next();
+        const cell = cells.next().?;
+        var updated = cell;
+        for ([_]Str{ "progress", "decisions" }, counts) |kind, count| updated = try updateCount(r, updated, folder, kind, count);
+        const at = @intFromPtr(cell.ptr) - @intFromPtr(index.ptr);
+        result = try std.mem.concat(r.a, u8, &.{ index[0..at], updated, index[at + cell.len ..] });
+    }
+    return result orelse return r.fail("invalid: missing project row in index", .{});
+}
+const Selection = struct { entry: Entry, n: usize };
+fn locate(r: *Runtime, view: Report, id: Str) !Selection {
+    var selected: ?Selection = null;
+    for ([_][]Entry{ view.unread, view.log }) |section| for (section, 0..) |entry, n| {
+        if (!eql(u8, entry.id, id)) continue;
+        if (selected != null) return r.fail("invalid: ambiguous entry", .{});
+        selected = .{ .entry = entry, .n = n };
+    };
+    return selected orelse return r.fail("stale: entry changed or moved", .{});
+}
+pub fn change(i: Instance, o: @import("cli.zig").Options, body: ?Str) !Str {
+    const r = i.r;
+    const held = try store.lock(i);
+    defer held.close(r.io);
+    const path = try pathFor(i, o.project, o.kind);
+    _ = try reportPath(i, &.{ o.project, std.fs.path.basename(path) });
+    const bytes = (try safe.document(i, path)) orelse return r.fail("stale: report no longer exists", .{});
+    if (!eql(u8, try safe.digest(r, bytes), o.revision)) return r.fail("stale: reload the report before editing", .{});
+    const view = try parse(i, o.project, o.kind, bytes, true);
+    const selected = try locate(r, view, o.id);
+    const entry = selected.entry;
+    const unread_entry = eql(u8, entry.section, "unread");
+    if (body == null and !unread_entry) return r.fail("invalid: only unread entries can move", .{});
+    const start = @intFromPtr(entry.text.ptr) - @intFromPtr(bytes.ptr);
+    const end = start + entry.text.len;
+    const eol: Str = if (std.mem.indexOf(u8, bytes, "\r\n") != null) "\r\n" else "\n";
+    const quoted = if (body) |text| try replies.quote(i, text) else null;
+    const edited = if (quoted) |quote| try std.mem.concat(r.a, u8, &.{ bytes[0..end], eol, quote, bytes[end..] }) else blk: {
+        const log = findHeading(bytes, "## Log").?.end;
+        const after = (std.mem.indexOfScalarPos(u8, bytes, end, '\n') orelse return error.InvalidEntry) + 1;
+        break :blk try std.mem.concat(r.a, u8, &.{ bytes[0..start], bytes[after..log], if (bytes[log - 1] == '\n') "" else eol, eol, entry.text, eol, bytes[log..] });
+    };
+    const next = try parse(i, o.project, o.kind, edited, true);
+    const index = (try safe.document(i, "projects/INDEX.md")) orelse return r.fail("invalid: missing report index", .{});
+    const progress = eql(u8, o.kind, "progress");
+    const other: Str = if (progress) "decisions" else "progress";
+    const other_count = (try parse(i, o.project, other, try readReport(i, o.project, other), true)).unread.len;
+    const remaining = next.unread.len;
+    const updated = try updateIndex(r, index, o.project, if (progress) .{ remaining, other_count } else .{ other_count, remaining });
+    const report_write: store.Write = .{ .path = path, .old = o.revision, .bytes = edited };
+    const revision = next.document.revision;
+    if (quoted) |quote| {
+        const section = if (unread_entry) next.unread else next.log;
+        if (section.len <= selected.n) return error.InvalidEntry;
+        const id = try safe.key(r, &.{ o.project, o.kind, o.revision, o.id });
+        const rec: replies.Receipt = .{ .id = id, .path = path, .entry_id = section[selected.n].id, .revision = revision, .old_entry_id = o.id, .old_revision = o.revision, .at = try @import("util").rfc3339.formatTime(r, @intFromFloat(r.now())), .text = quote };
+        try store.create(i, i.base_state, "", store.mailbox);
+        const name = try std.fmt.allocPrint(r.a, "{s}/{s}.json", .{ store.mailbox, id });
+        try store.commit(i, &.{ report_write, .{ .path = name, .old = null, .bytes = try std.json.Stringify.valueAlloc(r.a, rec, .{}) } });
+        return lineJSON(r, .{ .status = "ok", .schema = 1, .result = "saved", .project = o.project, .kind = o.kind, .entry_id = rec.entry_id, .revision = revision, .notification = "pending" });
+    }
+    if (next.log.len != view.log.len + 1 or remaining + 1 != view.unread.len or !eql(u8, next.log[0].text, entry.text)) return r.fail("invalid: cannot move this entry safely", .{});
+    try store.commit(i, &.{ report_write, .{ .path = "projects/INDEX.md", .old = try safe.digest(r, index), .bytes = updated } });
+    return lineJSON(r, .{ .status = "ok", .schema = 1, .result = "moved", .project = o.project, .kind = o.kind, .entry_id = next.log[0].id, .revision = revision, .remaining = remaining });
+}
 pub const NoteOptions = struct { decision: bool = false, whats_new: []const u8 = "", title: []const u8 = "" };
 // The report contract uses the local calendar date, not a UTC day boundary.
 const TM = extern struct { sec: c_int, min: c_int, hour: c_int, mday: c_int, mon: c_int, year: c_int, wday: c_int, yday: c_int, isdst: c_int, gmtoff: c_long, zone: ?[*:0]const u8 };
@@ -267,10 +372,9 @@ pub fn note(i: Instance, folder: []const u8, text: []const u8, opts: NoteOptions
     const body = trimSpace(stripDate(trimSpace(text)));
     if (body.len == 0) return r.usage("entry text is empty", .{});
     for ([_][]const u8{ opts.title, opts.whats_new }) |s| if (std.mem.indexOfAny(u8, s, "\n\r|") != null) return r.usage("title and whats-new must be single-line table text without '|'", .{});
-    const held = try state.lock(r, try r.path(&.{ i.base_state, "reports.lock" }), true);
+    const held = try store.lock(i);
     defer held.close(r.io);
-    const index_path = try reportPath(i, &.{"INDEX.md"});
-    const index = (try r.read(index_path)) orelse return r.fail("read report index: file does not exist", .{});
+    const index = (try safe.document(i, "projects/INDEX.md")) orelse return r.fail("read report index: file does not exist", .{});
     var lines = List.init(r.a);
     var split = std.mem.splitScalar(u8, if (std.mem.endsWith(u8, index, "\n")) index[0 .. index.len - 1] else index, '\n');
     var table: ?usize = null;
@@ -295,6 +399,7 @@ pub fn note(i: Instance, folder: []const u8, text: []const u8, opts: NoteOptions
         if (countHeading(content, "## Unread") != 1 or countHeading(content, "## Log") != 1 or unread_h == null or log_h == null or unread_h.?.start > log_h.?.start) return r.fail("{s}/{s}.md requires '## Unread' and '## Log' headings", .{ folder, kind });
         reports[n] = content;
     }
+    const original = reports;
     const selected: usize = if (opts.decision) 1 else 0;
     var entry: std.Io.Writer.Allocating = .init(r.a);
     var body_lines = std.mem.splitScalar(u8, body, '\n');
@@ -326,11 +431,13 @@ pub fn note(i: Instance, folder: []const u8, text: []const u8, opts: NoteOptions
     cells[1] = try std.mem.join(r.a, ", ", links.items);
     if (opts.whats_new.len > 0) cells[2] = if (cells[2].len > 0) try std.fmt.allocPrint(r.a, "{s}; {s}", .{ opts.whats_new, cells[2] }) else opts.whats_new;
     try lines.insert(table.? + 1, try std.fmt.allocPrint(r.a, "| {s} |", .{try std.mem.join(r.a, " | ", &cells)}));
-    if (create) try state.privateDir(r, dir);
+    if (create) try store.create(i, i.root, "projects", folder);
+    var writes: std.array_list.Managed(store.Write) = .init(r.a);
     for (kinds, reports, 0..) |kind, content, n| if (create or n == selected) {
-        try state.atomicBytes(r, try reportPath(i, &.{ folder, try std.mem.concat(r.a, u8, &.{ kind, ".md" }) }), content);
+        try writes.append(.{ .path = try pathFor(i, folder, kind), .old = if (create) null else try safe.digest(r, original[n]), .bytes = content });
     };
-    state.atomicBytes(r, index_path, try std.mem.concat(r.a, u8, &.{ try std.mem.join(r.a, "\n", lines.items), "\n" })) catch |err| return r.fail("report saved but index update failed; inspect before retrying: {s}", .{r.diagnostic orelse try r.pathError("write", index_path, err)});
+    try writes.append(.{ .path = "projects/INDEX.md", .old = try safe.digest(r, index), .bytes = try std.mem.concat(r.a, u8, &.{ try std.mem.join(r.a, "\n", lines.items), "\n" }) });
+    try store.commit(i, writes.items);
     @import("projects_watch.zig").recordSelfWrite(i);
     return std.fmt.allocPrint(r.a, "Added to projects/{s}/{s}.md\n", .{ folder, kinds[selected] });
 }

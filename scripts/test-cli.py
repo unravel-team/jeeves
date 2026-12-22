@@ -81,7 +81,7 @@ class CLI(unittest.TestCase):
         br.chmod(0o755)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("JEEVES_", "REX_"))}
         self.env.update(JEEVES_NO_UPDATE_CHECK="1", PATH=str(tools) + os.pathsep + self.env["PATH"],
-                        JEEVES_HOME=str(self.home), HOME=str(self.root), TMPDIR=str(self.root),
+                        JEEVES_HOME=str(self.home), HOME=str(self.root), TMPDIR=str(self.root), XDG_CONFIG_HOME='',
                         PI_SESSION_ID="synthetic", PI_INTERCOM_TEST="synthetic", CLAUDECODE="synthetic")
         self.config = {"state_dir": str(self.state)}
         self.save_config()
@@ -782,6 +782,50 @@ class CLI(unittest.TestCase):
                 self.assertLess(len(output), 12000)
                 self.assertEqual([], list(self.state.iterdir()), "doctor created runtime state")
 
+    def test_rex_wiring(self):
+        def status():
+            return self.run_cli('rex', 'status').decode()
+
+        self.assertIn('Run: jeeves rex setup', status())
+        setup = json.loads(self.run_cli('rex', 'setup', '--json'))
+        self.assertEqual('missing', setup['rex_config']['actions'])
+        self.assertIn('needs Rex config', status())
+        config = self.root / '.config/rex'
+        config.mkdir(parents=True)
+        init = config / 'init.lua'
+        wrapper = config / 'jeeves_cockpit.lua'
+        actions, plugin, load = (setup[k] for k in ('include', 'plugin', 'wrapper'))
+        init.write_text(f'-- {actions}\n--[=[\n{plugin}\n]=]\nlocal example = [[{actions}]]\n')
+        self.assertIn('not configured', status())
+        self.assertIn(actions, status())
+        self.assertIn(plugin, status())
+        reader = actions.replace('dofile(', 'dofile ( ').replace('"', "'")
+        init.write_text(reader)
+        partial = status()
+        self.assertNotIn(actions, partial)
+        self.assertIn(plugin, partial)
+        self.assertIn(load, partial)
+        wiring = reader + '\nrex.plugin {\n module = "jeeves_cockpit", name = "org.jeeves.cockpit",\n}'
+        init.write_text(wiring)
+        wrapper.write_text(load.replace('/rex/', '/old/rex/'))
+        stale = status()
+        self.assertIn(load, stale)
+        self.assertNotIn(plugin, stale)
+        wrapper.write_text(load)
+        for args in [('status',), ('setup', '--dry-run'), ('setup',)]:
+            result = self.run_cli('rex', *args).decode()
+            self.assertIn('current and wired', result)
+            self.assertNotRegex(result, r'[0-9a-f]{64}|After setup|Run:|dofile|rex\.plugin')
+        self.env['XDG_CONFIG_HOME'] = str(self.root / 'custom')
+        self.assertIn('needs Rex config', status())
+        (self.root / 'custom').mkdir()
+        config.rename(self.root / 'custom/rex')
+        self.assertIn('current and wired', status())
+        removed = self.run_cli('rex', 'remove').decode()
+        self.assertNotIn('Run: jeeves rex setup', removed)
+        self.assertEqual(wiring, (self.root / 'custom/rex/init.lua').read_text())
+        self.assertEqual(load, (self.root / 'custom/rex/jeeves_cockpit.lua').read_text())
+
     def test_rex_asset_ownership(self):
         self.state = self.root / 'state "x"\\1'
         self.config['state_dir'] = str(self.state)
@@ -797,10 +841,10 @@ class CLI(unittest.TestCase):
         self.assertEqual('usage_error', rex('remove', '--dry-run', code=2)['status'])
         self.assertEqual('runtime_error', rex('setup', env=dict(self.env, JEEVES_HOST='elsewhere'), code=1)['status'])
         installed = rex('setup')
-        self.assertEqual('installed', rex('status')['state'])
+        self.assertEqual('current', rex('status')['state'])
         self.assertEqual(preview['include'], installed['include'])
         self.assertEqual(0o700, target.stat().st_mode & 0o777)
-        for asset in installed['assets']:
+        for asset in installed['files']:
             self.assertEqual(asset['sha256'], hashlib.sha256((target / asset['name']).read_bytes()).hexdigest())
         action = target / 'actions.lua'
         original = action.read_bytes()
@@ -808,8 +852,12 @@ class CLI(unittest.TestCase):
         def alternate(op):
             return json.loads(subprocess.check_output([other, 'rex', op, '--json'], env=self.env))
         self.assertEqual('outdated', alternate('status')['state'])
-        self.assertEqual('installed', alternate('setup')['state'])
-        self.assertEqual('outdated', rex('status')['state'])
+        self.assertEqual('current', alternate('setup')['state'])
+        stale = rex('status')
+        self.assertEqual('outdated', stale['state'])
+        self.assertEqual({'actions.lua', 'cockpit_plugin.lua'},
+                         {f['name'] for f in stale['files'] if f['state'] == 'outdated'})
+        self.assertIn(b'needs update', self.run_cli('rex', 'status'))
         rex('setup')
         self.assertEqual(original, action.read_bytes())
         action.unlink()
@@ -818,12 +866,13 @@ class CLI(unittest.TestCase):
         self.assertEqual(original, action.read_bytes())
         foreign = target / 'notes'
         foreign.write_text('keep')
-        self.assertEqual('modified', rex('setup', '--dry-run')['state'])
+        self.assertEqual('conflict', rex('setup', '--dry-run')['state'])
         rex('remove', code=1)
         self.assertEqual('keep', foreign.read_text())
         foreign.unlink()
         action.write_text('edit')
         self.assertEqual('modified', rex('status')['state'])
+        self.assertNotIn(b'Run: jeeves rex setup', self.run_cli('rex', 'status'))
         for op in ('setup', 'remove'):
             rex(op, code=1)
             self.assertEqual('edit', action.read_text())
@@ -831,6 +880,9 @@ class CLI(unittest.TestCase):
         outside = self.root / 'outside'
         outside.write_bytes(original)
         action.symlink_to(outside)
+        report = rex('status')
+        self.assertEqual('conflict', report['files'][0]['state'])
+        self.assertEqual('current', report['files'][1]['state'])
         rex('setup', code=1)
         rex('remove', code=1)
         self.assertTrue(action.is_symlink())

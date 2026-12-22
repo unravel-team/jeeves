@@ -48,6 +48,10 @@ pub fn birth(i: Instance, pid: i32) ![]const u8 {
 }
 
 pub const Receipt = struct {
+    host_id: []const u8 = "",
+    session_label: []const u8 = "",
+    plugin_review: bool = false,
+    options: ?agents.WorkerOptions = null,
     nonce: ?[]const u8 = null,
     pending: ?struct { prompt: []const u8, options: agents.WorkerOptions, persona: ?[]const u8 = null } = null,
     generation: u64 = 0,
@@ -345,9 +349,6 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         }
     }
     const agent_session_id = try agent.freshSession(r, "jeeves-worker-");
-    var random: [16]u8 = undefined;
-    try r.io.randomSecure(&random);
-    const nonce = std.fmt.bytesToHex(random, .lower);
     const prompt = opts.prompt orelse try std.fmt.allocPrint(r.a, "Read the task brief at {s} and follow it.", .{brief});
 
     var receipt: Receipt = .{
@@ -365,12 +366,14 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         .extra_dirs = extra_dirs.items,
         .agent_session_id = agent_session_id,
         .terminal = terminal.owned,
+        .host_id = terminal.host_id,
+        .session_label = label,
+        .plugin_review = opts.review != null,
         .session_id = sid,
         .command_started_at = command.started_at,
         .started_at = r.now(),
         .note = "Launch intent; no terminal creation has been confirmed.",
     };
-    const path = try receiptPath(i, opts.name);
     var worker_context = i;
     if (opts.review) |job| worker_context.config.identity.name = job.coordinator;
     const limits = if (reviewer) try std.fmt.allocPrint(r.a, "\nProject reviewer for {s}. Review only code {s}, reference directories {s} and the authorized brief and packet. " ++
@@ -385,19 +388,30 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         try agents.writeRules(r, try r.path(&.{ i.base_state, "workers", "agy", opts.name }), try std.mem.concat(r.a, u8, &.{ try agents.agyWorkerInstructions(worker_context), if (reviewer) limits else if (read_only) "\n" ++ agents.inspection_rules else "" }))
     else
         "";
-    receipt.nonce = &nonce;
     receipt.pending = .{ .prompt = prompt, .persona = if (opts.review) |job| job.persona else null, .options = .{ .rules_dir = rules_dir, .read_only = read_only, .reviewer_dirs = dirs.items, .reviewer_rules = limits, .extra_dirs = if (opts.review) |job| job.dirs else &.{} } };
+    return dispatchWorker(i, terminal, receipt, command);
+}
+
+// Caller holds workers.lock through publication. A lost reply leaves a claimable intent.
+fn dispatchWorker(i: Instance, terminal: host.Host, intent: Receipt, command: @import("runtime.zig").Timer) !Receipt {
+    const r = i.r;
+    var receipt = intent;
+    const path = try receiptPath(i, receipt.name);
+    var random: [16]u8 = undefined;
+    try r.io.randomSecure(&random);
+    const nonce = std.fmt.bytesToHex(random, .lower);
+    receipt.nonce = &nonce;
     try state.atomicJSON(r, path, receipt);
     const payload = try std.mem.concat(r.a, []const u8, &.{
         try @import("process.zig").terminalEnv(r),
-        &.{ "-u", "JEEVES_HOST", try std.process.executablePathAlloc(r.io, r.a), "worker", "exec", opts.name, "--claim", &nonce, "--home", i.root },
+        &.{ "-u", "JEEVES_HOST", try std.process.executablePathAlloc(r.io, r.a), "worker", "exec", receipt.name, "--claim", &nonce, "--home", i.root },
     });
     const dispatch = @import("runtime.zig").Timer.start(r.io);
     receipt.dispatch_started_at = dispatch.started_at;
-    const created = try terminal.launch(.{ .group = sid, .group_label = label, .label = title, .cwd = cwd, .argv = payload });
+    const created = try terminal.launch(.{ .group = receipt.session_id, .group_label = receipt.session_label, .label = receipt.title, .cwd = receipt.cwd, .argv = payload });
     receipt.dispatch_elapsed_ms = dispatch.elapsed(r.io);
     receipt.dispatch_finished_at = r.now();
-    receipt.phase = "launched";
+    if (eql(u8, receipt.phase, "launching")) receipt.phase = "launched";
     receipt.session_id = created.location.group;
     receipt.window_id = created.location.tab;
     receipt.block_id = created.location.pane;
@@ -437,12 +451,14 @@ pub fn exec(i: Instance, name: []const u8, nonce: []const u8) !void {
         rec.session_id = r.env.get("REX_SESSION") orelse rec.session_id;
         rec.block_id = r.env.get("REX_BLOCK") orelse rec.block_id;
         rec.window_id = r.env.get("REX_WINDOW") orelse rec.window_id;
+        rec.phase = "launched";
         rec.generation += 1;
         rec.claimed_at = r.now();
         rec.attached_at = null;
         rec.claim = .{ .pid = pid, .started = try birth(i, pid), .session_id = rec.session_id, .block_id = rec.block_id };
         rec.nonce = null;
         var saved = rec;
+        if (!rec.plugin_review) saved.options = rec.pending.?.options;
         saved.pending = null;
         try state.atomicJSON(r, try receiptPath(i, name), saved);
     }
@@ -480,12 +496,13 @@ pub fn attach(i: Instance, opts: AttachOptions) !void {
     const agy = eql(u8, rec.agent.program, "agy");
     const env_id = if (agy) r.env.get("ANTIGRAVITY_CONVERSATION_ID") else null;
     const env_path = if (eql(u8, rec.agent.program, "pi")) r.env.get("PI_SESSION_FILE") else null;
+    if (agy and opts.id != null and !eql(u8, opts.id.?, env_id orelse "")) return r.fail("agy requires ANTIGRAVITY_CONVERSATION_ID", .{});
     const id = opts.id orelse env_id orelse if (agy) "" else rec.agent_session_id;
     const path = opts.path orelse env_path orelse "";
-    const source = opts.source orelse if (opts.id != null or opts.path != null) Source.hook else if (env_id != null or env_path != null) Source.environment else Source.assigned;
+    const source = if (agy) Source.environment else opts.source orelse if (opts.id != null or opts.path != null) Source.hook else if (env_id != null or env_path != null) Source.environment else Source.assigned;
     if (path.len != 0 and !std.fs.path.isAbsolute(path)) return r.usage("worker attach requires an absolute transcript path", .{});
     if (rec.native) |*native| {
-        if ((opts.id != null and !eql(u8, id, native.id)) or (path.len != 0 and native.path.len != 0 and !eql(u8, path, native.path)))
+        if (((agy or opts.id != null) and !eql(u8, id, native.id)) or (path.len != 0 and native.path.len != 0 and !eql(u8, path, native.path)))
             return r.fail("worker already attached to another conversation", .{});
         if (native.path.len == 0 and path.len != 0) {
             native.path = path;

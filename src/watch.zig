@@ -100,6 +100,7 @@ pub fn run(i: Instance, interval: f64, checks: usize, watchdog_every: f64) !usiz
         const location = try @import("terminal_host.zig").caller(current);
         var h: Heartbeat = .{ .terminal = location.terminal, .tab_id = location.tab, .pid = std.c.getpid(), .session_id = location.group, .block_id = location.pane, .enabled = true, .checked_at = r.now(), .tasks_fingerprint = previous };
         if (current.deputy.len == 0) @import("operator_replies.zig").hint(current, events_path, &previous_replies) catch |err| try state.appendJSON(&poll_runtime, events_path, .{ .event = "operator-replies-error", .@"error" = poll_runtime.takeDiagnostic(err), .enqueued_at = r.now() });
+        if (current.deputy.len == 0) @import("deputies.zig").checkHeartbeats(current, events_path) catch |err| try state.appendJSON(&poll_runtime, events_path, .{ .enqueued_at = r.now(), .event = "deputy-check-error", .@"error" = poll_runtime.takeDiagnostic(err) });
         const result = tasks.query(current);
         if (result) |t| {
             h.ready = t.ready.len;

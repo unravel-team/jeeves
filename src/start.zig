@@ -67,7 +67,7 @@ const Evidence = struct { terminal: host.Ownership, heartbeat: ?Heartbeat };
 fn matches(i: Instance, program: []const u8, pid: i32, sid: []const u8, block: []const u8, evidence: ?Evidence) !bool {
     const eq = std.mem.eql;
     const base = std.fs.path.basename(program);
-    const configured = i.config.agents.manager.program;
+    const configured = if (i.deputy.len != 0) i.config.agents.deputy.program else i.config.agents.manager.program;
     if (eq(u8, base, std.fs.path.basename(@import("agents.zig").executable(i.config, configured)))) return true;
     if (!eq(u8, configured, "pi") or !(eq(u8, base, "node") or eq(u8, base, "bun")) or pid <= 1) return false;
     const h = (if (evidence) |e| e.heartbeat else try readHeartbeat(i)) orelse return false;
@@ -98,7 +98,7 @@ fn inspectWith(i: Instance, terminal: host.Host, evidence: ?Evidence) !Inspectio
     if (sid.len == 0) return .{};
     const s = try terminal.snapshot(sid);
     var found: ?Receipt = null;
-    const manager_program = i.config.agents.manager.program;
+    const manager_program = if (i.deputy.len != 0) i.config.agents.deputy.program else i.config.agents.manager.program;
     for (s.windows) |w| {
         // Filter by manager tab label before probing pane foreground processes so
         // unrelated worker/deputy/interview tabs never cause N+1 probes or abort inspection.
@@ -128,7 +128,7 @@ fn inspectWith(i: Instance, terminal: host.Host, evidence: ?Evidence) !Inspectio
     return .{ .sid = sid, .manager = found };
 }
 fn validate(i: Instance) !void {
-    const prog = i.config.agents.manager.program;
+    const prog = if (i.deputy.len != 0) i.config.agents.deputy.program else i.config.agents.manager.program;
     if (@import("agents.zig").executable(i.config, prog).len == 0) return i.r.fail("tools.{s} is required", .{prog});
 }
 pub fn status(i: Instance) !Status {

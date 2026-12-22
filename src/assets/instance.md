@@ -707,7 +707,7 @@ An intake filed by a deputy still appends to the main manager's event stream.
 
 The deputy runs the same watch, events and intercom commands.
 It sees only its owned work and assigned report folders, not the main inbox or index edits.
-It cannot run start, deputy, release, restart, stop or watchdog.
+It cannot run start, deputy, release, stop or dispatch the watchdog.
 It reads `projects/jeeves/handoff-alpha.md` at startup.
 It must not create a separate ledger workspace or unset its identity to bypass these rules.
 
@@ -737,20 +737,23 @@ Run `jeeves home commit [--message MSG] [PATHS...]` to commit your handoff and t
 
 Do not use restart against a running Jeeves home during development.
 A live restart requires separate approval. Tests use only fake Rex and test-owned processes.
-Deputies do not restart. They write their handoff and ask the operator to close their tab.
+A registered deputy can restart from its own environment. Keep JEEVES_DEPUTY set.
+Use projects/jeeves/handoff-NAME.md instead of the main handoff. The deputy keeps its initiatives and projects.
+After three checks without a new deputy heartbeat the main watcher sends one deputy-gone event.
+A new heartbeat resets the count.
 
 Before an approved restart, write and commit `projects/jeeves/handoff.md` in the Jeeves home.
 Record in-flight work, waiting items and context not already in Beads or reports.
 The file must be nonempty and identical to its committed version in `jj @-` or Git `HEAD`.
 A new, ignored, changed or missing handoff fails the prerequisite.
-Then run `jeeves restart` from the main manager environment.
+Then run `jeeves restart` from the coordinator's own environment.
 
 The request requires a matching live manager receipt, backend, server, coordination group, tab, pane, PID and Jeeves home cwd.
 If the receipt has no terminal ownership, restart refuses with:
 `manager receipt has no terminal ownership; run 'jeeves start' to refresh the receipt, then retry restart`.
 Run `jeeves start` for the selected home to refresh the live manager's receipt, then retry `jeeves restart`.
 Restart does not refresh or migrate the receipt automatically.
-The foreground executable must match the configured Claude Code executable.
+The foreground executable must match the configured agent for that role.
 The OS executable name must also match. A recorded PID cannot silently change.
 An extra pane blocks restart. Intake and deputy tabs cannot satisfy the manager match.
 

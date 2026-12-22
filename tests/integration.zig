@@ -260,7 +260,7 @@ fn fake(init: std.process.Init, args: []const []const u8, name: []const u8) !voi
         output = try @import("fake_br.zig").run(a, io, root, args);
     } else if (std.mem.eql(u8, name, "rex")) {
         output = try @import("fake_rex.zig").run(a, io, root, args);
-    } else if (std.mem.eql(u8, name, "git") and args.len == 3 and std.mem.eql(u8, args[2], "HEAD:projects/jeeves/handoff.md")) {
+    } else if (std.mem.eql(u8, name, "git") and args.len == 3 and (std.mem.eql(u8, args[2], "HEAD:projects/jeeves/handoff.md") or std.mem.eql(u8, args[2], "HEAD:projects/jeeves/handoff-alpha.md"))) {
         output = Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ root, "committed-handoff" }), a, .limited(65536)) catch "";
     } else if (std.mem.eql(u8, name, "jj")) {
         for (args) |arg| if (std.mem.eql(u8, arg, "@ & empty() ~ merges()")) {
@@ -772,6 +772,10 @@ fn deputyLifecycle(h: *Harness) !void {
     const rows = (try json(h.a, try h.read("output/ledger.json"))).array.items;
     try equal("jeeves-alpha", rows[1].object.get("assignee").?.string);
     try contains(try h.read("state/deputies/alpha/projects.json"), "alpha");
+    _ = try h.run(&.{ "watch", "--checks", "2", "--interval", "0" }, "", 0);
+    try std.testing.expect(std.mem.indexOf(u8, (try h.run(&.{"events"}, "", 0)).stdout, "deputy-gone") == null);
+    _ = try h.run(&.{ "watch", "--checks", "2", "--interval", "0" }, "", 0);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, (try h.run(&.{"events"}, "", 0)).stdout, "deputy-gone"));
     try contains((try h.run(&.{ "release", "alpha" }, "", 1)).stderr, "Close the deputy tab");
     try closeDeputyFixture(h);
     const released = try h.run(&.{ "release", "alpha" }, "", 0);
@@ -1655,6 +1659,29 @@ fn piManagerAndDeputy(h: *Harness) !void {
     const deputy = try launchArgs(h, "Jeeves deputy: alpha");
     try equal(file, argValue(deputy, "--extension") orelse return error.MissingExtension);
     try contains(argValue(deputy, "--append-system-prompt") orelse return error.MissingManagerInstructions, "handoff-alpha.md");
+    {
+        try h.env.put("JEEVES_DEPUTY", "alpha");
+        defer _ = h.env.swapRemove("JEEVES_DEPUTY");
+        const before = try h.read("output/ledger.json");
+        try contains((try h.run(&.{"restart"}, "", 1)).stderr, "handoff-alpha.md");
+        try h.write("home/projects/jeeves/handoff-alpha.md", "alpha\n");
+        try contains((try h.run(&.{"restart"}, "", 1)).stderr, "commit");
+        try h.write("committed-handoff", "alpha\n");
+        const deputy_exe = try h.path("deputy/pi");
+        try Dir.cwd().createDirPath(h.io, std.fs.path.dirname(deputy_exe).?);
+        try Dir.cwd().symLink(h.io, "/bin/sleep", deputy_exe, .{});
+        const deputy_pid = try stopStandin(h, deputy_exe);
+        defer std.posix.kill(deputy_pid, .KILL) catch {};
+        try h.write("rex-mode", "pi");
+        try h.write("rex-foreground-pid", try std.fmt.allocPrint(h.a, "{d}", .{deputy_pid}));
+        const request = try std.process.run(h.a, h.io, .{ .argv = &.{ h.binary, "restart" }, .environ_map = &h.env, .cwd = .{ .path = try h.path("home") } });
+        try contains(request.stdout, "helper_pid");
+        for (0..100) |_| {
+            if (std.mem.indexOf(u8, try h.read("state/deputies/alpha/restart.json"), "replaced") != null) break;
+            try std.Io.sleep(h.io, .fromMilliseconds(100), .awake);
+        } else return error.DeputyRestartFailed;
+        try equal(before, try h.read("output/ledger.json"));
+    }
     try closeDeputyFixture(h);
     _ = try h.run(&.{ "release", "alpha" }, "", 0);
 

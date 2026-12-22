@@ -89,17 +89,67 @@ pub fn appoint(i: Instance, name: []const u8, epics: []const []const u8, project
         try mutate(i, task.id, &.{ "--assignee", deputy.config.identity.actor });
         try moved.append(task.id);
     };
+    const receipt = try launch(deputy, s, epics, prompt);
+    return .{ .deputy = name, .intercom_name = deputy.config.identity.name, .initiatives = epics, .projects = projects, .reassigned = moved.items, .session_id = receipt.session_id, .window_id = receipt.window_id, .block_id = receipt.block_id, .note = receipt.note };
+}
+
+pub fn initiatives(i: Instance) ![]const []const u8 {
+    var map = try tasks.owners(i);
+    var it = map.iterator();
+    var epics = List.init(i.r.a);
+    while (it.next()) |entry| if (eql(u8, entry.value_ptr.*, i.deputy)) {
+        try epics.append(entry.key_ptr.*);
+    };
+    if (epics.items.len == 0) return i.r.fail("deputy has no registered initiatives", .{});
+    reports.sort(epics.items);
+    return epics.items;
+}
+pub fn launch(i: Instance, s: host.Session, epics: []const []const u8, prompt: []const u8) !start.Receipt {
+    const r = i.r;
+    const name = i.deputy;
+    if (name.len == 0 or try hasWindow(i, s, name)) return r.fail("expected an absent deputy tab", .{});
     const session = try i.config.agents.deputy.freshSession(r, "jeeves-deputy-");
-    try state.atomicJSON(r, try deputy.state("manager.json"), start.Receipt{ .agent_session_id = session, .terminal = (try host.selection(i)).terminal, .phase = "launching", .cwd = i.root, .started_at = r.now(), .note = "Ownership transferred; inspect ledger and terminal before retrying any failed launch." });
+    try state.atomicJSON(r, try i.state("manager.json"), start.Receipt{ .agent_session_id = session, .terminal = (try host.selection(i)).terminal, .phase = "launching", .cwd = i.root, .started_at = r.now(), .note = "Ownership transferred; inspect ledger and terminal before retrying any failed launch." });
     const agents = @import("agents.zig");
     const deputy_agent = i.config.agents.deputy;
-    const deputy_trigger = try std.fmt.allocPrint(r.a, "You are deputy '{s}', owning initiatives {s}. Follow Startup; do not triage inbox or appoint/release/restart managers.", .{ name, try std.mem.join(r.a, ", ", epics) });
-    const deputy_argv = try agents.managerArgv(deputy, deputy_agent, deputy.config.identity.name, session, prompt, deputy_trigger);
+    const deputy_trigger = try std.fmt.allocPrint(r.a, "You are deputy '{s}', owning initiatives {s}. Follow Startup; do not triage inbox or appoint or release deputies.", .{ name, try std.mem.join(r.a, ", ", epics) });
+    const deputy_argv = try agents.managerArgv(i, deputy_agent, i.config.identity.name, session, prompt, deputy_trigger);
     const payload = try std.mem.concat(r.a, []const u8, &.{ try process.terminalEnv(r), &.{try std.mem.concat(r.a, u8, &.{ "JEEVES_DEPUTY=", name })}, deputy_argv });
     const created = (try host.mutation(i)).launch(.{ .group = s.session_id, .label = try tab(i, name), .cwd = i.root, .argv = payload }) catch |err| return r.fail("ownership transferred; inspect before retrying: {s}", .{r.diagnostic orelse @import("errors.zig").reason(err)});
     const receipt: start.Receipt = .{ .agent_session_id = session, .terminal = created.location.terminal, .phase = "launched", .session_id = created.location.group, .window_id = created.location.tab, .block_id = created.location.pane, .cwd = i.root, .started_at = r.now(), .note = "Verify deputy and watcher before relying on them." };
-    try state.atomicJSON(r, try deputy.state("manager.json"), receipt);
-    return .{ .deputy = name, .intercom_name = deputy.config.identity.name, .initiatives = epics, .projects = projects, .reassigned = moved.items, .session_id = receipt.session_id, .window_id = receipt.window_id, .block_id = receipt.block_id, .note = receipt.note };
+    try state.atomicJSON(r, try i.state("manager.json"), receipt);
+    return receipt;
+}
+const Pulse = struct { name: []const u8, checked_at: f64 = 0, missed: u8 = 0 };
+pub fn checkHeartbeats(i: Instance, events: []const u8) !void {
+    const r = i.r;
+    const dir = try i.state("deputies");
+    const names = @import("vcs.zig").directories(i, dir) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => return err,
+    };
+    const path = try i.state("deputy-pulses.json");
+    const prior: []const Pulse = if (try r.read(path)) |bytes| try r.json([]Pulse, bytes) else &.{};
+    var pulses: std.array_list.Managed(Pulse) = .init(r.a);
+    for (names) |name| {
+        const guard = r.guardDiagnostic();
+        defer guard.deinit();
+        const d = @import("instance.zig").deputyScope(i, name) catch continue;
+        if ((try r.read(try d.state("projects.json"))) == null) continue;
+        var p = for (prior) |old| {
+            if (eql(u8, name, old.name)) break old;
+        } else Pulse{ .name = name };
+        const h = @import("watch.zig").readHeartbeat(d) catch null;
+        if (h != null and h.?.enabled and h.?.checked_at > p.checked_at) {
+            p.checked_at = h.?.checked_at;
+            p.missed = 0;
+        } else if (p.missed < 3) {
+            p.missed += 1;
+            if (p.missed == 3) try state.appendJSON(r, events, .{ .event = "deputy-gone", .deputy = name, .enqueued_at = r.now(), .last_heartbeat = p.checked_at });
+        }
+        try pulses.append(p);
+    }
+    try state.atomicJSON(r, path, pulses.items);
 }
 pub const Release = struct { deputy: []const u8, initiatives: []const []const u8, reassigned: []const []const u8 };
 pub fn release(i: Instance, name: []const u8) !Release {

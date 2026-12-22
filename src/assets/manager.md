@@ -224,8 +224,11 @@ separate locks, heartbeat, event cursor and intercom identity. Do not unset it.
 Claim only your initiatives with actor {{.Actor}}. Name {{.Name}} as coordinator
 in worker briefs. Only the main manager triages inbox or appoints/releases deputies.
 Do not send update notes to the main manager.
-Do not restart or create a separate ledger workspace. Finish with `handoff write`
-and `home commit`. Report in-flight work and ask the operator to close your tab.
+Use `handoff write` and `home commit` for your own handoff.
+For an approved restart, run
+`{{.Command}} restart --home {{.Home}}` with JEEVES_DEPUTY still set.
+When finished, report in-flight work and ask the operator to close your tab.
+Do not create a separate ledger workspace.
 {{else}}If {{.Operator}} asks or agrees, appoint a deputy:
 `{{.Command}} deputy <name> <epic-id>... [--projects <folder>]... --home {{.Home}}`.
 Folders must belong exclusively to that deputy. Shared folders stay with you.
@@ -274,7 +277,10 @@ Only the task's owning coordinator gets the alert. Check its evidence before act
 - `over-engineering`: within the approved scope, decide whether to send the worker a concise simplification before more commits pile up.
 - `under-specified-major-call`: before the worker builds on the assumption, settle the choice within initiative scope and record it in `projects/<project>/decisions.md`. Otherwise park only that task with `jeeves:needs-you` and ask the operator. Keep unrelated work moving.
 
-No supervised active work means no watchdog model call. Watchdog errors do not
+The watcher checks for a dead owner, an hour without progress or a changed revision.
+No suspects means no watchdog model call. After handling an alert, rate it with
+`{{.Command}} watchdog ack TASK REVISION CATEGORY --useful` or `--noise`.
+Use `{{.Command}} watchdog stats` to see the useful share by category. Watchdog errors do not
 stop ordinary task checks. The watchdog cannot approve new work or permissions.
 
 ## Maintenance inventories

@@ -10,11 +10,13 @@ const eql = std.mem.eql;
 extern "c" fn setsid() c_int;
 fn committedHandoff(i: Instance) !void {
     const r = i.r;
-    const path = try @import("reports.zig").reportPath(i, &.{ "jeeves", "handoff.md" });
-    const bytes = (try r.read(path)) orelse return r.fail("write and commit nonempty projects/jeeves/handoff.md before restarting", .{});
-    if (std.mem.trim(u8, bytes, " \t\r\n").len == 0) return r.fail("write and commit nonempty projects/jeeves/handoff.md before restarting", .{});
-    const parent = (if (try @import("vcs.zig").useJJ(i, i.root)) i.command(i.config.tools.jj, &.{ "--ignore-working-copy", "file", "show", "-r", "@-", "projects/jeeves/handoff.md" }) else i.command(i.config.tools.git, &.{ "show", "HEAD:projects/jeeves/handoff.md" })) catch return r.fail("commit projects/jeeves/handoff.md before restarting", .{});
-    if (!eql(u8, bytes, parent)) return r.fail("commit projects/jeeves/handoff.md before restarting", .{});
+    const file = if (i.deputy.len == 0) "handoff.md" else try std.fmt.allocPrint(r.a, "handoff-{s}.md", .{i.deputy});
+    const relative = try std.mem.concat(r.a, u8, &.{ "projects/jeeves/", file });
+    const path = try @import("reports.zig").reportPath(i, &.{ "jeeves", file });
+    const bytes = (try r.read(path)) orelse "";
+    if (std.mem.trim(u8, bytes, " \t\r\n").len == 0) return r.fail("write and commit nonempty {s} before restarting", .{relative});
+    const parent = (if (try @import("vcs.zig").useJJ(i, i.root)) i.command(i.config.tools.jj, &.{ "--ignore-working-copy", "file", "show", "-r", "@-", relative }) else i.command(i.config.tools.git, &.{ "show", try std.mem.concat(r.a, u8, &.{ "HEAD:", relative }) })) catch return r.fail("commit {s} before restarting", .{relative});
+    if (!eql(u8, bytes, parent)) return r.fail("commit {s} before restarting", .{relative});
 }
 pub const Target = struct { receipt: start.Receipt, birth: []const u8 };
 pub fn target(i: Instance, candidate: start.Receipt, expected: i32, stamp: []const u8) !Target {
@@ -50,7 +52,6 @@ pub const Result = union(enum) {
 };
 pub fn run(i: Instance, finish_pid: i32, stamp: []const u8) !Result {
     const r = i.r;
-    try deputies.mainOnly(i);
     if (finish_pid != 0) {
         if (setsid() < 0) return error.DetachFailed;
     }
@@ -112,6 +113,10 @@ pub fn removeReceipt(i: Instance) !void {
 }
 fn restart(i: Instance, finish_pid: i32, stamp: []const u8) !Result {
     const r = i.r;
+    if (i.deputy.len != 0 and (try r.read(try i.state("projects.json"))) == null) return r.fail("Only the main manager or a registered deputy can restart", .{});
+    const ownership = if (i.deputy.len != 0) try state.lock(r, try r.path(&.{ i.base_state, "ownership.lock" }), true) else null;
+    defer if (ownership) |lock| lock.close(r.io);
+    const epics = if (i.deputy.len != 0) try deputies.initiatives(i) else null;
     const held = try state.lock(r, try i.state("startup.lock"), true);
     defer held.close(r.io);
     try committedHandoff(i);
@@ -124,6 +129,7 @@ fn restart(i: Instance, finish_pid: i32, stamp: []const u8) !Result {
         const log = std.Io.Dir.cwd().openFile(r.io, log_path, .{ .mode = .write_only }) catch |err| return r.failPath("open", log_path, err);
         defer log.close(r.io);
         var env = try @import("process.zig").cleanEnv(r);
+        if (epics != null) try env.put("JEEVES_DEPUTY", i.deputy);
         try state.atomicJSON(r, try i.state("restart.json"), .{ .phase = "requested", .manager_pid = receipt.pid, .started_at = r.now() });
         const child = try std.process.spawn(r.io, .{
             .argv = &.{ try std.process.executablePathAlloc(r.io, r.a), "--home", i.root, "restart", "--finish-pid", try std.fmt.allocPrint(r.a, "{d}", .{receipt.pid}), "--finish-start", t.birth },
@@ -137,9 +143,10 @@ fn restart(i: Instance, finish_pid: i32, stamp: []const u8) !Result {
         // this invocation and reports its own result in restart.json and restart.log.
         return .{ .requested = .{ .helper_pid = child.id.?, .log = log_path } };
     }
+    const prompt = if (epics != null) try start.managerPrompt(i) else "";
     if (try retire(i, receipt, t.birth, "no replacement launched")) try (try host.mutation(i)).closeTab(receipt.session_id, receipt.window_id, receipt.block_id, i.config.rex.manager_tab);
     try removeReceipt(i);
-    const result = try start.startLocked(i, false);
+    const result = if (epics) |ids| try deputies.launch(i, try deputies.coordinationSession(i), ids, prompt) else try start.startLocked(i, false);
     if (!eql(u8, result.phase, "launched")) return r.fail("old manager still visible in the terminal; inspect before retrying", .{});
     try state.atomicJSON(r, try i.state("restart.json"), .{ .phase = "replaced", .old_manager_pid = receipt.pid, .finished_at = r.now(), .close_error = null });
     return .{ .replaced = result };

@@ -437,7 +437,7 @@ fn initHome(h: *Harness) !void {
     const r = try h.run(&.{ "init", "--source-root", try h.path("repositories"), target }, "", 0);
     for ([_][]const u8{ "AGENTS.md", "prompts/manager.md", "config/jeeves.json", "projects/INDEX.md", "jeeves skill setup" }) |next| try contains(r.stdout, next);
     try contains(r.stdout, try std.fmt.allocPrint(h.a, "jeeves doctor --home {s}", .{target}));
-    try equal("Warning: tool not found: claude\n", r.stderr);
+    try equal("Warning: install Rex on the execution host\nWarning: tool not found: claude\n", r.stderr);
     const config_ = try json(h.a, try h.read("output/new-home/config/jeeves.json"));
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(target, &digest, .{});

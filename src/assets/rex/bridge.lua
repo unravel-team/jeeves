@@ -112,10 +112,15 @@ return function(rex,home,exe)
       local r=rex.exec({'rex','open','--autostart=false',path},{timeout=30})
       assert(r and not r.timed_out,'rex open timed out')
       done=r.ok and r.code==0
-      local err=(r.stderr or ''):lower()
-      assert(done or err:find('no connected client',1,true) or err:find('no client connected',1,true)
-        or err:find('no clients connected',1,true) or err:find('no app connected',1,true)
-        or err:find('no apps connected',1,true),'rex open failed')
+      if not done then
+        -- Match the diagnostic, not a filename or a second line of usage text.
+        local message=(r.stderr or ''):match('^%s*([^\r\n]+)') or ''
+        local reason=message:lower():match('^[^/]*'):gsub('_',' '):gsub('no connected ','no ')
+        if not (reason:find('%f[%a]no clients?%f[%A]') or reason:find('%f[%a]no apps?%f[%A]')
+            or reason:find('%f[%a]not connected%f[%A]')) then
+          error('rex open failed'..(message~='' and ': '..message or ''),0)
+        end
+      end
     end
     if not done then
       local system=rex.exec({'uname','-s'},{timeout=3})

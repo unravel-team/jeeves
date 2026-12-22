@@ -25,6 +25,7 @@ local definition,writes = nil,{}
 local failure,commands,timer = nil,{},nil
 local extra,new_windows,split,opened = nil,0,nil,nil
 local glow,external,open_error=true,{},nil
+local has_rex,platform=true,'Darwin'
 local function snapshot()
   return {session_id='s',active_window_id='window:w',windows={{window_id='window:w',label='Cockpit',layers={{blocks=blocks}}},extra}}
 end
@@ -89,10 +90,10 @@ rex = {
     assert(method=='session.focus_block'); focus=args.block_id; return true
   end,
   exec=function(argv,options)
-    if argv[1]=='uname' then return {ok=true,code=0,stdout='Darwin\n'} end
+    if argv[1]=='uname' then return {ok=true,code=0,stdout=platform..'\n'} end
     if argv[1]=='/bin/sh' then
       assert(argv[2]=='-c' and (argv[3]=='command -v glow' or argv[3]=='command -v rex') and not argv[4])
-      local present=glow or argv[3]=='command -v rex'
+      local present=(argv[3]=='command -v glow' and glow) or (argv[3]=='command -v rex' and has_rex)
       return {ok=present,code=present and 0 or 1}
     end
     if argv[1]=='rex' or argv[1]=='open' or argv[1]=='xdg-open' then
@@ -219,15 +220,25 @@ for _,ext in ipairs({'html','HTM','png','svg','pdf','jpg','webp'}) do
   local path=file(name,rev)
   keys('o')
   local argv=external[#external]
-  assert(argv[1]=='rex' and argv[2]=='open' and argv[#argv]==path)
+  assert(argv[1]=='rex' and argv[2]=='open' and argv[3]=='--autostart=false' and argv[4]==path and #argv==4)
   assert(draw():find('Opened '..name,1,true) and not split and new_windows==prior)
 end
-open_error='no connected client'
+for _,why in ipairs({'no connected client','NO_CLIENT','No clients connected','No App','client NOT CONNECTED'}) do
+  open_error=why
+  local count_before=#external
+  keys('o')
+  assert(#external==count_before+2 and external[#external][1]=='open',why)
+end
+has_rex,platform=false,'Linux'
 keys('o')
-assert(external[#external][1]=='open' or external[#external][1]=='xdg-open')
-open_error='permission denied'
-keys('o')
-assert(external[#external][1]=='rex' and draw():find('failed'))
+assert(external[#external][1]=='xdg-open')
+has_rex=true
+for _,why in ipairs({'permission denied','no application for this file','invalid path: /private/no client.html'}) do
+  open_error=why
+  keys('R','o')
+  assert(external[#external][1]=='rex' and draw():find('rex open failed'),why)
+  if why=='permission denied' then assert(draw():find(why)) end
+end
 open_error=nil
 local plain=file('notes.txt',rev)
 keys('o')

@@ -1395,6 +1395,34 @@ class CLI(unittest.TestCase):
         self.assertFalse((self.state / "manager.json").exists())
         self.assertFalse((self.state / "terminal-pending.json").exists())
 
+    def test_mixed_manager_probe_targets(self):
+        self.runtime_fixture()
+        self.run_cli("start")
+        wire = json.loads(self.rex_state.read_text())
+        layer = wire["sessions"]["session:1"]["windows"][0]["layers"][0]
+        shell = layer["blocks"][0]
+        viewer = dict(block_id="v", creator_name="com.superlogical.viewer",
+                      flavor="com.superlogical.viewer.file", ui=["terminal"])
+        for blocks, code in [
+            ([shell, viewer], 0),
+            ([dict(viewer, creator_name="com.superlogical.fs", flavor="com.superlogical.fs.browser")], 0),
+            ([dict(shell, host="remote")], 1),
+            ([dict(shell, host_id="other")], 1),
+            ([dict(shell, availability={"state": "retry"})], 1),
+            ([dict(shell, creator_name="")], 1),
+        ]:
+            layer["blocks"], wire["calls"] = blocks, []
+            self.rex_state.write_text(json.dumps(wire))
+            result = json.loads(self.run_cli("status", "--json", code=code))
+            probes = [c for c in json.loads(self.rex_state.read_text())["calls"] if c[0] == "block"]
+            if len(blocks) == 2:
+                self.assertEqual("block:1", result["manager"]["block_id"])
+                self.assertEqual([["block", "call", "-s", "session:1", "-b", "block:1",
+                                   "com.superlogical.terminal.process"]], probes)
+            else:
+                self.assertFalse(probes)
+                self.assertIsNone(result.get("manager"))
+
     def test_terminal_session_ambiguity_quotes_the_label(self):
         self.runtime_fixture()
         transport = json.loads(self.rex_state.read_text())

@@ -85,15 +85,12 @@ pub fn dispatch(i: Instance) !Run {
     const prior: Run = if (try r.read(path)) |bytes| try r.json(Run, bytes) else .{};
     var close_id: ?[]const u8 = null;
     for (s.windows) |w| if (std.mem.eql(u8, w.label, tab)) {
-        var count: usize = 0;
-        var matching = false;
-        for (w.layers) |layer| for (layer.blocks) |block| {
-            count += 1;
-            matching = std.mem.eql(u8, block.block_id, prior.block_id orelse "");
-        };
-        if (prior.terminal == null or !prior.terminal.?.same((try host.selection(i)).terminal) or close_id != null or !std.mem.eql(u8, w.window_id, prior.window_id orelse "") or !std.mem.eql(u8, s.session_id, prior.session_id orelse "") or count != 1 or !matching) return r.fail("unowned or altered watchdog tab; inspect before replacing", .{});
+        const terminal = try host.read(i);
+        if (prior.terminal == null or !prior.terminal.?.same(terminal.owned) or close_id != null or !std.mem.eql(u8, w.window_id, prior.window_id orelse "") or !std.mem.eql(u8, s.session_id, prior.session_id orelse "")) return r.fail("unowned or altered watchdog tab; inspect before replacing", .{});
+        _ = terminal.requireSolePane(s, w.window_id, prior.block_id orelse "", tab) catch return r.fail("unowned or altered watchdog tab; inspect before replacing", .{});
         close_id = w.window_id;
     };
+    if (close_id == null and prior.block_id != null and !try (try host.read(i)).gone(prior.block_id.?)) return r.fail("watchdog moved; inspect before replacing", .{});
     var random: [6]u8 = undefined;
     try r.io.randomSecure(&random);
     const id = try std.fmt.allocPrint(r.a, "{x}", .{&random});
@@ -104,7 +101,7 @@ pub fn dispatch(i: Instance) !Run {
     try values.put("Br", try template.shellQuote(r, i.config.tools.br));
     try values.put("TerminalGuide", host.guide(i));
     const prompt = try std.fmt.allocPrint(r.a, "{s}\n## This run\n\n```json\n{s}\n```\n", .{ try template.render(r, @embedFile("assets/watchdog.md"), values), try std.json.Stringify.valueAlloc(r.a, run, .{ .whitespace = .indent_2, .emit_null_optional_fields = false }) });
-    if (close_id) |id_| try (try host.mutation(i)).closeTab(s.session_id, id_, prior.block_id orelse "");
+    if (close_id) |id_| try (try host.mutation(i)).closeTab(s.session_id, id_, prior.block_id orelse "", tab);
     // The previous pane is gone. Only this locked dispatcher creates watchdog rules.
     try std.Io.Dir.cwd().deleteTree(r.io, try r.path(&.{ i.base_state, "watchdog/agy" }));
     // Retain launch identity across hourly replacement so its automated output

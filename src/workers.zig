@@ -139,19 +139,31 @@ pub fn hasLaunch(i: Instance, expected: LaunchIdentity) !bool {
     return false;
 }
 
-fn windowForPane(session: host.Session, block_id: []const u8) ?[]const u8 {
-    for (session.windows) |w| {
-        for (w.layers) |layer| for (layer.blocks) |b| {
-            if (eql(u8, b.block_id, block_id)) return w.window_id;
-        };
+const Presence = enum { present, absent, uncertain };
+const Observation = struct {
+    terminal: host.Host,
+    groups: []host.Session,
+    cache: std.StringHashMap(?host.Session),
+    fn init(t: host.Host) !Observation {
+        return .{ .terminal = t, .groups = try t.groups(), .cache = .init(t.i.r.a) };
     }
-    return null;
-}
-
-fn panePresent(session: host.Session, window_id: []const u8, block_id: []const u8) bool {
-    return eql(u8, windowForPane(session, block_id) orelse return false, window_id);
-}
-
+    fn membership(o: *Observation, rec: Receipt) !Presence {
+        const t = o.terminal;
+        if (!rec.terminal.same(t.owned) or rec.session_id.len == 0 or rec.block_id.len == 0 or rec.window_id.len == 0) return .uncertain;
+        for (o.groups) |group| if (eql(u8, group.session_id, rec.session_id)) {
+            const slot = try o.cache.getOrPut(rec.session_id);
+            if (!slot.found_existing) {
+                slot.value_ptr.* = null;
+                slot.value_ptr.* = try t.snapshot(rec.session_id);
+            }
+            const s = slot.value_ptr.* orelse return .uncertain;
+            for (s.windows) |w| for (w.layers) |l| for (l.blocks) |b| {
+                if (eql(u8, b.block_id, rec.block_id)) return if (eql(u8, w.window_id, rec.window_id) and b.classify(t) == .terminal) .present else .uncertain;
+            };
+        };
+        return if (try t.gone(rec.block_id)) .absent else .uncertain;
+    }
+};
 fn projectLabel(cwd: []const u8) []const u8 {
     const base = std.fs.path.basename(cwd);
     const parent = std.fs.path.basename(std.fs.path.dirname(cwd) orelse return base);
@@ -259,7 +271,8 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     const rex = eql(u8, terminal.owned.backend, "rex");
     const label = if (rex) opts.session orelse projectLabel(cwd) else i.config.rex.session_label;
     try validateLabel(r, "--session", label);
-    const sessions = try terminal.groups();
+    var observation = try Observation.init(terminal);
+    const sessions = observation.groups;
     var sid: []const u8 = "";
     for (sessions) |s| if (eql(u8, s.label, label)) {
         if (sid.len != 0) return r.fail("multiple sessions named '{s}'; choose a unique --session label", .{label});
@@ -272,10 +285,7 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         const same_project = reviewer and rec.role == .reviewer and eql(u8, cwd, rec.cwd);
         if (!same_project and !eql(u8, rec.name, opts.name) and (read_only or rec.read_only or !eql(u8, rec.cwd, cwd))) continue;
         if (!rec.terminal.same(terminal.owned)) return r.fail("worker {s} belongs to another terminal; inspect its receipt", .{rec.name});
-        const live = for (sessions) |s| {
-            if (rec.block_id.len > 0 and eql(u8, rec.session_id, s.session_id))
-                break panePresent(try terminal.snapshot(rec.session_id), rec.window_id, rec.block_id);
-        } else false;
+        const live = try observation.membership(rec) != .absent;
         const launching = eql(u8, rec.phase, "launching");
         if (eql(u8, rec.name, opts.name) and (live or launching)) {
             return r.fail("worker {s} already has an active or unconfirmed launch (pane {s}); inspect or stop it first", .{ rec.name, rec.block_id });
@@ -346,29 +356,25 @@ pub fn list(i: Instance) ![]Listed {
     const r = i.r;
     const records = try loadAll(i);
     if (records.len == 0) return &.{};
-    var snapshots = std.StringHashMap(host.Session).init(r.a);
-    const terminal: ?host.Host = blk: {
+    var observation: ?Observation = blk: {
         const guard = r.guardDiagnostic();
         defer guard.deinit();
-        break :blk host.read(i) catch null;
+        break :blk Observation.init(host.read(i) catch break :blk null) catch null;
     };
     var out: std.array_list.Managed(Listed) = .init(r.a);
     for (records) |rec| {
         var live: []const u8 = "unknown";
         if (eql(u8, rec.phase, "launching") or rec.block_id.len == 0) {
             live = "unconfirmed";
-        } else if (terminal) |term| if (rec.terminal.same(term.owned)) {
-            const snap: ?host.Session = if (snapshots.get(rec.session_id)) |cached| cached else blk: {
-                const guard = r.guardDiagnostic();
-                defer guard.deinit();
-                const s = term.snapshot(rec.session_id) catch break :blk null;
-                try snapshots.put(rec.session_id, s);
-                break :blk s;
+        } else if (observation) |*o| {
+            const guard = r.guardDiagnostic();
+            defer guard.deinit();
+            live = switch (o.membership(rec) catch .uncertain) {
+                .present => "running",
+                .absent => "pane-gone",
+                .uncertain => "unknown",
             };
-            if (snap) |s| {
-                live = if (panePresent(s, rec.window_id, rec.block_id)) "running" else "pane-gone";
-            }
-        };
+        }
         try out.append(.{
             .title = rec.title,
             .name = rec.name,
@@ -428,51 +434,41 @@ pub fn stop(i: Instance, name: []const u8, keep_tab: bool) !StopResult {
     if (rec.block_id.len > 0 and eql(u8, host.callerPane(i), rec.block_id)) {
         return r.fail("worker stop cannot run inside the worker's own pane", .{});
     }
-    var pane_found = false;
-    var extra_panes = false;
     const terminal = try host.read(i);
     if (!rec.terminal.same(terminal.owned)) return r.fail("worker belongs to another terminal; refusing to stop it", .{});
-    if (rec.session_id.len > 0 and rec.block_id.len > 0) {
-        const snap: ?host.Session = blk: {
-            const guard = r.guardDiagnostic();
-            defer guard.deinit();
-            break :blk terminal.snapshot(rec.session_id) catch null;
-        };
-        if (snap) |s| {
-            for (s.windows) |w| if (eql(u8, w.window_id, rec.window_id)) {
-                var count: usize = 0;
-                for (w.layers) |layer| for (layer.blocks) |b| {
-                    count += 1;
-                    if (eql(u8, b.block_id, rec.block_id)) pane_found = true;
-                };
-                if (pane_found and count != 1) extra_panes = true;
+    var observation = try Observation.init(terminal);
+    switch (try observation.membership(rec)) {
+        .uncertain => return r.fail("worker location uncertain; kept its receipt", .{}),
+        .present => {},
+        .absent => {
+            try clearReceipt(i, rec, name, path);
+            return .{
+                .name = name,
+                .phase = "cleared",
+                .session_id = rec.session_id,
+                .window_id = rec.window_id,
+                .block_id = rec.block_id,
+                .note = "Worker pane is already gone; removed its stale receipt.",
             };
-        }
+        },
     }
-    if (!pane_found) {
-        try clearReceipt(i, rec, name, path);
-        return .{
-            .name = name,
-            .phase = "cleared",
-            .session_id = rec.session_id,
-            .window_id = rec.window_id,
-            .block_id = rec.block_id,
-            .note = "Worker pane is already gone; removed its stale receipt.",
-        };
-    }
-    if (extra_panes) return r.fail("worker tab contains other panes; refusing to stop unrelated work", .{});
     var terminated_pid: i32 = 0;
-    const fg: ?host.Snapshot = blk: {
-        const guard = r.guardDiagnostic();
-        defer guard.deinit();
-        break :blk terminal.foreground(rec.session_id, rec.block_id) catch null;
-    };
-    if (fg) |observed| {
+    const pane = try terminal.guard(rec.session_id, rec.window_id, rec.block_id, rec.title);
+    const observed = try terminal.foreground(rec.session_id, pane);
+    {
         const p = observed.foreground;
         const prog = if (p.argv0.len > 0) p.argv0 else p.name;
-        if (p.pid > 1 and @import("detection.zig").shellProgram(prog) == null and start.managerAlive(i, p.pid)) {
+        if (p.pid <= 1 or prog.len == 0 or (terminal.socket != null and !eql(u8, observed.location.tab, rec.window_id))) return r.fail("cannot confirm worker foreground; kept its receipt", .{});
+        if (@import("detection.zig").shellProgram(std.fs.path.basename(prog)) == null) {
+            if (!eql(u8, p.cwd, rec.cwd) or !eql(u8, std.fs.path.basename(prog), rec.agent.program) or !start.managerAlive(i, p.pid)) return r.fail("worker foreground changed; refusing signal", .{});
+            const pid = try std.fmt.allocPrint(r.a, "{d}", .{p.pid});
+            const ps = &[_][]const u8{ "-p", pid, "-o", "lstart=" };
+            const birth = try i.command("/bin/ps", ps);
+            const comm = std.mem.trim(u8, try i.command("/bin/ps", &.{ "-p", pid, "-o", "comm=" }), " \r\n\t");
+            const again = (try terminal.foreground(rec.session_id, try terminal.guard(rec.session_id, rec.window_id, rec.block_id, rec.title))).foreground;
+            if (!eql(u8, std.fs.path.basename(comm), rec.agent.program) or again.pid != p.pid or !eql(u8, again.cwd, p.cwd) or birth.len == 0 or !eql(u8, birth, try i.command("/bin/ps", ps))) return r.fail("worker PID changed; refusing signal", .{});
             terminated_pid = p.pid;
-            std.posix.kill(p.pid, .TERM) catch {};
+            try std.posix.kill(p.pid, .TERM);
             const deadline = r.now() + (i.config.restart.timeout_seconds orelse 30);
             while (start.managerAlive(i, p.pid)) {
                 if (r.now() >= deadline) return r.fail("worker process {d} did not exit before timeout; inspect the tab", .{p.pid});
@@ -480,15 +476,10 @@ pub fn stop(i: Instance, name: []const u8, keep_tab: bool) !StopResult {
             }
         }
     }
-    var closed = false;
-    var note: []const u8 = if (terminated_pid > 0) "Terminated the worker and removed its receipt." else "Worker process was already exited; removed its receipt.";
-    if (!keep_tab) {
-        (try host.mutation(i)).closeTab(rec.session_id, rec.window_id, rec.block_id) catch |err| {
-            note = try std.fmt.allocPrint(r.a, "{s} Could not close the tab: {s}", .{ note, r.takeDiagnostic(err) });
-            closed = false;
-        };
-        if (std.mem.indexOf(u8, note, "Could not close") == null) closed = true;
-    }
+    _ = try terminal.guard(rec.session_id, rec.window_id, rec.block_id, rec.title);
+    const closed = !keep_tab;
+    const note: []const u8 = if (terminated_pid > 0) "Terminated the worker and removed its receipt." else "Worker process was already exited; removed its receipt.";
+    if (closed) try (try host.mutation(i)).closeTab(rec.session_id, rec.window_id, rec.block_id, rec.title);
     try clearReceipt(i, rec, name, path);
     return .{
         .name = name,

@@ -19,7 +19,7 @@ pub const Result = struct {
 fn closeTab(i: Instance, receipt: start.Receipt) !bool {
     if (receipt.pid == 0) {
         const terminal = try host.read(i);
-        const observed = try terminal.foreground(receipt.session_id, receipt.block_id);
+        const observed = try terminal.foreground(receipt.session_id, try terminal.guard(receipt.session_id, receipt.window_id, receipt.block_id, i.config.rex.manager_tab));
         const p = observed.foreground;
         const herdr = std.mem.eql(u8, terminal.owned.backend, "herdr");
         if (herdr and !std.mem.eql(u8, observed.location.tab, receipt.window_id)) return i.r.fail("manager pane changed tabs; inspect the terminal", .{});
@@ -31,7 +31,7 @@ fn closeTab(i: Instance, receipt: start.Receipt) !bool {
             if (!is_shell or p.pid <= 1 or !(observed.is_pane_shell orelse true)) return false;
         }
     }
-    try (try host.mutation(i)).closeTab(receipt.session_id, receipt.window_id, receipt.block_id);
+    try (try host.mutation(i)).closeTab(receipt.session_id, receipt.window_id, receipt.block_id, i.config.rex.manager_tab);
     return true;
 }
 /// Stops the live main manager, or clears what a dead one left behind.
@@ -63,10 +63,11 @@ pub fn run(i: Instance) !Result {
     if (tab) {
         result.tab_closed = closeTab(i, receipt) catch |err| {
             const detail = r.takeDiagnostic(err);
-            result.note = try std.fmt.allocPrint(r.a, "{s} Could not close the tab: {s}", .{ note, detail });
+            result.note = try std.fmt.allocPrint(r.a, "Kept the receipt. Could not close the tab: {s}", .{detail});
             return result;
         };
         if (!result.tab_closed) result.note = "No live manager; removed the stale startup receipt. Left the tab open because its foreground work is not a confirmed shell.";
     }
+    try restart.removeReceipt(i);
     return result;
 }

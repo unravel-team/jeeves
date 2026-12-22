@@ -25,19 +25,12 @@ pub fn target(i: Instance, candidate: start.Receipt, expected: i32, stamp: []con
     if (receipt.terminal.backend.len == 0) return r.fail("manager receipt has no terminal ownership; run 'jeeves start' to refresh the receipt, then retry restart", .{});
     if (!receipt.terminal.same(selected)) return r.fail("manager receipt is outside pinned terminal ownership", .{});
     if (!eql(u8, s.session_id, receipt.session_id) or receipt.block_id.len == 0 or receipt.window_id.len == 0) return r.fail("recorded manager is not live; inspect before restarting", .{});
-    const foreground = try (try host.read(i)).foreground(s.session_id, receipt.block_id);
+    const terminal = try host.read(i);
+    const pane = try terminal.requireSolePane(s, receipt.window_id, receipt.block_id, i.config.rex.manager_tab);
+    const foreground = try terminal.foreground(s.session_id, pane);
     if (eql(u8, selected.backend, "herdr") and !eql(u8, foreground.location.tab, receipt.window_id)) return r.fail("manager pane changed tabs; refusing signal", .{});
     const p = foreground.foreground;
-    var count: usize = 0;
-    var matched = false;
-    for (s.windows) |w| if (eql(u8, w.window_id, receipt.window_id)) {
-        for (w.layers) |layer| for (layer.blocks) |b| {
-            count += 1;
-            if (eql(u8, b.block_id, receipt.block_id) and eql(u8, w.label, i.config.rex.manager_tab)) matched = true;
-        };
-    };
-    if (!matched or p.pid <= 1 or !start.managerAlive(i, p.pid) or !eql(u8, p.cwd, i.root) or !try start.managerProgramMatches(i, p.argv0, p.pid, receipt.session_id, receipt.window_id, receipt.block_id) or (expected != 0 and expected != p.pid) or (receipt.pid != 0 and receipt.pid != p.pid)) return r.fail("recorded manager is not live or matching; inspect before restarting", .{});
-    if (count != 1) return r.fail("manager tab contains other panes; refusing unrelated work", .{});
+    if (p.pid <= 1 or !start.managerAlive(i, p.pid) or !eql(u8, p.cwd, i.root) or !try start.managerProgramMatches(i, p.argv0, p.pid, receipt.session_id, receipt.window_id, receipt.block_id) or (expected != 0 and expected != p.pid) or (receipt.pid != 0 and receipt.pid != p.pid)) return r.fail("recorded manager is not live or matching; inspect before restarting", .{});
     const pid = try std.fmt.allocPrint(r.a, "{d}", .{p.pid});
     const comm = try i.command("/bin/ps", &.{ "-p", pid, "-o", "comm=" });
     if (!try start.managerProgramMatches(i, std.mem.trim(u8, comm, " \t\r\n"), p.pid, receipt.session_id, receipt.window_id, receipt.block_id)) return r.fail("OS process does not match configured manager; refusing signal", .{});
@@ -78,6 +71,7 @@ pub fn retire(i: Instance, receipt: start.Receipt, comptime outcome: []const u8)
     const r = i.r;
     const deadline = r.now() + (i.config.restart.timeout_seconds orelse 60);
     if (receipt.pid > 1) {
+        _ = try (try host.read(i)).guard(receipt.session_id, receipt.window_id, receipt.block_id, i.config.rex.manager_tab);
         try std.posix.kill(receipt.pid, .TERM);
         while (start.managerAlive(i, receipt.pid)) try pause(i, deadline, "old manager did not exit; " ++ outcome);
     }
@@ -101,21 +95,20 @@ pub fn retire(i: Instance, receipt: start.Receipt, comptime outcome: []const u8)
     for (try terminal.groups()) |group| if (eql(u8, group.session_id, receipt.session_id)) {
         const s = try terminal.snapshot(group.session_id);
         for (s.windows) |w| if (eql(u8, w.window_id, receipt.window_id)) {
-            var count: usize = 0;
-            for (w.layers) |layer| for (layer.blocks) |b| {
-                count += 1;
-                if (!eql(u8, b.block_id, receipt.block_id)) return r.fail("manager panes changed; inspect the terminal; " ++ outcome, .{});
-            };
-            if (count != 1 or !eql(u8, w.label, i.config.rex.manager_tab)) return r.fail("manager tab changed; inspect the terminal; " ++ outcome, .{});
+            _ = try terminal.requireSolePane(s, receipt.window_id, receipt.block_id, i.config.rex.manager_tab);
             tab = true;
         };
     };
+    if (!tab and receipt.block_id.len != 0 and !try terminal.gone(receipt.block_id)) return r.fail("manager pane moved; inspect before retrying", .{});
+    return tab;
+}
+pub fn removeReceipt(i: Instance) !void {
+    const r = i.r;
     const manager_path = try i.state("manager.json");
     std.Io.Dir.cwd().deleteFile(r.io, manager_path) catch |err| switch (err) {
         error.FileNotFound => {},
         else => return r.failPath("remove", manager_path, err),
     };
-    return tab;
 }
 fn restart(i: Instance, finish_pid: i32, stamp: []const u8) !Result {
     const r = i.r;
@@ -144,13 +137,10 @@ fn restart(i: Instance, finish_pid: i32, stamp: []const u8) !Result {
         // this invocation and reports its own result in restart.json and restart.log.
         return .{ .requested = .{ .helper_pid = child.id.?, .log = log_path } };
     }
-    _ = try retire(i, receipt, "no replacement launched");
+    if (try retire(i, receipt, "no replacement launched")) try (try host.mutation(i)).closeTab(receipt.session_id, receipt.window_id, receipt.block_id, i.config.rex.manager_tab);
+    try removeReceipt(i);
     const result = try start.startLocked(i, false);
     if (!eql(u8, result.phase, "launched")) return r.fail("old manager still visible in the terminal; inspect before retrying", .{});
-    var close_error: ?[]const u8 = null;
-    (try host.mutation(i)).closeTab(receipt.session_id, receipt.window_id, receipt.block_id) catch |err| {
-        close_error = r.takeDiagnostic(err);
-    };
-    try state.atomicJSON(r, try i.state("restart.json"), .{ .phase = "replaced", .old_manager_pid = receipt.pid, .finished_at = r.now(), .close_error = close_error });
+    try state.atomicJSON(r, try i.state("restart.json"), .{ .phase = "replaced", .old_manager_pid = receipt.pid, .finished_at = r.now(), .close_error = null });
     return .{ .replaced = result };
 }

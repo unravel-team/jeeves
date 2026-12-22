@@ -219,7 +219,7 @@ const Harness = struct {
             const argv = call.object.getPtr("args").?.array.items;
             // Read-only probe counts are implementation details, not effects.
             // Keep their raw logs, but compare every mutating protocol request.
-            const mutating = if (std.mem.eql(u8, tool, "rex")) argv.len > 1 and (std.mem.eql(u8, argv[1].string, "new") or (std.mem.eql(u8, argv[1].string, "window") and argv.len > 2 and (std.mem.eql(u8, argv[2].string, "new") or std.mem.eql(u8, argv[2].string, "close")))) else if (std.mem.eql(u8, tool, "br")) argv.len > 0 and (std.mem.eql(u8, argv[0].string, "create") or std.mem.eql(u8, argv[0].string, "update") or std.mem.eql(u8, argv[0].string, "comments")) else std.mem.eql(u8, tool, "ssh");
+            const mutating = if (std.mem.eql(u8, tool, "rex")) argv.len > 1 and ((argv.len > 2 and std.mem.eql(u8, argv[2].string, "block.close")) or std.mem.eql(u8, argv[1].string, "new") or (std.mem.eql(u8, argv[1].string, "window") and argv.len > 2 and (std.mem.eql(u8, argv[2].string, "new") or std.mem.eql(u8, argv[2].string, "close")))) else if (std.mem.eql(u8, tool, "br")) argv.len > 0 and (std.mem.eql(u8, argv[0].string, "create") or std.mem.eql(u8, argv[0].string, "update") or std.mem.eql(u8, argv[0].string, "comments")) else std.mem.eql(u8, tool, "ssh");
             if (!mutating) continue;
             for (argv) |*arg| arg.string = try h.normalize(arg.string);
             try calls.append(try std.json.Stringify.valueAlloc(h.a, call, .{}));
@@ -677,7 +677,7 @@ fn stopManager(h: *Harness) !void {
     try std.posix.kill(pid, @fromBackingInt(@intCast(0)));
     try h.env.put("REX_BLOCK", "block:elsewhere");
     const original_tab = try h.read("output/rex-state.json");
-    const extra_pane = try std.mem.replaceOwned(u8, h.a, original_tab, "{\"block_id\":\"block:1\"}", "{\"block_id\":\"block:1\"},{\"block_id\":\"block:extra\"}");
+    const extra_pane = try std.mem.replaceOwned(u8, h.a, original_tab, "{\"block_id\":\"block:1\"", "{\"block_id\":\"block:extra\"},{\"block_id\":\"block:1\"");
     try h.write("output/rex-state.json", extra_pane);
     try contains((try h.run(&.{"stop"}, "", 1)).stderr, "manager tab contains other panes");
     try equal(receipt_bytes, try h.read("state/manager.json"));
@@ -752,7 +752,7 @@ fn stopManager(h: *Harness) !void {
         .signal => |signal| if (signal != .TERM) return error.WrongManagerSignal,
         else => return error.WrongManagerSignal,
     }
-    if (std.mem.indexOf(u8, try h.effects(), "manager.json") != null) return error.ReceiptLeftBehind;
+    _ = try h.read("state/manager.json");
 }
 fn interview(h: *Harness) !void {
     try startManager(h);
@@ -1503,6 +1503,33 @@ fn workerLifecycle(h: *Harness) !void {
     if (listed.object.get("workers").?.array.items.len != 2) return error.WorkerListCount;
     try equal("running", listed.object.get("workers").?.array.items[0].object.get("live").?.string);
     try contains((try h.run(&.{ "worker", "list" }, "", 0)).stdout, "worker-a");
+    const before_stop = try h.read("state/workers/runs/worker-a.json");
+    const start_view = "{\"session_id\":\"session:2\",\"windows\":[{\"label\":\"worker-a\",\"window_id\":\"window:2\",\"layers\":";
+    const shell = "{\"block_id\":\"block:2\",\"creator_name\":\"com.superlogical.terminal\",\"flavor\":\"com.superlogical.terminal.shell\",\"host_id\":\"local\"}";
+    for ([_][]const u8{
+        start_view ++ "null}]}",
+        start_view ++ "[{}]}]}",
+        start_view ++ "[{\"blocks\":null}]}]}",
+        start_view ++ "[{\"blocks\":[" ++ shell ++ "," ++ shell ++ "]}]}]}",
+        start_view ++ "[{\"blocks\":[" ++ shell ++ "]},{\"blocks\":[{\"block_id\":\"board\",\"creator_name\":\"org.jeeves.cockpit\",\"flavor\":\"org.jeeves.cockpit.board\"}]}]}]}",
+        "{\"session_id\":\"session:2\",\"windows\":[],\"windows\":[]}",
+    }) |view| {
+        try h.write("snapshot.json", view);
+        _ = try h.run(&.{ "worker", "stop", "worker-a" }, "", 1);
+        try equal(before_stop, try h.read("state/workers/runs/worker-a.json"));
+    }
+    try Dir.cwd().deleteFile(h.io, try h.path("snapshot.json"));
+    try h.write("rex-mode", "detached");
+    const saved_state = try h.read("output/rex-state.json");
+    try h.write("output/rex-state.json", try std.mem.replaceOwned(u8, h.a, saved_state, "block:2", "block:moved"));
+    _ = try h.run(&.{ "worker", "stop", "worker-a" }, "", 1);
+    try equal(before_stop, try h.read("state/workers/runs/worker-a.json"));
+    try h.write("output/rex-state.json", saved_state);
+    try h.write("rex-mode", "split-on-close");
+    try contains((try h.run(&.{ "worker", "stop", "worker-a" }, "", 1)).stderr, "tab changed during close");
+    try contains(try h.read("output/rex-state.json"), "neighbor");
+    try equal(before_stop, try h.read("state/workers/runs/worker-a.json"));
+    try h.write("output/rex-state.json", saved_state);
     // Stopping removes receipt and frees cwd for another editing worker.
     try h.write("rex-mode", "idle-shell");
     const stopped = try json(h.a, (try h.run(&.{ "worker", "stop", "worker-a" }, "", 0)).stdout);

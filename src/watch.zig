@@ -91,7 +91,7 @@ pub fn run(i: Instance, interval: f64, checks: usize, watchdog_every: f64) !usiz
         var poll_runtime: Runtime = .{ .a = arena.allocator(), .io = r.io, .env = r.env };
         var current = i;
         current.r = &poll_runtime;
-        const location = try (try @import("terminal_host.zig").read(current)).current();
+        const location = try @import("terminal_host.zig").caller(current);
         var h: Heartbeat = .{ .terminal = location.terminal, .tab_id = location.tab, .pid = std.c.getpid(), .session_id = location.group, .block_id = location.pane, .enabled = true, .checked_at = r.now(), .tasks_fingerprint = previous };
         const result = tasks.query(current);
         if (result) |t| {

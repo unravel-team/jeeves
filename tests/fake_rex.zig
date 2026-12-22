@@ -6,7 +6,7 @@ const Dir = std.Io.Dir;
 const Session = struct { session_id: []const u8, label: []const u8 };
 const Window = struct { session_id: []const u8 = "session:1", window_id: []const u8, label: []const u8, layers: []const Layer };
 const Layer = struct { blocks: []const Block };
-const Block = struct { block_id: []const u8 };
+const Block = struct { block_id: []const u8, creator_name: []const u8 = "com.superlogical.terminal", flavor: []const u8 = "com.superlogical.terminal.shell", host_id: []const u8 = "local", host: []const u8 = "", availability: ?struct { state: []const u8 } = null };
 const State = struct { sessions: []const Session = &.{}, exists: bool = false, next: usize = 1, windows: []const Window = &.{}, observed_intents: usize = 0 };
 fn read(a: std.mem.Allocator, io: std.Io, root: []const u8, suffix: []const u8) !?[]const u8 {
     return Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ root, suffix }), a, .limited(1024 * 1024)) catch |err| switch (err) {
@@ -26,24 +26,30 @@ pub fn run(a: std.mem.Allocator, io: std.Io, root: []const u8, args: []const []c
     var state: State = if (try read(a, io, root, "output/rex-state.json")) |bytes| (try std.json.parseFromSlice(State, a, bytes, .{ .allocate = .alloc_always })).value else .{};
     const other_session = std.mem.eql(u8, mode, "moved-tab") or std.mem.eql(u8, mode, "other-session-error");
     var out: []const u8 = undefined;
+    const api = std.mem.eql(u8, command, "api");
+    const params = if (api) try std.json.parseFromSliceLeaky(struct { session_id: []const u8 = "", block_id: []const u8 = "" }, a, args[5], .{}) else null;
+    if (api and std.mem.eql(u8, args[4], "server.status")) return "{\"host_id\":\"local\"}";
+    if (api and std.mem.eql(u8, args[4], "session.list_blocks")) return if (std.mem.eql(u8, mode, "detached")) "{\"blocks\":[{\"block_id\":\"block:2\"}]}" else "{\"blocks\":[]}";
     if (std.mem.eql(u8, command, "whoami")) {
         return std.json.Stringify.valueAlloc(a, .{ .endpoint = if (std.mem.eql(u8, mode, "remote")) "tcp://not-local.invalid:9999" else if (std.mem.eql(u8, mode, "other-server")) "unix:///other-synthetic.sock" else "unix:///synthetic.sock" }, .{});
     } else if (std.mem.eql(u8, command, "ls")) {
         const sessions: []const Session = if (std.mem.eql(u8, mode, "duplicate-sessions")) &.{ .{ .session_id = "session:1", .label = "Jeeves" }, .{ .session_id = "session:2", .label = "Jeeves" } } else if (other_session) &.{ .{ .session_id = "session:1", .label = "Jeeves" }, .{ .session_id = "session:2", .label = "Other work" } } else if (state.sessions.len != 0) state.sessions else if (state.exists) &.{.{ .session_id = "session:1", .label = "Jeeves" }} else &.{};
         return std.json.Stringify.valueAlloc(a, .{ .sessions = sessions }, .{});
-    } else if (std.mem.eql(u8, command, "session")) {
-        const moved = std.mem.eql(u8, args[4], "session:2");
+    } else if (api and std.mem.eql(u8, args[4], "session.view")) {
+        const sid = params.?.session_id;
+        const moved = std.mem.eql(u8, sid, "session:2");
         if (moved and std.mem.eql(u8, mode, "other-session-error")) try fail(io, "synthetic failure inspecting the second session\n");
+        if (try read(a, io, root, "snapshot.json")) |raw| return raw;
         var windows: std.array_list.Managed(Window) = .init(a);
         for (state.windows) |w| {
-            if (if (other_session) moved else std.mem.eql(u8, w.session_id, args[4])) try windows.append(w);
+            if (if (other_session) moved else std.mem.eql(u8, w.session_id, sid)) try windows.append(w);
         }
-        return std.json.Stringify.valueAlloc(a, .{ .session_id = args[4], .label = if (moved) "Other work" else "Jeeves", .windows = windows.items }, .{});
+        return std.json.Stringify.valueAlloc(a, .{ .session_id = sid, .label = if (moved) "Other work" else "Jeeves", .windows = windows.items }, .{});
     } else if (std.mem.eql(u8, command, "block")) {
         if (std.mem.eql(u8, mode, "no-foreground")) return "{\"foreground\":null}";
         const pid = if (try read(a, io, root, "rex-foreground-pid")) |text| try std.fmt.parseInt(std.c.pid_t, std.mem.trim(u8, text, " \n"), 10) else std.c.getppid();
         const live_pi = if (std.posix.kill(pid, @fromBackingInt(0))) |_| true else |_| false;
-        const program = if (std.mem.eql(u8, mode, "pi")) (if (live_pi) "pi" else "sh") else if (std.mem.eql(u8, mode, "idle-shell") or std.mem.eql(u8, args[7], "block:extra")) "sh" else if (std.mem.eql(u8, mode, "other-work")) "make" else if (std.mem.eql(u8, mode, "agy")) "agy" else "claude";
+        const program = if (std.mem.eql(u8, mode, "pi")) (if (live_pi) "pi" else "sh") else if (std.mem.eql(u8, mode, "idle-shell") or std.mem.eql(u8, mode, "split-on-close") or std.mem.eql(u8, args[7], "block:extra")) "sh" else if (std.mem.eql(u8, mode, "other-work")) "make" else if (std.mem.eql(u8, mode, "agy")) "agy" else "claude";
         return std.json.Stringify.valueAlloc(a, .{ .foreground = .{ .pid = pid, .argv0 = program, .cwd = try std.fs.path.join(a, &.{ root, "home" }) } }, .{});
     } else if (std.mem.eql(u8, command, "new") or (std.mem.eql(u8, command, "window") and args.len > 3 and std.mem.eql(u8, args[3], "new"))) {
         if (std.mem.eql(u8, mode, "fail-before-create")) try fail(io, "synthetic failure before terminal creation\n");
@@ -76,10 +82,16 @@ pub fn run(a: std.mem.Allocator, io: std.Io, root: []const u8, args: []const []c
             state.next += 1;
         }
         out = if (is_group) try std.json.Stringify.valueAlloc(a, .{ .session_id = sid, .initial_windows = .{.{ .block_ids = .{bid} }} }, .{}) else try std.json.Stringify.valueAlloc(a, .{ .window_id = wid, .block_ids = .{bid} }, .{});
-    } else if (std.mem.eql(u8, command, "window") and args.len > 3 and std.mem.eql(u8, args[3], "close")) {
+    } else if (api and std.mem.eql(u8, args[4], "block.close")) {
         if (std.mem.eql(u8, mode, "close-error")) try fail(io, "synthetic tab close failure\n");
         var windows: std.array_list.Managed(Window) = .init(a);
-        for (state.windows) |w| if (!std.mem.eql(u8, w.window_id, args[6]) or !std.mem.eql(u8, w.session_id, args[5])) try windows.append(w);
+        for (state.windows) |w| {
+            if (std.mem.eql(u8, w.session_id, params.?.session_id) and w.layers.len == 1 and w.layers[0].blocks.len == 1 and std.mem.eql(u8, w.layers[0].blocks[0].block_id, params.?.block_id)) {
+                if (std.mem.eql(u8, mode, "split-on-close")) try windows.append(.{ .window_id = w.window_id, .session_id = w.session_id, .label = w.label, .layers = &.{.{ .blocks = &.{.{ .block_id = "neighbor" }} }} });
+                continue;
+            }
+            try windows.append(w);
+        }
         state.windows = windows.items;
         out = "{}";
     } else return error.UnsupportedRexOperation;

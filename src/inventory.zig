@@ -71,7 +71,7 @@ pub fn references(i: Instance, all: []Issue, needles: []const []const u8, open_o
     }
     return result.items;
 }
-pub const Block = struct { block_id: []const u8, own: bool, program: []const u8, idle_shell: bool, cwd: []const u8, args: []const u8, title: []const u8, @"error": []const u8 };
+pub const Block = struct { creator_name: []const u8, flavor: []const u8, host_id: []const u8, availability: ?host.Availability, probe: host.Probe, block_id: []const u8, own: bool, program: []const u8, idle_shell: bool, cwd: []const u8, args: []const u8, title: []const u8, @"error": []const u8 };
 pub const Window = struct { label: []const u8, window_id: []const u8, blocks: []Block, beads: []Issue, protected: bool };
 pub const Session = struct { session: []const u8, session_id: []const u8, windows: []Window, empty: bool };
 pub const Result = struct { tabs: []Session, workspaces: []std.json.Value, errors: [][]const u8 };
@@ -110,13 +110,18 @@ pub fn hostTabs(i: Instance, terminal: host.Host, all: []Issue, errors: *std.arr
                 }
             }
             for (w.layers) |layer| for (layer.blocks) |b| {
+                const probe = b.classify(terminal);
+                const own = (std.mem.eql(u8, current.group, s.session_id) or (std.mem.eql(u8, current.terminal.backend, "rex") and current.group.len == 0)) and std.mem.eql(u8, current.pane, b.block_id);
+                protected = protected or own or probe != .terminal or (terminal.socket == null and blocks.items.len != 0);
+                try needles.append(if (qualified) try std.mem.concat(i.r.a, u8, &.{ s.session_id, "/", b.block_id }) else b.block_id);
                 var message: []const u8 = "";
-                const p = terminal.foreground(s.session_id, b.block_id) catch |err| blk: {
+                const p = if (probe != .terminal) host.Snapshot{} else terminal.foreground(s.session_id, b) catch |err| blk: {
                     message = vcs.errorText(i, err);
                     break :blk host.Snapshot{};
                 };
-                const title = terminal.title(s.session_id, b.block_id) catch |err| blk: {
-                    try errors.append(vcs.errorText(i, err));
+                const title = if (probe != .terminal) b.label else terminal.title(s.session_id, b) catch |err| blk: {
+                    message = vcs.errorText(i, err);
+                    try errors.append(message);
                     break :blk "";
                 };
                 const program = std.fs.path.basename(if (p.foreground.argv0.len > 0) p.foreground.argv0 else p.foreground.name);
@@ -129,16 +134,14 @@ pub fn hostTabs(i: Instance, terminal: host.Host, all: []Issue, errors: *std.arr
                     args = std.mem.trim(u8, args, " \t\r\n");
                     args = args[0..@min(300, args.len)];
                 }
-                const own = (std.mem.eql(u8, current.group, s.session_id) or (std.mem.eql(u8, current.terminal.backend, "rex") and current.group.len == 0)) and std.mem.eql(u8, current.pane, b.block_id);
-                protected = protected or own;
+                if (message.len != 0) protected = true;
                 // The inventory's idle hint is narrower than lifecycle shell detection.
                 const idle = if (@import("detection.zig").shellProgram(program)) |shell| switch (shell) {
                     .sh => std.mem.eql(u8, program, "sh"),
                     .bash, .fish, .zsh => !std.mem.startsWith(u8, program, "--"),
                     else => false,
                 } else std.mem.eql(u8, program, "login");
-                try blocks.append(.{ .block_id = b.block_id, .own = own, .program = program, .idle_shell = idle, .cwd = p.foreground.cwd, .args = args, .title = title, .@"error" = message });
-                try needles.append(if (qualified) try std.mem.concat(i.r.a, u8, &.{ s.session_id, "/", b.block_id }) else b.block_id);
+                try blocks.append(.{ .creator_name = b.creator_name, .flavor = b.flavor, .host_id = b.host_id, .availability = b.availability, .probe = if (message.len != 0) .failed else probe, .block_id = b.block_id, .own = own, .program = program, .idle_shell = idle, .cwd = p.foreground.cwd, .args = args, .title = title, .@"error" = message });
             };
             try windows.append(.{ .label = w.label, .window_id = w.window_id, .blocks = blocks.items, .beads = try references(i, all, needles.items, false, true), .protected = protected });
         }

@@ -100,7 +100,8 @@ fn inspectWith(i: Instance, terminal: host.Host, evidence: ?Evidence) !Inspectio
         // unrelated worker/deputy/interview tabs never cause N+1 probes or abort inspection.
         if (!std.mem.eql(u8, w.label, i.config.rex.manager_tab)) continue;
         for (w.layers) |layer| for (layer.blocks) |block| {
-            const p = try terminal.foreground(sid, block.block_id);
+            if (block.classify(terminal) == .nonterminal) continue;
+            const p = try terminal.foreground(sid, block);
             if (std.mem.eql(u8, p.location.terminal.backend, "herdr") and !std.mem.eql(u8, p.location.tab, w.window_id)) return i.r.fail("manager pane changed tabs during observation", .{});
             if (!try matches(i, p.foreground.argv0, p.foreground.pid, sid, w.window_id, block.block_id, evidence) or !std.mem.eql(u8, p.foreground.cwd, i.root)) continue;
             if (found != null) return i.r.fail("multiple matching managers; ask the operator which to use", .{});
@@ -176,13 +177,7 @@ pub fn start(i: Instance, open_app: bool) !Receipt {
 fn launchGone(terminal: host.Host, previous: Receipt) !bool {
     if (!std.mem.eql(u8, previous.phase, "launched") or previous.session_id.len == 0 or previous.block_id.len == 0) return false;
     if (!previous.terminal.same(terminal.owned)) return false;
-    for (try terminal.groups()) |group| {
-        const s = try terminal.snapshot(group.session_id);
-        for (s.windows) |w| for (w.layers) |layer| for (layer.blocks) |block| {
-            if (std.mem.eql(u8, block.block_id, previous.block_id)) return false;
-        };
-    }
-    return true;
+    return terminal.gone(previous.block_id);
 }
 /// Startup and restart both hold startup.lock before entering the launch path.
 pub fn startLocked(i: Instance, open_app: bool) !Receipt {

@@ -43,8 +43,23 @@ if command == "whoami":
     out = dict(endpoint=s.get("endpoint", "unix:///synthetic.sock"))
 elif command == "ls":
     out = dict(sessions=[dict(session_id=id, label=v["label"]) for id, v in sessions.items()])
-elif command == "session":
-    out = sessions[args[2]]
+elif command == "api":
+    method, params = args[2], json.loads(args[3])
+    if method == "server.status":
+        out = dict(host_id="local")
+    elif method == "session.view":
+        sid = params["session_id"]
+        out = dict(sessions[sid], session_id=sid)
+        for window in out["windows"]:
+            for layer in window["layers"]:
+                for block in layer["blocks"]:
+                    block.setdefault("creator_name", "com.superlogical.terminal")
+                    block.setdefault("flavor", "com.superlogical.terminal.shell")
+                    block.setdefault("host_id", "local")
+    elif method == "session.list_blocks":
+        out = dict(blocks=s.get("detached", []))
+    else:
+        raise AssertionError(args)
 elif command == "block":
     out = processes[value("-b")]
 elif command == "new":

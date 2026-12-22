@@ -16,7 +16,30 @@ pub const Ownership = struct {
     }
 };
 pub const Selection = struct { terminal: Ownership, reason: []const u8 };
-pub const Pane = struct { block_id: []const u8 = "" };
+const Str = []const u8;
+pub const Availability = struct { state: Str = "", reason: Str = "", message: Str = "", retry_at: Str = "" };
+pub const Probe = enum { terminal, nonterminal, remote, unavailable, unknown, failed };
+pub const Pane = struct {
+    block_id: Str,
+    creator_name: Str = "",
+    flavor: Str = "",
+    label: Str = "",
+    host: Str = "",
+    host_id: Str = "",
+    ui: []const Str = &.{},
+    availability: ?Availability = null,
+    pub fn classify(p: Pane, h: Host) Probe {
+        if (h.socket != null) return .terminal;
+        if (p.availability != null) return .unavailable;
+        const creator = "com.superlogical.terminal";
+        if (p.block_id.len == 0 or p.creator_name.len == 0 or p.flavor.len <= p.creator_name.len + 1 or !std.mem.startsWith(u8, p.flavor, p.creator_name) or p.flavor[p.creator_name.len] != '.') return .unknown;
+        if (!eql(u8, p.creator_name, creator)) return if (std.mem.startsWith(u8, p.flavor, creator ++ ".")) .unknown else .nonterminal;
+        if (!eql(u8, p.flavor, creator ++ ".shell")) return .unknown;
+        if (p.host.len != 0) return .remote;
+        if (h.host_id.len == 0 or p.host_id.len == 0) return .unknown;
+        return if (eql(u8, p.host_id, h.host_id)) .terminal else .remote;
+    }
+};
 pub const Layer = struct { blocks: []Pane = &.{} };
 pub const Window = struct { window_id: []const u8 = "", label: []const u8 = "", layers: []Layer = &.{} };
 pub const Session = struct { session_id: []const u8 = "", label: []const u8 = "", windows: []Window = &.{} };
@@ -68,9 +91,18 @@ pub fn rex(i: Instance, comptime T: type, autostart: bool, args: []const []const
     };
     const bytes = try i.command(tool, argv);
     if (T == void) return;
+    if (T == Str) return bytes;
     return i.r.json(T, bytes) catch |err| return i.r.fail("invalid Rex JSON: {s}", .{@import("errors.zig").reason(err)});
 }
+fn strict(i: Instance, comptime T: type, bytes: Str) !T {
+    // Unlike Runtime.json, do not erase nulls or accept duplicate keys.
+    return std.json.parseFromSliceLeaky(T, i.r.a, bytes, .{ .ignore_unknown_fields = true }) catch return i.r.fail("invalid Rex snapshot; inspect the terminal", .{});
+}
+fn unique(set: *std.StringHashMap(void), id: Str) !void {
+    if (std.mem.trim(u8, id, " \r\n\t").len == 0 or (try set.getOrPut(id)).found_existing) return error.InvalidRexIdentity;
+}
 pub const Host = struct {
+    host_id: Str = "",
     i: Instance,
     owned: Ownership,
     socket: ?[]const u8 = null,
@@ -80,26 +112,81 @@ pub const Host = struct {
     }
     pub fn groups(h: Host) ![]Session {
         if (h.socket) |s| return @import("terminal_herdr.zig").groups(h.i, s);
-        return (try rex(h.i, struct { sessions: []Session = &.{} }, false, &.{ "ls", "--json" })).sessions;
+        const listing = try strict(h.i, struct { sessions: ?[]Session }, try rex(h.i, Str, false, &.{ "ls", "--json" }));
+        const sessions = listing.sessions orelse return &.{};
+        var ids = std.StringHashMap(void).init(h.i.r.a);
+        for (sessions) |s| try unique(&ids, s.session_id);
+        return sessions;
     }
-    pub fn snapshot(h: Host, group: []const u8) !Session {
+    fn api(h: Host, method: Str, params: anytype) !Str {
+        return rex(h.i, Str, false, &.{ "api", "call", method, try std.json.Stringify.valueAlloc(h.i.r.a, params, .{}) });
+    }
+    pub fn snapshot(h: Host, group: Str) !Session {
         if (h.socket) |s| return @import("terminal_herdr.zig").snapshot(h.i, s, group);
-        return rex(h.i, Session, false, &.{ "session", "inspect", group, "--json" });
+        const WireLayer = struct { blocks: []Pane };
+        const WireWindow = struct { window_id: Str, label: Str = "", layers: []WireLayer };
+        const view = try strict(h.i, struct { session_id: Str, label: Str = "", windows: []WireWindow }, try h.api("session.view", .{ .session_id = group }));
+        if (group.len == 0 or !eql(u8, group, view.session_id)) return error.InvalidRexIdentity;
+        var windows = std.StringHashMap(void).init(h.i.r.a);
+        var blocks = std.StringHashMap(void).init(h.i.r.a);
+        const result = try h.i.r.a.alloc(Window, view.windows.len);
+        for (view.windows, result) |w, *out| {
+            try unique(&windows, w.window_id);
+            out.* = .{ .window_id = w.window_id, .label = w.label, .layers = try h.i.r.a.alloc(Layer, w.layers.len) };
+            for (w.layers, out.layers) |l, *layer| {
+                for (l.blocks) |p| try unique(&blocks, p.block_id);
+                layer.* = .{ .blocks = l.blocks };
+            }
+        }
+        return .{ .session_id = group, .label = view.label, .windows = result };
+    }
+    pub fn gone(h: Host, id: Str) !bool {
+        if (id.len == 0) return false;
+        for (try h.groups()) |g| {
+            const s = try h.snapshot(g.session_id);
+            for (s.windows) |w| for (w.layers) |l| for (l.blocks) |b| {
+                if (eql(u8, b.block_id, id)) return false;
+            };
+            if (h.socket != null) continue;
+            const all = try strict(h.i, struct { blocks: []struct { block_id: Str } }, try h.api("session.list_blocks", .{ .session_id = g.session_id }));
+            var ids = std.StringHashMap(void).init(h.i.r.a);
+            for (all.blocks) |p| try unique(&ids, p.block_id);
+            if (ids.contains(id)) return false;
+        }
+        return true;
+    }
+    pub fn requireSolePane(h: Host, s: Session, tab: Str, id: Str, label: Str) !Pane {
+        for (s.windows) |w| if (eql(u8, w.window_id, tab)) {
+            var only: ?Pane = null;
+            for (w.layers) |layer| for (layer.blocks) |p| {
+                if (only != null) return h.i.r.fail("{s} tab contains other panes; refusing unrelated work", .{if (eql(u8, label, h.i.config.rex.manager_tab)) "manager" else "worker"});
+                only = p;
+            };
+            if (only) |p| if (eql(u8, w.label, label) and eql(u8, p.block_id, id) and p.classify(h) == .terminal) return p;
+        };
+        return h.i.r.fail("terminal tab changed or unavailable; inspect before retrying", .{});
+    }
+    pub fn guard(h: Host, group: Str, tab: Str, id: Str, label: Str) !Pane {
+        return h.requireSolePane(try h.snapshot(group), tab, id, label);
     }
     pub fn current(h: Host) !Location {
         if (h.socket) |s| return @import("terminal_herdr.zig").current(h.i, s);
         return .{ .terminal = .{ .backend = "rex", .server = h.owned.server }, .group = h.i.r.env.get("REX_SESSION") orelse "", .pane = h.i.r.env.get("REX_BLOCK") orelse "" };
     }
-    pub fn foreground(h: Host, group: []const u8, pane: []const u8) !Snapshot {
+    pub fn foreground(h: Host, group: Str, block: Pane) !Snapshot {
+        if (block.classify(h) != .terminal) return h.i.r.fail("cannot inspect possible manager: {s} block", .{@tagName(block.classify(h))});
+        const pane = block.block_id;
         if (h.socket) |s| return @import("terminal_herdr.zig").foreground(h.i, s, group, pane);
-        const raw = try rex(h.i, std.json.Value, false, &.{ "block", "call", "-s", group, "-b", pane, "process" });
+        const raw = try rex(h.i, std.json.Value, false, &.{ "block", "call", "-s", group, "-b", pane, "com.superlogical.terminal.process" });
         var p = try h.i.r.json(Snapshot, try std.json.Stringify.valueAlloc(h.i.r.a, raw, .{}));
         p.raw = raw;
         return p;
     }
-    pub fn title(h: Host, group: []const u8, pane: []const u8) ![]const u8 {
+    pub fn title(h: Host, group: Str, block: Pane) ![]const u8 {
+        if (block.classify(h) != .terminal) return h.i.r.fail("cannot inspect possible manager: {s} block", .{@tagName(block.classify(h))});
+        const pane = block.block_id;
         if (h.socket) |s| return @import("terminal_herdr.zig").title(h.i, s, group, pane);
-        return (try rex(h.i, struct { title: []const u8 = "" }, false, &.{ "block", "call", "-s", group, "-b", pane, "title" })).title;
+        return (try rex(h.i, struct { title: []const u8 = "" }, false, &.{ "block", "call", "-s", group, "-b", pane, "com.superlogical.terminal.title" })).title;
     }
     pub fn launch(h: Host, spec: Launch) !Created {
         if (h.socket) |s| return @import("terminal_herdr_launch.zig").launch(h.i, s, spec);
@@ -138,9 +225,14 @@ pub const Host = struct {
         if (h.socket) |s| return @import("terminal_herdr.zig").createGroup(h.i, s, label, cwd);
         return (try rex(h.i, Session, false, &.{ "new", label, "-c", cwd, "--json" })).session_id;
     }
-    pub fn closeTab(h: Host, group: []const u8, tab: []const u8, pane: []const u8) !void {
+    pub fn closeTab(h: Host, group: []const u8, tab: Str, pane: Str, label: Str) !void {
         if (h.socket) |s| return @import("terminal_herdr.zig").closeTab(h.i, s, group, tab, pane);
-        return rex(h.i, void, false, &.{ "window", "close", "-s", group, tab });
+        _ = try h.guard(group, tab, pane, label);
+        _ = try h.api("block.close", .{ .session_id = group, .block_id = pane });
+        for (try h.groups()) |g| if (eql(u8, group, g.session_id)) {
+            for ((try h.snapshot(group)).windows) |w| if (eql(u8, w.window_id, tab)) return h.i.r.fail("tab changed during close; inspect remaining blocks", .{});
+        };
+        if (!try h.gone(pane)) return h.i.r.fail("block still present after close", .{});
     }
 };
 pub fn access(i: Instance, mutate: bool, allow_start: bool) !Host {
@@ -149,10 +241,11 @@ pub fn access(i: Instance, mutate: bool, allow_start: bool) !Host {
 pub fn accessSelected(i: Instance, owned: Ownership, mutate: bool, allow_start: bool) !Host {
     var h: Host = .{ .i = i, .owned = owned };
     if (eql(u8, owned.backend, "herdr")) h.socket = try @import("terminal_herdr.zig").resolve(i, owned.server);
-    if (owned.server.len == 0 and !mutate) return h;
+    if (owned.server.len == 0 and !mutate and h.socket != null) return h;
     const server = try h.probe(allow_start);
     if (!std.mem.startsWith(u8, server, "unix://")) return i.r.fail("terminal operations require a local {s} server", .{owned.backend});
     if (owned.server.len != 0 and !eql(u8, owned.server, server)) return i.r.fail("terminal server differs from pinned ownership; inspect before retrying", .{});
+    if (h.socket == null) h.host_id = (try strict(i, struct { host_id: Str }, try h.api("server.status", struct {}{}))).host_id;
     if (mutate) {
         const held = try state.lock(i.r, try i.r.path(&.{ i.base_state, "terminal.lock" }), true);
         defer held.close(i.r.io);
@@ -166,6 +259,11 @@ pub fn accessSelected(i: Instance, owned: Ownership, mutate: bool, allow_start: 
 /// The pane that the calling process runs in, from the terminal host's environment.
 pub fn callerPane(i: Instance) []const u8 {
     return i.r.env.get(if (eql(u8, name(i), "Herdr")) "HERDR_PANE_ID" else "REX_BLOCK") orelse "";
+}
+pub fn caller(i: Instance) !Location {
+    const selected = (try selection(i)).terminal;
+    if (eql(u8, selected.backend, "rex")) return (Host{ .i = i, .owned = selected }).current();
+    return (try read(i)).current();
 }
 pub fn read(i: Instance) !Host {
     return access(i, false, false);

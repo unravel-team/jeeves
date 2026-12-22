@@ -168,7 +168,11 @@ esac
 case "$2" in
 whoami) echo '{"endpoint":"unix://local"}';;
 ls) echo '{"sessions":[{"label":"workspace","session_id":"sid"},{"label":"Jeeves","session_id":"coord"}]}';;
-session) echo '{"session_id":"coord","windows":[]}';;
+api) case "$4" in
+server.status) echo '{"host_id":"local"}';;
+session.list_blocks) echo '{"blocks":[]}';;
+session.view) case "$5" in *coord*) id=coord;; *) id=sid;; esac; printf '{"session_id":"%s","windows":[]}' "$id";;
+esac;;
 window) echo tab >> "$HOME/effects"; echo '{"window_id":"window","block_ids":["pane"]}';;
 esac
 """)
@@ -401,6 +405,7 @@ esac
         rex.write_text("""#!/bin/sh
 case "$2" in
 whoami) echo '{"endpoint":"unix://local"}';;
+api) echo '{"host_id":"local"}';;
 ls) echo '{"sessions":[{"label":"fixture","session_id":"sid"}]}';;
 window) while [ "$1" != -- ]; do shift; done; shift; "$@" || exit 1
   echo tab >> "$HOME/effects"; echo '{"window_id":"window","block_ids":["pane"]}';;

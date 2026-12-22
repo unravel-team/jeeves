@@ -10,34 +10,43 @@ local api = dofile(dir..'/bridge.lua')({
 },home,exe)
 local function push(list,x) list[#list+1]=x end
 local function load(fx)
-  local catalog = api.run({'projects','--json'})
-  local overview = api.run({'overview','--json'})
-  local data = {projects=catalog.projects,index=catalog.index,reports={},decisions={},
-    tasks=overview.tasks,workers=overview.workers,research={}}
-  local entries
-  if fx.section=='log' then
-    local kind = fx.view=='decisions' and 'decisions' or 'progress'
-    entries = api.run({'report',fx.project,kind,'--json'}).log
-  else entries = api.run({'unread','--decisions','--json'}).entries end
-  for _,x in ipairs(entries) do
-    if x.kind=='progress' then push(data.reports,x) end
-    if x.kind=='decisions' or x.needs_you then push(data.decisions,x) end
-  end
-  for _,x in ipairs(data.tasks) do
-    for _,g in ipairs(x.groups) do if g=='needs-you' and fx.section=='unread' then push(data.decisions,x) end end
+  local data,warning = {},nil
+  if fx.catalog then data.projects=api.run({'projects','--json'}).projects end
+  local decisions = fx.auto or fx.view=='decisions'
+  if fx.view=='tasks' or (decisions and fx.section=='unread') then
+    local overview = api.run({'overview','--json'})
+    data.tasks,data.workers=overview.tasks,overview.workers
+    warning=overview.warnings[1]
   end
   if fx.view=='research' then
-    for _,p in ipairs(data.projects) do
-      if not fx.project or fx.project==p.project then
-        local argv = {'artifacts',p.project}
-        if fx.worker then push(argv,'--worker'); push(argv,fx.worker) end
-        push(argv,'--json')
-        for _,item in ipairs(api.run(argv).items) do push(data.research,item) end
-      end
+    data.research={}
+    if fx.project then
+      local argv = {'artifacts',fx.project}
+      if fx.worker then push(argv,'--worker'); push(argv,fx.worker) end
+      push(argv,'--json')
+      data.research=api.run(argv).items
+    end
+  elseif decisions or fx.view=='reports' then
+    local entries
+    if fx.section=='log' then
+      entries=api.run({'report',fx.project,decisions and 'decisions' or 'progress','--json'}).log
+    else
+      local argv={'unread'}
+      if fx.project then push(argv,fx.project) end
+      if decisions then push(argv,'--decisions') end
+      push(argv,'--json')
+      entries=api.run(argv).entries
+    end
+    data.reports,data.decisions={},{}
+    for _,x in ipairs(entries) do
+      if x.kind=='progress' then push(data.reports,x) end
+      if x.kind=='decisions' or x.needs_you then push(data.decisions,x) end
+    end
+    for _,x in ipairs(data.tasks or {}) do
+      for _,g in ipairs(x.groups) do if g=='needs-you' then push(data.decisions,x) end end
     end
   end
-  assert(type(overview.observed_at)=='string' and type(data.workers)=='table')
-  return {data=data,at=overview.observed_at,warning=overview.warnings[1]}
+  return {data=data,at=os.date('%H:%M'),warning=warning}
 end
 -- Stored creation options are not proof of current placement. Recheck both
 -- ends before a focus or an export, including after a slow CLI observation.
@@ -98,7 +107,11 @@ local function apply(self,fx)
       while ok and coroutine.status(co)=='suspended' do
         ok,result,a,b = coroutine.resume(co,result(a,b))
       end
-      if not ok then result={conflict=result=='stale'} end
+      if not ok then
+        local reason = tostring(result):gsub('^.-%.lua:%d+: ',''):match('^[^\r\n]*')
+        reason=reason:gsub('%c',' '):gsub('/[^ ]+','[path]')
+        result={conflict=result=='stale',reason=reason~='' and reason or 'Jeeves request failed'}
+      end
     end
     result.ok,result.type,result.seq = ok,'result',fx.seq
     fx = core.reduce(m,result)

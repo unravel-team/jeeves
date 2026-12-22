@@ -37,18 +37,22 @@ return function(rex,home,exe)
   function api.run(argv,stdin)
     for _,key in ipairs({'JEEVES_HOST','JEEVES_FORWARDED','JEEVES_DEPUTY','JEEVES_WORKER_NAME',
         'JEEVES_WORKER_SESSION_ID','JEEVES_WORKER_PID'}) do
-      assert((os.getenv(key) or '')=='','Use a clean local operator environment')
+      assert((os.getenv(key) or '')=='','Rex inherited '..key..'; use a clean operator environment')
     end
     local cmd = {exe}
     for _,a in ipairs(argv) do cmd[#cmd+1]=a end
     cmd[#cmd+1]='--home'
     cmd[#cmd+1]=home
     local result = rex.exec(cmd,{timeout=5,stdin=stdin})
-    if result and result.code==1 and not result.timed_out and argv[1]=='report' then
-      local failure = rex.json.decode(result.stdout)
-      if failure.status=='runtime_error' and failure.message:match('^stale:') then error('stale',0) end
+    local command = 'Jeeves '..argv[1]
+    if result and result.timed_out then error(command..' timed out after 5s',0) end
+    if result and result.code==1 and argv[1]=='report' then
+      local ok,failure = pcall(rex.json.decode,result.stdout)
+      if ok and failure and failure.status=='runtime_error' and failure.message:match('^stale:') then error('stale',0) end
     end
-    assert(result and result.ok and not result.timed_out and result.code==0,'Jeeves command failed; check in a trusted terminal')
+    if not result or not result.ok or result.code~=0 then
+      error(command..' failed'..(result and result.code and ' (exit '..result.code..')' or ''),0)
+    end
     local obj = rex.json.decode(result.stdout)
     assert(type(obj)=='table' and obj.status=='ok' and obj.schema==1,'Invalid Jeeves response')
     return obj

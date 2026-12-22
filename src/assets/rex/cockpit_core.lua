@@ -132,7 +132,7 @@ end
 local function refresh(m,poll)
   m.poll=poll
   return issue(m,{type='load',view=m.view,project=m.project,section=m.section,worker=m.link,
-    poll=poll,auto=m.auto})
+    poll=poll,auto=m.auto,catalog=not poll and (not m.at or not m.reset or m.saved~=nil)})
 end
 function M.init(opts)
   local m = {opts=opts,view='reports',auto=true,section='unread',group=1,filter='',
@@ -178,6 +178,7 @@ local function complete(m,e)
   end
   if not e.ok then
     m.stale,m.notice = true,e.reason or 'Refresh with R before acting.'
+    m.load_error=op=='load'
     if m.saved then
       m.notice,m.saved = m.saved.notice..' '..m.notice,nil
     elseif op == 'write' then
@@ -197,8 +198,10 @@ local function complete(m,e)
   if op ~= 'load' then return end
   local first = not m.at
   local worker = current(m) and workers(m,current(m))[m.worker]
-  m.data,m.at,m.stale = e.data,e.at,false
-  if not m.poll or m.notice=='' then m.notice=e.warning or '' end
+  for name,items in pairs(e.data) do m.data[name]=items end
+  m.at,m.stale = e.at,false
+  if not m.poll or m.notice=='' or m.load_error then m.notice=e.warning or '' end
+  m.load_error=nil
   if m.auto then m.view,m.auto = #m.data.decisions > 0 and 'decisions' or 'reports',false end
   rebuild(m,not first and not m.reset and not m.saved,worker)
   if m.saved then

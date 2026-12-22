@@ -14,6 +14,7 @@ local responses = {
   report={document={},unread={},log={}},
 }
 local definition,writes = nil,{}
+local failure,commands,timer = nil,{},nil
 local function board(id)
   return {block_id=id,creator_name='org.jeeves.cockpit',flavor='org.jeeves.cockpit.board',host_id='h'}
 end
@@ -48,6 +49,8 @@ rex = {
   exec=function(argv,options)
     assert(argv[1]==exe and argv[#argv-1]=='--home' and argv[#argv]==home and argv[#argv-2]=='--json')
     count=count+1
+    commands[#commands+1]=argv[2]
+    if failure then return failure end
     if argv[3]=='reply' or argv[3]=='mark-read' then
       assert(options.timeout==5)
       writes[#writes+1]={cmd=table.concat(argv,' ',2,#argv-2),stdin=options.stdin}
@@ -73,7 +76,7 @@ blocks={board('one'),board('two')}; choices={'two'}; actions.jeeves_open(ctx); a
 blocks={board('one')}; choices={'t','t1'}; actions.jeeves_filter(ctx)
 assert(show.block_id=='one' and show.args.id=='t1' and focus=='one')
 assert((loadstring or load)(wrapper))()
-local self={id='one',options=window.layout.block.options,cache={},state={},after=function() end}
+local self={id='one',options=window.layout.block.options,cache={},state={},after=function(_,_,callback) timer=callback end}
 definition.create(self)
 local summary=definition.methods.summary.run(self,{})
 assert(not summary.stale and summary.view=='decisions' and summary.selected_id=='note')
@@ -101,9 +104,30 @@ blocks={}
 keys('s')
 assert(#writes==2 and definition.methods.summary.run(self,{}).stale)
 blocks={board('one')}
+commands={}
 keys('esc','y','4')
+definition.draw(self,frame)
+assert(#commands==0 and rows[2]:find('Choose a project'))
+keys('p','down','enter')
+assert(#commands==1 and commands[1]=='artifacts')
 assert(definition.methods.summary.run(self,{}).selected_id=='paper')
 blocks={}
 local previous=window
 definition.key(self,{key='o'})
 assert(window==previous and definition.methods.summary.run(self,{}).stale)
+blocks={board('one')}
+keys('3')
+commands={}
+timer(self)
+assert(#commands==1 and commands[1]=='overview')
+failure={code=2,ok=false}
+timer(self)
+definition.draw(self,frame)
+assert(rows[8]:find('overview failed'))
+failure={timed_out=true}
+keys('R')
+definition.draw(self,frame)
+assert(rows[8]:find('timed out'))
+failure=nil
+keys('R')
+assert(not definition.methods.summary.run(self,{}).stale)

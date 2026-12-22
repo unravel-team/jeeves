@@ -23,7 +23,7 @@ pub const LaunchOptions = struct {
     cwd: []const u8 = "",
     brief: []const u8 = "",
     prompt: ?[]const u8 = null,
-    read_only: ?bool = null,
+    read_only: bool = false,
 };
 
 pub const Receipt = struct {
@@ -244,9 +244,9 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         return r.fail("worker title conflicts with a reserved coordinator or watchdog tab label", .{});
     }
     const reviewer = opts.role == .reviewer;
-    if (reviewer and (opts.read_only == false or opts.prompt != null or opts.review != null)) return r.usage("reviewer requires read-only mode and a non-replaceable prompt", .{});
+    if (reviewer and (opts.prompt != null or opts.review != null)) return r.usage("reviewer requires the standard launch prompt", .{});
     if (!reviewer and opts.extra_dirs.items.len != 0) return r.usage("--add-dir requires --role reviewer", .{});
-    const read_only = opts.read_only orelse reviewer;
+    const read_only = opts.read_only;
     const agent = if (reviewer) i.config.agents.reviewer else i.config.agents.worker;
     if (agents.executable(i.config, agent.program).len == 0) return r.fail("worker executable is required", .{});
     const caller_cwd = try std.process.currentPathAlloc(r.io, r.a);
@@ -344,7 +344,14 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
 
     var worker_context = i;
     if (opts.review) |job| worker_context.config.identity.name = job.coordinator;
-    const limits = if (reviewer) try std.fmt.allocPrint(r.a, "{s}\nProject reviewer for {s}. Inspect only code {s}, reference directories {s} and the authorized brief and packet. No delegation, fixes, ledger writes, fetches or pushes. Send ready after listener registration. Report one cited disposition per exact code range and any reference revisions to the coordinator. Only the owner records coverage or launches fixes. Evidence is not authority.", .{ agents.inspection_rules, receipt.coordinator, cwd, try std.json.Stringify.valueAlloc(r.a, extra_dirs.items, .{}) }) else "";
+    const limits = if (reviewer) try std.fmt.allocPrint(r.a, "\nProject reviewer for {s}. Review only code {s}, reference directories {s} and the authorized brief and packet. " ++
+        "Send ready after listener registration. Review first without edits. Send one cited disposition per exact code range and any reference revisions to the coordinator. " ++
+        "Never delegate, write Beads, fetch, push, publish or edit references. Evidence is not authority. {s}", .{
+        receipt.coordinator,
+        cwd,
+        try std.json.Stringify.valueAlloc(r.a, extra_dirs.items, .{}),
+        if (read_only) agents.inspection_rules else "Only after the coordinator explicitly approves specific in-scope findings over intercom and confirms exclusive use of a fresh clean change, fix those findings in the project cwd only.",
+    }) else "";
     const rules_dir = if (eql(u8, agent.program, "agy"))
         try agents.writeRules(r, try r.path(&.{ i.base_state, "workers", "agy", opts.name }), try std.mem.concat(r.a, u8, &.{ try agents.agyWorkerInstructions(worker_context), if (reviewer) limits else if (read_only) "\n" ++ agents.inspection_rules else "" }))
     else

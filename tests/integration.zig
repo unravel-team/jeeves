@@ -1325,7 +1325,7 @@ fn reviewerLifecycle(h: *Harness) !void {
     try Dir.cwd().symLink(h.io, try h.path("state"), try h.path("state-link"), .{});
     const base = &[_][]const u8{ "worker", "launch", "--name", "review", "--task", "epic", "--cwd", cwd, "--brief", brief };
     const review = &[_][]const u8{ "--role", "reviewer", "--add-dir", try h.path("reference-link") };
-    for ([_][]const []const u8{ &.{ "--add-dir", reference }, &.{ "--role", "other" }, &.{ "--role", "reviewer", "--add-dir", reference, "--read-only=false" }, &.{ "--role", "reviewer", "--add-dir", reference, "--prompt=" } }) |flags| {
+    for ([_][]const []const u8{ &.{ "--add-dir", reference }, &.{ "--role", "other" }, &.{ "--role", "reviewer", "--add-dir", reference, "--prompt=" } }) |flags| {
         _ = try h.run(try std.mem.concat(h.a, []const u8, &.{ base, flags }), "", 2);
     }
     for ([_][]const u8{ "/", h.root, try h.path("state-link"), try h.path("home") }) |bad| {
@@ -1335,6 +1335,9 @@ fn reviewerLifecycle(h: *Harness) !void {
     if (Dir.cwd().access(h.io, try h.path("state/workers.lock"), .{})) return error.InvalidReviewCreatedState else |_| {}
     try startManager(h);
     _ = try h.run(try std.mem.concat(h.a, []const u8, &.{ base, &.{ "--name", "editor" } }), "", 0);
+    const sibling = try h.path("repositories/atlas-review");
+    try Dir.cwd().createDirPath(h.io, sibling);
+    try contains((try h.run(try std.mem.concat(h.a, []const u8, &.{ base, review }), "", 1)).stderr, "editing worker editor");
     for ([_][]const u8{ "claude", "agy", "pi" }) |program| {
         var cfg = try json(h.a, try h.read("home/config/jeeves.json"));
         try cfg.object.put(h.a, "agents", try json(h.a, try std.json.Stringify.valueAlloc(h.a, .{ .worker = .{ .program = "pi" }, .reviewer = .{ .program = program } }, .{})));
@@ -1349,7 +1352,28 @@ fn reviewerLifecycle(h: *Harness) !void {
         const none = std.mem.eql(u8, program, "pi");
         const flags: []const []const u8 = if (none) &.{ "--role", "reviewer" } else if (many) try std.mem.concat(h.a, []const u8, &.{ review, &.{ "--add-dir", cwd, "--add-dir", reference, "--add-dir", docs } }) else review;
         const expected: []const []const u8 = if (none) &.{} else if (many) &.{ reference, docs } else &.{reference};
-        const args = try std.mem.concat(h.a, []const u8, &.{ base, flags, &.{ "--name", id } });
+        const auto_id = try std.mem.concat(h.a, u8, &.{ "auto-", program });
+        const auto_args = try std.mem.concat(h.a, []const u8, &.{ base, flags, &.{ "--name", auto_id, "--cwd", sibling } });
+        const writable = (try json(h.a, (try h.run(auto_args, "", 0)).stdout)).object;
+        if (writable.get("read_only").?.bool) return error.ReviewerUnexpectedlyReadOnly;
+        const auto_argv = try launchArgs(h, auto_id);
+        if (std.mem.eql(u8, program, "claude")) {
+            try equal("auto", argValue(auto_argv, "--permission-mode").?);
+        } else if (std.mem.eql(u8, program, "pi")) {
+            for (auto_argv) |arg| {
+                if (std.mem.eql(u8, arg.string, "--tools") or std.mem.eql(u8, arg.string, "--no-mcp")) return error.RestrictedPiReviewer;
+            }
+        } else {
+            try equal("auto", argValue(auto_argv, "--mode").?);
+        }
+        const rules_text = if (std.mem.eql(u8, program, "agy")) try h.read("state/workers/agy/auto-agy/AGENTS.md") else argValue(auto_argv, "--append-system-prompt").?;
+        try contains(rules_text, "Review first without edits");
+        try contains(rules_text, "coordinator explicitly approves");
+        try h.write("rex-mode", "idle-shell");
+        _ = try h.run(&.{ "worker", "stop", auto_id }, "", 0);
+        try h.write("rex-mode", "");
+
+        const args = try std.mem.concat(h.a, []const u8, &.{ base, flags, &.{ "--name", id, "--read-only" } });
         const rec = (try json(h.a, (try h.run(args, "", 0)).stdout)).object;
         try equal("launched", rec.get("phase").?.string);
         const extras = rec.get("extra_dirs").?.array.items;
@@ -1395,7 +1419,7 @@ fn reviewerLifecycle(h: *Harness) !void {
             }
         }
         try h.env.put("JEEVES_DEPUTY", "");
-        try contains((try h.run(try std.mem.concat(h.a, []const u8, &.{ base, review }), "", 1)).stderr, "owned by Jeeves-alpha");
+        try contains((try h.run(try std.mem.concat(h.a, []const u8, &.{ base, review, &.{"--read-only"} }), "", 1)).stderr, "owned by Jeeves-alpha");
         const rows = (try json(h.a, (try h.run(&.{ "worker", "list", "--json" }, "", 0)).stdout)).object.get("workers").?.array.items;
         if (rows.len != 2) return error.WorkerListCount;
         try equal(try std.json.Stringify.valueAlloc(h.a, expected, .{}), try std.json.Stringify.valueAlloc(h.a, rows[1].object.get("extra_dirs").?, .{}));
@@ -1406,7 +1430,7 @@ fn reviewerLifecycle(h: *Harness) !void {
         try equal("running", (try json(h.a, (try h.run(&.{ "worker", "list", "--json" }, "", 0)).stdout)).object.get("workers").?.array.items[0].object.get("live").?.string);
     }
     try h.write("state/workers/runs/pending.json", try std.json.Stringify.valueAlloc(h.a, .{ .name = "pending", .phase = "launching", .role = "reviewer", .cwd = cwd, .coordinator = "owner", .terminal = try json(h.a, try h.read("state/terminal.json")) }, .{}));
-    try contains((try h.run(try std.mem.concat(h.a, []const u8, &.{ base, review }), "", 1)).stderr, "reviewer pending owned by owner");
+    try contains((try h.run(try std.mem.concat(h.a, []const u8, &.{ base, review, &.{"--read-only"} }), "", 1)).stderr, "reviewer pending owned by owner");
 }
 
 fn workerLifecycle(h: *Harness) !void {

@@ -409,7 +409,7 @@ Only confirmed absence gives `pane-gone`.
 
 ### Project reviewer
 
-The owning coordinator launches a reviewer only when requested. Use the designated primary project directory even when editing workers use sibling workspaces. Supply an existing requirements directory and a private brief. Use a separate task directory for packets outside those roots.
+The owning coordinator launches a reviewer only when requested. Use the project directory or a dedicated sibling `jj` workspace. Supply an existing requirements directory and a private brief. Use a separate task directory for packets outside those roots.
 
 ```sh
 jeeves prompt show reviewer-brief
@@ -419,11 +419,15 @@ jeeves intercom list
 jeeves worker stop atlas-review
 ```
 
-The default role remains `worker`. A reviewer cannot use `--read-only=false` or replace the launch prompt. Only reviewers accept `--add-dir PATH`. Omit it for a single repository or repeat it for extra reference directories. Jeeves resolves symlinks before it accepts the directories. Do not grant a filesystem root, login home, runtime or plugin authority tree, or a parent of the instance. An instance's individual project under `projects/` can serve as a reference directory.
+The default role remains `worker`. A reviewer cannot replace the launch prompt. Only reviewers accept `--add-dir PATH`. Omit it for a single repository or repeat it for extra reference directories. Jeeves resolves symlinks before it accepts the directories. Do not grant a filesystem root, login home, runtime or plugin authority tree, or a parent of the instance. An instance's individual project under `projects/` can serve as a reference directory.
 
-Launch writes `<base_state>/workers/runs/NAME.json` before terminal dispatch and updates it on confirmation. List and stop use that record. A missing role means worker. Inspect `role`, `extra_dirs`, owner, phase and location in JSON. The array lists distinct canonical reference paths and excludes the working directory. One live or unconfirmed reviewer holds the canonical cwd across coordinators. An editing worker can coexist. Resolve an uncertain launch before retrying. Stop targets the recorded tab, not every process in the project.
+Launch writes `<base_state>/workers/runs/NAME.json` before terminal dispatch and updates it on confirmation. List and stop use that record. A missing role means worker. Inspect `role`, `extra_dirs`, owner, phase and location in JSON. The array lists distinct canonical reference paths and excludes the working directory. One live or unconfirmed reviewer holds the canonical cwd across coordinators. By default the reviewer reserves the editing slot. To share the same cwd with an editor, launch the reviewer with `--read-only`. This session cannot implement fixes. Resolve an uncertain launch before retrying. Stop targets the recorded tab, not every process in the project.
 
 Wait for the reviewer's ready message. Forward code and reference changes with pinned local revisions and private packet paths. A watcher does not see remote-only pushes. On reconnect reconcile the last accepted Bead comment, disjoint pending ranges and completed worker handoffs. Recompute comparisons after rewrites. Stop and relaunch to transfer owners. Stop removes the launch receipt, not the Bead comments.
+
+Reviewers start in auto mode by default. Phase 1 permits no edits to code, docs, Beads, configuration or reports. The reviewer checks the range, requirements, contracts and tests and sends the owner a structured `review` disposition.
+
+For Phase 2, the owner must verify the findings and confirm exclusive use of a fresh, clean `jj` change. Only then can the owner explicitly approve specific in-scope fixes over intercom. The reviewer makes small conventional commits, runs the project's format, check and test gates and leaves a fresh empty `@`. The owner inspects the exact `base..head` range and verification evidence from the reviewer. The reviewer never edits Beads, expands scope, pushes or publishes.
 
 The reviewer sends findings to the owner, not the editing worker. Only the owner accepts a disposition, deduplicates finding IDs and authorizes fixes within the approved scope. The watchdog checks progress on active tasks. It does not maintain project coverage. `activity --json` reports session-learning evidence, not a roster. Pane existence and waiting do not count as activity.
 

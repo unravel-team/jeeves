@@ -81,7 +81,10 @@ Remove the includes and plugin declaration and reload Rex before you run
 
 ## Review a project against its requirements
 
-On request, the manager or owning deputy can keep one read-only reviewer beside a project's editing worker. The reviewer compares delivered changes with the requirements in the review brief. If a review needs other repositories or documentation directories, the owner can pass `--add-dir PATH` once for each one. It reports cited findings to the owner. It does not change files or open fixes.
+On request, the manager or owning deputy can launch a project reviewer with `worker launch --role reviewer`. Auto mode reserves the working copy for that reviewer. If another worker edits the project, use a sibling `jj` workspace or pass `--read-only` for review only. Use `--add-dir PATH` for each reference directory.
+
+1. **Review first.** The reviewer checks the assigned range against requirements, contracts and tests. It sends the owner a structured `review` disposition without editing code, docs, Beads, configuration or reports.
+2. **Fix only with approval.** The owner verifies the findings and confirms exclusive use of a fresh, clean `jj` change. Only then can the owner explicitly approve specific fixes over intercom. The reviewer makes small conventional commits, runs the project's format, check and test gates and leaves a fresh empty `@`. It returns the exact `base..head` range and verification evidence. It never edits Beads, expands scope, pushes or publishes.
 
 Use `jeeves prompt show reviewer-brief` to prepare a packet. See [project reviewer](src/assets/instance.md#project-reviewer) for launch, readiness and recovery. This role does not watch repositories for pushes.
 

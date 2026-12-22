@@ -730,6 +730,20 @@ class CLI(unittest.TestCase):
         self.assertFalse((self.root / "unexpected").exists())
         self.assertEqual("edited by operator", (self.home / "AGENTS.md").read_text())
 
+    def test_reviewer_brief(self):
+        for program in ("claude", "agy", "pi"):
+            self.config["agents"] = {"reviewer": {"program": program}}
+            self.save_config()
+            brief = self.run_cli("prompt", "show", "reviewer-brief").decode()
+            self.assertNotIn("{{", brief)
+            self.assertNotIn("plan mode", brief)
+            review, fix = brief.split("## Phase 2")
+            self.assertIn("Make no edits", review)
+            self.assertIn("review PROJECT TASK BASE..HEAD", review)
+            self.assertIn("explicit go-ahead", fix)
+            self.assertIn("--read-only", fix)
+            self.assertIn("base..head", fix)
+
     def test_independent_reviewer_selection(self):
         env = dict(self.env, PATH=str(self.root / "tools"))
         agents = {"worker": {"program": "pi"}}

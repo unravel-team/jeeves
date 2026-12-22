@@ -100,7 +100,16 @@ fn viewer(i: Instance, item: Item, bytes: Str) !?Str {
     try d.setPermissions(r.io, .fromMode(0o700));
     var it = d.iterate();
     while (try it.next(r.io)) |e| {
-        if (e.kind == .directory and e.name.len == 64 and full(e.name)) expire(i, d, e.name) catch {};
+        if (e.name.len != 64 or !full(e.name)) continue;
+        if (e.kind == .directory) {
+            expire(i, d, e.name) catch {};
+        } else if (e.kind == .file) {
+            // The old viewer used the revision itself as the filename.
+            const stat = d.statFile(r.io, e.name, .{ .follow_symlinks = false }) catch continue;
+            if (stat.kind == .file and (eql(u8, e.name, item.revision) or
+                std.Io.Clock.real.now(r.io).toSeconds() - stat.mtime.toSeconds() >= 86400))
+                d.deleteFile(r.io, e.name) catch {};
+        }
     }
     const name = std.fs.path.basename(item.path);
     try safe.validate(name);

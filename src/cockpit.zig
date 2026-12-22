@@ -18,7 +18,8 @@ pub fn open(i: Instance, o: Options) bool {
 }
 fn dispatch(i: Instance, o: Options, view: Str) !bool {
     const h = try host.read(i);
-    const here = h.current();
+    var here = h.current();
+    if (here.group.len == 0) here.group = try h.callerSession(here.pane);
     if (here.group.len == 0 or h.host_id.len == 0) return false;
     const Creator = struct { name: Str, host_id: Str, flavors: []struct { flavor: Str } };
     const list = try i.r.json(struct { creators: []Creator }, try h.api("block_creator.list", struct {}{}));
@@ -29,16 +30,17 @@ fn dispatch(i: Instance, o: Options, view: Str) !bool {
     if (!connected) return false;
     const args = .{ .session_id = here.group, .host_id = h.host_id, .view = view, .command = @tagName(o.command), .project = o.project, .decisions = o.decisions, .needs_you = o.needs_you, .commits = o.commits };
     for ((try h.snapshot(here.group)).windows) |win| {
-        var anchor = false;
+        const anchor_here = outer: for (win.layers) |layer| {
+            for (layer.blocks) |b| if (eql(u8, b.block_id, here.pane) and b.classify(h) == .terminal) break :outer true;
+        } else false;
+        if (!anchor_here) continue;
         var existing: ?Str = null;
         for (win.layers) |layer| for (layer.blocks) |b| {
-            if (eql(u8, b.block_id, here.pane) and b.classify(h) == .terminal) anchor = true;
             if (eql(u8, b.flavor, board)) {
                 if (existing != null or b.availability != null or !eql(u8, b.creator_name, creator) or !eql(u8, b.host_id, h.host_id)) return false;
                 existing = b.block_id;
             }
         };
-        if (!anchor) continue;
         if (existing) |id| {
             _ = try h.api("block.method", .{ .session_id = here.group, .block_id = id, .method = "show", .args = args });
             _ = try h.api("session.focus_block", .{ .session_id = here.group, .block_id = id });

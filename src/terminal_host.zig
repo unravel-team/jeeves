@@ -104,6 +104,16 @@ pub const Host = struct {
     pub fn probe(h: Host, allow: bool) ![]const u8 {
         return (try rex(h.i, struct { endpoint: []const u8 = "" }, allow, &.{ "whoami", "--json" })).endpoint;
     }
+    pub fn callerSession(h: Host, pane: Str) !Str {
+        const here = try rex(h.i, struct { session_id: Str = "", block_id: Str = "" }, false, &.{ "whoami", "--json" });
+        if (eql(u8, here.block_id, pane) and here.session_id.len != 0) return here.session_id;
+        for (try h.groups()) |s| {
+            for ((try h.snapshot(s.session_id)).windows) |win| for (win.layers) |layer| for (layer.blocks) |b| {
+                if (eql(u8, b.block_id, pane)) return s.session_id;
+            };
+        }
+        return error.UnknownCaller;
+    }
     pub fn groups(h: Host) ![]Session {
         const Summary = struct { session_id: Str, label: Str = "" };
         const listing = try strict(h.i, struct { sessions: ?[]Summary }, try rex(h.i, Str, false, &.{ "ls", "--json" }));
@@ -229,7 +239,7 @@ pub const Host = struct {
         return h.i.r.fail("terminal host created an ambiguous location; inspect before retrying", .{});
     }
     pub fn killEmpty(h: Host, id: Str) !void {
-        if (eql(u8, id, h.current().group) or (try h.snapshot(id)).windows.len != 0) return h.i.r.fail("session is in use", .{});
+        if (eql(u8, id, h.current().group) or (try h.snapshot(id)).windows.len != 0 or (try h.listedBlocks(id)).count() != 0) return h.i.r.fail("session is in use", .{});
         try rex(h.i, void, false, &.{ "-S", h.owned.server, "kill", "--", id });
     }
     pub fn closeTab(h: Host, group: []const u8, tab: Str, pane: Str, label: Str) !void {

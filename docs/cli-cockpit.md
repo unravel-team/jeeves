@@ -1,7 +1,8 @@
 # Daily commands in Rex
 
 With a local stdout TTY and a caller identified by REX_SESSION_ID and REX_BLOCK_ID
-(or Rex's REX_SESSION and REX_BLOCK), Jeeves checks block_creator.list for
+(or Rex's REX_SESSION and REX_BLOCK; a pane ID alone can resolve the
+session through whoami or session.view), Jeeves checks block_creator.list for
 org.jeeves.cockpit on the local host. It never starts Rex or guesses a tab
 from another client's focus. Use --plain for text or --json for automation.
 If dispatch fails, the command prints its normal text.

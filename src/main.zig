@@ -22,6 +22,8 @@ const help =
     \\  start, stop, restart   Manage the interactive manager.
     \\  intake, new            File a request or start an interview.
     \\  projects, unread, note Read and write project reports.
+    \\  report, overview       Read full reports and task groups as JSON.
+    \\  artifacts, artifact    List and open project evidence as JSON.
     \\  housekeeping           Inventory terminal tabs and workspaces.
     \\  local-changes          List local-only commits.
     \\  init, doctor, update   Set up, check, or update Jeeves.
@@ -119,8 +121,11 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
             const text = try input.interface.allocRemaining(r.a, .unlimited);
             try out.writeAll(try reports.note(i, options.project, text, options.note));
         },
-        .unread => try out.writeAll(try reports.unread(i, options.project, options.decisions, options.needs_you)),
-        .projects => try out.writeAll(try reports.projects(i)),
+        .unread => try out.writeAll(try reports.unread(i, options.project, options.decisions, options.needs_you, options.json)),
+        .projects => try out.writeAll(try reports.projects(i, options.json)),
+        .report => try writeJSON(out, try reports.report(i, options.project, options.kind)),
+        .overview => try writeJSON(out, try @import("overview.zig").run(i)),
+        .artifacts, .artifact => try @import("artifacts.zig").run(i, options, out),
         .deputy => try writeJSON(out, try @import("deputies.zig").appoint(i, options.name, options.epics, options.projects)),
         .release => try writeJSON(out, try @import("deputies.zig").release(i, options.name)),
         .watchdog => {

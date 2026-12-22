@@ -50,6 +50,8 @@ if args[0] == "show":
     print(json.dumps([data.get("details", {}).get(args[1], {"id": args[1]})])); sys.exit()
 if args[0] == "ready": key = "ready"
 elif "epic" in args: key = "epics"
+elif "jeeves:needs-you" in args: key = "needs"
+elif "jeeves:needs-review" in args: key = "review"
 elif "jeeves:inbox" in args: key = "inbox"
 elif "jeeves:track" in args: sys.exit("unexpected legacy queue query")
 elif "--limit" in args: key = "all_active"
@@ -1394,6 +1396,140 @@ class CLI(unittest.TestCase):
         self.assertFalse((self.state / "terminal.json").exists())
         self.assertFalse((self.state / "manager.json").exists())
         self.assertFalse((self.state / "terminal-pending.json").exists())
+
+    def read_json(self, *args, **kw):
+        data = self.run_cli(*args, "--json", **kw)
+        self.assertTrue(data.endswith(b"\n"))
+        obj = json.loads(data)
+        if not kw.get("code"):
+            self.assertEqual(("ok", 1), (obj["status"], obj["schema"]))
+        return obj
+
+    def reports_fixture(self):
+        self.runtime_fixture()
+        folder = self.home / "projects/alpha"
+        folder.mkdir(parents=True)
+        index = folder.parent / "INDEX.md"
+        index.write_text("| Project | Unread | News |\n|---|---|---|\n"
+                         "| Alpha | [progress](alpha/progress.md) (8), [decisions](alpha/decisions.md), [extra](more.md) | Read |\n")
+        (folder / "decisions.md").write_text("# Decisions\n## Unread\n* **Call** choose\n## Log\n")
+        progress = folder / "progress.md"
+        progress.write_text("# Alpha 界: progress\n## Unread\n\n" + "- **Q** Needs YOU\n  detail\n> yes\n\n" * 2 +
+                            "## Log\n\n* **Old** text\n")
+        return progress, index
+
+    def test_report_projections(self):
+        progress, index = self.reports_fixture()
+        before = progress.read_bytes(), index.read_bytes()
+        view = self.read_json("projects")
+        self.assertEqual(index.read_text(), view["index"]["text"])
+        self.assertEqual([dict(project="alpha", title="Alpha 界", unread=2, decisions=1, needs_you=2)], view["projects"])
+        report = self.read_json("report", "alpha", "progress")
+        self.assertEqual(hashlib.sha256(before[0]).hexdigest(), report["document"]["revision"])
+        self.assertEqual("* **Old** text", report["log"][0]["text"])
+        entries = self.read_json("unread", "--decisions")["entries"]
+        self.assertEqual(["progress", "progress", "decisions"], [x["kind"] for x in entries])
+        self.assertEqual(report["unread"], self.read_json("unread", "alpha", "--needs-you", "--decisions")["entries"])
+        self.assertNotEqual(entries[0]["id"], entries[1]["id"])
+        self.assertEqual(before, (progress.read_bytes(), index.read_bytes()))
+        progress.write_text(progress.read_text().replace("## Unread", "## Unread\n- **New** 🎉"))
+        self.assertEqual(entries[1]["id"], self.read_json("unread")["entries"][2]["id"])
+        index.unlink()
+        self.assertIsNone(self.read_json("projects")["index"])
+        self.assertEqual("usage_error", self.read_json("report", "../a", "progress", code=2)["status"])
+
+    def test_overview_without_terminal(self):
+        self.config.update(terminal=dict(backend="rex"), tools=dict(rex=str(self.root / "offline")))
+        self.save_config()
+        task = issue("p.1", status="in_progress", labels=["project:alpha"], description="private brief")
+        self.seed(epics=[issue("p", labels=["jeeves:deputy:one"])], needs=[task, issue("done", status="closed")],
+                  review=[task], active=[task], ready=[issue("a", status="open")], inbox=[issue("q", status="open")])
+        runs = self.state / "workers/runs"
+        runs.mkdir(parents=True)
+        (runs / "worker.json").write_text(json.dumps(dict(name="w", task_id="missing", block_id="b",
+            agent=dict(program="pi"), terminal=dict(backend="rex", server="unix://offline"))))
+        view = self.read_json("overview")
+        self.assertEqual(["p.1", "a", "q"], [t["id"] for t in view["tasks"]])
+        self.assertEqual(["needs-you", "needs-review", "active"], view["tasks"][0]["groups"])
+        self.assertNotIn("private brief", json.dumps(view))
+        self.assertEqual("unknown", view["workers"][0]["live"])
+        self.assertTrue(view["warnings"])
+        deputy = self.read_json("overview", env=dict(self.env, JEEVES_DEPUTY="one"))
+        self.assertEqual(["p.1"], [t["id"] for t in deputy["tasks"]])
+        self.assertFalse(deputy["workers"])
+        self.seed(fail=True)
+        self.assertEqual("runtime_error", self.read_json("overview", code=1)["status"])
+
+    def test_pinned_worker_evidence(self):
+        repo = self.root / "repos/demo"
+        plans = repo / ".agents/plans"
+        plans.mkdir(parents=True)
+        self.config.update(repositories=dict(root=str(repo.parent)))
+        self.save_config()
+        self.seed(details={"t": issue("t", labels=["project:a"])})
+        runs = self.state / "workers/runs"
+        runs.mkdir(parents=True)
+        receipt = runs / "w.json"
+        receipt.write_text(json.dumps(dict(name="w", task_id="t", cwd=str(repo), phase="launched")))
+        def git(*args):
+            return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+                                            "-c", "commit.gpgsign=false", *args], cwd=repo, env=self.env)
+        git("init", "-q")
+        pins = []
+        for content in ("base", "head"):
+            (repo / "text").write_text(content)
+            git("add", "text")
+            git("commit", "-qm", content)
+            pins.append(git("rev-parse", "HEAD").decode().strip())
+        (repo / "text").write_text("unpublished")
+        diff = plans / "out.diff"
+        diff.write_bytes(git("diff", *pins))
+        (plans / "plan.md").write_text("review")
+        manifest = self.home / "projects/a/architecture/evidence.json"
+        manifest.parent.mkdir(parents=True)
+        plan = dict(worker="w", task="t", path=".agents/plans/plan.md", base=None, head=None)
+        export = dict(plan, path=".agents/plans/out.diff", base=pins[0], head=pins[1])
+        manifest.write_text(json.dumps(dict(items=[plan, export])))
+        self.assertEqual(1, len(self.read_json("artifacts", "a")["items"]))
+        args = "artifacts", "a", "--worker", "w"
+        items = self.read_json(*args)["items"]
+        self.assertEqual(["architecture", "diff", "plan"], [item["source"] for item in items])
+        pinned = items[1]
+        read = "artifact", "a", pinned["id"], "--if-revision", pinned["revision"]
+        self.assertEqual(diff.read_text(), self.read_json(*read)["text"])
+        diff.write_text("not pinned")
+        self.read_json(*read, code=1)
+        for invalid in (dict(export, head="HEAD"), dict(plan, path=".agents/plans/../private.md")):
+            manifest.write_text(json.dumps(dict(items=[invalid])))
+            self.read_json(*args, code=1)
+        manifest.write_text(json.dumps(dict(items=[plan])))
+        receipt.unlink()
+        self.read_json(*args, code=1)
+
+    def test_artifact_pages_and_confinement(self):
+        research = self.home / "projects/a/research"
+        research.mkdir(parents=True)
+        text = research / "a.md"
+        text.write_text("a" * 65535 + "界")
+        (research / "b.bin").write_bytes(b"\xff\x00")
+        first, second = self.read_json("artifacts", "a")["items"]
+        def open_item(item, offset=0, **kw):
+            return self.read_json("artifact", "a", item["id"], "--if-revision", item["revision"], "--offset", str(offset), **kw)
+        page = open_item(first)
+        self.assertEqual(65535, page["next"])
+        self.assertEqual("界", open_item(first, page["next"])["text"])
+        open_item(first, 65536, code=1)
+        self.assertIsNone(open_item(second)["text"])
+        self.assertIsNone(open_item(first, env=dict(self.env, JEEVES_FORWARDED="1"))["viewer_path"])
+        copy = Path(page["viewer_path"])
+        self.assertEqual(0o400, copy.stat().st_mode & 0o777)
+        text.write_text("changed")
+        self.assertTrue(open_item(first, code=1)["message"].startswith("stale:"))
+        self.assertTrue(copy.read_text().endswith("界"))
+        text.unlink()
+        text.symlink_to(self.home / "config/jeeves.json")
+        self.read_json("artifacts", "a", code=1)
+        self.read_json("artifacts", "../a", code=2)
 
     def test_mixed_manager_probe_targets(self):
         self.runtime_fixture()

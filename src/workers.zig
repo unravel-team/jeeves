@@ -55,6 +55,8 @@ pub const Receipt = struct {
 };
 
 pub const Listed = struct {
+    backend: []const u8,
+    host_id: ?[]const u8,
     role: Role,
     extra_dirs: []const []const u8,
     title: []const u8,
@@ -376,6 +378,8 @@ pub fn list(i: Instance) ![]Listed {
             };
         }
         try out.append(.{
+            .backend = rec.terminal.backend,
+            .host_id = if (observation != null and observation.?.terminal.host_id.len > 0 and !eql(u8, live, "unknown") and rec.terminal.same(observation.?.terminal.owned)) observation.?.terminal.host_id else null,
             .title = rec.title,
             .name = rec.name,
             .task_id = rec.task_id,

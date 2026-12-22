@@ -8,14 +8,17 @@ const List = std.array_list.Managed([]const u8);
 const trim = std.mem.trim;
 const eql = std.mem.eql;
 
+const safe = @import("confined.zig");
+const Str = []const u8;
 const trimSpace = @import("text.zig").trim;
 
-pub fn validFolder(r: *Runtime, folder: []const u8) !void {
-    if (folder.len > 0 and (std.ascii.isLower(folder[0]) or std.ascii.isDigit(folder[0]))) {
-        for (folder) |c| if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '.' and c != '-') return r.usage("project folder must use lowercase letters, digits, '.' or '-': {s}", .{try std.json.Stringify.valueAlloc(r.a, folder, .{})});
-        return;
-    }
-    return r.usage("project folder must use lowercase letters, digits, '.' or '-': {s}", .{try std.json.Stringify.valueAlloc(r.a, folder, .{})});
+fn validName(folder: Str) bool {
+    if (folder.len == 0 or (!std.ascii.isLower(folder[0]) and !std.ascii.isDigit(folder[0]))) return false;
+    for (folder) |c| if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '.' and c != '-') return false;
+    return true;
+}
+pub fn validFolder(r: *Runtime, folder: Str) !void {
+    if (!validName(folder)) return r.usage("project folder must use lowercase letters, digits, '.' or '-': {s}", .{try std.json.Stringify.valueAlloc(r.a, folder, .{})});
 }
 pub fn reportPath(i: Instance, parts: []const []const u8) ![]const u8 {
     var path = i.root;
@@ -36,7 +39,7 @@ fn contains(items: []const []const u8, value: []const u8) bool {
 pub fn folders(i: Instance, project: []const u8) ![][]const u8 {
     const r = i.r;
     const root = try reportPath(i, &.{});
-    const index = (try r.read(try reportPath(i, &.{"INDEX.md"}))) orelse "";
+    const index = (try safe.document(i, "projects/INDEX.md")) orelse "";
     var result = List.init(r.a);
     var rest = index;
     while (std.mem.indexOf(u8, rest, "](")) |at| {
@@ -47,7 +50,7 @@ pub fn folders(i: Instance, project: []const u8) ![][]const u8 {
         try validFolder(r, name);
         if (!contains(result.items, name)) try result.append(name);
     }
-    var dir = std.Io.Dir.cwd().openDir(r.io, root, .{ .iterate = true }) catch |err| switch (err) {
+    var dir = safe.directory(r, i.root, "projects") catch |err| switch (err) {
         error.FileNotFound => null,
         else => return r.failPath("open", root, err),
     };
@@ -56,6 +59,7 @@ pub fn folders(i: Instance, project: []const u8) ![][]const u8 {
         var names = List.init(r.a);
         var it = d.iterate();
         while (try it.next(r.io)) |entry| if (entry.kind == .directory and !contains(result.items, entry.name)) {
+            if (!validName(entry.name)) continue;
             try names.append(try r.a.dupe(u8, entry.name));
         };
         sort(names.items);
@@ -120,55 +124,108 @@ fn isTableSeparator(line: []const u8) bool {
     return cols == 3;
 }
 
-pub fn entries(r: *Runtime, content: []const u8) ![][]const u8 {
-    const unread_h = findHeading(content, "## Unread") orelse return &.{};
-    var tail = content[unread_h.end..];
-    if (std.mem.startsWith(u8, tail, "## ")) tail = tail[0..0] else if (std.mem.indexOf(u8, tail, "\n## ")) |end| tail = tail[0 .. end + 1];
-    var positions: std.array_list.Managed(usize) = .init(r.a);
-    for (tail, 0..) |_, n| if ((n == 0 or tail[n - 1] == '\n') and (std.mem.startsWith(u8, tail[n..], "- **") or std.mem.startsWith(u8, tail[n..], "* **"))) {
-        try positions.append(n);
-    };
-    var result = List.init(r.a);
-    for (positions.items, 0..) |at, n| try result.append(trimSpace(tail[at..if (n + 1 < positions.items.len) positions.items[n + 1] else tail.len]));
+const Doc = struct { path: Str, revision: Str, text: Str };
+const Entry = struct { project: Str, kind: Str, section: Str, id: Str, revision: Str, needs_you: bool, text: Str };
+const Report = struct { status: Str = "ok", schema: u8 = 1, document: Doc, unread: []Entry, log: []Entry };
+const Project = struct { project: Str, title: Str, unread: usize, decisions: usize, needs_you: usize };
+fn doc(r: *Runtime, path: Str, bytes: Str) !Doc {
+    return .{ .path = path, .text = bytes, .revision = try safe.digest(r, bytes) };
+}
+fn pathFor(i: Instance, folder: Str, kind: Str) !Str {
+    try validFolder(i.r, folder);
+    if (!eql(u8, kind, "progress") and !eql(u8, kind, "decisions")) return i.r.usage("invalid: expected progress or decisions", .{});
+    return std.fmt.allocPrint(i.r.a, "projects/{s}/{s}.md", .{ folder, kind });
+}
+pub fn readReport(i: Instance, folder: Str, kind: Str) !Str {
+    return (try safe.document(i, try pathFor(i, folder, kind))) orelse "";
+}
+fn entries(r: *Runtime, d: Doc, folder: Str, kind: Str, section: Str, strict: bool) ![]Entry {
+    const heading = findHeading(d.text, if (eql(u8, section, "unread")) "## Unread" else "## Log") orelse return &.{};
+    var result: std.array_list.Managed(Entry) = .init(r.a);
+    var counts = std.StringHashMap(usize).init(r.a);
+    var pos = heading.end;
+    var start: ?usize = null;
+    var end: usize = pos;
+    while (true) {
+        const stop = std.mem.indexOfScalarPos(u8, d.text, pos, '\n') orelse d.text.len;
+        const line = std.mem.trimEnd(u8, d.text[pos..stop], "\r");
+        const boundary = pos == d.text.len or std.mem.startsWith(u8, line, "## ");
+        const bullet = std.mem.startsWith(u8, line, "- **") or std.mem.startsWith(u8, line, "* **");
+        if (boundary or bullet) {
+            if (start) |at| {
+                const text = d.text[at..end];
+                const slot = try counts.getOrPut(text);
+                if (!slot.found_existing) slot.value_ptr.* = 0;
+                const id = try safe.key(r, &.{ folder, kind, section, text, try std.fmt.allocPrint(r.a, "{d}", .{slot.value_ptr.*}) });
+                slot.value_ptr.* += 1;
+                try result.append(.{ .project = folder, .kind = kind, .section = section, .id = id, .revision = d.revision, .text = text, .needs_you = std.mem.indexOf(u8, try std.ascii.allocLowerString(r.a, text), "needs you") != null });
+            }
+            if (boundary) {
+                if (strict and pos != d.text.len and !(eql(u8, section, "unread") and eql(u8, trimSpace(line), "## Log"))) return r.fail("invalid: unexpected report heading", .{});
+                break;
+            }
+            start = pos;
+        } else if (strict and trimSpace(line).len != 0 and (start == null or std.mem.indexOfScalar(u8, " \t>", line[0]) == null or std.mem.startsWith(u8, trimSpace(line), "## "))) return r.fail("invalid: unparsed report fragment", .{});
+        if (trimSpace(line).len != 0) end = pos + line.len;
+        pos = @min(stop + 1, d.text.len);
+    }
     return result.items;
 }
-pub fn readReport(i: Instance, folder: []const u8, kind: []const u8) ![]const u8 {
-    return (try i.r.read(try reportPath(i, &.{ folder, try std.mem.concat(i.r.a, u8, &.{ kind, ".md" }) }))) orelse "";
+fn parse(i: Instance, folder: Str, kind: Str, bytes: Str, strict: bool) !Report {
+    const r = i.r;
+    if (strict and (countHeading(bytes, "## Unread") != 1 or countHeading(bytes, "## Log") != 1 or findHeading(bytes, "## Unread").?.start >= findHeading(bytes, "## Log").?.start)) return r.fail("invalid: expected one ## Unread followed by one ## Log", .{});
+    const d = try doc(r, try pathFor(i, folder, kind), bytes);
+    return .{ .document = d, .unread = try entries(r, d, folder, kind, "unread", strict), .log = try entries(r, d, folder, kind, "log", strict) };
 }
-fn needsYou(r: *Runtime, entry: []const u8) !bool {
-    return std.mem.indexOf(u8, try std.ascii.allocLowerString(r.a, entry), "needs you") != null;
+pub fn report(i: Instance, folder: Str, kind: Str) !Report {
+    const bytes = (try safe.document(i, try pathFor(i, folder, kind))) orelse return i.r.fail("unavailable: report not found", .{});
+    return parse(i, folder, kind, bytes, false);
 }
-pub fn unread(i: Instance, project: []const u8, decisions: bool, needs: bool) ![]const u8 {
+pub fn unread(i: Instance, project: Str, decisions: bool, needs: bool, json: bool) !Str {
     var result = List.init(i.r.a);
+    var all: std.array_list.Managed(Entry) = .init(i.r.a);
     for (try folders(i, project)) |folder| {
-        for ((&[_][]const u8{ "progress", "decisions" })[0..if (decisions) 2 else 1]) |kind| {
+        for ((&[_]Str{ "progress", "decisions" })[0..if (decisions) 2 else 1]) |kind| {
             var selected = List.init(i.r.a);
-            for (try entries(i.r, try readReport(i, folder, kind))) |entry| if (!needs or try needsYou(i.r, entry)) {
-                try selected.append(entry);
+            const parsed = try parse(i, folder, kind, try readReport(i, folder, kind), false);
+            for (parsed.unread) |entry| if (!needs or entry.needs_you) {
+                try all.append(entry);
+                try selected.append(trimSpace(entry.text));
             };
             if (selected.items.len > 0) try result.append(try std.fmt.allocPrint(i.r.a, "## {s} / {s}.md\n\n{s}", .{ folder, kind, try std.mem.join(i.r.a, "\n\n", selected.items) }));
         }
     }
+    if (json) return lineJSON(i.r, .{ .status = "ok", .schema = 1, .entries = all.items });
     if (result.items.len == 0) return "Nothing unread.\n";
     return std.mem.concat(i.r.a, u8, &.{ try std.mem.join(i.r.a, "\n\n", result.items), "\n" });
 }
-pub fn projects(i: Instance) ![]const u8 {
+fn lineJSON(r: *Runtime, value: anytype) !Str {
+    return std.mem.concat(r.a, u8, &.{ try std.json.Stringify.valueAlloc(r.a, value, .{}), "\n" });
+}
+pub fn projects(i: Instance, json: bool) !Str {
     const r = i.r;
-    var rows: std.array_list.Managed([5][]const u8) = .init(r.a);
-    try rows.append(.{ "PROJECT", "UNREAD", "DECISIONS", "NEEDS YOU", "TITLE" });
+    var items: std.array_list.Managed(Project) = .init(r.a);
     for (try folders(i, "")) |folder| {
         const progress = try readReport(i, folder, "progress");
-        const unread_ = try entries(r, progress);
+        const unread_ = (try parse(i, folder, "progress", progress, false)).unread;
         var asks: usize = 0;
-        for (unread_) |entry| if (try needsYou(r, entry)) {
+        for (unread_) |entry| if (entry.needs_you) {
             asks += 1;
         };
         var title = progress[0 .. std.mem.indexOfScalar(u8, progress, '\n') orelse progress.len];
         if (std.mem.startsWith(u8, title, "#")) title = title[1..];
         title = trimSpace(title);
         if (std.mem.endsWith(u8, title, ": progress")) title = title[0 .. title.len - ": progress".len];
-        try rows.append(.{ folder, try std.fmt.allocPrint(r.a, "{d}", .{unread_.len}), try std.fmt.allocPrint(r.a, "{d}", .{(try entries(r, try readReport(i, folder, "decisions"))).len}), try std.fmt.allocPrint(r.a, "{d}", .{asks}), if (title.len == 0) folder else title });
+        try items.append(.{ .project = folder, .title = if (title.len == 0) folder else title, .unread = unread_.len, .decisions = (try parse(i, folder, "decisions", try readReport(i, folder, "decisions"), false)).unread.len, .needs_you = asks });
     }
+    if (json) {
+        const path = "projects/INDEX.md";
+        const index: ?Doc = if (try safe.document(i, path)) |data| try doc(r, path, data) else null;
+        return lineJSON(r, .{ .status = "ok", .schema = 1, .index = index, .projects = items.items });
+    }
+    var rows: std.array_list.Managed([5]Str) = .init(r.a);
+    try rows.append(.{ "PROJECT", "UNREAD", "DECISIONS", "NEEDS YOU", "TITLE" });
+    for (items.items) |p| try rows.append(.{ p.project, try std.fmt.allocPrint(r.a, "{d}", .{p.unread}), try std.fmt.allocPrint(r.a, "{d}", .{p.decisions}), try std.fmt.allocPrint(r.a, "{d}", .{p.needs_you}), p.title });
     var widths = [_]usize{ 0, 0, 0, 0 };
     for (rows.items) |row| for (&widths, 0..) |*w, n| {
         w.* = @max(w.*, row[n].len);
@@ -258,7 +315,7 @@ pub fn note(i: Instance, folder: []const u8, text: []const u8, opts: NoteOptions
     var links = List.init(r.a);
     for (kinds, reports) |kind, content| {
         var link = try std.fmt.allocPrint(r.a, "[{s}]({s}/{s}.md)", .{ kind, folder, kind });
-        const count = (try entries(r, content)).len;
+        const count = (try parse(i, folder, kind, content, true)).unread.len;
         if (count > 0) link = try std.fmt.allocPrint(r.a, "{s} ({d})", .{ link, count });
         try links.append(link);
     }

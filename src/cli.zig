@@ -31,6 +31,10 @@ pub const Command = enum {
     new,
     note,
     projects,
+    report,
+    overview,
+    artifacts,
+    artifact,
     unread,
     housekeeping,
     @"local-changes",
@@ -47,6 +51,10 @@ pub const Options = struct {
     rest: []const []const u8 = &.{},
     initialize: @import("initialize.zig").Options = .{},
     json: bool = false,
+    kind: []const u8 = "",
+    id: []const u8 = "",
+    revision: []const u8 = "",
+    offset: usize = 0,
     width: usize = 0,
     follow: bool = false,
     wait: bool = false,
@@ -317,6 +325,49 @@ pub fn globalArgs(r: *Runtime, args: []const []const u8) ![]const []const u8 {
     return args;
 }
 
+fn parseReader(r: *Runtime, initial: Options, args: []const []const u8) !Options {
+    var o = initial;
+    var seen = std.StringHashMap(void).init(r.a);
+    var pos = std.array_list.Managed([]const u8).init(r.a);
+    var n: usize = 0;
+    while (n < args.len) : (n += 1) {
+        const arg = args[n];
+        if (!flagShaped(arg)) {
+            try pos.append(arg);
+            continue;
+        }
+        const f = splitFlag(arg);
+        if ((try seen.getOrPut(f.key)).found_existing) return r.usage("invalid: duplicate flag", .{});
+        if (eql(u8, arg, "--json")) {
+            o.json = true;
+            continue;
+        }
+        const value = try needValue(r, o.command, args, &n, f.key, f.value);
+        if (value.len == 0) return r.usage("invalid: empty value", .{});
+        if (o.command == .artifacts and eql(u8, f.key, "worker")) o.name = value else if (o.command == .artifact and eql(u8, f.key, "if-revision")) o.revision = value else if (o.command == .artifact and eql(u8, f.key, "offset")) o.offset = std.fmt.parseInt(usize, value, 10) catch return r.usage("invalid: expected byte offset", .{}) else return r.usage("invalid: unexpected flag", .{});
+    }
+    const p = pos.items;
+    if (!o.json) return r.usage("invalid: --json is required", .{});
+    switch (o.command) {
+        .overview => if (p.len == 0) return o,
+        .report => if (p.len == 2) {
+            o.project = p[0];
+            o.kind = p[1];
+            return o;
+        },
+        .artifacts => if (p.len == 1) {
+            o.project = p[0];
+            return o;
+        },
+        .artifact => if (p.len == 2 and o.revision.len != 0) {
+            o.project = p[0];
+            o.id = p[1];
+            return o;
+        },
+        else => unreachable,
+    }
+    return r.usage("invalid: check arguments with --help", .{});
+}
 pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
     var o: Options = .{};
     var args = args_;
@@ -345,6 +396,7 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
 
     const cmd_args = args[1..];
     switch (o.command) {
+        .report, .overview, .artifacts, .artifact => return parseReader(r, o, cmd_args),
         .init => return parseInit(r, o, cmd_args),
         .deputy, .release => return parseDeputy(r, o, cmd_args),
         .worker => return parseWorker(r, o, cmd_args),
@@ -390,7 +442,7 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
             return r.usage("help requested", .{});
         }
         switch (o.command) {
-            .doctor, .activity => {
+            .doctor, .activity, .projects => {
                 if (!eql(u8, f.key, "json")) return flagError(r, o.command, "unknown flag --{s}", .{f.key});
                 o.json = try parseBool(r, o.command, f.key, f.value);
             },
@@ -452,7 +504,9 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
                 } else return flagError(r, o.command, "unknown flag --{s}", .{f.key});
             },
             .unread => {
-                if (eql(u8, f.key, "decisions")) {
+                if (eql(u8, f.key, "json")) {
+                    o.json = try parseBool(r, o.command, f.key, f.value);
+                } else if (eql(u8, f.key, "decisions")) {
                     o.decisions = try parseBool(r, o.command, f.key, f.value);
                 } else if (eql(u8, f.key, "needs-you")) {
                     o.needs_you = try parseBool(r, o.command, f.key, f.value);
@@ -468,7 +522,7 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
                     o.finish_start = try needValue(r, o.command, rest, &n, f.key, f.value);
                 } else return flagError(r, o.command, "unknown flag --{s}", .{f.key});
             },
-            .projects, .stop, .watchdog, .housekeeping => {
+            .stop, .watchdog, .housekeeping => {
                 return flagError(r, o.command, "unknown flag --{s}", .{f.key});
             },
             else => unreachable,

@@ -4,6 +4,7 @@ const std = @import("std");
 const Instance = @import("instance.zig").Instance;
 
 pub const Issue = struct {
+    status: []const u8 = "",
     id: []const u8 = "",
     issue_type: []const u8 = "",
     assignee: []const u8 = "",
@@ -68,8 +69,11 @@ pub fn owners(i: Instance) !Owners {
     return loadOwners(i, null);
 }
 pub fn loadOwners(i: Instance, details: ?*std.StringHashMap(Detail)) !Owners {
+    return ownerMap(i, try br(i, &.{ "list", "--type", "epic", "--status", "all" }), details);
+}
+pub fn ownerMap(i: Instance, items: []Issue, details: ?*std.StringHashMap(Detail)) !Owners {
     var result: Owners = .init(i.r.a);
-    for (try br(i, &.{ "list", "--type", "epic", "--status", "all" })) |epic| {
+    for (items) |epic| {
         if (details) |cache| if (epic.description) |description| {
             try cache.put(epic.id, .{ .id = epic.id, .description = description, .parent = epic.parent, .issue_type = epic.issue_type });
         };

@@ -269,7 +269,10 @@ fn fake(init: std.process.Init, args: []const []const u8, name: []const u8) !voi
     } else if (std.mem.eql(u8, name, "dscl")) {
         std.process.exit(1);
     } else if (std.mem.eql(u8, name, "pi") or std.mem.eql(u8, name, "claude") or std.mem.eql(u8, name, "agy")) {
-        output = "synthetic 1.0\n";
+        output = if (init.environ_map.get("JEEVES_WORKER_PID")) |owner| blk: {
+            if (pid != try std.fmt.parseInt(i32, owner, 10)) return error.WrongWorkerPid;
+            break :blk try std.json.Stringify.valueAlloc(a, args, .{});
+        } else "synthetic 1.0\n";
     } else if (std.mem.eql(u8, name, "ssh")) {
         try std.Io.File.stderr().writeStreamingAll(io, "synthetic transport failure\n");
         std.process.exit(23);
@@ -928,6 +931,21 @@ fn argValue(argv: []const Value, flag: []const u8) ?[]const u8 {
     for (argv, 0..) |arg, n| if (std.mem.eql(u8, arg.string, flag) and n + 1 < argv.len) return argv[n + 1].string;
     return null;
 }
+fn workerArgs(h: *Harness, label: []const u8) ![]const Value {
+    const pane = try launchArgs(h, label);
+    const argv = try h.a.alloc([]const u8, pane.len);
+    for (pane, 0..) |arg, n| argv[n] = arg.string;
+    for (argv, 0..) |arg, n| {
+        if (!std.mem.eql(u8, arg, "--")) continue;
+        const result = try std.process.run(h.a, h.io, .{ .argv = argv[n + 1 ..], .environ_map = &h.env });
+        if (result.term != .exited or result.term.exited != 0) {
+            std.debug.print("worker exec: {s}\n", .{result.stderr});
+            return error.WorkerClaimFailed;
+        }
+        return (try json(h.a, result.stdout)).array.items;
+    }
+    return error.MissingPaneCommand;
+}
 fn launchArgs(h: *Harness, label: []const u8) ![]const Value {
     return launchArgsMatching(h, label, null);
 }
@@ -1089,7 +1107,6 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
             if (worker_thinking_value.len != 0) try contains(text, thinking_fragment);
         } else {
             try contains(text, "--extension");
-            try contains(text, "JEEVES_WORKER_PID");
             try contains(text, model_fragment);
             try contains(text, thinking_fragment);
         }
@@ -1358,7 +1375,7 @@ fn reviewerLifecycle(h: *Harness) !void {
         const auto_args = try std.mem.concat(h.a, []const u8, &.{ base, flags, &.{ "--name", auto_id, "--cwd", sibling } });
         const writable = (try json(h.a, (try h.run(auto_args, "", 0)).stdout)).object;
         if (writable.get("read_only").?.bool) return error.ReviewerUnexpectedlyReadOnly;
-        const auto_argv = try launchArgs(h, auto_id);
+        const auto_argv = try workerArgs(h, auto_id);
         if (std.mem.eql(u8, program, "claude")) {
             try equal("auto", argValue(auto_argv, "--permission-mode").?);
         } else if (std.mem.eql(u8, program, "pi")) {
@@ -1384,7 +1401,7 @@ fn reviewerLifecycle(h: *Harness) !void {
         try equal("reviewer", rec.get("role").?.string);
         try equal("Jeeves-alpha", rec.get("coordinator").?.string);
         if (!rec.get("read_only").?.bool) return error.ReviewerNotReadOnly;
-        const argv = try launchArgs(h, id);
+        const argv = try workerArgs(h, id);
         if (std.mem.eql(u8, program, "agy")) {
             try equal("plan", argValue(argv, "--mode").?);
             const rules = try h.read("state/workers/agy/review-agy/AGENTS.md");
@@ -1396,7 +1413,7 @@ fn reviewerLifecycle(h: *Harness) !void {
                 try equal("plan", argValue(argv, "--permission-mode").?);
             } else {
                 try equal("read,grep,find,ls,jeeves_list,jeeves_send,jeeves_ask,jeeves_reply", argValue(argv, "--tools").?);
-                for ([_][]const u8{ "--no-mcp", "JEEVES_PI_ROLE=worker" }) |token| {
+                for ([_][]const u8{"--no-mcp"}) |token| {
                     for (argv) |arg| {
                         if (std.mem.eql(u8, arg.string, token)) break;
                     } else return error.MissingReviewerArg;
@@ -1481,7 +1498,7 @@ fn workerLifecycle(h: *Harness) !void {
         "--read-only",
     }, "", 0)).stdout);
     try equal("launched", ro.object.get("phase").?.string);
-    const inspection = try launchArgs(h, "Review storage tests");
+    const inspection = try workerArgs(h, "Review storage tests");
     try equal("plan", argValue(inspection, "--permission-mode").?);
     try contains(argValue(inspection, "--append-system-prompt").?, "intercom send");
     try equal(project_id, ro.object.get("session_id").?.string);
@@ -1692,7 +1709,7 @@ fn agyManagerAndDeputy(h: *Harness) !void {
     try contains(try h.read("state/agy/intake/AGENTS.md"), "--home");
     for (interview_args) |arg| if (std.mem.eql(u8, arg.string, "--add-dir")) return error.InterviewLoadedManagerRules;
 
-    // Worker launch writes compaction-safe worker intercom rules and uses worker wrapper.
+    // Worker launch writes compaction-safe worker intercom rules and executes the claimed agent.
     try Dir.cwd().createDirPath(h.io, try h.path("output/repo-agy"));
     try h.write("output/brief.md", "# Agy worker brief\n");
     const w = try json(h.a, (try h.run(&.{
@@ -1704,7 +1721,7 @@ fn agyManagerAndDeputy(h: *Harness) !void {
         try h.path("output/brief.md"),
     }, "", 0)).stdout);
     try equal("launched", w.object.get("phase").?.string);
-    try equal("plan", argValue(try launchArgs(h, "agy-w1"), "--mode").?);
+    try equal("plan", argValue(try workerArgs(h, "agy-w1"), "--mode").?);
     const worker_rules = try h.read("state/workers/agy/agy-w1/AGENTS.md");
     try contains(worker_rules, "Read-only worker");
     try contains(worker_rules, "events --wait");

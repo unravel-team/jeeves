@@ -26,7 +26,28 @@ pub const LaunchOptions = struct {
     read_only: bool = false,
 };
 
+const Claim = struct {
+    pid: i32,
+    started: []const u8,
+    session_id: []const u8,
+    block_id: []const u8,
+
+    fn alive(c: Claim, i: Instance) !bool {
+        return start.managerAlive(i, c.pid) and eql(u8, c.started, try birth(i, c.pid));
+    }
+};
+fn birth(i: Instance, pid: i32) ![]const u8 {
+    const id = try std.fmt.allocPrint(i.r.a, "{d}", .{pid});
+    const value = std.mem.trim(u8, try i.command("/bin/ps", &.{ "-p", id, "-o", "lstart=" }), " \t\r\n");
+    if (value.len == 0) return i.r.fail("cannot establish process start time", .{});
+    return value;
+}
+
 pub const Receipt = struct {
+    nonce: ?[]const u8 = null,
+    pending: ?struct { prompt: []const u8, options: agents.WorkerOptions, persona: ?[]const u8 = null } = null,
+    generation: u64 = 0,
+    claim: ?Claim = null,
     role: Role = .worker,
     extra_dirs: []const []const u8 = &.{},
     title: []const u8 = "",
@@ -304,7 +325,7 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         const same_project = reviewer and rec.role == .reviewer and eql(u8, cwd, rec.cwd);
         if (!same_project and !eql(u8, rec.name, opts.name) and (read_only or rec.read_only or !eql(u8, rec.cwd, cwd))) continue;
         if (!rec.terminal.same(terminal.owned)) return r.fail("worker {s} belongs to another terminal; inspect its receipt", .{rec.name});
-        const live = try observation.membership(rec) != .absent;
+        const live = (if (rec.claim) |owner| try owner.alive(i) else false) or try observation.membership(rec) != .absent;
         const launching = eql(u8, rec.phase, "launching");
         if (eql(u8, rec.name, opts.name) and (live or launching)) {
             return r.fail("worker {s} already has an active or unconfirmed launch (pane {s}); inspect or stop it first", .{ rec.name, rec.block_id });
@@ -314,10 +335,10 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
             return r.fail("working copy {s} already has an editing worker {s} (pane {s}); use --read-only or stop it first", .{ cwd, rec.name, rec.block_id });
         }
     }
+    const agent_session_id = try agent.freshSession(r, "jeeves-worker-");
     var random: [16]u8 = undefined;
     try r.io.randomSecure(&random);
-    const raw_id = std.fmt.bytesToHex(random, .lower);
-    const agent_session_id = try agent.sessionID(r, try std.mem.concat(r.a, u8, &.{ "jeeves-worker-", &raw_id }));
+    const nonce = std.fmt.bytesToHex(random, .lower);
     const prompt = opts.prompt orelse try std.fmt.allocPrint(r.a, "Read the task brief at {s} and follow it.", .{brief});
 
     var receipt: Receipt = .{
@@ -340,8 +361,6 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         .note = "Launch intent; no terminal creation has been confirmed.",
     };
     const path = try receiptPath(i, opts.name);
-    try state.atomicJSON(r, path, receipt);
-
     var worker_context = i;
     if (opts.review) |job| worker_context.config.identity.name = job.coordinator;
     const limits = if (reviewer) try std.fmt.allocPrint(r.a, "\nProject reviewer for {s}. Review only code {s}, reference directories {s} and the authorized brief and packet. " ++
@@ -356,10 +375,12 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         try agents.writeRules(r, try r.path(&.{ i.base_state, "workers", "agy", opts.name }), try std.mem.concat(r.a, u8, &.{ try agents.agyWorkerInstructions(worker_context), if (reviewer) limits else if (read_only) "\n" ++ agents.inspection_rules else "" }))
     else
         "";
+    receipt.nonce = &nonce;
+    receipt.pending = .{ .prompt = prompt, .persona = if (opts.review) |job| job.persona else null, .options = .{ .rules_dir = rules_dir, .read_only = read_only, .reviewer_dirs = dirs.items, .reviewer_rules = limits, .extra_dirs = if (opts.review) |job| job.dirs else &.{} } };
+    try state.atomicJSON(r, path, receipt);
     const payload = try std.mem.concat(r.a, []const u8, &.{
         try @import("process.zig").terminalEnv(r),
-        if (opts.review) |job| &.{ try std.mem.concat(r.a, u8, &.{ "REM_PERSONA=", job.persona }), try std.mem.concat(r.a, u8, &.{ "JEEVES_BIN=", try std.process.executablePathAlloc(r.io, r.a) }) } else &.{},
-        try agents.workerArgvWithRules(worker_context, agent, opts.name, agent_session_id, prompt, .{ .rules_dir = rules_dir, .read_only = read_only, .reviewer_dirs = dirs.items, .reviewer_rules = limits, .extra_dirs = if (opts.review) |job| job.dirs else &.{} }),
+        &.{ "-u", "JEEVES_HOST", try std.process.executablePathAlloc(r.io, r.a), "worker", "exec", opts.name, "--claim", &nonce, "--home", i.root },
     });
     const dispatch = @import("runtime.zig").Timer.start(r.io);
     receipt.dispatch_started_at = dispatch.started_at;
@@ -375,7 +396,60 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     receipt.command_finished_at = receipt.receipt_published_at;
     receipt.elapsed_ms = command.elapsed(r.io);
     try state.atomicJSON(r, path, receipt);
+    receipt.pending = null;
+    receipt.nonce = null;
     return receipt;
+}
+
+fn readWorker(i: Instance, name: []const u8) !Receipt {
+    const r = i.r;
+    try validName(r, name);
+    const bytes = (try r.read(try receiptPath(i, name))) orelse return r.fail("no recorded worker named {s}", .{name});
+    const rec = try r.json(Receipt, bytes);
+    try host.validateReceipt(i, rec.terminal, "worker receipt");
+    if (!eql(u8, rec.name, name)) return r.fail("worker receipt name mismatch", .{});
+    return rec;
+}
+
+pub fn exec(i: Instance, name: []const u8, nonce: []const u8) !void {
+    const r = i.r;
+    if (nonce.len == 0) return r.usage("worker exec requires --claim", .{});
+    const pid = std.c.getpid();
+    var rec: Receipt = undefined;
+    {
+        const held = try state.lock(r, try r.path(&.{ i.base_state, "workers.lock" }), true);
+        defer held.close(r.io);
+        rec = try readWorker(i, name);
+        if (!eql(u8, nonce, rec.nonce orelse "") or rec.pending == null or
+            !(eql(u8, rec.phase, "launching") or eql(u8, rec.phase, "launched")))
+            return r.fail("worker claim invalid or already consumed", .{});
+        if (rec.claim) |owner| if (try owner.alive(i)) return r.fail("worker already has a live owner", .{});
+        rec.session_id = r.env.get("REX_SESSION") orelse rec.session_id;
+        rec.block_id = r.env.get("REX_BLOCK") orelse rec.block_id;
+        rec.window_id = r.env.get("REX_WINDOW") orelse rec.window_id;
+        rec.generation += 1;
+        rec.claim = .{ .pid = pid, .started = try birth(i, pid), .session_id = rec.session_id, .block_id = rec.block_id };
+        rec.nonce = null;
+        var saved = rec;
+        saved.pending = null;
+        try state.atomicJSON(r, try receiptPath(i, name), saved);
+    }
+    const pending = rec.pending.?;
+    var context = i;
+    context.config.identity.name = rec.coordinator;
+    // Resolved selections omit empty strings on disk. Do not reapply program defaults.
+    rec.agent.model = rec.agent.model orelse "";
+    rec.agent.thinking = rec.agent.thinking orelse "";
+    const argv = try agents.workerArgvWithRules(context, rec.agent, name, rec.agent_session_id, pending.prompt, pending.options);
+    var env = try @import("process.zig").cleanEnv(r);
+    try env.put("JEEVES_WORKER_NAME", name);
+    try env.put("JEEVES_WORKER_SESSION_ID", rec.agent_session_id);
+    try env.put("JEEVES_WORKER_PID", try std.fmt.allocPrint(r.a, "{d}", .{pid}));
+    if (pending.persona) |persona| {
+        try env.put("REM_PERSONA", persona);
+        try env.put("JEEVES_BIN", try std.process.executablePathAlloc(r.io, r.a));
+    }
+    return std.process.replace(r.io, .{ .argv = argv, .environ_map = &env, .cwd = .{ .path = rec.cwd } });
 }
 
 pub fn list(i: Instance) ![]Listed {
@@ -457,10 +531,8 @@ pub fn stop(i: Instance, name: []const u8, keep_tab: bool) !StopResult {
     const held = try state.lock(r, try r.path(&.{ i.base_state, "workers.lock" }), true);
     defer held.close(r.io);
     const path = try receiptPath(i, name);
-    const bytes = (try r.read(path)) orelse return r.fail("no recorded worker named {s}", .{name});
-    const rec = try r.json(Receipt, bytes);
-    try host.validateReceipt(i, rec.terminal, "worker receipt");
-    if (!eql(u8, rec.name, name) or !eql(u8, rec.phase, "launched")) return r.fail("worker receipt is not a confirmed launch; inspect before retrying", .{});
+    const rec = try readWorker(i, name);
+    if (!eql(u8, rec.phase, "launched")) return r.fail("worker receipt is not a confirmed launch; inspect before retrying", .{});
     if (rec.block_id.len > 0 and eql(u8, host.callerPane(i), rec.block_id)) {
         return r.fail("worker stop cannot run inside the worker's own pane", .{});
     }
@@ -471,6 +543,7 @@ pub fn stop(i: Instance, name: []const u8, keep_tab: bool) !StopResult {
         .uncertain => return r.fail("worker location uncertain; kept its receipt", .{}),
         .present => {},
         .absent => {
+            if (rec.claim) |owner| if (try owner.alive(i)) return r.fail("worker owner still alive; kept its receipt", .{});
             try clearReceipt(i, rec, name, path);
             return .{
                 .name = name,
@@ -489,15 +562,19 @@ pub fn stop(i: Instance, name: []const u8, keep_tab: bool) !StopResult {
         const p = observed.foreground;
         const prog = if (p.argv0.len > 0) p.argv0 else p.name;
         if (p.pid <= 1 or prog.len == 0) return r.fail("cannot confirm worker foreground; kept its receipt", .{});
+        if (rec.claim) |owner| {
+            if (try owner.alive(i) and owner.pid != p.pid) return r.fail("worker owner is not foreground; kept its receipt", .{});
+        }
         if (@import("detection.zig").shellProgram(std.fs.path.basename(prog)) == null) {
             const expected = std.fs.path.basename(agents.executable(i.config, rec.agent.program));
             if (!eql(u8, p.cwd, rec.cwd) or !eql(u8, std.fs.path.basename(prog), expected) or !start.managerAlive(i, p.pid)) return r.fail("worker foreground changed; refusing signal", .{});
+            if (rec.claim) |owner| if (owner.pid != p.pid or !try owner.alive(i)) return r.fail("worker owner changed; refusing signal", .{});
             const pid = try std.fmt.allocPrint(r.a, "{d}", .{p.pid});
             const ps = &[_][]const u8{ "-p", pid, "-o", "lstart=" };
-            const birth = try i.command("/bin/ps", ps);
+            const original_birth = try i.command("/bin/ps", ps);
             const comm = std.mem.trim(u8, try i.command("/bin/ps", &.{ "-p", pid, "-o", "comm=" }), " \r\n\t");
             const again = (try terminal.foreground(rec.session_id, try terminal.guard(rec.session_id, rec.window_id, rec.block_id, rec.title))).foreground;
-            if (!eql(u8, std.fs.path.basename(comm), expected) or !eql(u8, again.argv0, p.argv0) or !eql(u8, again.name, p.name) or again.pid != p.pid or !eql(u8, again.cwd, p.cwd) or birth.len == 0 or !eql(u8, birth, try i.command("/bin/ps", ps))) return r.fail("worker PID changed; refusing signal", .{});
+            if (!eql(u8, std.fs.path.basename(comm), expected) or !eql(u8, again.argv0, p.argv0) or !eql(u8, again.name, p.name) or again.pid != p.pid or !eql(u8, again.cwd, p.cwd) or original_birth.len == 0 or !eql(u8, original_birth, try i.command("/bin/ps", ps))) return r.fail("worker PID changed; refusing signal", .{});
             terminated_pid = p.pid;
             try std.posix.kill(p.pid, .TERM);
             const deadline = r.now() + (i.config.restart.timeout_seconds orelse 30);

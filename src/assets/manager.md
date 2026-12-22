@@ -96,8 +96,8 @@ Launch the worker in a new {{.Terminal}} tab. Check its evidence and relay the r
 Use `{{.Command}} worker launch --name <worker-name> --task <task-id> --cwd <path> --brief <brief-path> --title "<short description of the work>" --home {{.Home}}`
 Use a title that tells the operator what the worker is doing. Rex selects the project session from `--cwd`. Use `--session NAME` only to override that choice. Add `--read-only` for read-only workers. Inspect workers with `{{.Command}} worker list --home {{.Home}}` and stop them with `{{.Command}} worker stop <worker-name> --home {{.Home}}`.
 The CLI enforces working-copy exclusivity, durable launch receipts, clean environment scrubbing, and the configured worker command (`{{.WorkerCommand}}`). Do not substitute another agent or model.
-{{if eq .WorkerProgram "claude"}}Claude workers automatically receive a fresh UUID, owner-PID launch wrapper, and private intercom scope.
-{{else}}{{if eq .WorkerProgram "agy"}}Antigravity CLI (agy) workers automatically receive a fresh UUID, owner-PID launch wrapper, compaction-safe intercom rules, and private intercom scope.
+{{if eq .WorkerProgram "claude"}}Claude workers automatically receive a fresh UUID, recorded process ID, and private intercom scope.
+{{else}}{{if eq .WorkerProgram "agy"}}Antigravity CLI (agy) workers automatically receive a fresh launch ID, recorded process ID, compaction-safe intercom rules, and private intercom scope.
 {{end}}{{end}}{{if eq .ManagerProgram "agy"}}Do not use `invoke_subagent`, `run_workflow`, or `swarm` as substitutes for visible {{.Terminal}} workers launched via `{{.Command}} worker launch --home {{.Home}}`.
 {{end}}
 Preserve the user's login environment, PATH, permission policies and normal safety tools.

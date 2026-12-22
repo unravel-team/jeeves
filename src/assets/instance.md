@@ -275,9 +275,12 @@ Manager instructions use `--append-system-prompt`. Interviews and workers receiv
 The selected model, thinking level and, for Claude workers, the intercom instructions
 are separate argv values.
 Claude workers also receive intercom startup instructions through `--append-system-prompt`.
-Their launch wrapper exports a worker name, session ID and owner PID before `exec` starts Claude.
-Pi workers also use that wrapper. Their extension starts the listener and reads incoming events.
-Core records worker identity in the launch receipt.
+The pane runs `jeeves worker exec` with a single-use claim. The prompt stays in the
+private receipt until the pane claims it. The claim records the process ID, start
+time and pane. A second copy of the command cannot start another agent.
+The Pi extension starts the listener and reads incoming events.
+Manager and deputy receipts also record an agent session ID. For agy this is
+a Jeeves launch ID, not the native conversation ID.
 Pi retains the descriptive session IDs. Claude receives UUIDs derived from the unique run ID.
 The recorded agent ID is the exact launch ID, separate from the terminal group ID.
 
@@ -593,10 +596,8 @@ Claude and agy workers use the same commands as managers with separate worker id
 The rendered launch command and worker brief supply the startup instructions.
 No new configuration or daemon is required.
 
-For an ordinary Claude worker, fill the name, prompt and UUID placeholders in the
-rendered launch command. Use a unique worker name for each launch attempt.
-Generate a fresh UUID with `uuidgen` for each new session.
-The wrapper passes that UUID to Claude and exports these values before `exec`:
+Use `jeeves worker launch`, not the rendered agent command. Jeeves assigns
+a fresh UUID to Claude and sets these values before it starts the agent:
 
 - `JEEVES_WORKER_NAME`: the worker's display name, such as its visible tab label.
 - `JEEVES_WORKER_SESSION_ID`: the unique Claude launch session ID.

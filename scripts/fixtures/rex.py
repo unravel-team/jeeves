@@ -32,7 +32,7 @@ def create(sid, label):
     cwd = value("-c")
     sessions[sid]["windows"].append(dict(window_id=wid, label=label, layers=[dict(blocks=[dict(block_id=bid)])]))
     processes[bid] = dict(foreground=dict(pid=os.getppid(), argv0=s.get("launch_argv0", "claude"), cwd=cwd))
-    if "--append-system-prompt" in args:
+    if "--append-system-prompt" in args or "--claim" in args:
         s["intent_at_creation"] = json.loads(Path(os.environ["JEEVES_TEST_RECEIPT"]).read_text())
     if s.get("execute_payload"):
         env = dict(os.environ, PI_SESSION_ID="stale-server", CLAUDECODE="1", PI_INTERCOM_PARENT="stale")

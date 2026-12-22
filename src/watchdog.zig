@@ -114,7 +114,9 @@ pub fn dispatch(i: Instance) !Run {
         try agents.writeRules(r, try r.path(&.{ i.base_state, "watchdog", "agy", id }), try agents.agyWorkerInstructions(i))
     else
         "";
-    const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), try agents.workerArgvWithRules(i, i.config.agents.watchdog, tab, run.agent_session_id.?, if (rules_dir.len != 0) try std.mem.concat(r.a, u8, &.{ "Jeeves automated session v1: watchdog\n", prompt }) else prompt, .{ .rules_dir = rules_dir }) });
+    // Watchdogs use watchdog.json, not worker launch intents.
+    const identity = "export JEEVES_WORKER_NAME=\"$1\" JEEVES_WORKER_SESSION_ID=\"$2\" JEEVES_WORKER_PID=\"$$\"; shift 2; exec \"$@\"";
+    const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), &.{ "/bin/sh", "-c", identity, "jeeves-watchdog", tab, run.agent_session_id.? }, try agents.workerArgvWithRules(i, i.config.agents.watchdog, tab, run.agent_session_id.?, if (rules_dir.len != 0) try std.mem.concat(r.a, u8, &.{ "Jeeves automated session v1: watchdog\n", prompt }) else prompt, .{ .rules_dir = rules_dir }) });
     const created = try (try host.mutation(i)).launch(.{ .group = s.session_id, .label = tab, .cwd = i.root, .argv = payload });
     run.phase = "launched";
     run.window_id = created.location.tab;

@@ -44,7 +44,7 @@ pub const Command = enum {
     prompt,
 };
 
-pub const WorkerAction = enum { launch, list, stop };
+pub const WorkerAction = enum { launch, exec, list, stop };
 
 pub const Options = struct {
     command: Command = .help,
@@ -83,6 +83,7 @@ pub const Options = struct {
     finish_start: []const u8 = "",
     // Workers
     worker_action: WorkerAction = .list,
+    claim: []const u8 = "",
     worker_launch: workers.LaunchOptions = .{},
     keep_tab: bool = false,
 };
@@ -237,8 +238,8 @@ fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Option
     o.worker_action = std.meta.stringToEnum(WorkerAction, args[0]) orelse return flagError(r, .worker, "unknown worker subcommand: {s}", .{args[0]});
     const rest = args[1..];
     var n: usize = 0;
-    if (o.worker_action == .stop) {
-        if (rest.len == 0 or std.mem.startsWith(u8, rest[0], "-")) return flagError(r, .worker, "worker stop requires a worker name", .{});
+    if (o.worker_action == .stop or o.worker_action == .exec) {
+        if (rest.len == 0 or std.mem.startsWith(u8, rest[0], "-")) return flagError(r, .worker, "worker {s} requires a worker name", .{@tagName(o.worker_action)});
         o.name = rest[0];
         n = 1;
     }
@@ -255,6 +256,10 @@ fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Option
             return r.usage("help requested", .{});
         }
         switch (o.worker_action) {
+            .exec => {
+                if (!eql(u8, f.key, "claim")) return flagError(r, .worker, "unknown flag --{s}", .{f.key});
+                o.claim = try needValue(r, .worker, rest, &n, f.key, f.value);
+            },
             .launch => {
                 if (eql(u8, f.key, "read-only")) {
                     o.worker_launch.read_only = try parseBool(r, .worker, f.key, f.value);

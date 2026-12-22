@@ -415,7 +415,7 @@ case "$2" in
 whoami) echo '{"endpoint":"unix://local"}';;
 api) echo '{"host_id":"local"}';;
 ls) echo '{"sessions":[{"label":"fixture","session_id":"sid"}]}';;
-window) while [ "$1" != -- ]; do shift; done; shift; "$@" || exit 1
+window) while [ "$1" != -- ]; do shift; done; shift; printf '%s\\000' "$@" > "$HOME/pane"
   echo tab >> "$HOME/effects"; echo '{"window_id":"window","block_ids":["pane"]}';;
 esac
 """)
@@ -547,6 +547,10 @@ cat "$HOME/result"
         self.assertEqual('launched', receipt['phase'])
         self.assertEqual(receipt, json.loads(self.call(*check)))
         self.assertEqual(key + '.json', (self.home / 'receipts').read_text().strip())
+        def run_pane():
+            argv = (self.home / 'pane').read_bytes().split(b'\0')[:-1]
+            subprocess.run(argv, env=self.env, check=True, timeout=10)
+        run_pane()
         name, session, owner, pid, persona, cli, pi_cli = (self.home / 'identity').read_text().splitlines()
         self.assertEqual(
             (receipt['worker_id'], pid, 'learning', BIN, BIN), (name, owner, persona, cli, pi_cli)
@@ -630,6 +634,7 @@ cat "$HOME/result"
         self.assertEqual(['bead', 'tab'], (self.home / 'effects').read_text().splitlines())
         cfg.write_text(json.dumps(dict(operator, review_dirs=[str(approved)])))
         self.assertEqual('launched', json.loads(self.call(*check))['phase'])
+        run_pane()
         granted = (self.home / 'granted').read_text().splitlines()
         self.assertIn(str(approved), granted)
         self.assertNotIn(str(unapproved), granted)

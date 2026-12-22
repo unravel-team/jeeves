@@ -567,6 +567,17 @@ class CLI(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="jv-", dir="/tmp") as short:
             state = Path(short)
             self.runtime_fixture()
+            pi = self.root / "fake-pi"
+            pi.write_text(f"""#!{sys.executable}
+import os, sys, shutil
+ext = os.environ["JEEVES_PI_EXTENSION"]
+assert "--no-mcp" in sys.argv and sys.argv[sys.argv.index("--extension")+1] == ext
+shutil.copyfile(ext, "extension.mjs")
+os.environ["JEEVES_PI_EXTENSION"] = os.path.abspath("extension.mjs")
+os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.argv.index("--tools")+1].split(",")])
+""")
+            pi.chmod(0o700)
+            self.config["tools"]["pi"] = str(pi)
             self.config.update(state_dir=short, identity=dict(name="manager", session_id="main"),
                                agents={"worker": {"program": "pi"}})
             self.save_config()
@@ -576,20 +587,13 @@ class CLI(unittest.TestCase):
             self.run_cli("worker", "launch", "--read-only", "--name", "pi-review", "--task", "review.1",
                          "--cwd", str(self.root), "--brief", str(brief))
             argv = next(c for c in json.loads(self.rex_state.read_text())["calls"] if c[0] == "new")
-            allowed = argv[argv.index("--tools") + 1].split(",")
-            self.assertEqual(set(allowed), {"read", "grep", "find", "ls", "jeeves_list", "jeeves_send", "jeeves_ask", "jeeves_reply"})
-            self.assertIn("--no-mcp", argv)
-            ext = self.root / "extension.mjs"
-            ext.write_bytes(Path(argv[argv.index("--extension") + 1]).read_bytes())
-            env = dict(self.env, JEEVES_PI_EXTENSION=str(ext), JEEVES_PI_HOME=str(self.home),
-                       JEEVES_PI_ROLE="worker", JEEVES_PI_BIN=BINARY,
-                       JEEVES_WORKER_NAME="pi-review", JEEVES_WORKER_SESSION_ID="review")
+            pane = argv[argv.index("--") + 1:]
             with subprocess.Popen([BINARY, "intercom", "listen"], env=self.env, stdout=subprocess.PIPE,
                                   bufsize=0) as manager:
                 try:
                     self.assertTrue(select.select([manager.stdout], [], [], 8)[0])
                     self.assertEqual("connected", json.loads(manager.stdout.readline())["event"])
-                    with subprocess.Popen(["node", ROOT / "tests/pi-extension.mjs", *allowed], env=env, stdin=subprocess.PIPE,
+                    with subprocess.Popen(pane, env=self.env, cwd=self.root, stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, bufsize=0) as worker:
                         def read():
                             self.assertTrue(select.select([worker.stdout], [], [], 8)[0], "missing Pi event")
@@ -1851,6 +1855,59 @@ class CLI(unittest.TestCase):
                  if len(c) >= 4 and c[-2].startswith("com.superlogical.terminal.")]
         self.assertEqual([("process", "shell"), ("title", "shell"), ("process", "failed")],
                          [(c[-2].split(".")[-1], json.loads(c[-1])["block_id"]) for c in calls])
+
+    def test_single_owner_even_after_lost_dispatch_reply(self):
+        self.runtime_fixture()
+        agent = self.root / "tools/claude"
+        agent.write_text(f"""#!{sys.executable}
+import json, os, sys
+print(json.dumps([os.getpid(), os.environ['JEEVES_WORKER_PID'], sys.argv[-1]]), flush=True)
+sys.stdin.readline()
+""")
+        agent.chmod(0o700)
+        self.config["tools"]["claude"] = str(agent)
+        self.save_config()
+        brief = self.root / "brief.md"
+        brief.touch()
+        path = self.state / "workers/runs/review.json"
+        self.env["JEEVES_TEST_RECEIPT"] = str(path)
+        self.rex_state.write_text(json.dumps(dict(fail_after_create=True)))
+        launch = ["worker", "launch", "--name", "review", "--task", "review.1",
+                  "--cwd", str(self.root), "--brief", str(brief), "--prompt", "private prompt"]
+        self.run_cli(*launch, code=1)
+        wire = json.loads(self.rex_state.read_text())
+        argv = next(c for c in wire["calls"] if c[0] == "new")
+        pane = argv[argv.index("--") + 1:]
+        self.assertNotIn("private prompt", str(pane))
+        self.assertEqual(wire["intent_at_creation"]["nonce"], pane[pane.index("--claim") + 1])
+        env = dict(self.env, REX_SESSION="session:1", REX_BLOCK="block:1")
+        def dispatch():
+            return subprocess.Popen(pane, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, bufsize=0)
+        with dispatch() as first, dispatch() as second:
+            try:
+                results = []
+                for child in (first, second):
+                    self.assertTrue(select.select([child.stdout], [], [], 5)[0])
+                    results.append(child.stdout.readline())
+                self.assertEqual(1, sum(map(bool, results)))
+                owner, denied = (first, second) if results[0] else (second, first)
+                self.assertEqual(1, denied.wait(timeout=5))
+                self.assertIn(b"already consumed", denied.stderr.read())
+                rec = json.loads(path.read_text())
+                self.assertEqual([owner.pid, str(owner.pid), "private prompt"], json.loads(next(filter(bool, results))))
+                self.assertEqual(owner.pid, rec["claim"]["pid"])
+                self.assertTrue(rec["claim"]["started"])
+                self.assertEqual("block:1", rec["claim"]["block_id"])
+                self.assertEqual(1, rec["generation"])
+                self.assertNotIn("nonce", rec)
+                self.run_cli(*launch, code=1)
+                retry = subprocess.run(pane, env=env, capture_output=True, timeout=5)
+                self.assertEqual(1, retry.returncode)
+                self.assertEqual(rec, json.loads(path.read_text()))
+            finally:
+                for child in (first, second):
+                    child.kill()
 
     def test_worker_list_empty_rex_session(self):
         self.runtime_fixture()

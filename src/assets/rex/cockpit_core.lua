@@ -64,6 +64,12 @@ end
 
 local function words(s) return (s:gsub('[_-]',' ')) end
 local function basename(x) return x.path:match('[^/]+$') end
+local function item_label(x)
+  if x.summary and x.summary~='' then return x.summary end
+  if x.path and x.path~='' then return basename(x) end
+  if x.session and x.session~='' then return x.session end
+  return x.id or x.kind
+end
 local function title(m,x)
   if m and m.view=='projects' then
     local label=x.title or x.project
@@ -72,7 +78,7 @@ local function title(m,x)
   if x.document then return x.document..'.md' end
   if x.repo then return basename(x)..'  '..x.vcs..' +'..x.ahead_count..'  '..(x.commits[1] and x.commits[1].subject or x.error) end
   if x.safe_actions then
-    local label=x.kind=='workspace' and basename(x) or x.summary
+    local label=x.kind=='workspace' and x.path~='' and basename(x) or item_label(x)
     return '['..x.kind..' · '..words(x.status)..'] '..label
   end
   if x.attention then
@@ -519,6 +525,9 @@ local review_action={
 local function can_push(x)
   return x and x.repo and x.remote and x.diff and (x.vcs=='jj' or x.vcs=='git')
 end
+local function can_shell(x)
+  return x and x.kind=='workspace' and x.status~='missing' and x.path~=''
+end
 local function cleanup(x)
   if not x or not x.safe_actions or #x.safe_actions~=1 then return end
   local action=x.safe_actions[1]
@@ -530,7 +539,7 @@ local function cleanup_label(x,action)
 end
 local function blocked(x)
   if not x.reason or x.reason=='' then return 'No safe action.' end
-  if x.kind=='workspace' then return 'Cannot trash: '..x.reason..(x.path~='' and ' — press o to open shell' or '') end
+  if x.kind=='workspace' then return 'Cannot trash: '..x.reason..(can_shell(x) and ' — press o to open shell' or '') end
   return 'Cannot close: '..x.reason
 end
 local function confirm(m,x)
@@ -552,7 +561,7 @@ local function confirm(m,x)
       fx.done='Moved '..name..' to Trash'
       table.insert(fx.argv,'--expect')
       table.insert(fx.argv,x.status)
-    else fx.question=review_action[fx.action]..': '..x.summary..'?' end
+    else fx.question=review_action[fx.action]..': '..item_label(x)..'?' end
     table.insert(fx.argv,'--json')
   end
   if fx.target=='' or fx.target:find('%c') or clean(fx.target)~=fx.target then m.notice='Cannot display target safely.'; return end
@@ -588,7 +597,7 @@ function M.reduce(m,e)
   m.notice = ''
   if k == 'R' or ((m.view=='local-changes' or m.view=='housekeeping') and k=='r') then return refresh(m)
   elseif k=='o' and x and not m.stale and (m.view=='local-changes' or
-      (m.view=='housekeeping' and x.kind=='workspace' and x.status~='missing' and x.path~='')) then
+      (m.view=='housekeeping' and can_shell(x))) then
     return issue(m,{type='terminal',target=x.path})
   elseif k=='a' and m.view=='projects' then
     m.show_all=not m.show_all
@@ -599,8 +608,8 @@ function M.reduce(m,e)
     local project=x and x.project or m.project
     if not project then m.notice='Select a project first.'; return end
     local p=m.data.projects[find(m.data.projects,project,'project')]
-    local fx={type='archive',action='read',argv={'read',project,'--all','--json'}}
-    if p and unread_count(p)==1 then return issue(m,fx) end
+    local fx={type='archive',action='read',question='Mark all '..project..' reports read?',argv={'read',project,'--all','--json'}}
+    if p and unread_count(p)<=1 then return issue(m,fx) end
     m.mode,m.confirm,m.visible='confirm',fx,false
   elseif k=='B' and not (x and x.source) then return
   elseif (k=='u' and m.parent and m.parent.view=='decisions') or
@@ -626,7 +635,7 @@ function M.reduce(m,e)
     local fx=drill(m,'decisions',m.project)
     m.decisions,m.needs_you,fx.decisions,fx.needs_you=true,false,true,false
     return fx
-  elseif m.view=='projects' and x and (k=='Enter' or k=='l' or k=='Right') then
+  elseif m.view=='projects' and x and (k=='Enter' or k=='o' or k=='l' or k=='Right') then
     m.previous_project=x.project
     return drill(m,'research',x.project)
   elseif k == 't' and m.view == 'tasks' then
@@ -634,8 +643,10 @@ function M.reduce(m,e)
   elseif (k=='Enter' or k=='o' or k=='Right' or k=='l') and x and x.document then
     m.file=x.document
     return drill(m,'reports',m.project)
-  elseif k=='Enter' and x and x.source and not m.stale then return issue(m,{type='export',item=x})
-  elseif k=='Right' or k=='l' then m.reader=x~=nil
+  elseif k=='Enter' and x and x.source then
+    if m.stale then m.notice='Stale data. Refresh with R before acting.'; return end
+    return issue(m,{type='export',item=x})
+  elseif k=='Right' or k=='l' then m.reader,m.scroll=x~=nil,0
   elseif k=='Enter' or k=='Tab' then m.reader,m.scroll=x and not m.reader,0
   elseif move(k,0,1) then
     if m.reader then m.scroll=math.max(0,move(k,m.scroll,m.page or 1))
@@ -663,6 +674,8 @@ function M.reduce(m,e)
     end
   elseif x.source then return issue(m,{type='export',browser=k=='B',item=x})
   elseif x.kind and not x.safe_actions then return drill(m,'research',x.project)
+  elseif m.view=='housekeeping' then
+    m.notice=x.kind=='workspace' and 'Workspace folder is missing.' or 'Select an existing workspace to open a shell.'
   elseif not x.groups then m.notice='Choose a project file in Reports.'
   elseif not x.project then m.notice='This task has no project.'
   else
@@ -778,7 +791,7 @@ local function detail(m,x)
     return table.concat(rows,'\n')
   end
   if x.safe_actions then
-    local rows={'# '..x.summary,words(x.kind)..' · '..words(x.status)}
+    local rows={'# '..item_label(x),words(x.kind)..' · '..words(x.status)}
     if x.kind=='workspace' then
       rows[#rows+1]='Repo: '..(x.repository or '')
       rows[#rows+1]='Open Beads: '..(x.open_beads or 0)
@@ -827,7 +840,7 @@ local function help(m)
     add('Enter/Tab/l/Right select | q/Esc/h/Left/Backspace cancel')
   else
     if x then
-      if m.view=='projects' then add('Enter browse project files')
+      if m.view=='projects' then add('Enter/o browse project files')
       elseif x.document then add('Enter/o open report entries')
       elseif x.source then add('Enter/o open file | B browse export directory')
       else add('Enter switch panes') end
@@ -835,7 +848,7 @@ local function help(m)
         if can_push(x) then add('P push in split | y confirm | any other key cancels') end
         add('o open shell | r refresh')
       elseif x.safe_actions then
-        if x.kind=='workspace' then add('o open shell in workspace') end
+        if can_shell(x) then add('o open shell in workspace') end
         add('x review cleanup | y confirm | any other key cancels')
       elseif x.groups and #workers(m,x)>0 then add('w select worker | J focus local worker | o worker evidence')
       elseif x.kind and not x.safe_actions then
@@ -869,7 +882,7 @@ local function screen(m)
   if m.mode=='help' then return help(m) end
   if m.mode=='list' or m.mode=='filter' then return detail(m,current(m)) end
   local hint = ({edit='Shared grid: never type secrets or credentials.',
-    review='s sends once. e edits. Escape to cancel.',conflict='Check outcome. R reloads.',
+    review='s sends once. e edits. q or Escape to cancel.',conflict='Check outcome. R reloads.',
     discard='Discard your reply? y / n',sending='Sending...'})[m.mode]
   return hint..'\n'..m.target.project..' / '..m.target.kind..'\n'..
     (m.draft and '# Your reply\n'..m.draft..'\n# In reply to\n' or '')..body(m.target)
@@ -897,38 +910,48 @@ end
 local function footer(m,width,progress)
   if m.notice~='' then return m.notice,'notice' end
   local hint = ({help='n/p scroll  g/G ends  q/Esc/? back',filter='Type to filter  Enter apply  Esc cancel',
-    review='s send  e edit  j/k scroll  Esc cancel',discard='Discard reply? y discard  n keep',
-    conflict='R reload  n/p scroll  Esc cancel',
+    review='s send  e edit  n/p scroll  q/Esc cancel',discard='Discard reply? y discard  n keep',
+    conflict='R reload  n/p scroll  q/Esc cancel',
     edit='Shared session: never type secrets or credentials.',sending='Sending...'})[m.mode]
   if hint then
     if progress and #hint+#progress+2<=width then hint=hint..string.rep(' ',width-#hint-#progress)..progress end
     return hint,'footer'
   end
   local x=current(m)
-  local actions=''
-  if m.view=='projects' then actions=(x and 'Enter files  M read  ' or '')..'c closed  '..(m.show_all and 'a unread' or 'a all')
-  elseif m.view=='tasks' then actions=(x and x.worker and 'J jump  o evidence  ' or '')..'t group'
-  elseif m.view=='local-changes' then actions=(can_push(x) and 'P push  ' or '')..(x and 'o shell  ' or '')..'r refresh'
-  elseif m.view=='housekeeping' then
-    actions=(cleanup(x) and 'x cleanup  ' or '')..(x and x.kind=='workspace' and x.status~='missing' and 'o shell  ' or '')..'r refresh'
-  elseif x and x.document then actions='Enter entries'
-  elseif x and x.source then actions='Enter open  B folder'
-  elseif x and x.groups and #workers(m,x)>0 then actions='w worker  J jump'
-  elseif x and x.kind and not x.safe_actions then
-    actions=(x.section=='unread' and 'm mark read  ' or '')..'r reply  '..(m.view=='reports' and 'v view' or 'o files')
-  elseif m.view=='reports' then actions='v view'
-  elseif m.view=='decisions' then actions='f project' end
   local quit=(m.reader or m.parent or m.view=='decisions') and 'back' or 'quit'
   -- Keep the escape route visible even in a narrow side split.
   local tail='? keys  q '..quit
   local row=''
-  local function offer(hint)
-    if hint~='' and #row+#hint+2+#tail<=width then row=row..hint..'  ' end
+  local function offer(h)
+    if h and h~='' and #row+#h+2+#tail<=width then row=row..h..'  ' end
   end
   if x then offer('n/p') end
   if progress then offer(progress) end
-  offer(actions)
-  if m.view=='reports' or m.view=='decisions' then offer('M project  c closed') end
+  if m.view=='projects' then
+    if x then offer('Enter files'); offer('M read') end
+    offer('c closed')
+    offer(m.show_all and 'a unread' or 'a all')
+  elseif m.view=='tasks' then
+    if x and x.worker then offer('J jump'); offer('o evidence') end
+    offer('t group')
+  elseif m.view=='local-changes' then
+    if can_push(x) then offer('P push') end
+    if x then offer('o shell') end
+    offer('r refresh')
+  elseif m.view=='housekeeping' then
+    if cleanup(x) then offer('x cleanup') end
+    if can_shell(x) then offer('o shell') end
+    offer('r refresh')
+  elseif x and x.document then offer('Enter entries')
+  elseif x and x.source then offer('Enter open'); offer('B folder')
+  elseif x and x.groups and #workers(m,x)>0 then offer('w worker'); offer('J jump')
+  elseif x and x.kind and not x.safe_actions then
+    if x.section=='unread' then offer('m mark read') end
+    offer('r reply')
+    offer(m.view=='reports' and 'v view' or 'o files')
+  elseif m.view=='reports' then offer('v view')
+  elseif m.view=='decisions' then offer('f project') end
+  if m.view=='reports' or m.view=='decisions' then offer('M project'); offer('c closed') end
   if x then offer(m.reader and 'Tab list' or 'Tab detail') end
   offer('/ find')
   if m.view~='local-changes' and m.view~='housekeeping' then offer('R refresh') end
@@ -955,7 +978,7 @@ local function project_rows(m,width,measure,add)
       local label = p.title or p.project
       if p.project and label~=p.project then label=label..' ('..p.project..')' end
       row((i==m.choice and '> ' or '  ')..label,p.project and
-        string.format('%6d %9d %9d',p.unread,p.decisions,p.needs_you) or '',
+        string.format('%6d %9d %9d',p.unread or 0,p.decisions or 0,p.needs_you or 0) or '',
         i==m.choice and 'selected' or 'text')
     else add(i==1 and 'No projects match '..m.query or '','text') end
   end
@@ -1000,7 +1023,9 @@ function M.rows(m,width,height)
     add(('Manager %s | Deputies %d/%d running'):format(h.manager,h.running,h.deputies)..
       (h.unknown>0 and ' ('..h.unknown..' unknown)' or ''),'divider')
     local needs=c[1]..(c[1]==1 and ' needs you' or ' need you')
-    add(needs..(' | %d failed | %d suspect | %d working | %d in review'):format(c[2],c[3],c[5],c[4]),'heading')
+    local summary=needs..(' | %d failed | %d suspect | %d working | %d in review'):format(c[2],c[3],c[5],c[4])
+    if measure(summary)>width then summary=summary:gsub(' in review$',' review') end
+    add(summary,'heading')
     m.page=math.max(1,height-4)
   end
   local browsing = m.mode=='list' or m.mode=='filter'

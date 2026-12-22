@@ -57,13 +57,37 @@ fn items(i: Instance, data: inventory.Result) ![]Item {
     const tree = try vcs.repositoryTree(i);
     const receipts = try workers.loadAll(i);
     for (data.tabs) |s| {
-        if (s.empty) try rows.append(.{ .kind = "session", .id = s.session_id, .status = "empty", .summary = s.session, .session = s.session, .reason = if (!clear) "incomplete Rex inventory" else "current or manager session", .safe_actions = if (clear and !eql(u8, s.session_id, (try host.caller(i)).group) and !eql(u8, s.session, i.config.rex.session_label)) &.{"kill-session"} else &.{} });
+        if (s.empty) {
+            const safe_kill = clear and !eql(u8, s.session_id, (try host.caller(i)).group) and !eql(u8, s.session, i.config.rex.session_label);
+            const summary = if (s.session.len > 0) s.session else s.session_id;
+            try rows.append(.{
+                .kind = "session",
+                .id = s.session_id,
+                .status = "empty",
+                .summary = summary,
+                .session = s.session,
+                .reason = if (!clear) "incomplete Rex inventory" else if (!safe_kill) "current or manager session" else "",
+                .safe_actions = if (safe_kill) &.{"kill-session"} else &.{},
+            });
+        }
         for (s.windows) |w| {
             const idle = !w.protected and w.blocks.len == 1 and w.blocks[0].idle_shell;
             const busy = for (w.beads) |b| {
                 if (!eql(u8, b.status, "closed")) break true;
             } else false;
-            try rows.append(.{ .id = w.window_id, .kind = "tab", .path = if (w.blocks.len == 1) w.blocks[0].cwd else "", .status = if (w.protected) "protected" else if (idle) "idle" else "busy", .summary = w.label, .session = s.session, .program = if (w.blocks.len == 1) w.blocks[0].program else "", .reason = if (!clear) "incomplete Rex inventory" else if (busy) "open Bead" else if (!idle) "tab in use" else "", .safe_actions = if (clear and idle and !busy) &.{"close-tab"} else &.{} });
+            const cwd = if (w.blocks.len == 1) w.blocks[0].cwd else "";
+            const summary = if (w.label.len > 0) w.label else if (cwd.len > 0) std.fs.path.basename(cwd) else if (s.session.len > 0) s.session else w.window_id;
+            try rows.append(.{
+                .id = w.window_id,
+                .kind = "tab",
+                .path = cwd,
+                .status = if (w.protected) "protected" else if (idle) "idle" else "busy",
+                .summary = summary,
+                .session = s.session,
+                .program = if (w.blocks.len == 1) w.blocks[0].program else "",
+                .reason = if (!clear) "incomplete Rex inventory" else if (busy) "open Bead" else if (!idle) "tab in use" else "",
+                .safe_actions = if (clear and idle and !busy) &.{"close-tab"} else &.{},
+            });
         }
     }
     for (data.workspaces) |w| {

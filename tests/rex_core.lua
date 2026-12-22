@@ -97,10 +97,12 @@ local function answer(fx,draft)
   core.reduce(m,{type='result',seq=fx.seq,ok=true,draft=draft})
 end
 answer(key('r'),nil); assert(not key('s'))
-answer(key('r'),'cancel\r\nthis'); assert(grid(80):find('Your reply') and grid(80):find('In reply to'))
+answer(key('r'),'cancel\r\nthis'); assert(grid(80):find('Your reply') and grid(80):find('In reply to') and grid(80):find('n/p scroll  q/Esc cancel'))
+key('f'); assert(not grid(80):find('Choose project'))
 key('Escape'); assert(not key('s') and grid(80):find('Discard'))
 key('n'); assert(grid(80):find('cancel this'))
 key('Escape'); key('y'); assert(not key('s'))
+key('f'); assert(grid(80):find('Choose project')); key('q')
 local move = key('m'); assert(move and move.argv[2]=='mark-read' and not key('m'))
 local after = result(move,{}); result(after,snapshot())
 assert(grid(80):find('All caught up') and grid(80):find('Marked read'))
@@ -293,8 +295,14 @@ local focus=key('J'); assert(focus.worker.block_id=='b6'); result(focus,{})
 local catalog={projects={{project='empty',unread=0},{project='single',unread=1},{project='urgent',decisions=2,needs_you=1}}}
 result(key('1'),catalog)
 assert(m.list[1].project=='urgent' and #m.list==2)
-key('a'); assert(#m.list==3); key('a')
-key('M'); assert(grid(100):find('read urgent %-%-all'))
+local open_files=key('o'); assert(open_files and open_files.view=='research' and open_files.project=='urgent')
+result(open_files,{research={}}); result(key('q'),catalog)
+key('a'); assert(#m.list==3)
+key('G'); local zero=key('M'); assert(zero and zero.type=='archive' and zero.argv[2]=='empty')
+result(core.reduce(m,{type='result',ok=true,seq=zero.seq,archived=0}),catalog)
+assert(grid(100):find('No unread entries'))
+key('a'); key('g')
+key('M'); assert(grid(100):find('Mark all urgent reports read%? %[y/N%]') and grid(100):find('read urgent %-%-all'))
 key('n'); assert(not key('y'))
 key('M'); grid(100)
 local bulk=key('y')
@@ -382,3 +390,37 @@ for _,action in ipairs({'close-tab','kill-session'}) do
   result(result(fx,{}),{housekeeping={}})
   assert(grid(100):find('Done: '..action:gsub('-',' '),1,true) and grid(100):find('No cleanup candidates'))
 end
+
+-- Missing workspaces never advertise a shell; untitled tabs fall back to cwd/session/id;
+-- stale artifacts warn on Enter; and 60-col banners and footers never clip mid-word.
+local missing_ws={kind='workspace',status='missing',path='/tmp/gone.work',id='/tmp/gone.work',summary='work',
+  repository='/tmp/demo.root',open_beads=0,reason='folder missing',safe_actions={}}
+local untitled_tab={kind='tab',status='idle',path='/tmp/my-shell',id='window:9',summary='',session='main',
+  program='fish',reason='',safe_actions={'close-tab'}}
+result(key('R'),{housekeeping={untitled_tab,missing_ws}})
+assert(grid(120):find('%[tab · idle%] my%-shell') and grid(120):find('Session: main'))
+assert(not key('o') and grid(80):find('Select an existing workspace to open a shell'))
+key('x'); assert(grid(100):find('Close this tab: my%-shell%? %[y/N%]')); key('q')
+key('n')
+assert(not grid(120):find('press o to open shell'))
+key('?'); assert(not grid(80,20):find('open shell in workspace')); key('q')
+key('x'); assert(grid(100):find('Cannot trash: folder missing') and not grid(100):find('press o'))
+assert(not key('o') and grid(80):find('Workspace folder is missing'))
+
+result(key('1'),catalog); result(key('o'),{research={{project='urgent',id='doc',path='docs/a.md',bytes=12,revision=string.rep('c',64),source='docs'}}})
+result(key('R'),nil)
+assert(not key('Enter') and not m.reader and grid(80):find('Stale data%. Refresh with R'))
+
+local crowded={tasks={},workers={},health={manager='running',deputies=1,running=1,unknown=0}}
+for n=1,12 do
+  local id='t-'..n
+  table.insert(crowded.tasks,{id=id,title='Task '..n,status='open',groups={n<=2 and 'needs-you' or 'needs-review'}})
+end
+for n=1,10 do
+  table.insert(crowded.tasks,{id='w-'..n,title='Work '..n,status='in_progress',groups={'active'}})
+  table.insert(crowded.workers,{name='wk'..n,agent='pi',role='worker',task_id='w-'..n,attention_state='working',live='running'})
+end
+result(key('2'),crowded)
+assert(grid(60,12):find('2 need you | 0 failed | 0 suspect | 10 working | 10 review'))
+result(key('1'),catalog); key('a'); key('Tab')
+assert(grid(60,4):find('Enter files') and grid(60,4):match('q back%s*$'))

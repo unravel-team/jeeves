@@ -819,7 +819,13 @@ Deputy watchers do not dispatch watchdogs.
 The watchdog selects active tasks assigned to the main actor or its named deputies.
 It excludes tasks labeled `jeeves:needs-review` or `jeeves:needs-you` and tasks assigned to unrelated actors.
 An in-progress task without those labels remains eligible even if its worker has stopped responding.
-An empty selection makes no model call.
+Every main watcher tick records progress.json. The watchdog checks only a dead
+owner (gone), an hour without revision or message progress (stalled), or a
+changed revision since review or first observation (grown). An empty selection
+makes no model call. The watchdog records each completed review, even without
+an alert, with watchdog reviewed RUN TASK REVISION. It sends at most three
+alerts to each coordinator. Rate an alert with watchdog ack TASK REVISION
+CATEGORY --useful or --noise. watchdog stats reports the useful share per category.
 Active dispatch requires the selected worker executable and the existing coordination terminal group.
 `jeeves watchdog` requests an immediate approved check without changing the periodic clock.
 
@@ -1232,7 +1238,12 @@ Unknown extras remain separate from known cache names.
 
 Housekeeping runs actual jj status in each existing workspace to detect unsnapshotted edits.
 This can snapshot files and change jj metadata. All other jj inventory reads use --ignore-working-copy.
-The command never closes tabs, kills sessions, forgets workspaces, or deletes files.
+Inventory does not perform cleanup. The items array gives each target's id, kind,
+path, status, summary and safe_actions. With separate approval for one target, run
+`jeeves housekeeping act --kind ACTION --target ID --yes`. Use close-tab for an
+idle unprotected tab, kill-session for an empty session or forget-workspace for
+a clean landed jj workspace. Only trash-workspace moves a verified forgotten
+workspace to ~/.Trash. It will not overwrite another entry.
 A failed read is not evidence that cleanup is safe. The installed skill requires operator approval before any cleanup.
 
 Run `jeeves local-changes` for a Markdown table, --commits for individual rows, or --json for an object with `status` and `repositories`.
@@ -1246,7 +1257,12 @@ For jj, the report counts nonempty commits reachable from recorded workspace com
 It excludes commits reachable from remote bookmarks or tags. Drafts outside the local history do not count.
 For Git, it means commits reachable from HEAD, local branches or registered worktree heads that no remote-tracking branch contains.
 No-remote repositories count all eligible commits and show **none** in the table.
-Local remote-tracking refs can be stale. Neither command fetches, adds remotes, or pushes.
+Local remote-tracking refs can be stale. Inventory never fetches, adds remotes or pushes.
+Use `jeeves local-changes diff PATH --json` to inspect up to eight recent commits.
+Only after explicit approval, use `jeeves local-changes push PATH --if-head COMMIT --yes`.
+Copy path and head from the same repository row. head is the full jj @ or Git HEAD
+commit ID, not necessarily the first local commit. The command checks that ID
+before running the repository's default push. It does not pin other bookmarks.
 Local-changes does not snapshot jj workspaces, merge concurrent jj operations, or include uncommitted Git edits.
 The JSON rows retain errors for each failed repository. The table includes these errors too.
 The count summary includes repositories with errors or no remote as pending, even with zero known commits.

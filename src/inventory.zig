@@ -127,7 +127,7 @@ fn tabs(i: Instance, all: []Issue, errors: *std.array_list.Managed([]const u8)) 
                     args = std.mem.trim(u8, args, " \t\r\n");
                     args = args[0..@min(300, args.len)];
                 }
-                if (message.len != 0) protected = true;
+                if (message.len != 0 or p.foreground.pid <= 1) protected = true;
                 // The inventory's idle hint is narrower than lifecycle shell detection.
                 const idle = if (@import("detection.zig").shellProgram(program)) |shell| switch (shell) {
                     .sh => std.mem.eql(u8, program, "sh"),
@@ -138,7 +138,10 @@ fn tabs(i: Instance, all: []Issue, errors: *std.array_list.Managed([]const u8)) 
             };
             try windows.append(.{ .label = w.label, .window_id = w.window_id, .blocks = blocks.items, .beads = try references(i, all, needles.items, false, true), .protected = protected });
         }
-        try result.append(.{ .session = s.label, .session_id = s.session_id, .windows = windows.items, .empty = detail.windows.len == 0 });
+        try result.append(.{ .session = s.label, .session_id = s.session_id, .windows = windows.items, .empty = detail.windows.len == 0 and ((terminal.listedBlocks(s.session_id) catch |err| {
+            try errors.append(vcs.errorText(i, err));
+            continue;
+        }).count() == 0) });
     }
     return result.items;
 }

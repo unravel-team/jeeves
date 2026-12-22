@@ -566,6 +566,26 @@ elif sys.argv[-1]=='push': Path('sent').touch()
         self.assertEqual("ok", json.loads(self.run_cli(*args, "--if-head", repo["head"], "--yes"))["status"])
         self.assertTrue((self.home/"sent").exists())
 
+    def test_terminal_cleanup_rechecks_target(self):
+        self.housekeeping_fixture()
+        path = Path(self.env["JEEVES_TEST_REX"])
+        win = dict(window_id="w", label="Draft", layers=[dict(blocks=[dict(block_id="b")])])
+        state = dict(sessions=dict(s=dict(label="demo", windows=[win])),
+                     processes=dict(b=dict(foreground=dict(pid=os.getpid(), argv0="fish", cwd=str(self.root)))))
+        path.write_text(json.dumps(state))
+        args = ("housekeeping", "act", "--kind")
+        self.run_cli(*args, "kill-session", "--target", "s", "--yes", code=1)
+        self.run_cli(*args, "close-tab", "--target", "w", "--yes",
+                     env=dict(self.env, REX_SESSION="s", REX_BLOCK="b"), code=1)
+        self.run_cli(*args, "close-tab", "--target", "w", "--yes")
+        state = json.loads(path.read_text())
+        self.assertFalse(state["sessions"]["s"]["windows"])
+        path.write_text(json.dumps(dict(state, detached=[dict(block_id="other")])))
+        self.run_cli(*args, "kill-session", "--target", "s", "--yes", code=1)
+        path.write_text(json.dumps(state))
+        self.run_cli(*args, "kill-session", "--target", "s", "--yes")
+        self.assertFalse(json.loads(path.read_text())["sessions"])
+
     def test_trash_requires_forgotten_workspace(self):
         path = self.housekeeping_fixture()
         trash = self.root/".Trash"
@@ -578,7 +598,20 @@ elif sys.argv[-1]=='push': Path('sent').touch()
         (repo/".jj/repo").mkdir()
         (path/".jj/repo").write_text(str(repo/".jj/repo"))
         (self.home/".beads/issues.jsonl").write_text("")
-        (self.root/"tools/jj").write_text(f'#!{sys.executable}\nprint("default\\t{repo}")\n')
+        (self.root/"tools/jj").write_text(f"""#!{sys.executable}
+import sys
+from pathlib import Path
+forgotten = Path('forgotten')
+if 'forget' in sys.argv:
+    assert sys.argv[-1] == 'work'
+    forgotten.touch()
+elif 'workspace' in sys.argv:
+    print("default\\t{repo}")
+    if not forgotten.exists(): print("work\\t{path}")
+elif 'status' in sys.argv: print("The working copy has no changes")
+""")
+        self.run_cli("housekeeping", "act", "--kind", "forget-workspace", "--target", str(path), "--yes")
+        self.assertTrue(path.exists())
         item, = json.loads(self.run_cli("housekeeping", "--json"))["items"]
         self.assertEqual(["trash-workspace"], item["safe_actions"])
         self.run_cli(*args, "--yes")

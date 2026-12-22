@@ -3,6 +3,7 @@
 const std = @import("std");
 const Instance = @import("instance.zig").Instance;
 const inventory = @import("inventory.zig");
+const workspaces = @import("workspaces.zig");
 const host = @import("terminal_host.zig");
 const Str = []const u8;
 const eql = std.mem.eql;
@@ -52,20 +53,43 @@ fn act(i: Instance, data: inventory.Result, rows: []Item, id: Str, kind: Str) !v
     if (eql(u8, kind, "kill-session")) return (try host.mutation(i)).killEmpty(id);
     if (eql(u8, kind, "close-tab")) {
         for (data.tabs) |s| for (s.windows) |win| {
-            if (eql(u8, win.window_id, id)) return (try host.mutation(i)).closeTab(s.session_id, id, win.blocks[0].block_id, win.label);
+            if (!eql(u8, win.window_id, id)) continue;
+            const terminal = try host.mutation(i);
+            const b = win.blocks[0];
+            const pane = try terminal.guard(s.session_id, id, b.block_id, win.label);
+            const p = (try terminal.foreground(s.session_id, pane)).foreground;
+            if (p.pid <= 1 or !eql(u8, p.cwd, b.cwd) or !eql(u8, std.fs.path.basename(if (p.argv0.len > 0) p.argv0 else p.name), b.program)) return i.r.fail("tab foreground changed", .{});
+            return terminal.closeTab(s.session_id, id, b.block_id, win.label);
         };
         unreachable;
     }
-    if (eql(u8, kind, "forget-workspace")) {
-        for (data.workspaces) |w| {
-            const p = w.object.get("path").?;
-            if (p == .string and eql(u8, p.string, id)) {
-                _ = try i.command(i.config.tools.jj, &.{ "--ignore-working-copy", "-R", w.object.get("repo").?.string, "workspace", "forget", "--", row.summary });
-                return;
-            }
+    const repo = for (data.workspaces) |w| {
+        const p = w.object.get("path").?;
+        if (p == .string and eql(u8, p.string, id)) break w.object.get("repo").?.string;
+    } else unreachable;
+    const forget = eql(u8, kind, "forget-workspace");
+    const listing = try workspaces.workspaceList(i, repo);
+    var lines = std.mem.tokenizeScalar(u8, listing, '\n');
+    var found = false;
+    var root_seen = false;
+    while (lines.next()) |line| {
+        const sep = std.mem.indexOfScalar(u8, line, '\t') orelse return error.InvalidWorkspaceList;
+        const name = line[0..sep];
+        const path = line[sep + 1 ..];
+        if (path.len == 0) return i.r.fail("cannot verify workspace paths", .{});
+        const canonical = try @import("instance.zig").canonicalFuture(i.r, path);
+        if (eql(u8, canonical, repo)) root_seen = true;
+        if (eql(u8, canonical, id) or (forget and eql(u8, name, row.summary))) {
+            if (!forget or found or !eql(u8, name, row.summary) or !eql(u8, canonical, id)) return i.r.fail("workspace registration changed", .{});
+            found = true;
         }
-        unreachable;
     }
+    if (!root_seen or found != forget) return i.r.fail("cannot verify workspace registration", .{});
+    if (forget) {
+        _ = try i.command(i.config.tools.jj, &.{ "--ignore-working-copy", "-R", repo, "workspace", "forget", "--", row.summary });
+        return;
+    }
+    if (!eql(u8, try workspaces.pointer(i, id), try i.r.realPath(try i.r.path(&.{ repo, ".jj/repo" })))) return i.r.fail("workspace pointer changed", .{});
     // Only a sibling with a matching .jj/repo pointer absent from the fresh
     // workspace list can have the trash action. Never replace a Trash entry.
     const trash = try i.r.path(&.{ i.r.env.get("HOME") orelse return error.MissingHome, ".Trash" });

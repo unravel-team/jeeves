@@ -497,10 +497,11 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
             return r.usage("expected stats or ack TASK REVISION CATEGORY --useful|--noise", .{});
         }
         if (o.command == .@"local-changes") {
-            if (a.len == 3 and eql(u8, a[0], "diff") and eql(u8, a[2], "--json")) {} else if (a.len == 5 and eql(u8, a[0], "push") and eql(u8, a[2], "--if-head") and eql(u8, a[4], "--yes")) {
+            const diff = a.len == 3 and eql(u8, a[0], "diff") and eql(u8, a[2], "--json");
+            if (a.len == 5 and eql(u8, a[0], "push") and eql(u8, a[2], "--if-head") and eql(u8, a[4], "--yes")) {
                 o.revision = a[3];
                 if ((o.revision.len != 40 and o.revision.len != 64) or std.mem.indexOfNone(u8, o.revision, "0123456789abcdef") != null) return r.usage("expected full commit ID", .{});
-            } else return r.usage("use diff PATH --json or push PATH --if-head COMMIT --yes", .{});
+            } else if (!diff) return r.usage("use diff PATH --json or push PATH --if-head COMMIT --yes", .{});
             o.json = true;
             o.id = a[1];
             if (o.id.len == 0) return r.usage("expected repository path", .{});
@@ -510,6 +511,9 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
             if (a.len != 6 or !eql(u8, a[0], "act") or !eql(u8, a[1], "--kind") or !eql(u8, a[3], "--target") or a[4].len == 0 or !eql(u8, a[5], "--yes")) return r.usage("use act --kind ACTION --target ID --yes", .{});
             o.json = true;
             o.kind = a[2];
+            for ([_][]const u8{ "close-tab", "kill-session", "forget-workspace", "trash-workspace" }) |kind| {
+                if (eql(u8, kind, o.kind)) break;
+            } else return r.usage("unknown housekeeping action", .{});
             o.id = a[4];
             return o;
         }

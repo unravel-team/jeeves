@@ -136,11 +136,15 @@ const Result = struct { status: Str = "ok", path: Str, head: Str, action: Str, s
 pub fn action(i: Instance, path: Str, expected: Str) !Result {
     for (try repositories(i, try vcs.repositoryTree(i), try inventory.issues(i))) |repo| {
         if (!std.mem.eql(u8, repo, path)) continue;
+        for ([_]Str{ "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_NAMESPACE" }) |key| if (i.r.env.get(key) != null) return i.r.fail("clear {s} before selecting a repository", .{key});
         const jj = try vcs.useJJ(i, path);
         if (!jj and (vcs.exists(i, try i.r.path(&.{ path, ".jj" })) or !vcs.exists(i, try i.r.path(&.{ path, ".git" })))) return i.r.fail("repository unavailable", .{});
         const current = try head(i, path, jj);
         if (expected.len == 0) {
-            const stat = if (jj) try jjRead(i, path, &.{ "log", "-n", "8", "-r", "::@", "--stat", "--no-graph" }) else try vcs.gitRead(i, path, &.{ "log", "-8", "--oneline", "--stat=100,60,30", "--no-ext-diff", "--no-textconv" });
+            const argv: []const Str = if (jj) &.{ i.config.tools.jj, "--ignore-working-copy", "--at-op=@", "--color=never", "-R", path, "log", "-n", "8", "-r", "::@", "--stat", "--no-graph" } else &.{ i.config.tools.git, "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", path, "log", "-8", "--oneline", "--stat=100,60,30", "--no-ext-diff", "--no-textconv" };
+            const result = try @import("process.zig").captureFor(i.r, i.root, argv, 10, .limited(16388));
+            if (result.term != .exited or result.term.exited != 0) return i.r.fail("cannot read commit summary", .{});
+            const stat = result.stdout;
             var n = @min(stat.len, 16384);
             while (n < stat.len and n > 0 and stat[n] & 0xc0 == 0x80) n -= 1;
             return .{ .path = path, .head = current, .action = "diff", .summary = stat[0..n] };

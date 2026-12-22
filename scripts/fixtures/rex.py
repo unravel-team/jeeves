@@ -46,6 +46,10 @@ if command == "whoami":
     out = dict(endpoint=s.get("endpoint", "unix:///synthetic.sock"))
 elif command == "ls":
     out = dict(sessions=[dict(session_id=id, label=v["label"]) for id, v in sessions.items()])
+elif command == "kill":
+    assert not sessions[args[-1]]["windows"]
+    del sessions[args[-1]]
+    out = {}
 elif command == "api":
     assert args[1] == "call"
     method, params = args[2], json.loads(args[3])
@@ -65,6 +69,12 @@ elif command == "api":
                     block.setdefault("flavor", "com.superlogical.terminal.shell")
                     block.setdefault("host_id", "local")
         out = s.get("view", out)
+    elif method == "block.close":
+        windows = sessions[params["session_id"]]["windows"]
+        window, = windows
+        assert window["layers"][0]["blocks"][0]["block_id"] == params["block_id"]
+        windows.clear()
+        out = {}
     elif method == "session.list_blocks":
         out = s.get("list_blocks", dict(blocks=s.get("detached", [])))
     elif method in ("com.superlogical.terminal.process", "com.superlogical.terminal.title"):

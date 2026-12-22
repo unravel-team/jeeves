@@ -81,17 +81,20 @@ fn inspect(i: Instance, row: *V, root: []const u8, path: []const u8, name: []con
     };
     if (tracked) |text| try extras(i, row, path, text, if (jj) '\n' else 0, errors);
 }
-fn pointer(i: Instance, path: []const u8) ![]const u8 {
+pub fn pointer(i: Instance, path: []const u8) ![]const u8 {
     const marker = try i.r.path(&.{ path, ".jj/repo" });
     const st = std.Io.Dir.cwd().statFile(i.r.io, marker, .{}) catch return "";
     if (st.kind != .file) return "";
     const text = std.mem.trim(u8, (try i.r.read(marker)) orelse return "", " \t\r\n");
     return @import("instance.zig").canonicalFuture(i.r, try i.r.path(&.{ std.fs.path.dirname(marker).?, text }));
 }
+pub fn workspaceList(i: Instance, root: []const u8) ![]const u8 {
+    return vcs.jjRead(i, root, &.{ "workspace", "list", "-T", "name ++ \"\\t\" ++ self.root() ++ \"\\n\"" });
+}
 fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bool, keep: []const u8, all: []inventory.Issue, cwds: []const []const u8, errors: *std.array_list.Managed([]const u8), result: *std.array_list.Managed(V)) !void {
     const jj = try vcs.useJJ(i, root);
     if (!jj and !vcs.exists(i, try i.r.path(&.{ root, ".git" }))) return;
-    const listing = (if (jj) vcs.jjRead(i, root, &.{ "workspace", "list", "-T", "name ++ \"\\t\" ++ self.root() ++ \"\\n\"" }) else vcs.gitRead(i, root, &.{ "worktree", "list", "--porcelain", "-z" })) catch |err| {
+    const listing = (if (jj) workspaceList(i, root) else vcs.gitRead(i, root, &.{ "worktree", "list", "--porcelain", "-z" })) catch |err| {
         const message = vcs.errorText(i, err);
         try errors.append(if (jj) try std.fmt.allocPrint(i.r.a, "jj workspace list in {s}: {s}", .{ root, message }) else message);
         return;

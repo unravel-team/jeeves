@@ -121,7 +121,10 @@ pub fn run(i: Instance, interval: f64, checks: usize, watchdog_every: f64) !usiz
         previous = h.tasks_fingerprint;
         @import("plugin_schedule.zig").poll(i, &poll_runtime, &ticks) catch {};
         if (result) |_| {
-            maybeWatchdog(current, watchdog_every) catch |err| try state.appendJSON(&poll_runtime, events_path, .{ .enqueued_at = r.now(), .event = "watchdog-error", .@"error" = poll_runtime.takeDiagnostic(err) });
+            maybeWatchdog(current, watchdog_every) catch |err| {
+                if (err == error.Canceled) return err;
+                try state.appendJSON(&poll_runtime, events_path, .{ .enqueued_at = r.now(), .event = "watchdog-error", .@"error" = poll_runtime.takeDiagnostic(err) });
+            };
         } else |_| {}
     }
     try ticks.await(r.io);

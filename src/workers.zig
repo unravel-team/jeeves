@@ -702,6 +702,9 @@ pub fn checkDeadlines(i: Instance, records: []const Receipt) !void {
 }
 
 pub fn list(i: Instance) ![]Listed {
+    return observe(i, false);
+}
+pub fn observe(i: Instance, check_owner: bool) ![]Listed {
     const r = i.r;
     const records = try loadAll(i);
     if (records.len == 0) return &.{};
@@ -735,6 +738,22 @@ pub fn list(i: Instance) ![]Listed {
                 .absent => "pane-gone",
                 .uncertain => "unknown",
             };
+        }
+        if (rec.claim) |owner| {
+            if (result != .ready and !eql(u8, live, "dormant") and !eql(u8, live, "resuming") and !(owner.alive(i) catch true)) live = "owner-gone";
+        }
+        if (check_owner and rec.claim == null and rec.nonce == null and eql(u8, live, "running")) {
+            const guard = r.guardDiagnostic();
+            defer guard.deinit();
+            const o = &observation.?;
+            if (try o.snapshot(rec.session_id)) |snapshot| {
+                for (snapshot.windows) |win| for (win.layers) |layer| for (layer.blocks) |pane| {
+                    if (!eql(u8, pane.block_id, rec.block_id)) continue;
+                    const p = (o.terminal.foreground(rec.session_id, pane) catch continue).foreground;
+                    const prog = if (p.argv0.len > 0) p.argv0 else p.name;
+                    if (p.pid > 1 and (!start.alive(p.pid) or @import("detection.zig").shellProgram(std.fs.path.basename(prog)) != null)) live = "owner-gone";
+                };
+            }
         }
         try out.append(.{
             .generation = rec.generation,

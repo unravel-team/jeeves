@@ -489,6 +489,13 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
 
     if (cmd_args.len > 0 and !flagShaped(cmd_args[0])) {
         const a = cmd_args;
+        if (o.command == .watchdog) {
+            if ((a.len == 1 and eql(u8, a[0], "stats")) or (a.len == 4 and eql(u8, a[0], "reviewed")) or (a.len == 5 and eql(u8, a[0], "ack") and (eql(u8, a[4], "--useful") or eql(u8, a[4], "--noise")))) {
+                o.rest = a;
+                return o;
+            }
+            return r.usage("expected stats or ack TASK REVISION CATEGORY --useful|--noise", .{});
+        }
         if (o.command == .@"local-changes") {
             if (a.len == 3 and eql(u8, a[0], "diff") and eql(u8, a[2], "--json")) {} else if (a.len == 5 and eql(u8, a[0], "push") and eql(u8, a[2], "--if-head") and eql(u8, a[4], "--yes")) {
                 o.revision = a[3];

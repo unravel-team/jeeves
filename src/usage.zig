@@ -23,7 +23,7 @@ pub fn forCommand(command: Command) []const u8 {
         .handoff => "Usage: jeeves handoff write --stdin\n",
         .home => "Usage: jeeves home commit [--message MSG] [PATHS...]\n",
         .guard => "Usage: jeeves guard report\n       jeeves guard --role manager|deputy|watchdog|worker|reviewer|interview --program claude|agy|pi [--read-only] [--enforce]\n",
-        .watchdog => "Usage: jeeves [--home PATH] watchdog\n",
+        .watchdog => "Usage: jeeves [--home PATH] watchdog [stats | ack TASK REVISION CATEGORY --useful|--noise]\n",
         .intake => "Usage: jeeves [--home PATH] intake [--drop] [--title TEXT] [--brief TEXT|-] [--words TEXT] [--project PATH|--no-project]\n",
         .new => "Usage: jeeves [--home PATH] new [TOPIC] [--project PATH|--no-project]\n",
         .note => "Usage: jeeves [--home PATH] note PROJECT [--decision] [--title TEXT] [--whats-new TEXT]\n",

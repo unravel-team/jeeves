@@ -840,11 +840,17 @@ fn validatedWatchdog(h: *Harness, previous_delivery: bool) !void {
 fn watchdogActive(h: *Harness) !void {
     try startManager(h);
     try h.write("output/ledger.json", "[{\"id\":\"work.1\",\"status\":\"in_progress\",\"assignee\":\"jeeves\"},{\"id\":\"parked\",\"status\":\"in_progress\",\"assignee\":\"jeeves\",\"labels\":[\"jeeves:needs-you\"]}]");
+    try equal("{\"phase\":\"idle\"}\n", (try h.run(&.{"watchdog"}, "", 0)).stdout);
+    try h.write("state/progress.json", "[{\"id\":\"work.1\",\"last_change\":0}]");
     try validatedWatchdog(h, false);
     const first = try json(h.a, try h.read("state/watchdog.json"));
     const selected = first.object.get("tasks").?.array.items;
     if (selected.len != 1) return error.WatchdogParkedWork;
     try equal("work.1", selected[0].object.get("id").?.string);
+    try equal("stalled", selected[0].object.get("suspect").?.string);
+    _ = try h.run(&.{ "watchdog", "reviewed", first.object.get("run").?.string, "work.1", "-" }, "", 0);
+    const facts = try json(h.a, try h.read("state/progress.json"));
+    try equal("-", facts.array.items[0].object.get("reviewed_revision").?.string);
     try h.write("state/intercom/inbox.jsonl",
         \\{"event":"message","from":"Jeeves watchdog","text":"watchdog work.1 abc123 over-engineering\ncore.zig: inline the only caller."}
         \\{"event":"message","from":"worker","text":"watchdog work.1 def456 stall-or-drift"}
@@ -1130,6 +1136,7 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
         for ([_][]const u8{ "`stall-or-drift`: inspect", "`over-engineering`: within the approved scope", "`under-specified-major-call`", "projects/<project>/decisions.md", "park only that task with `jeeves:needs-you`" }) |rule| try contains(protocol, rule);
     }
     try contains(deputy_instructions, "Do not send update notes to the main manager.");
+    try h.write("state/progress.json", "[{\"id\":\"work.1\",\"last_change\":0}]");
     const watchdog = try json(h.a, (try h.run(&.{"watchdog"}, "", 0)).stdout);
     const watchdog_args = try launchArgs(h, "Jeeves watchdog");
     try assertAgent(h, watchdog_args, watchdog_program, watchdog_model_value, watchdog_thinking_value);
@@ -1760,6 +1767,7 @@ fn agyManagerAndDeputy(h: *Harness) !void {
     try contains(brief, "worker attach");
     try contains(brief, "worker launch --name");
 
+    try h.write("state/progress.json", "[{\"id\":\"task.1\",\"last_change\":0}]");
     _ = try h.run(&.{"watchdog"}, "", 0);
     try equal("plan", argValue(try launchArgs(h, "Jeeves watchdog"), "--mode").?);
 

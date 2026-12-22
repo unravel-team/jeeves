@@ -6,7 +6,8 @@ const Instance = @import("instance.zig").Instance;
 const eql = std.mem.eql;
 const tasks = @import("tasks.zig");
 const Task = struct { id: Str, title: Str, status: Str, assignee: Str, owner: Str, project: ?Str, labels: []const Str, groups: []const Str, updated_at: ?Str };
-const Worker = struct { name: Str, task_id: Str, role: @import("workers.zig").Role, agent: Str, coordinator: Str, read_only: bool, phase: Str, live: Str, backend: Str, host_id: ?Str, session_id: Str, window_id: Str, block_id: Str };
+const progress = @import("progress.zig");
+const Worker = struct { attached: bool, generation: u64, resumable: bool, progress_age: f64, suspect: Str, attention_state: Str, name: Str, task_id: Str, role: @import("workers.zig").Role, agent: Str, coordinator: Str, read_only: bool, phase: Str, live: Str, backend: Str, host_id: ?Str, session_id: Str, window_id: Str, block_id: Str };
 const Overview = struct { status: Str = "ok", schema: u8 = 1, observed_at: Str, tasks: []Task, workers: []Worker, warnings: []const Str };
 pub fn project(labels: []const Str) ?Str {
     var found: ?Str = null;
@@ -56,13 +57,40 @@ pub fn run(i: Instance) !Overview {
         }
     }
     std.mem.sort(Task, rows.items, {}, before);
-    var workers: std.array_list.Managed(Worker) = .init(a);
     var warnings: std.array_list.Managed(Str) = .init(a);
+    const workers = try workerRows(i, rows.items, owners, &warnings);
+    return .{ .observed_at = try @import("util").rfc3339.formatTime(i.r, @intFromFloat(i.r.now())), .tasks = rows.items, .workers = workers, .warnings = warnings.items };
+}
+pub fn activeWorkers(i: Instance, active: []tasks.Issue) ![]Worker {
+    var warnings: std.array_list.Managed(Str) = .init(i.r.a);
+    return workerRows(i, active, null, &warnings);
+}
+fn workerRows(i: Instance, rows: anytype, owners: ?tasks.Owners, warnings: *std.array_list.Managed(Str)) ![]Worker {
+    const a = i.r.a;
+    const facts = try progress.load(i);
+    var workers: std.array_list.Managed(Worker) = .init(a);
     for (try @import("workers.zig").list(i)) |w| {
-        if (i.deputy.len != 0 and !eql(u8, tasks.owner(w.task_id, owners), i.deputy)) continue;
+        if (owners) |map| if (i.deputy.len != 0 and !eql(u8, tasks.owner(w.task_id, map), i.deputy)) continue;
+        var active = false;
+        var needs = false;
+        var review = false;
+        for (rows) |t| {
+            if (!eql(u8, t.id, w.task_id)) continue;
+            active = owners == null or eql(u8, t.status, "in_progress");
+            const labels = if (@TypeOf(t) == Task) t.labels else t.labels orelse &.{};
+            for (labels) |label| {
+                if (eql(u8, label, "jeeves:needs-you")) needs = true;
+                if (eql(u8, label, "jeeves:needs-review")) review = true;
+            }
+        }
+        if (owners == null and !active) continue;
+        const fact = progress.lookup(facts, w.task_id);
+        const suspect = if (fact) |f| f.suspect else "";
+        const failed = active and (eql(u8, suspect, "gone") or eql(u8, w.live, "owner-gone") or (eql(u8, w.live, "pane-gone") and !w.resumable));
+        const attention: Str = if (needs) "needs_you" else if (failed) "failed" else if (suspect.len != 0) "suspect" else if (review) "needs_review" else if (w.attached) "working" else "dormant";
         if (eql(u8, w.live, "unknown") or w.host_id == null) try warnings.append(try std.fmt.allocPrint(a, "unavailable: cannot verify terminal for {s}", .{w.name}));
-        try workers.append(.{ .name = w.name, .task_id = w.task_id, .role = w.role, .agent = w.agent.program, .coordinator = w.coordinator, .read_only = w.read_only, .phase = w.phase, .live = w.live, .backend = w.backend, .host_id = w.host_id, .session_id = w.session_id, .window_id = w.window_id, .block_id = w.block_id });
+        try workers.append(.{ .attached = w.attached, .generation = w.generation, .resumable = w.resumable, .progress_age = if (fact) |f| f.age(i.r.now()) else @max(0, i.r.now() - w.started_at), .suspect = suspect, .attention_state = attention, .name = w.name, .task_id = w.task_id, .role = w.role, .agent = w.agent.program, .coordinator = w.coordinator, .read_only = w.read_only, .phase = w.phase, .live = w.live, .backend = w.backend, .host_id = w.host_id, .session_id = w.session_id, .window_id = w.window_id, .block_id = w.block_id });
     }
     std.mem.sort(Worker, workers.items, {}, workerBefore);
-    return .{ .observed_at = try @import("util").rfc3339.formatTime(i.r, @intFromFloat(i.r.now())), .tasks = rows.items, .workers = workers.items, .warnings = warnings.items };
+    return workers.items;
 }

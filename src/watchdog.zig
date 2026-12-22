@@ -6,10 +6,13 @@ const state = @import("util").files;
 const host = @import("terminal_host.zig");
 const deputies = @import("deputies.zig");
 const template = @import("template.zig");
+const progress = @import("progress.zig");
+const Str = []const u8;
+const eq = std.mem.eql;
 pub const tab = "Jeeves watchdog";
 const Category = enum { @"stall-or-drift", @"over-engineering", @"under-specified-major-call" };
 const Alert = struct { revision: []const u8, category: Category };
-pub const Task = struct { assignee: []const u8, coordinator: []const u8, id: []const u8, inbox: []const u8, title: []const u8, already_alerted: []const Alert = &.{} };
+pub const Task = struct { revision: Str = "-", suspect: Str = "", assignee: []const u8, coordinator: []const u8, id: []const u8, inbox: []const u8, title: []const u8, already_alerted: []const Alert = &.{} };
 
 // A delivered message is the receipt. Keep only this task's latest distinct keys.
 fn delivered(i: Instance, inbox: []const u8, task: []const u8) ![]const Alert {
@@ -78,13 +81,19 @@ pub fn attach(i: Instance) !void {
 }
 
 pub fn dispatch(i: Instance) !Run {
+    return tick(i, true);
+}
+pub fn tick(i: Instance, due: bool) !Run {
     const r = i.r;
     try deputies.mainOnly(i);
     const held = try state.lock(r, try i.state("watchdog.lock"), true);
     defer held.close(r.io);
+    const prior_facts = try progress.load(i);
+    var facts: std.array_list.Managed(progress.Fact) = .init(r.a);
+    const listed = try @import("workers.zig").observe(i, true);
     var selected: std.array_list.Managed(Task) = .init(r.a);
     const prefix = try std.mem.concat(r.a, u8, &.{ i.main_actor, "-" });
-    for (try @import("tasks.zig").br(i, &.{ "list", "--status", "in_progress" })) |task| {
+    for (try @import("tasks.zig").br(i, &.{ "list", "--status", "in_progress", "--limit", "0" })) |task| {
         var name: []const u8 = "";
         var inbox = try i.state("intercom/inbox.jsonl");
         if (std.mem.eql(u8, task.assignee, i.main_actor)) name = i.main_name else if (std.mem.startsWith(u8, task.assignee, prefix)) {
@@ -98,8 +107,12 @@ pub fn dispatch(i: Instance) !Run {
         const parked = for (task.labels orelse &.{}) |label| {
             if (std.mem.eql(u8, label, "jeeves:needs-review") or std.mem.eql(u8, label, "jeeves:needs-you")) break true;
         } else false;
-        if (name.len > 0 and !parked) try selected.append(.{ .id = task.id, .title = task.title, .assignee = task.assignee, .coordinator = name, .inbox = inbox, .already_alerted = try delivered(i, inbox, task.id) });
+        if (name.len == 0) continue;
+        const fact = try progress.sample(i, prior_facts, listed, task.id, name, inbox);
+        try facts.append(fact);
+        if (due and !parked and fact.suspect.len > 0) try selected.append(.{ .revision = fact.revision, .suspect = fact.suspect, .id = task.id, .title = task.title, .assignee = task.assignee, .coordinator = name, .inbox = inbox, .already_alerted = try delivered(i, inbox, task.id) });
     }
+    try progress.save(i, facts.items);
     if (selected.items.len == 0) return .{};
     if (@import("agents.zig").executable(i.config, i.config.agents.watchdog.program).len == 0) return r.fail("watchdog executable is required for active work", .{});
     const path = try i.state("watchdog.json");
@@ -120,6 +133,7 @@ pub fn dispatch(i: Instance) !Run {
     var run: Run = .{ .agent = @import("agents.zig").selected(i.config.agents.watchdog), .agent_session_id = try i.config.agents.watchdog.sessionID(r, try std.mem.concat(r.a, u8, &.{ "jeeves-watchdog-", id })), .terminal = (try host.selection(i)).terminal, .phase = "launching", .run = id, .tasks = selected.items, .started_at = r.now(), .session_id = s.session_id };
     var values: std.StringHashMap([]const u8) = .init(r.a);
     try values.put("State", i.base_state);
+    try values.put("QuotedRoot", try template.shellQuote(r, i.root));
     try values.put("Root", i.root);
     try values.put("Br", try template.shellQuote(r, i.config.tools.br));
     try values.put("TerminalGuide", host.guide(i));
@@ -145,4 +159,52 @@ pub fn dispatch(i: Instance) !Run {
     run.block_id = created.location.pane;
     try state.atomicJSON(r, path, run);
     return run;
+}
+
+const Vote = struct { task: Str, revision: Str, category: Category, useful: bool };
+pub fn feedback(i: Instance, a: []const Str, out: *std.Io.Writer) !void {
+    const r = i.r;
+    const held = try state.lock(r, try i.state("watchdog.lock"), true);
+    defer held.close(r.io);
+    if (eq(u8, a[0], "reviewed")) {
+        try deputies.mainOnly(i);
+        const run = try r.json(Run, try r.readRequired(try i.state("watchdog.json")));
+        const facts = try progress.load(i);
+        const f = progress.lookup(facts, a[2]) orelse return r.fail("task no longer active", .{});
+        if (!eq(u8, run.run orelse "", a[1]) or !eq(u8, run.phase, "launched") or !eq(u8, f.revision, a[3])) return r.fail("stale watchdog review", .{});
+        for (run.tasks orelse return error.InvalidRun) |t| {
+            if (eq(u8, t.id, f.id) and eq(u8, t.revision, a[3])) break;
+        } else return r.fail("task not selected", .{});
+        f.reviewed_revision = f.revision;
+        f.suspect = f.classify(r.now());
+        try progress.save(i, facts);
+        return out.writeAll("{\"status\":\"ok\"}\n");
+    }
+    const path = try i.state("watchdog-feedback.json");
+    const votes = if (try r.read(path)) |bytes| try r.json([]Vote, bytes) else try r.a.alloc(Vote, 0);
+    if (eq(u8, a[0], "ack")) {
+        const cat = std.meta.stringToEnum(Category, a[3]) orelse return r.usage("unknown watchdog category", .{});
+        const vote = Vote{ .task = a[1], .revision = a[2], .category = cat, .useful = eq(u8, a[4], "--useful") };
+        for (votes) |*v| {
+            if (v.category == cat and eq(u8, v.task, a[1]) and eq(u8, v.revision, a[2])) {
+                v.* = vote;
+                try state.atomicJSON(r, path, votes);
+                return out.writeAll("{\"status\":\"ok\"}\n");
+            }
+        }
+        try state.atomicJSON(r, path, try std.mem.concat(r.a, Vote, &.{ votes, &.{vote} }));
+        return out.writeAll("{\"status\":\"ok\"}\n");
+    }
+    const Counts = struct { category: Category, useful: usize = 0, noise: usize = 0, useful_share: ?f64 = null };
+    var rows: std.array_list.Managed(Counts) = .init(r.a);
+    for (std.enums.values(Category)) |cat| {
+        var c = Counts{ .category = cat };
+        for (votes) |v| if (v.category == cat) {
+            if (v.useful) c.useful += 1 else c.noise += 1;
+        };
+        if (c.useful + c.noise > 0) c.useful_share = @as(f64, @floatFromInt(c.useful)) / @as(f64, @floatFromInt(c.useful + c.noise));
+        try rows.append(c);
+    }
+    try std.json.Stringify.value(.{ .categories = rows.items }, .{}, out);
+    try out.writeByte('\n');
 }

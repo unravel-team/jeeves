@@ -95,7 +95,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
         .tasks => {
             if (options.json) {
                 const result = try tasks.query(i);
-                try std.json.Stringify.value(.{ .status = "ok", .ready = result.ready, .active = result.active, .inbox = result.inbox }, .{ .emit_null_optional_fields = false }, out);
+                try std.json.Stringify.value(.{ .status = "ok", .ready = result.ready, .active = result.active, .inbox = result.inbox, .workers = try @import("overview.zig").activeWorkers(i, result.active) }, .{ .emit_null_optional_fields = false }, out);
                 try out.writeByte('\n');
             } else try out.writeAll(try @import("views.zig").tasksTable(i, options.width));
         },
@@ -148,6 +148,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
         .brief, .handoff, .home => try @import("coordination.zig").run(i, options.command, options.rest, out),
         .guard => try @import("guard.zig").run(i, options.rest, out),
         .watchdog => {
+            if (options.rest.len > 0) return @import("watchdog.zig").feedback(i, options.rest, out);
             try std.json.Stringify.value(try @import("watchdog.zig").dispatch(i), .{ .emit_null_optional_fields = false }, out);
             try out.writeByte('\n');
         },

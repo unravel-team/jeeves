@@ -468,6 +468,39 @@ class CLI(unittest.TestCase):
                 self.assertEqual(b"", result.stdout)
                 self.assertEqual(f"jeeves: {tool}: {detail}; inspect before retrying\n".encode(), result.stderr)
 
+    def test_watchdog_progress_and_feedback(self):
+        self.housekeeping_fixture()
+        task = dict(issue("alpha"), assignee="jeeves", status="in_progress")
+        self.seed(active=[task])
+        runs = self.state/"workers/runs"
+        self.claim("w", "session", os.getpid())
+        receipt = json.loads((runs/"w.json").read_text())
+        receipt.update(coordinator="Jeeves", task_id="alpha", cwd=str(self.root), generation=3, attached_at=time.time())
+        (runs/"w.json").write_text(json.dumps(receipt))
+        self.run_cli("watch", "--checks", "2", "--interval", "0", "--watchdog-interval", "0")
+        self.assertFalse((self.state/"watchdog.json").exists())
+        progress = self.state/"progress.json"
+        fact, = json.loads(progress.read_text())
+        self.assertEqual("", fact["suspect"])
+        self.assertTrue(fact["attached"])
+        (self.root/".jj").mkdir()
+        (self.root/"tools/jj").write_text(f"#!{sys.executable}\nprint('a'*40)\n")
+        self.run_cli("watch", "--checks", "1")
+        (self.root/"tools/jj").write_text(f"#!{sys.executable}\nprint('b'*40)\n")
+        self.run_cli("watch", "--checks", "1")
+        self.assertEqual("grown", json.loads(progress.read_text())[0]["suspect"])
+        receipt["claim"]["started"] = "different process"
+        (runs/"w.json").write_text(json.dumps(receipt))
+        self.run_cli("watch", "--checks", "1")
+        self.assertEqual("gone", json.loads(progress.read_text())[0]["suspect"])
+        for command in ("tasks", "overview"):
+            worker, = json.loads(self.run_cli(command, "--json"))["workers"]
+            self.assertEqual(("failed", 3), (worker["attention_state"], worker["generation"]))
+        for rev, vote in (("ab", "--noise"), ("ab", "--useful"), ("cd", "--noise")):
+            self.run_cli("watchdog", "ack", "alpha", rev, "stall-or-drift", vote)
+        stats = json.loads(self.run_cli("watchdog", "stats"))["categories"]
+        self.assertEqual(.5, next(c["useful_share"] for c in stats if c["category"]=="stall-or-drift"))
+
     def test_daily_cockpit(self):
         import pty
         for name in (b"report, overview", b"artifacts, artifact"):
@@ -1379,12 +1412,12 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         nested = issue("owned.2.1")
         self.seed(ready=[ready, owned, nested], active=[active], inbox=[inbox],
                   epics=[issue("owned", labels=["jeeves:deputy:other"]), issue("owned.2", labels=["jeeves:deputy:inner"])])
-        expected = dict(status="ok", ready=[ready], active=[active], inbox=[inbox])
+        expected = dict(status="ok", workers=[], ready=[ready], active=[active], inbox=[inbox])
         actual = self.run_cli("tasks", "--json")
         self.assertEqual(expected, json.loads(actual))
         deputy = dict(self.env, JEEVES_DEPUTY="inner")
         actual = self.run_cli("tasks", "--home", str(self.home), "--json=true", env=deputy)
-        self.assertEqual(dict(status="ok", ready=[nested], active=[], inbox=[]), json.loads(actual))
+        self.assertEqual(dict(status="ok", workers=[], ready=[nested], active=[], inbox=[]), json.loads(actual))
 
     def test_human_tasks(self):
         empty = b"\nReady\n  (none)\n\nActive\n  (none)\n\nInbox\n  (none)\n"
@@ -2638,7 +2671,7 @@ print("agy-preserved")
                        status="deferred", defer_until="2000-01-01T00:00:00Z")
                   for label in ("track", "drive")]
         self.seed(epics=legacy)
-        self.assertEqual(dict(status="ok", ready=[], active=[], inbox=[]),
+        self.assertEqual(dict(status="ok", workers=[], ready=[], active=[], inbox=[]),
                          json.loads(self.run_cli("tasks", "--json")))
         self.assertEqual([], self.watch(2))
         data = dict(epics=[epic, *legacy], ready=[delegated], active=[task, other])

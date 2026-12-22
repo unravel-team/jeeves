@@ -94,10 +94,11 @@ fn live(i: Instance, target: Target) bool {
     return start.managerAlive(i, target.peer.pid);
 }
 
-const Ask = struct { from_id: Str = "", enqueued_at: f64 = 0, expects_reply: bool = false, id: Str = "", reply_to: ?Str = null };
+const Ask = struct { text: Str = "", from_id: Str = "", enqueued_at: f64 = 0, expects_reply: bool = false, id: Str = "", reply_to: ?Str = null };
 
 // Scan complete records only. Keep memory bounded even for a long-lived manager.
-fn find(r: *Runtime, path: Str, id: Str, answer: bool) !?Ask {
+fn find(r: *Runtime, path: Str, id: Str, match: enum { ask, reply, alerts }) !?Ask {
+    var alerts: usize = 0;
     const file = std.Io.Dir.cwd().openFile(r.io, path, .{}) catch |err| switch (err) {
         error.FileNotFound => return null,
         else => return err,
@@ -112,7 +113,10 @@ fn find(r: *Runtime, path: Str, id: Str, answer: bool) !?Ask {
         };
         if (std.mem.indexOf(u8, line, id) == null) continue;
         const row = try std.json.parseFromSliceLeaky(Ask, r.a, line, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
-        if (answer) {
+        if (match == .alerts) {
+            if (eql(u8, row.from_id, id) and std.mem.startsWith(u8, row.text, "watchdog ")) alerts += 1;
+            if (alerts >= 3) return row;
+        } else if (match == .reply) {
             if (eql(u8, row.reply_to orelse "", id)) return row;
         } else if (row.expects_reply and eql(u8, row.id, id)) return row;
     }
@@ -144,7 +148,7 @@ fn dispatch(i: Instance, targets: []Target, sub: Str, to: ?Str, id: ?Str, messag
         }
         return .{ .sessions = rows };
     }
-    const ask = if (id) |key| (try find(r, try i.state(inbox), key, false)) orelse return r.fail("unknown inbound ask", .{}) else null;
+    const ask = if (id) |key| (try find(r, try i.state(inbox), key, .ask)) orelse return r.fail("unknown inbound ask", .{}) else null;
     const dest = if (ask) |a| a.from_id else to.?;
     var matched: ?Target = null;
     for (targets) |target| {
@@ -180,8 +184,10 @@ fn dispatch(i: Instance, targets: []Target, sub: Str, to: ?Str, id: ?Str, messag
     // Serialize only the check-and-append. Never hold two inbox locks.
     const held = try state.lock(r, target.path, true);
     defer held.close(r.io);
+    if (eql(u8, sender.name, watchdog.tab) and std.mem.startsWith(u8, message, "watchdog ") and
+        try find(r, target.path, sender.session_id, .alerts) != null) return r.fail("watchdog alert limit reached", .{});
     if (ask) |a| {
-        if (try find(r, target.path, id.?, true) != null) return r.fail("ask already answered", .{});
+        if (try find(r, target.path, id.?, .reply) != null) return r.fail("ask already answered", .{});
         if (r.now() - a.enqueued_at >= 600) return r.fail("ask expired", .{});
     }
     try held.writePositionalAll(r.io, line, try held.length(r.io));

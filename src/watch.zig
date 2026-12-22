@@ -132,8 +132,9 @@ fn maybeWatchdog(i: Instance, every: f64) !void {
     const path = try i.state("watchdog-clock.json");
     const Clock = struct { started_at: f64 = 0 };
     const prior: Clock = if (try r.read(path)) |bytes| try r.json(Clock, bytes) else .{};
-    if (prior.started_at == 0 or r.now() - prior.started_at >= every) {
+    const due = prior.started_at == 0 or r.now() - prior.started_at >= every;
+    if (due) {
         try state.atomicJSON(r, path, Clock{ .started_at = r.now() });
-        if (prior.started_at != 0) _ = try @import("watchdog.zig").dispatch(i);
     }
+    _ = try @import("watchdog.zig").tick(i, due and prior.started_at != 0);
 }

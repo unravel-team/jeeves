@@ -652,6 +652,13 @@ elif sys.argv[-1]=='push': Path('sent').touch()
         self.assertEqual("dirty", rows()[forgotten]["status"])
         self.run_cli(*args, str(forgotten), "--yes", code=1)
         (forgotten/"file").write_text("base")
+        shutil.rmtree(self.state)
+        self.assertEqual("forgotten", rows()[forgotten]["status"])
+        self.assertFalse(self.state.exists())
+        colored_hk = self.run_cli("--color=always", "housekeeping", "--plain")
+        self.assertIn(b"\x1b[33mdirty\x1b[0m", colored_hk)
+        self.assertIn(b"\x1b[33munlanded\x1b[0m", colored_hk)
+        self.state.mkdir()
         self.claim("owner", "s", os.getpid())
         receipt = self.state/"workers/runs/owner.json"
         receipt.write_text(json.dumps(dict(json.loads(receipt.read_text()), cwd=str(path/"child"))))
@@ -1165,12 +1172,13 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
     def test_rex_setup_reports_live_failures(self):
         self.runtime_fixture()
         for state, error in [({'diagnostics': [{'severity': 'error', 'message': 'init.lua:9: syntax error'}]},
-                              'init.lua:9: syntax error'),
+                              'error: init.lua:9: syntax error'),
                              ({'plugins': [{'name': 'org.jeeves.cockpit'}], 'restart_error': 'plugin crashed'},
                               'plugin crashed')]:
             self.rex_state.write_text(json.dumps(state))
             result = json.loads(self.run_cli('rex', 'setup', '--json', code=1))
             self.assertIn(error, result['message'])
+            self.assertNotIn('{"generation"', result['message'])
             text = subprocess.run([BINARY, 'rex', 'setup'], env=self.env, capture_output=True, timeout=15)
             self.assertEqual(1, text.returncode)
             self.assertIn(error, text.stderr.decode())

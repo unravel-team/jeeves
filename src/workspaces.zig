@@ -118,12 +118,15 @@ pub fn forgottenState(i: Instance, root: Str, path: Str) !enum { clean, dirty, u
     if (!std.fs.path.isAbsolute(git)) return error.UnknownCheckout;
     var random: [16]u8 = undefined;
     try i.r.io.randomSecure(&random);
-    const index = try i.r.path(&.{ i.base_state, &std.fmt.bytesToHex(random, .lower) });
+    const tmp_base = i.r.env.get("TMPDIR") orelse "/tmp";
+    const tmp_root = if (tmp_base.len > 0 and std.fs.path.isAbsolute(tmp_base)) tmp_base else "/tmp";
+    const scratch = try i.r.path(&.{ tmp_root, try std.fmt.allocPrint(i.r.a, "jeeves-idx-{x}", .{&random}) });
     const dir = std.Io.Dir.cwd();
-    _ = try dir.createDirPathStatus(i.r.io, i.base_state, .fromMode(0o700));
+    try dir.createDir(i.r.io, scratch, .fromMode(0o700));
+    defer dir.deleteTree(i.r.io, scratch) catch {};
+    const index = try i.r.path(&.{ scratch, "index" });
     const args = &[_]Str{ try std.mem.concat(i.r.a, u8, &.{ "GIT_INDEX_FILE=", index }), i.config.tools.git, "--git-dir", git, "--work-tree", path, "-C", path, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null" };
     _ = try i.command("/usr/bin/env", try std.mem.concat(i.r.a, Str, &.{ args, &.{ "read-tree", commit } }));
-    defer dir.deleteFile(i.r.io, index) catch {};
     const diff = try i.command("/usr/bin/env", try std.mem.concat(i.r.a, Str, &.{ args, &.{ "diff", "--no-ext-diff", "--no-textconv", "--name-only", commit, "--" } }));
     if (diff.len != 0) return .dirty;
     const extra = try i.command("/usr/bin/env", try std.mem.concat(i.r.a, Str, &.{ args, &.{ "ls-files", "--others", "--exclude-standard", "--exclude=/.jj/" } }));

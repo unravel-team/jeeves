@@ -87,9 +87,23 @@ fn refresh(i: Instance, dry_run: bool, blocked: bool) !Live {
     host.owned.server = endpoint;
     const reload = host.api("server.config_reload", struct {}{}) catch |err|
         return r.fail("Rex files current; config reload failed: {s}", .{r.takeDiagnostic(err)});
+    const Diagnostic = struct { severity: Str = "", message: Str = "" };
     const result = r.json(struct { diagnostics: []const std.json.Value = &.{} }, reload) catch
         return r.fail("Rex files current; invalid config reload response: {s}", .{reload});
-    if (result.diagnostics.len != 0) return r.fail("Rex files current; config reload diagnostics: {s}", .{reload});
+    if (result.diagnostics.len != 0) {
+        var items: std.array_list.Managed(Str) = .init(r.a);
+        for (result.diagnostics) |raw| {
+            const raw_json = try std.json.Stringify.valueAlloc(r.a, raw, .{});
+            if (r.json(Diagnostic, raw_json) catch null) |d| {
+                if (d.message.len > 0) {
+                    try items.append(if (d.severity.len > 0) try std.fmt.allocPrint(r.a, "{s}: {s}", .{ d.severity, d.message }) else d.message);
+                    continue;
+                }
+            }
+            try items.append(raw_json);
+        }
+        return r.fail("Rex files current; config reload diagnostics: {s}", .{try std.mem.join(r.a, "; ", items.items)});
+    }
 
     const status = host.api("server.status", struct {}{}) catch |err|
         return r.fail("Rex config reloaded; server.status failed: {s}", .{r.takeDiagnostic(err)});

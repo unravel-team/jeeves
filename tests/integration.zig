@@ -345,6 +345,10 @@ fn skills(h: *Harness) !void {
     for ([_][]const u8{ "tell-jeeves", "housekeeping", "local-changes", "instance-guide" }) |name| {
         const r = try h.run(&.{ "skill", "show", name }, "", 0);
         if (r.stdout.len < 100) return error.EmptyGuide;
+        if (std.mem.eql(u8, name, "housekeeping")) {
+            try contains(r.stdout, "trash-workspace");
+            try contains(r.stdout, "--expect");
+        }
         try equal("", r.stderr);
     }
     const brief = try h.run(&.{ "prompt", "show", "worker-brief" }, "", 0);

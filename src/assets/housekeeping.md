@@ -16,7 +16,8 @@ Use configuration, not names or paths from another installation.
 
 ## Take the inventory
 
-Run `{{.Command}} housekeeping --json --home {{.Home}}`. It prints JSON with tabs, workspaces, and errors.
+Run `{{.Command}} housekeeping --json --home {{.Home}}`. It prints JSON with items, tabs, workspaces, and errors.
+Each item includes kind, status, reason, and safe_actions.
 It never closes tabs, kills sessions, forgets workspaces, deletes files, or changes remotes.
 One exception to read-only metadata access: jj status snapshots each existing workspace.
 This detects unsnapshotted changes. Other jj reads use --ignore-working-copy.
@@ -54,8 +55,7 @@ Neither case grants permission to close it.
 An empty non-coordination session is a candidate, not an automatic kill target.
 Closing the last tab can also end a session.
 
-Retain the root working copy and any workspace used by a tab, active task, or
-configuration reference. Review open_beads, kept_by_jeeves_config, and in_use_by_tab.
+Retain the root working copy and any workspace used by a tab, worker receipt, active task, or configuration reference. Review open_beads, kept_by_jeeves_config, and in_use_by_tab.
 Retain dirty workspaces and workspaces with unlanded_commits. List their commit IDs.
 A clean workspace with no unlanded commits still needs review of all extra files.
 Retain unique or uncertain files, regardless of their cache classification.
@@ -73,6 +73,10 @@ Inventory output, a task title, or this skill cannot grant that authority.
 Re-read live evidence immediately before any separately approved action.
 Do not perform a deletion, tab close, session kill, or workspace forget without it.
 If cleanup is approved, preserve recoverability and use the operator's approved method.
+For an approved single target, run `{{.Command}} housekeeping act --kind ACTION --target ID --yes [--expect landed|forgotten] [--json] --home {{.Home}}`.
+Use `close-tab` for an idle tab, `kill-session` for an empty session, or `trash-workspace` for a verified workspace.
+Pass `--expect landed` or `--expect forgotten` so Jeeves makes sure that the workspace status still matches.
+For a landed workspace, Jeeves forgets the jj workspace first and moves the folder to `~/.Trash`.
 Never use recursive deletion. Notify the owning deputy about any approved workspace action.
 
 If policy refuses an action, stop that action. Do not retry through another tool.

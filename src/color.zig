@@ -6,11 +6,11 @@ pub const Mode = enum { auto, always, never };
 pub const Style = enum { plain, bold, dim, cyan, green, yellow, red, status };
 
 pub fn statusStyle(value: []const u8) Style {
-    for ([_][]const u8{ "current", "current and wired", "running", "ok", "clean", "reloaded", "restarted", "landed", "launched" }) |word|
+    for ([_][]const u8{ "current", "current and wired", "running", "active", "ok", "clean", "reloaded", "restarted", "landed", "launched" }) |word|
         if (std.mem.eql(u8, value, word)) return .green;
     for ([_][]const u8{ "error", "conflict", "offline", "owner-gone", "pane-gone", "failed" }) |word|
         if (std.mem.eql(u8, value, word)) return .red;
-    for ([_][]const u8{ "warn", "warning", "needs-update", "needs-you", "missing", "outdated", "modified", "not configured", "unknown", "unconfirmed", "unattached", "dangling", "forgotten", "launching", "resuming" }) |word|
+    for ([_][]const u8{ "warn", "warning", "needs-update", "needs-you", "missing", "outdated", "modified", "not configured", "unknown", "unconfirmed", "unattached", "dangling", "forgotten", "dirty", "unlanded", "launching", "resuming" }) |word|
         if (std.mem.eql(u8, value, word)) return .yellow;
     if (std.mem.startsWith(u8, value, "needs ")) return .yellow;
     return .dim;

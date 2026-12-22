@@ -727,7 +727,7 @@ An extra pane blocks restart. Intake and deputy tabs cannot satisfy the manager 
 
 The command starts a detached helper and returns its PID and log path.
 The helper rechecks the target PID and OS start time before sending SIGTERM.
-It waits for process exit and the watch, events and intercom locks.
+It waits for process exit and the watch and events locks.
 A zombie, which is a terminated process whose PID still exists, counts as exited.
 `restart.timeout_seconds` defaults to 60 seconds and bounds those waits.
 The helper retries a held lock. Other lock errors fail with their cause.
@@ -753,7 +753,7 @@ It rechecks the exact pane in the named manager tab, the configured executable, 
 It also requires a live PID, a matching OS process name, and an OS start time. It has no prior start time to compare.
 An extra pane blocks stop. Refusal does not rewrite `state_dir/manager.json`.
 
-For a verified manager, stop sends SIGTERM and waits for exit and the watch, events and intercom locks.
+For a verified manager, stop sends SIGTERM and waits for exit and the watch and events locks.
 A zombie counts as exited. Stop retries only held locks and reports other lock errors at once.
 `restart.timeout_seconds` bounds those waits. On timeout, the receipt and tab stay.
 After teardown, stop tries to close the verified tab. It reports phase `stopped`.

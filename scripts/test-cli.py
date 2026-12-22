@@ -104,7 +104,7 @@ class CLI(unittest.TestCase):
     def run_cli(self, *args, code=0, env=None, **kwargs):
         result = subprocess.run(self.resolve_cmd(args), env=env or self.env,
                                 capture_output=True, timeout=15, **kwargs)
-        self.assertEqual(code, result.returncode, result.stderr.decode(errors="replace"))
+        self.assertEqual(code, result.returncode, (result.stderr or result.stdout).decode(errors="replace")[:1000])
         return result.stdout
 
 
@@ -505,6 +505,52 @@ class CLI(unittest.TestCase):
         self.assertEqual("board", calls["block.method"]["block_id"])
         self.assertEqual("board", calls["session.focus_block"]["block_id"])
 
+    def test_confirmed_push(self):
+        (self.root/"src").mkdir()
+        (self.home/".git").mkdir()
+        (self.home/".beads").mkdir()
+        (self.home/".beads/issues.jsonl").write_text("")
+        git = self.root/"tools/git"
+        git.write_text(f"""#!{sys.executable}
+import sys
+from pathlib import Path
+if "rev-parse" in sys.argv: print('a'*40)
+elif "log" in sys.argv: print('a'*40+'\\t\\t2026-01-01\\tchange\\tmain')
+elif sys.argv[-1]=='push': Path('sent').touch()
+""")
+        git.chmod(0o700)
+        self.config.update(repositories=dict(root=str(self.root/"src")), tools=dict(git=str(git)))
+        self.save_config()
+        repo, = json.loads(self.run_cli("local-changes", "--json"))["repositories"]
+        self.assertEqual("change", repo["commits"][0]["description"])
+        self.assertEqual(1, repo["ahead_count"])
+        self.assertIn("change", json.loads(self.run_cli("local-changes", "diff", repo["path"], "--json"))["summary"])
+        args = ("local-changes", "push", str(self.home))
+        self.run_cli(*args, "--yes", code=2)
+        self.run_cli(*args, "--if-head", repo["head"], code=2)
+        self.run_cli(*args, "--if-head", "b"*40, "--yes", code=1)
+        self.assertFalse((self.home/"sent").exists())
+        self.assertEqual("ok", json.loads(self.run_cli(*args, "--if-head", repo["head"], "--yes"))["status"])
+        self.assertTrue((self.home/"sent").exists())
+
+    def test_trash_requires_forgotten_workspace(self):
+        path = self.housekeeping_fixture()
+        trash = self.root/".Trash"
+        trash.mkdir()
+        args = ("housekeeping", "act", "--kind", "trash-workspace", "--target", str(path))
+        self.run_cli(*args, code=2)
+        self.run_cli(*args, "--yes", code=1)
+        self.assertTrue(path.exists())
+        repo = path.parent/"project.root"
+        (repo/".jj/repo").mkdir()
+        (path/".jj/repo").write_text(str(repo/".jj/repo"))
+        (self.home/".beads/issues.jsonl").write_text("")
+        (self.root/"tools/jj").write_text(f'#!{sys.executable}\nprint("default\\t{repo}")\n')
+        item, = json.loads(self.run_cli("housekeeping", "--json"))["items"]
+        self.assertEqual(["trash-workspace"], item["safe_actions"])
+        self.run_cli(*args, "--yes")
+        self.assertTrue((trash/path.name/".jj").exists())
+
     def housekeeping_fixture(self):
         tree = self.root / "src"
         repo = tree / "org/project/project.root"
@@ -532,18 +578,18 @@ class CLI(unittest.TestCase):
 
     def test_housekeeping_preserves_empty_commit_description_space(self):
         self.housekeeping_fixture()
-        result = json.loads(self.run_cli("housekeeping"))
+        result = json.loads(self.run_cli("housekeeping", "--json"))
         self.assertEqual(["qxukvztullkl "], result["workspaces"][0]["unlanded_commits"])
 
     def test_housekeeping_absent_labels_are_null(self):
         self.housekeeping_fixture()
-        result = json.loads(self.run_cli("housekeeping"))
+        result = json.loads(self.run_cli("housekeeping", "--json"))
         self.assertIsNone(result["workspaces"][0]["open_beads"][0]["labels"])
         ledger = self.home / ".beads/issues.jsonl"
         row = json.loads(ledger.read_text())
         row["labels"] = []
         ledger.write_text(json.dumps(row) + "\n")
-        self.assertEqual([], json.loads(self.run_cli("housekeeping"))["workspaces"][0]["open_beads"][0]["labels"])
+        self.assertEqual([], json.loads(self.run_cli("housekeeping", "--json"))["workspaces"][0]["open_beads"][0]["labels"])
 
     def test_json_outputs_have_expected_fields(self):
         self.config["operator"] = {"name": "Fixture"}
@@ -565,8 +611,8 @@ class CLI(unittest.TestCase):
         self.assertEqual({"identity", "log_dir", "operator", "repositories", "state_dir"}, set(config))
         self.assertEqual({"name", "actor", "session_id"}, set(config["identity"]))
         self.housekeeping_fixture()
-        report = json.loads(self.run_cli("housekeeping"))
-        self.assertEqual({"tabs", "workspaces", "errors"}, set(report))
+        report = json.loads(self.run_cli("housekeeping", "--json"))
+        self.assertEqual({"tabs", "workspaces", "errors", "items", "status"}, set(report))
         row = report["workspaces"][0]
         self.assertTrue({"repo", "name", "path", "exists", "clean", "open_beads"}.issubset(set(row)))
         self.assertEqual({"id", "status", "labels", "assignee", "title"}, set(row["open_beads"][0]))
@@ -1995,7 +2041,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         rex.write_text(json.dumps(dict(sessions=dict(s=dict(label="demo", windows=[window])),
                       processes=dict(shell=dict(foreground=dict(pid=os.getpid(), argv0="fish", cwd=str(self.root)))),
                       fail_process=["failed"])))
-        result = json.loads(self.run_cli("housekeeping"))
+        result = json.loads(self.run_cli("housekeeping", "--json"))
         tab = result["tabs"][0]["windows"][0]
         self.assertTrue(tab["protected"])
         self.assertEqual(["terminal", "remote", "unavailable", "failed", "nonterminal", "unknown"],

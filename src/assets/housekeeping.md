@@ -16,7 +16,7 @@ Use configuration, not names or paths from another installation.
 
 ## Take the inventory
 
-Run `{{.Command}} housekeeping --home {{.Home}}`. It prints JSON with tabs, workspaces, and errors.
+Run `{{.Command}} housekeeping --json --home {{.Home}}`. It prints JSON with tabs, workspaces, and errors.
 It never closes tabs, kills sessions, forgets workspaces, deletes files, or changes remotes.
 One exception to read-only metadata access: jj status snapshots each existing workspace.
 This detects unsnapshotted changes. Other jj reads use --ignore-working-copy.

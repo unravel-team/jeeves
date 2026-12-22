@@ -85,8 +85,9 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
     }
     switch (options.command) {
         .rex => try @import("rex_assets.zig").run(i, options, out),
-        .housekeeping => try writeJSON(out, try @import("inventory.zig").run(i)),
+        .housekeeping => try @import("housekeeping.zig").run(i, options, out),
         .@"local-changes" => {
+            if (options.id.len > 0) return writeJSON(out, try @import("local_changes.zig").action(i, options.id, options.revision));
             const rows = try @import("local_changes.zig").run(i);
             if (options.json) try writeJSON(out, .{ .status = "ok", .repositories = rows }) else try @import("local_changes.zig").table(i, rows, options.commits, out);
         },

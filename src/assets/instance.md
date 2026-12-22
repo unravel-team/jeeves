@@ -1215,7 +1215,7 @@ Relative roots resolve against the Jeeves home. The jj and Git executables defau
 The tool rejects HOME itself and the filesystem root as repository trees.
 Repository links cannot escape the configured tree. No command searches HOME.
 
-Run `jeeves housekeeping` to print JSON with tabs, workspaces, and errors.
+Run `jeeves housekeeping --json` to print JSON with tabs, workspaces, and errors.
 It reads every visible session using `tools.rex`, without starting Rex. An unavailable server produces an explicit error.
 Tabs contain window and block IDs, foreground program, cwd, title, and matching exported Beads.
 The resolved current pane, configured manager tab, configured deputy-prefix labels, and Jeeves watchdog label are protected.

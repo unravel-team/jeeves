@@ -228,6 +228,10 @@ pub const Host = struct {
     fn ambiguous(h: Host) error{ Reported, OutOfMemory } {
         return h.i.r.fail("terminal host created an ambiguous location; inspect before retrying", .{});
     }
+    pub fn killEmpty(h: Host, id: Str) !void {
+        if (eql(u8, id, h.current().group) or (try h.snapshot(id)).windows.len != 0) return h.i.r.fail("session is in use", .{});
+        try rex(h.i, void, false, &.{ "-S", h.owned.server, "kill", "--", id });
+    }
     pub fn closeTab(h: Host, group: []const u8, tab: Str, pane: Str, label: Str) !void {
         _ = try h.guard(group, tab, pane, label);
         _ = try h.api("block.close", .{ .session_id = group, .block_id = pane });

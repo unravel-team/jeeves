@@ -431,7 +431,7 @@ fn inventories(h: *Harness) !void {
     try contains(local.stdout, "not a jj or Git repository");
     try contains((try h.run(&.{"local-changes"}, "", 0)).stdout, "| Repository |");
     const before = try h.effects();
-    const result = try h.run(&.{"housekeeping"}, "", 0);
+    const result = try h.run(&.{ "housekeeping", "--json" }, "", 0);
     try contains(result.stdout, "\"workspaces\"");
     try equal(before, try h.effects());
 }

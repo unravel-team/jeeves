@@ -146,6 +146,11 @@ fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bo
         try result.append(row);
     }
     if (!legacy_layout) return;
+    // An empty listing is not evidence that the sibling was forgotten.
+    if (jj and std.mem.trim(u8, listing, " \r\n\t").len == 0) {
+        try errors.append("empty jj workspace list");
+        return;
+    }
     const parent = std.fs.path.dirname(root).?;
     const base = std.fs.path.basename(root);
     const prefix = try std.mem.concat(i.r.a, u8, &.{ base[0 .. base.len - 5], "." });

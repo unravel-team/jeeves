@@ -4,8 +4,9 @@ const std = @import("std");
 const Instance = @import("instance.zig").Instance;
 const vcs = @import("vcs.zig");
 const inventory = @import("inventory.zig");
-pub const Commit = struct { id: []const u8, date: []const u8, subject: []const u8, bookmarks: [][]const u8 };
-pub const Row = struct { repo: []const u8, @"error": []const u8 = "", remote: bool = false, commits: []Commit = &.{} };
+const Str = []const u8;
+pub const Commit = struct { change_id: Str, commit_id: Str, description: Str, bookmark: Str, id: []const u8, date: []const u8, subject: []const u8, bookmarks: [][]const u8 };
+pub const Row = struct { path: Str, vcs: Str = "", head: Str = "", ahead_count: usize = 0, push_command: Str = "", repo: []const u8, @"error": []const u8 = "", remote: bool = false, commits: []Commit = &.{} };
 fn addReferences(i: Instance, tree: []const u8, text: []const u8, roots: *std.StringHashMap(void)) !void {
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |line| {
@@ -73,14 +74,18 @@ fn scan(i: Instance, row: *Row) !void {
     const repo = row.repo;
     var output: []const u8 = "";
     if (try vcs.useJJ(i, repo)) {
+        row.vcs = "jj";
+        row.push_command = "jj --no-pager git push";
         row.remote = std.mem.trim(u8, try jjRead(i, repo, &.{ "git", "remote", "list" }), " \t\r\n").len > 0;
         const eligible = "::(working_copies() | bookmarks()) ~ empty() ~ root()";
         const rev = if (row.remote) eligible ++ " ~ ::(remote_bookmarks() | remote_tags())" else eligible;
-        output = try jjRead(i, repo, &.{ "log", "--no-graph", "-r", rev, "-T", "commit_id.short(8) ++ \"\\t\" ++ committer.timestamp().format(\"%Y-%m-%d\") ++ \"\\t\" ++ if(description, description.first_line(), \"(no description)\") ++ \"\\t\" ++ local_bookmarks.map(|b| b.name()).join(\",\") ++ \"\\n\"" });
+        output = try jjRead(i, repo, &.{ "log", "--no-graph", "-r", rev, "-T", "commit_id ++ \"\\t\" ++ change_id ++ \"\\t\" ++ committer.timestamp().format(\"%Y-%m-%d\") ++ \"\\t\" ++ if(description, description.first_line(), \"(no description)\") ++ \"\\t\" ++ local_bookmarks.map(|b| b.name()).join(\",\") ++ \"\\n\"" });
     } else if (vcs.exists(i, try i.r.path(&.{ repo, ".git" }))) {
+        row.vcs = "git";
+        row.push_command = "git push";
         row.remote = std.mem.trim(u8, try vcs.gitRead(i, repo, &.{"remote"}), " \t\r\n").len > 0;
         var args: std.array_list.Managed([]const u8) = .init(i.r.a);
-        try args.appendSlice(&.{ "log", "--format=%h%x09%cs%x09%s%x09%D", "--abbrev=8", "--branches", "HEAD" });
+        try args.appendSlice(&.{ "log", "--format=%H%x09%x09%cs%x09%s%x09%D", "--abbrev=8", "--branches", "HEAD" });
         const worktrees = try vcs.gitRead(i, repo, &.{ "worktree", "list", "--porcelain" });
         var it = std.mem.splitScalar(u8, worktrees, '\n');
         while (it.next()) |line| if (std.mem.startsWith(u8, line, "HEAD ")) {
@@ -94,32 +99,61 @@ fn scan(i: Instance, row: *Row) !void {
     while (lines.next()) |line| {
         var parts = std.mem.splitScalar(u8, line, '\t');
         const id = parts.next() orelse continue;
+        const change = parts.next() orelse continue;
         const date = parts.next() orelse continue;
-        const subject = parts.next() orelse continue;
-        const marks = parts.rest();
-        if (std.mem.count(u8, line, "\t") < 3) continue;
+        const sep = std.mem.lastIndexOfScalar(u8, parts.rest(), '\t') orelse continue;
+        const subject = parts.rest()[0..sep];
+        const marks = parts.rest()[sep + 1 ..];
         var names: std.array_list.Managed([]const u8) = .init(i.r.a);
         var mi = std.mem.splitScalar(u8, marks, ',');
         while (mi.next()) |m| {
             var name = std.mem.trim(u8, m, " \t\r\n");
             if (std.mem.startsWith(u8, name, "HEAD -> ")) name = name[8..];
-            if (name.len > 0 and !std.mem.eql(u8, name, "HEAD") and std.mem.indexOfScalar(u8, name, '/') == null and !std.mem.startsWith(u8, name, "tag:")) try names.append(name);
+            if (name.len > 0 and !std.mem.eql(u8, name, "HEAD") and !std.mem.startsWith(u8, name, "tag:")) try names.append(name);
         }
-        try commits.append(.{ .id = id, .date = date, .subject = subject, .bookmarks = names.items });
+        try commits.append(.{ .id = id[0..@min(id.len, 8)], .commit_id = id, .change_id = change, .description = subject, .bookmark = if (names.items.len > 0) names.items[0] else "", .date = date, .subject = subject, .bookmarks = names.items });
     }
     row.commits = commits.items;
+    row.ahead_count = commits.items.len;
+    row.head = try head(i, repo, std.mem.eql(u8, row.vcs, "jj"));
 }
 pub fn run(i: Instance) ![]Row {
     const tree = try vcs.repositoryTree(i);
     const repos = try repositories(i, tree, try inventory.issues(i));
     const rows = try i.r.a.alloc(Row, repos.len);
     for (repos, rows) |repo, *row| {
-        row.* = .{ .repo = repo };
+        row.* = .{ .repo = repo, .path = repo };
         scan(i, row) catch |err| {
             row.@"error" = vcs.errorText(i, err);
         };
     }
     return rows;
+}
+fn head(i: Instance, path: Str, jj: bool) !Str {
+    return std.mem.trim(u8, if (jj) try jjRead(i, path, &.{ "log", "--no-graph", "-r", "@", "-T", "commit_id" }) else try vcs.gitRead(i, path, &.{ "rev-parse", "HEAD" }), " \r\n");
+}
+const Result = struct { status: Str = "ok", path: Str, head: Str, action: Str, summary: Str = "" };
+pub fn action(i: Instance, path: Str, expected: Str) !Result {
+    for (try repositories(i, try vcs.repositoryTree(i), try inventory.issues(i))) |repo| {
+        if (!std.mem.eql(u8, repo, path)) continue;
+        const jj = try vcs.useJJ(i, path);
+        if (!jj and (vcs.exists(i, try i.r.path(&.{ path, ".jj" })) or !vcs.exists(i, try i.r.path(&.{ path, ".git" })))) return i.r.fail("repository unavailable", .{});
+        const current = try head(i, path, jj);
+        if (expected.len == 0) {
+            const stat = if (jj) try jjRead(i, path, &.{ "log", "-n", "8", "-r", "::@", "--stat", "--no-graph" }) else try vcs.gitRead(i, path, &.{ "log", "-8", "--oneline", "--stat=100,60,30", "--no-ext-diff", "--no-textconv" });
+            var n = @min(stat.len, 16384);
+            while (n < stat.len and n > 0 and stat[n] & 0xc0 == 0x80) n -= 1;
+            return .{ .path = path, .head = current, .action = "diff", .summary = stat[0..n] };
+        }
+        if (!std.mem.eql(u8, expected, current)) return i.r.fail("HEAD changed; refresh local-changes before pushing", .{});
+        if (jj) {
+            _ = try i.command(i.config.tools.jj, &.{ "--no-pager", "--ignore-working-copy", "-R", path, "git", "push" });
+        } else {
+            _ = try i.command(i.config.tools.git, &.{ "-C", path, "push" });
+        }
+        return .{ .path = path, .head = current, .action = "push" };
+    }
+    return i.r.fail("not a tracked repository", .{});
 }
 fn cell(i: Instance, text: []const u8) ![]const u8 {
     const result = try i.r.a.dupe(u8, text);

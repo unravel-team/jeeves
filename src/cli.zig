@@ -167,6 +167,7 @@ pub fn wantsJson(args: []const []const u8) bool {
     var rest = args;
     if (rest.len > 2 and eql(u8, rest[0], "--home")) rest = rest[2..] else if (rest.len > 1 and std.mem.startsWith(u8, rest[0], "--home=")) rest = rest[1..];
     if (rest.len != 0 and eql(u8, rest[0], "plugin")) rest = rest[1..][0..pluginFlagEnd(rest[1..])];
+    if (rest.len >= 2 and ((eql(u8, rest[0], "local-changes") and eql(u8, rest[1], "push")) or (eql(u8, rest[0], "housekeeping") and eql(u8, rest[1], "act")))) return true;
     var enabled = false;
     for (rest) |arg| {
         if (eql(u8, arg, "--")) break;
@@ -486,6 +487,26 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
         else => {},
     }
 
+    if (cmd_args.len > 0 and !flagShaped(cmd_args[0])) {
+        const a = cmd_args;
+        if (o.command == .@"local-changes") {
+            if (a.len == 3 and eql(u8, a[0], "diff") and eql(u8, a[2], "--json")) {} else if (a.len == 5 and eql(u8, a[0], "push") and eql(u8, a[2], "--if-head") and eql(u8, a[4], "--yes")) {
+                o.revision = a[3];
+                if ((o.revision.len != 40 and o.revision.len != 64) or std.mem.indexOfNone(u8, o.revision, "0123456789abcdef") != null) return r.usage("expected full commit ID", .{});
+            } else return r.usage("use diff PATH --json or push PATH --if-head COMMIT --yes", .{});
+            o.json = true;
+            o.id = a[1];
+            if (o.id.len == 0) return r.usage("expected repository path", .{});
+            return o;
+        }
+        if (o.command == .housekeeping) {
+            if (a.len != 6 or !eql(u8, a[0], "act") or !eql(u8, a[1], "--kind") or !eql(u8, a[3], "--target") or a[4].len == 0 or !eql(u8, a[5], "--yes")) return r.usage("use act --kind ACTION --target ID --yes", .{});
+            o.json = true;
+            o.kind = a[2];
+            o.id = a[4];
+            return o;
+        }
+    }
     var rest = cmd_args;
     if ((o.command == .note or o.command == .unread) and rest.len > 0 and rest[0].len > 0 and rest[0][0] != '-') {
         o.project = rest[0];

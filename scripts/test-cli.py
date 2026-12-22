@@ -1996,15 +1996,22 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
 
     def test_closed_report_preview_and_archive(self):
         path, index = self.reports_fixture()
+        self.config["operator"] = {"name": "Fixture"}
+        self.save_config()
         issues = [{"id": name, "status": status} for name,status in
                   [("demo-abc.1","closed"), ("demo-abc.2","open"), ("demo-abc.3","closed"),
                    ("other-abc.3","closed"), ("demo-abc.4","in_progress")]]
         (self.home / "fixture.json").write_text(json.dumps({"raw_response": json.dumps(issues)}))
         moved = ["demo-abc.1 and abc.1.", "Done\n  see `abc.1`"]
-        kept = ["abc.2", "abc.1 demo-abc.4", "none", "abc.10", "abc.3", "demo-abc.1\n> abc.2"]
+        kept = ["abc.2", "abc.1 demo-abc.4", "none", "abc.10", "abc.3", "demo-abc.1\n> abc.2",
+                "demo-abc.1 _abc.2_", "demo-abc.1--abc.2", "demo-abc.1 NEEDS YOU: approve push",
+                "demo-abc.1\n> Fixture: hold this"]
         path.write_text("## Unread\n" + "".join("- **Q** "+s+"\n" for s in moved+kept) + "## Log\n")
         self.run_cli("note","alpha","--decision",input=b"demo-abc.3")
         self.run_cli("note","beta","--title","Beta",input=b"abc.1")
+        quiet = self.home / "projects/quiet"
+        quiet.mkdir()
+        (quiet / "progress.md").write_text("# Quiet: progress\n## Unread\n## Log\n- **Old** note\n")
         def files():
             return {p:p.read_bytes() for p in index.parent.rglob("*.md")}
         before = files()
@@ -2016,7 +2023,10 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         for key, entries in [("unread",kept), ("log",moved)]:
             self.assertEqual(["- **Q** "+s for s in entries], [e["text"] for e in view[key]])
         self.assertEqual(2,self.read_json("read","--closed","--all")["archived"])
+        settled_index = index.stat().st_mtime_ns
+        time.sleep(0.01)
         self.assertEqual(0,self.read_json("read","--closed","--all")["archived"])
+        self.assertEqual(settled_index, index.stat().st_mtime_ns)
 
     def change_args(self, entry, action="reply"):
         args = ["report", action, entry["project"], entry["kind"], "--entry", entry["id"],

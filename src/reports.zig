@@ -329,13 +329,29 @@ fn ledger(i: Instance) !Ledger {
     }
     return ids;
 }
+fn hasOperatorReply(operator: Str, text: Str) bool {
+    const who = trimSpace(operator);
+    if (who.len == 0) return false;
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |raw| {
+        const line = trimSpace(raw);
+        if (!std.mem.startsWith(u8, line, ">")) continue;
+        const rest = trimSpace(line[1..]);
+        if (std.ascii.startsWithIgnoreCase(rest, who) and
+            (rest.len == who.len or rest[who.len] == ':' or std.mem.startsWith(u8, rest[who.len..], " (")))
+            return true;
+    }
+    return false;
+}
 fn allClosed(ids: Ledger, text: Str) bool {
     var found = false;
     var start: usize = 0;
     for (0..text.len + 1) |n| {
-        if (n < text.len and (std.ascii.isAlphanumeric(text[n]) or std.mem.indexOfScalar(u8, "-._", text[n]) != null)) continue;
-        const token = trim(u8, text[start..n], ".");
+        const double_dash = n < text.len and text[n] == '-' and n > start and text[n - 1] == '-';
+        if (!double_dash and n < text.len and (std.ascii.isAlphanumeric(text[n]) or std.mem.indexOfScalar(u8, "-._", text[n]) != null)) continue;
+        const token = trim(u8, text[start..n], ".-_");
         start = n + 1;
+        if (token.len == 0) continue;
         if (ids.get(token)) |closed| {
             if (!closed) return false;
             found = true;
@@ -349,6 +365,7 @@ pub fn archive(i: Instance, o: @import("cli.zig").Options) !Str {
     const held = if (o.dry_run) null else try store.lock(i);
     defer if (held) |file| file.close(r.io);
     const ids = if (o.closed) try ledger(i) else null;
+    const pending_replies = if (o.closed) try replies.pendingEntryIds(i) else null;
     const path = "projects/INDEX.md";
     var index = (try safe.document(i, path)) orelse return r.fail("invalid: missing report index", .{});
     var totals = [_]usize{ 0, 0 };
@@ -364,7 +381,11 @@ pub fn archive(i: Instance, o: @import("cli.zig").Options) !Str {
             var keep = List.init(r.a);
             var move = List.init(r.a);
             for (view.unread) |entry| {
-                if ((o.all or o.decisions == (n == 1)) and (ids == null or allClosed(ids.?, entry.text))) {
+                const eligible = if (ids) |map|
+                    !entry.needs_you and !pending_replies.?.contains(entry.id) and !hasOperatorReply(i.config.operator.name, entry.text) and allClosed(map, entry.text)
+                else
+                    true;
+                if ((o.all or o.decisions == (n == 1)) and eligible) {
                     try move.append(entry.text);
                 } else {
                     if (latest == null) latest = stripDate(entry.text);
@@ -384,10 +405,17 @@ pub fn archive(i: Instance, o: @import("cli.zig").Options) !Str {
             try writes.append(.{ .path = view.document.path, .old = view.document.revision, .bytes = edited });
         }
         if (!present) continue;
-        const updated = try updateIndex(r, index, folder, counts, if (writes.items.len > 0) latest else null);
-        try writes.append(.{ .path = path, .old = try safe.digest(r, index), .bytes = updated });
-        if (!o.dry_run) try store.commit(i, writes.items);
-        index = updated;
+        const needle = try std.fmt.allocPrint(r.a, "]({s}/progress.md)", .{folder});
+        const in_index = std.mem.indexOf(u8, index, needle) != null;
+        if (writes.items.len == 0 and (o.closed or !in_index)) continue;
+        if (in_index or counts[0] + counts[1] > 0) {
+            const updated = try updateIndex(r, index, folder, counts, if (writes.items.len > 0) latest else null);
+            if (!eql(u8, updated, index)) {
+                try writes.append(.{ .path = path, .old = try safe.digest(r, index), .bytes = updated });
+                index = updated;
+            }
+        }
+        if (!o.dry_run and writes.items.len > 0) try store.commit(i, writes.items);
     }
     const total = totals[0] + totals[1];
     if (o.json) return lineJSON(r, .{ .status = "ok", .schema = 1, .dry_run = o.dry_run, .archived = total, .progress = totals[0], .decisions = totals[1] });
@@ -460,7 +488,7 @@ fn date(r: *Runtime) ![]const u8 {
     return std.fmt.allocPrint(r.a, "{d:0>4}-{d:0>2}-{d:0>2}", .{ @as(u32, @intCast(tm.year + 1900)), @as(u32, @intCast(tm.mon + 1)), @as(u32, @intCast(tm.mday)) });
 }
 fn stripDate(text: []const u8) []const u8 {
-    if (!std.mem.startsWith(u8, text, "-") or text.len < 2 or std.mem.indexOfScalar(u8, " \t\r\n\x0c", text[1]) == null) return text;
+    if (text.len < 2 or (text[0] != '-' and text[0] != '*') or std.mem.indexOfScalar(u8, " \t\r\n\x0c", text[1]) == null) return text;
     const rest = std.mem.trimStart(u8, text[1..], " \t\r\n\x0c");
     if (rest.len < 14 or !std.mem.startsWith(u8, rest, "**") or !eql(u8, rest[12..14], "**")) return text;
     for (rest[2..12], 0..) |c, n| {

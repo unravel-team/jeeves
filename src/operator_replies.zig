@@ -46,6 +46,18 @@ fn receipt(i: Instance, d: std.Io.Dir, file: Str) !Receipt {
     if (!store.hex(rec.id) or !eql(u8, rec.id, file[0 .. file.len - 5])) return error.InvalidReceipt;
     return rec;
 }
+pub fn pendingEntryIds(i: Instance) !std.StringHashMap(void) {
+    var ids = std.StringHashMap(void).init(i.r.a);
+    var d = safe.directory(i.r, i.base_state, store.mailbox) catch |err| if (err == error.FileNotFound) return ids else return err;
+    defer d.close(i.r.io);
+    var it = d.iterate();
+    while (try it.next(i.r.io)) |entry| {
+        if (!std.mem.endsWith(u8, entry.name, ".json")) continue;
+        const rec = try receipt(i, d, entry.name);
+        try ids.put(rec.entry_id, {});
+    }
+    return ids;
+}
 pub fn pending(i: Instance) ![]const Reply {
     const r = i.r;
     try manager(i);

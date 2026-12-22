@@ -78,10 +78,7 @@ local function execute(ctx,host,fx)
   if fx.type=='jump' then return jump(ctx,host,fx.worker) end
   if fx.type=='export' then
     local path = api.export(fx.item)
-    -- A board can move into a managed window. Never split that window.
-    local layout = fx.browser and api.browser(path:match('^(.+)/[^/]+$')) or api.viewer(path)
-    placement(ctx,host)
-    api.window(ctx.session_id,'Jeeves evidence',layout)
+    api.preview(ctx,host,placement(ctx,host),path,nil,fx.browser)
     return {}
   end
   assert(fx.type=='write' and fx.host==host)
@@ -136,7 +133,7 @@ local styles = {
   footer=rex.tui.style{fg='#a2c4e8'},notice=rex.tui.style{fg='#ffc673',bold=true},
 }
 local keys = {esc='Escape',up='Up',down='Down',enter='Enter',tab='Tab',
-  page_up='PageUp',page_down='PageDown',backspace='Backspace'}
+  pageup='PageUp',pagedown='PageDown',backspace='Backspace'}
 rex.block_type{
   name='org.jeeves.cockpit.board',title='Jeeves Cockpit',
   options={session_id='string',host_id='string'},

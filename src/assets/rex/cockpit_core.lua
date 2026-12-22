@@ -30,6 +30,7 @@ local function size(bytes)
   if bytes < 1048576 then return string.format('%.0f KB',bytes/1024) end
   return string.format('%.1f MB',bytes/1048576)
 end
+M.size = size
 local function basename(x) return x.path:match('[^/]+$') end
 local function title(m,x)
   if x.kind then

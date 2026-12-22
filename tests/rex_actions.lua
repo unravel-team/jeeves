@@ -2,19 +2,26 @@
 -- Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 -- Exercise the exact include printed by setup. No Rex process or network.
 local include,wrapper,exe,home = arg[1],arg[2],arg[3],arg[4]
-local actions,choices,blocks = {},{},{}
+local actions,choices,blocks,titles = {},{},{},{}
 local ctx = {session_id='s',host_id='h'}
 local count,window,focus,show,registered = 0,nil,nil,nil,false
 local responses = {
   projects={index={text='Index'},projects={{project='demo',title='Demo',unread=0,decisions=1,needs_you=0}}},
   unread={entries={{project='demo',kind='decisions',section='unread',revision='rev',id='note',text='Read "this"'}}},
-  overview={workers={},tasks={{id='t1',title='Example',groups={'active'},owner='op',assignee='agent',status='open'}},warnings={},observed_at='now'},
+  overview={workers={},tasks={{id='t1',title='Example',project='demo',groups={'active'},owner='op',assignee='agent',status='open'}},warnings={},observed_at='now'},
   artifacts={items={{id='paper',source='research',project='demo',path='research/paper.md',bytes=20,revision='abc'}}},
   artifact={item={id='paper',revision='abc'},viewer_path='/private/evidence/abc/paper.md'},
   report={document={},unread={},log={}},
 }
 local definition,writes = nil,{}
 local failure,commands,timer = nil,{},nil
+local extra,new_windows,split,opened = nil,0,nil,nil
+local function snapshot()
+  return {session_id='s',windows={{window_id='window:w',label='Cockpit',layers={{blocks=blocks}}},extra}}
+end
+local function preview()
+  return {block_id='preview',host_id='h',flavor='com.superlogical.viewer.file',label='Jeeves preview'}
+end
 local function board(id)
   return {block_id=id,creator_name='org.jeeves.cockpit',flavor='org.jeeves.cockpit.board',host_id='h'}
 end
@@ -27,6 +34,10 @@ rex = {
   end},
   action=function(x) actions[x.name]=x.run end,
   ui={pick=function(prompt)
+    for _,item in ipairs(prompt.items) do
+      assert(not item.title:find('block:') and not item.title:find('window:'))
+      titles[item.id]=item.title
+    end
     local answer=table.remove(choices,1)
     if not answer then return nil,'timeout' end
     for _,item in ipairs(prompt.items) do if item.id==answer then return answer end end
@@ -36,10 +47,24 @@ rex = {
     if method=='server.status' then return {host_id='h'} end
     if method=='block_creator.list' then return {creators=registered and {{name='org.jeeves.cockpit',host_id='h',flavors={{flavor='org.jeeves.cockpit.board'}}}} or {}} end
     assert(args.session_id=='s')
-    if method=='session.attach' then return {view={session_id='s',windows={{window_id='w',layers={{blocks=blocks}}}}}} end
-    if method=='session.view' then return {session_id='s',windows={{window_id='w',layers={{blocks=blocks}}}}} end
+    if method=='session.attach' then return {view=snapshot()} end
+    if method=='session.view' then return snapshot() end
+    if method=='com.superlogical.viewer.open' then
+      assert(args.block_id=='preview')
+      opened=args.args.items[1].path
+      return {}
+    end
+    if method=='session.new_split' then
+      split=args
+      blocks[#blocks+1]=preview()
+      return {block_ids={'preview'}}
+    end
     if method=='session.new_window' then
       window=args
+      new_windows=new_windows+1
+      if window.window_label~='Jeeves Cockpit' then
+        extra={window_id='reader',label=window.window_label,layers={{blocks={preview()}}}}
+      end
       if window.window_label=='Jeeves Cockpit' then blocks={board('new')} end
       return {block_ids={'new'}}
     end
@@ -69,11 +94,17 @@ assert(not window and count==0)
 choices={'reader','demo','decisions'}; actions.jeeves_open(ctx)
 assert(window.layout.split.after.block.options.path==home..'/projects/demo/decisions.md')
 choices={'demo','paper'}; actions.jeeves_reader(ctx)
-assert(window.layout.split.before.block.options.working_dir=='/private/evidence/abc')
+assert(new_windows==1 and opened=='/private/evidence/abc/paper.md' and focus=='preview')
+extra=nil
 registered=true; actions.jeeves_decisions(ctx)
 assert(window.window_label=='Jeeves Cockpit' and show.args.view=='decisions' and focus=='new')
-blocks={board('one'),board('two')}; choices={'two'}; actions.jeeves_open(ctx); assert(focus=='two')
+blocks={board('block:one'),board('block:two')}; choices={'block:two'}; actions.jeeves_open(ctx)
+assert(focus=='block:two' and titles[focus]:find('Cockpit'))
+choices={'bad input'}
+local ok,err=pcall(actions.jeeves_filter,ctx)
+assert(not ok and err:find('public ID'))
 blocks={board('one')}; choices={'t','t1'}; actions.jeeves_filter(ctx)
+assert(titles.t1=='t1: Example [active]' and titles.paper:find('20 B'))
 assert(show.block_id=='one' and show.args.id=='t1' and focus=='one')
 assert((loadstring or load)(wrapper))()
 local self={id='one',options=window.layout.block.options,cache={},state={},after=function(_,_,callback) timer=callback end}
@@ -111,12 +142,24 @@ assert(#commands==0 and rows[2]:find('Choose a project'))
 keys('p','down','enter')
 assert(#commands==1 and commands[1]=='artifacts')
 assert(definition.methods.summary.run(self,{}).selected_id=='paper')
+local prior=new_windows
+opened=nil
+keys('o','o')
+assert(split.anchor_id=='one' and split.focus==false and new_windows==prior)
+assert(opened=='/private/evidence/abc/paper.md')
+blocks={board('one'),{block_id='shell',host_id='h',flavor='com.superlogical.terminal.shell'}}
+opened,split=nil,nil
+keys('o','o')
+assert(not split and new_windows==prior+1 and window.window_label=='Jeeves evidence')
+assert(not window.focus and opened=='/private/evidence/abc/paper.md')
 blocks={}
 local previous=window
 definition.key(self,{key='o'})
 assert(window==previous and definition.methods.summary.run(self,{}).stale)
 blocks={board('one')}
 keys('3')
+keys('p','pageup','pagedown','esc','tab','tab','/','x','backspace','enter')
+assert(definition.methods.summary.run(self,{}).selected_id=='t1')
 commands={}
 timer(self)
 assert(#commands==1 and commands[1]=='overview')

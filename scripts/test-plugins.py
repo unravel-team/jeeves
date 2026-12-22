@@ -421,6 +421,9 @@ esac
 """)
         worker = self.home / 'identity-probe'
         worker.write_text("""#!/bin/sh
+if [ -z "$JEEVES_PI_BIN" ]; then
+  ANTIGRAVITY_CONVERSATION_ID=synthetic-agy "$JEEVES_BIN" worker attach --home "$HOME/instance" || exit 1
+fi
 while [ "$#" -gt 0 ]; do
   if [ "$1" = --add-dir ]; then shift; echo "$1" >> "$HOME/granted"; fi
   shift
@@ -635,6 +638,9 @@ cat "$HOME/result"
         cfg.write_text(json.dumps(dict(operator, review_dirs=[str(approved)])))
         self.assertEqual('launched', json.loads(self.call(*check))['phase'])
         run_pane()
+        agy_name = (self.home / 'identity').read_text().splitlines()[0]
+        agy = json.loads((state / 'workers/runs' / (agy_name + '.json')).read_text())
+        self.assertEqual(dict(id='synthetic-agy', path='', source='environment'), agy['native'])
         granted = (self.home / 'granted').read_text().splitlines()
         self.assertIn(str(approved), granted)
         self.assertNotIn(str(unapproved), granted)

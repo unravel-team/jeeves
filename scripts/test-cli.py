@@ -600,6 +600,11 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
                             return json.loads(worker.stdout.readline())
                         try:
                             self.assertFalse(read()["triggerTurn"])
+                            record = json.loads(Path(self.env["JEEVES_TEST_RECEIPT"]).read_text())
+                            self.assertEqual(worker.pid, record["claim"]["pid"])
+                            self.assertGreater(record["attached_at"], 0)
+                            self.assertEqual(dict(id=record["agent_session_id"], path="/synthetic/pi.jsonl",
+                                                  source="environment"), record["native"])
                             receipt = json.loads(self.run_cli("intercom", "ask", "--to", "pi-review", "--text", "ready?"))
                             wake = read()
                             self.assertTrue(wake["triggerTurn"])
@@ -1905,6 +1910,15 @@ sys.stdin.readline()
                 retry = subprocess.run(pane, env=env, capture_output=True, timeout=5)
                 self.assertEqual(1, retry.returncode)
                 self.assertEqual(rec, json.loads(path.read_text()))
+                identity = dict(env, JEEVES_WORKER_NAME="review", JEEVES_WORKER_PID=str(owner.pid),
+                                JEEVES_WORKER_SESSION_ID=rec["agent_session_id"])
+                self.run_cli("worker", "attach", env=dict(identity, JEEVES_WORKER_PID=str(os.getpid())), code=1)
+                self.assertEqual(rec, json.loads(path.read_text()))
+                self.run_cli("worker", "attach", "--id", rec["agent_session_id"], "--path", "/synthetic/log", env=identity)
+                attached = json.loads(path.read_text())
+                self.assertEqual(dict(id=rec["agent_session_id"], path="/synthetic/log", source="hook"), attached["native"])
+                self.run_cli("worker", "attach", env=identity)
+                self.assertEqual(attached, json.loads(path.read_text()))
             finally:
                 for child in (first, second):
                     child.kill()

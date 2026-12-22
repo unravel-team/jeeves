@@ -26,6 +26,12 @@ pub fn intercom(original: Instance, args: []const []const u8, out: *std.Io.Write
     defer if (scope.owner) |owner| {
         if (!owner.alive()) cleanup(i);
     };
+    if (scope.owner != null) {
+        // Watchdogs and workers launched before claims still need a listener.
+        const guard = r.guardDiagnostic();
+        defer guard.deinit();
+        @import("workers.zig").attach(original, .{}) catch {};
+    }
     const listen = @import("intercom_listener.zig").listen;
     if (scope.owner) |owner| try @import("worker_intercom.zig").runUntilExit(owner, r, listen, .{ scope, out }) else try listen(scope, out);
 }

@@ -26,6 +26,10 @@ pub const LaunchOptions = struct {
     read_only: bool = false,
 };
 
+pub const Source = enum { assigned, environment, hook };
+const Native = struct { id: []const u8, path: []const u8 = "", source: Source };
+pub const AttachOptions = struct { id: ?[]const u8 = null, path: ?[]const u8 = null, source: ?Source = null };
+
 const Claim = struct {
     pid: i32,
     started: []const u8,
@@ -48,6 +52,8 @@ pub const Receipt = struct {
     pending: ?struct { prompt: []const u8, options: agents.WorkerOptions, persona: ?[]const u8 = null } = null,
     generation: u64 = 0,
     claim: ?Claim = null,
+    native: ?Native = null,
+    attached_at: ?f64 = null,
     role: Role = .worker,
     extra_dirs: []const []const u8 = &.{},
     title: []const u8 = "",
@@ -428,6 +434,7 @@ pub fn exec(i: Instance, name: []const u8, nonce: []const u8) !void {
         rec.block_id = r.env.get("REX_BLOCK") orelse rec.block_id;
         rec.window_id = r.env.get("REX_WINDOW") orelse rec.window_id;
         rec.generation += 1;
+        rec.attached_at = null;
         rec.claim = .{ .pid = pid, .started = try birth(i, pid), .session_id = rec.session_id, .block_id = rec.block_id };
         rec.nonce = null;
         var saved = rec;
@@ -450,6 +457,38 @@ pub fn exec(i: Instance, name: []const u8, nonce: []const u8) !void {
         try env.put("JEEVES_BIN", try std.process.executablePathAlloc(r.io, r.a));
     }
     return std.process.replace(r.io, .{ .argv = argv, .environ_map = &env, .cwd = .{ .path = rec.cwd } });
+}
+
+pub fn attach(i: Instance, opts: AttachOptions) !void {
+    const r = i.r;
+    const name = r.env.get("JEEVES_WORKER_NAME") orelse return r.fail("worker attach requires a worker environment", .{});
+    const held = try state.lock(r, try r.path(&.{ i.base_state, "workers.lock" }), true);
+    defer held.close(r.io);
+    var rec = try readWorker(i, name);
+    const owner = rec.claim orelse return r.fail("worker has no claim", .{});
+    const pid = std.fmt.parseInt(i32, r.env.get("JEEVES_WORKER_PID") orelse "", 10) catch 0;
+    if (pid != owner.pid or !eql(u8, rec.agent_session_id, r.env.get("JEEVES_WORKER_SESSION_ID") orelse "") or !try owner.alive(i))
+        return r.fail("worker identity does not match the current claim", .{});
+
+    const agy = eql(u8, rec.agent.program, "agy");
+    const env_id = if (agy) r.env.get("ANTIGRAVITY_CONVERSATION_ID") else null;
+    const env_path = if (eql(u8, rec.agent.program, "pi")) r.env.get("PI_SESSION_FILE") else null;
+    const id = opts.id orelse env_id orelse if (agy) "" else rec.agent_session_id;
+    const path = opts.path orelse env_path orelse "";
+    const source = opts.source orelse if (opts.id != null or opts.path != null) Source.hook else if (env_id != null or env_path != null) Source.environment else Source.assigned;
+    if (path.len != 0 and !std.fs.path.isAbsolute(path)) return r.usage("worker attach requires an absolute transcript path", .{});
+    if (rec.native) |*native| {
+        if ((opts.id != null and !eql(u8, id, native.id)) or (path.len != 0 and native.path.len != 0 and !eql(u8, path, native.path)))
+            return r.fail("worker already attached to another conversation", .{});
+        if (native.path.len == 0 and path.len != 0) {
+            native.path = path;
+            native.source = source;
+        } else if (rec.attached_at != null) return;
+    } else if (id.len != 0) {
+        rec.native = .{ .id = id, .path = path, .source = source };
+    }
+    if (rec.attached_at == null) rec.attached_at = r.now();
+    try state.atomicJSON(r, try receiptPath(i, name), rec);
 }
 
 pub fn list(i: Instance) ![]Listed {

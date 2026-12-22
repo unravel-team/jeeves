@@ -44,7 +44,7 @@ pub const Command = enum {
     prompt,
 };
 
-pub const WorkerAction = enum { launch, exec, list, stop };
+pub const WorkerAction = enum { launch, exec, attach, list, stop };
 
 pub const Options = struct {
     command: Command = .help,
@@ -84,6 +84,7 @@ pub const Options = struct {
     // Workers
     worker_action: WorkerAction = .list,
     claim: []const u8 = "",
+    attach: workers.AttachOptions = .{},
     worker_launch: workers.LaunchOptions = .{},
     keep_tab: bool = false,
 };
@@ -230,7 +231,7 @@ fn parseDeputy(r: *Runtime, original: Options, args: []const []const u8) !Option
 
 fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Options {
     var o = original;
-    if (args.len == 0) return flagError(r, .worker, "worker requires a subcommand: launch, list, or stop", .{});
+    if (args.len == 0) return flagError(r, .worker, "worker requires a subcommand: launch, exec, attach, list, or stop", .{});
     if (eql(u8, args[0], "--help") or eql(u8, args[0], "-h")) {
         r.prelude = @import("usage.zig").forCommand(.worker);
         return r.usage("help requested", .{});
@@ -256,6 +257,16 @@ fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Option
             return r.usage("help requested", .{});
         }
         switch (o.worker_action) {
+            .attach => {
+                const value = try needValue(r, .worker, rest, &n, f.key, f.value);
+                if (eql(u8, f.key, "id")) {
+                    o.attach.id = value;
+                } else if (eql(u8, f.key, "path")) {
+                    o.attach.path = value;
+                } else if (eql(u8, f.key, "source")) {
+                    o.attach.source = std.meta.stringToEnum(workers.Source, value) orelse return flagError(r, .worker, "invalid native source", .{});
+                } else return flagError(r, .worker, "unknown flag --{s}", .{f.key});
+            },
             .exec => {
                 if (!eql(u8, f.key, "claim")) return flagError(r, .worker, "unknown flag --{s}", .{f.key});
                 o.claim = try needValue(r, .worker, rest, &n, f.key, f.value);

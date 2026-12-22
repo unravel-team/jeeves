@@ -50,8 +50,11 @@ export default function jeeves(pi) {
       resolve();
     })));
   }
-  pi.on('session_start', () => {
+  pi.on('session_start', (_event, ctx) => {
     if (children.size) return;
+    // The worker listener records attachment before it registers with the broker.
+    const transcript = ctx?.sessionManager?.getSessionFile?.();
+    if (role === 'worker' && transcript) env.PI_SESSION_FILE = transcript;
     stopping = false;
     let started = false;
     helper(['intercom', 'listen'], event => {

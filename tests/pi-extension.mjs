@@ -14,7 +14,7 @@ load({
   registerTool: tool => { if (process.argv.length === 2 || process.argv.slice(2).includes(tool.name)) tools.set(tool.name, tool); },
   sendMessage: ({ content }, options) => output({ content, ...options }),
 });
-await callbacks.get('session_start')();
+await callbacks.get('session_start')({}, { sessionManager: { getSessionFile: () => '/synthetic/pi.jsonl' } });
 try {
   for await (const line of createInterface({ input: process.stdin })) {
     const { tool, params } = JSON.parse(line);

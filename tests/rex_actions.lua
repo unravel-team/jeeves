@@ -13,11 +13,11 @@ local responses = {
   overview={workers={},tasks={{id='t1',title='Example',project='demo',groups={'active'},owner='op',assignee='agent',status='open'}},warnings={},observed_at='now'},
   artifacts={items={{id='paper',source='research',project='demo',path='research/paper.md',bytes=20,revision=rev}}},
   artifact={item={id='paper',revision=rev},viewer_path=exported(rev)},
+  read={archived=1},
   report={document={},unread={},log={}},
   ['local-changes']={repositories={{repo='/tmp/demo path',path='/tmp/demo path',vcs='jj',ahead_count=1,
-    commits={{id='abcdef01',subject='Ship it'}},error='',head=rev,remote=true}}},
-  diff={action='diff',path='/tmp/demo path',head=rev,summary='file | 1 +'},
-  push={action='push',path='/tmp/demo path',head=rev},
+    commits={{id='abcdef01',subject='Ship it'}},error='',remote=true}}},
+  diff={path='/tmp/demo path',summary='file | 1 +'},
   housekeeping={errors={},items={{kind='tab',summary='Done',status='idle',path='',id='tab:1',safe_actions={'close-tab'}}}},
   act={action='close-tab',target='tab:1'},
 }
@@ -65,6 +65,7 @@ rex = {
     if method=='session.new_split' then
       split=args
       local block=args.layout.block
+      if block.options.cwd then return {block_ids={'terminal'}} end
       if block.options.command then return {block_ids={'pager'}} end
       blocks[#blocks+1]=block.options.working_dir and browser(block) or preview()
       return {block_ids={blocks[#blocks].block_id}}
@@ -114,9 +115,6 @@ rex = {
     local key=argv[2]
     if argv[3]=='diff' then
       assert(argv[4]=='/tmp/demo path'); key='diff'
-    elseif argv[3]=='push' then
-      assert(#argv==9 and argv[4]=='/tmp/demo path' and argv[5]=='--if-head' and argv[6]==rev and argv[7]=='--yes')
-      key='push'; responses['local-changes'].repositories={}
     elseif argv[3]=='act' then
       assert(#argv==10 and table.concat(argv,' ',2,8)=='housekeeping act --kind close-tab --target tab:1 --yes')
       key='act'; responses.housekeeping.items={}
@@ -170,6 +168,8 @@ local function dispatch(view,cmd,project)
   return definition.methods.show.run(self,{session_id='s',host_id='h',command=cmd,view=view,
     decisions=cmd=='unread',needs_you=false,commits=false,project=project or ''})
 end
+keys('shift+m'); assert(draw():find('Archived 1 entry'))
+keys('c'); assert(draw():find('Archived 1 closed%-task entry'))
 keys('enter'); assert(draw():find('progress.md') and draw():find('decisions.md') and draw():find('paper.md'))
 keys('backspace'); assert(draw():find('Demo'))
 assert(dispatch('reports','unread').view=='reports' and paints>1 and draw():find('Read "this"'))
@@ -189,7 +189,7 @@ assert(#writes==2 and definition.methods.summary.run(self,{}).stale)
 blocks={board('one')}
 commands={}
 keys('esc','y','1','enter','down','down')
-assert(commands[1]=='projects' and commands[2]=='artifacts')
+assert(commands[1]=='projects' and commands[#commands]=='artifacts')
 assert(definition.methods.summary.run(self,{}).selected_id=='paper')
 local prior=new_windows
 local function file(name,revision)
@@ -271,11 +271,35 @@ for n=2,20 do
 end
 dispatch('local-changes','local-changes')
 assert(draw():find('Ship it') and draw():find('file | 1 +',1,true))
-keys('p'); assert(not draw():find('jeeves local%-changes push'))
-keys('shift+p'); assert(draw():find('jeeves local%-changes push'))
-keys('n','y'); assert(draw():find('Ship it'))
+split=nil
+keys('p'); assert(not split)
+keys('shift+p'); assert(draw():find('jj git push') and draw():find('/tmp/demo path',1,true))
+keys('n','y'); assert(not split)
+local function terminal()
+  assert(split.anchor_id=='one' and split.focus and focus=='terminal')
+  local b=split.layout.block
+  assert(b.flavor=='com.superlogical.terminal.shell' and b.options.cwd=='/tmp/demo path')
+  assert(b.options.exit.on_completion and b.options.exit.quick_exit_threshold_ms==0)
+  return b.options.command
+end
+keys('o'); assert(not terminal())
+focus,split='one',nil
 keys('shift+p'); draw(); keys('y')
-assert(draw():find('Push completed') and draw():find('No local%-only commits'))
+local command=terminal()
+assert(command[1]=='/bin/sh' and command[2]=='-c' and table.concat(command,' ',5)=='jj git push')
+assert(not command[3]:find('/tmp/demo path',1,true))
+-- Exercise the actual wrapper with harmless stand-ins, never the push argv.
+local function run(program)
+  local script="'"..command[3]:gsub("'","'\\''").."'"
+  local pipe=assert(io.popen('SHELL=/bin/echo /bin/sh -c '..script..' test '..program..' 2>&1'))
+  local output=pipe:read('*a')
+  assert(pipe:close())
+  return output
+end
+assert(run('true')=='')
+assert(run('false'):find('Push failed %(exit 1%).-\n%-l\n'))
+responses['local-changes'].repositories={}
+keys('r'); assert(draw():find('No local%-only commits'))
 keys('4','x'); assert(draw():find('close%-tab') and draw():find('tab:1'))
 keys('y'); assert(draw():find('Done: close tab') and draw():find('No cleanup candidates'))
 dispatch('work','status')

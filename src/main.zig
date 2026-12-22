@@ -114,7 +114,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
         .rex => try @import("rex_assets.zig").run(i, options, out),
         .housekeeping => try @import("housekeeping.zig").run(i, options, out),
         .@"local-changes" => {
-            if (options.id.len > 0) return writeJSON(out, try @import("local_changes.zig").action(i, options.id, options.revision));
+            if (options.id.len > 0) return writeJSON(out, try @import("local_changes.zig").diff(i, options.id));
             const rows = try @import("local_changes.zig").run(i);
             if (options.json) try writeJSON(out, .{ .status = "ok", .schema = 1, .repositories = rows }) else try @import("local_changes.zig").table(i, rows, options.commits, out);
         },

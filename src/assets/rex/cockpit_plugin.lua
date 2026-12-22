@@ -104,8 +104,12 @@ local function execute(ctx,host,fx)
   end
   if fx.type=='diff' then
     local diff=api.run({'local-changes','diff',fx.path,'--json'})
-    assert(diff.action=='diff' and diff.path==fx.path and diff.head==fx.head,'Repository changed. Refresh with R.')
+    assert(diff.path==fx.path,'Repository changed. Refresh with R.')
     return {summary=diff.summary}
+  end
+  if fx.type=='terminal' then
+    api.terminal(ctx,fx.target,fx.argv)
+    return {}
   end
   if fx.type=='archive' then
     local result=api.run(fx.argv)
@@ -114,7 +118,7 @@ local function execute(ctx,host,fx)
   end
   if fx.type=='act' then
     local r=api.run(fx.argv)
-    assert(r.action==fx.action and (r.target or r.path)==fx.target and r.head==fx.head,'Unexpected action receipt')
+    assert(r.action==fx.action and r.target==fx.target,'Unexpected action receipt')
     return {}
   end
   if fx.type=='jump' then return jump(ctx,host,fx.worker) end

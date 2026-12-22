@@ -54,7 +54,11 @@ Run `jeeves tasks` to see the request. See [onboarding](docs/onboarding.md) to a
 
 Jeeves keeps idle projects in Beads and `projects/` without reminders. To resume work, tell the manager what you authorize. To request closure, use `jeeves intake --drop`.
 
-## Optional Rex cockpit
+## Rex cockpit
+
+Rex is a hard dependency of Jeeves. Rich views live in Rex blocks.
+The intentionally minimal `--plain` fallback lasts only while the Rex
+custom-block APIs are in preview. Use `--json` for scripts.
 
 On the manager host, run `jeeves rex setup --dry-run` to preview the files.
 Run `jeeves rex setup` and follow the printed instructions for both
@@ -71,7 +75,9 @@ and decisions. Use 1 for Reports, 2 for Work, 3 for Local Changes and
 
 Use `n`/`p` or `j`/`k` to move, Tab to switch panes, `/` to filter,
 `R` to refresh and `?` for keys. Press `q` to go back or close the board.
-Use `P` to review a push or `x` to review cleanup. Press `y` to confirm.
+In Local Changes, press `o` for a shell or `P` to review a push in a split.
+In Housekeeping, press `x` to review cleanup. Press `y` to confirm.
+In Reports, press `M` to read a project or `c` to archive closed-task progress.
 
 Press Enter to open a file. Markdown artifacts use a focused `glow -p`
 split or `less -R`. Press `q` to return. HTML, images and PDFs open

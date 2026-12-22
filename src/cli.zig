@@ -170,7 +170,7 @@ pub fn wantsJson(args: []const []const u8) bool {
     var rest = args;
     if (rest.len > 2 and eql(u8, rest[0], "--home")) rest = rest[2..] else if (rest.len > 1 and std.mem.startsWith(u8, rest[0], "--home=")) rest = rest[1..];
     if (rest.len != 0 and eql(u8, rest[0], "plugin")) rest = rest[1..][0..pluginFlagEnd(rest[1..])];
-    if (rest.len >= 2 and ((eql(u8, rest[0], "local-changes") and eql(u8, rest[1], "push")) or (eql(u8, rest[0], "housekeeping") and eql(u8, rest[1], "act")))) return true;
+    if (rest.len >= 2 and eql(u8, rest[0], "housekeeping") and eql(u8, rest[1], "act")) return true;
     var enabled = false;
     for (rest) |arg| {
         if (eql(u8, arg, "--")) break;
@@ -533,10 +533,7 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
         }
         if (o.command == .@"local-changes") {
             const diff = a.len == 3 and eql(u8, a[0], "diff") and eql(u8, a[2], "--json");
-            if (a.len == 5 and eql(u8, a[0], "push") and eql(u8, a[2], "--if-head") and eql(u8, a[4], "--yes")) {
-                o.revision = a[3];
-                if ((o.revision.len != 40 and o.revision.len != 64) or std.mem.indexOfNone(u8, o.revision, "0123456789abcdef") != null) return r.usage("expected full commit ID", .{});
-            } else if (!diff) return r.usage("use diff PATH --json or push PATH --if-head COMMIT --yes", .{});
+            if (!diff) return r.usage("use diff PATH --json", .{});
             o.json = true;
             o.id = a[1];
             if (o.id.len == 0) return r.usage("expected repository path", .{});

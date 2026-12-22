@@ -277,7 +277,7 @@ end
 local function preview(m)
   local x=current(m)
   if x and x.repo and not x.diff and x.error=='' then
-    return issue(m,{type='diff',path=x.path,head=x.head})
+    return issue(m,{type='diff',path=x.path})
   end
 end
 local function command(x,op)
@@ -302,6 +302,11 @@ local function complete(m,e)
   if not m.pending or e.seq ~= m.seq then return end
   local op = m.pending
   m.pending = nil
+  if op=='terminal' then
+    m.mode,m.confirm='list',nil
+    m.notice=e.ok and 'Terminal opened. Press r to refresh.' or e.reason or 'Cannot open terminal.'
+    return
+  end
   if op=='export' or op=='close' then
     m.notice=e.notice or e.reason or ''
     if not e.ok then m.stale=true end
@@ -324,8 +329,7 @@ local function complete(m,e)
   if op=='act' then
     m.mode='list'
     if e.ok then
-      m.notice=m.confirm.action=='push' and 'Push completed. Check remaining commits.' or
-        'Done: '..words(m.confirm.action)..'.'
+      m.notice='Done: '..words(m.confirm.action)..'.'
     else m.notice=e.reason or 'Outcome unknown. Check before retrying.' end
     m.confirm=nil
     m.saved={notice=m.notice,pos=m.pos}
@@ -506,11 +510,11 @@ local function modal(m,k,text)
   m.scroll = math.max(0,move(k,m.scroll,m.page or 1) or m.scroll)
 end
 local review_action={
-  read='Mark all progress and decisions read', push='Push local commits', ['close-tab']='Close this tab', ['kill-session']='End this session',
+  read='Mark all progress and decisions read', ['close-tab']='Close this tab', ['kill-session']='End this session',
   ['forget-workspace']='Forget this workspace', ['trash-workspace']='Move this workspace to the trash',
 }
 local function can_push(x)
-  return x and x.repo and x.remote and x.diff and x.head~=''
+  return x and x.repo and x.remote and x.diff and (x.vcs=='jj' or x.vcs=='git')
 end
 local function cleanup(x)
   if not x or not x.safe_actions or #x.safe_actions~=1 then return end
@@ -522,8 +526,8 @@ local function confirm(m,x)
   local fx={type='act'}
   if x.repo then
     if not can_push(x) then m.notice='Check remote and diff before pushing.'; return end
-    fx.target,fx.head,fx.action=x.path,x.head,'push'
-    fx.argv={'local-changes','push',x.path,'--if-head',x.head,'--yes'}
+    fx.type,fx.target='terminal',x.path
+    fx.argv=x.vcs=='jj' and {'jj','git','push'} or {'git','push'}
   else
     fx.target,fx.action=x.id,cleanup(x)
     if not fx.action then m.notice='No safe action.'; return end
@@ -535,7 +539,7 @@ end
 function M.reduce(m,e)
   if e.type == 'result' then return complete(m,e) end
   local k = e.key or ''
-  if m.pending=='archive' or m.pending == 'write' or m.pending=='act' or m.saved then return end
+  if m.pending=='terminal' or m.pending=='archive' or m.pending == 'write' or m.pending=='act' or m.saved then return end
   if e.type=='poll' then
     if m.view=='tasks' and not m.pending and m.mode=='list' then return refresh(m,true) end
     return
@@ -560,7 +564,9 @@ function M.reduce(m,e)
   if m.pending then return end
   if k == 's' or k == 'y' then return end
   m.notice = ''
-  if k == 'R' then return refresh(m)
+  if k == 'R' or (m.view=='local-changes' and k=='r') then return refresh(m)
+  elseif m.view=='local-changes' and k=='o' and x and not m.stale then
+    return issue(m,{type='terminal',target=x.path})
   elseif k=='a' and m.view=='projects' then
     m.show_all=not m.show_all
     rebuild(m,false)
@@ -795,7 +801,9 @@ local function help(m)
       elseif x.document then add('Enter/o open report entries')
       elseif x.source then add('Enter/o open file | B browse export directory')
       else add('Enter switch panes') end
-      if can_push(x) then add('P review push | y confirm | any other key cancels')
+      if x.repo then
+        if can_push(x) then add('P push in split | y confirm | any other key cancels') end
+        add('o open shell | r refresh')
       elseif cleanup(x) then add('x review cleanup | y confirm | any other key cancels')
       elseif x.groups and #workers(m,x)>0 then add('w select worker | J focus local worker | o worker evidence')
       elseif x.kind and not x.safe_actions then
@@ -867,7 +875,7 @@ local function footer(m,width,progress)
   local actions=''
   if m.view=='projects' then actions=(x and 'Enter files  M read  ' or '')..'c closed  '..(m.show_all and 'a unread' or 'a all')
   elseif m.view=='tasks' then actions=(x and x.worker and 'J jump  o evidence  ' or '')..'t group'
-  elseif can_push(x) then actions='P push'
+  elseif m.view=='local-changes' then actions=(can_push(x) and 'P push  ' or '')..(x and 'o shell  ' or '')..'r refresh'
   elseif cleanup(x) then actions='x cleanup'
   elseif x and x.document then actions='Enter entries'
   elseif x and x.source then actions='Enter open  B folder'
@@ -889,7 +897,7 @@ local function footer(m,width,progress)
   if m.view=='reports' or m.view=='decisions' then offer('M project  c closed') end
   if x then offer(m.reader and 'Tab list' or 'Tab detail') end
   offer('/ find')
-  offer('R refresh')
+  if m.view~='local-changes' then offer('R refresh') end
   return row..string.rep(' ',math.max(0,width-#row-#tail))..tail,'footer'
 end
 local function viewport(top,pos,total,page)
@@ -933,12 +941,14 @@ function M.rows(m,width,height)
   end
   add(header(m,width,measure),'heading')
   if m.mode=='confirm' then
-    add(review_action[m.confirm.action]..'?','heading')
+    local terminal=m.confirm.type=='terminal'
+    add(terminal and 'Push in terminal split? [y/N]' or review_action[m.confirm.action]..'?','heading')
     local argv={}
     for i,arg in ipairs(m.confirm.argv) do
       argv[i]=arg:find('[^%w_./:-]') and "'"..arg:gsub("'","'\\''").."'" or arg
     end
-    local cmd='jeeves '..table.concat(argv,' ')
+    local cmd=(terminal and '' or 'jeeves ')..table.concat(argv,' ')
+    if terminal then cmd=cmd..'  in '..m.confirm.target end
     local line,n='',0
     for c in cmd:gmatch(scalar) do
       local w=measure(c)

@@ -6,7 +6,7 @@ const vcs = @import("vcs.zig");
 const inventory = @import("inventory.zig");
 const Str = []const u8;
 pub const Commit = struct { change_id: Str, commit_id: Str, description: Str, bookmark: Str, id: []const u8, date: []const u8, subject: []const u8, bookmarks: [][]const u8 };
-pub const Row = struct { path: Str, vcs: Str = "", head: Str = "", ahead_count: usize = 0, push_command: Str = "", repo: []const u8, @"error": []const u8 = "", remote: bool = false, commits: []Commit = &.{} };
+pub const Row = struct { path: Str, vcs: Str = "", ahead_count: usize = 0, repo: []const u8, @"error": []const u8 = "", remote: bool = false, commits: []Commit = &.{} };
 fn addReferences(i: Instance, tree: []const u8, text: []const u8, roots: *std.StringHashMap(void)) !void {
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |line| {
@@ -75,14 +75,12 @@ fn scan(i: Instance, row: *Row) !void {
     var output: []const u8 = "";
     if (try vcs.useJJ(i, repo)) {
         row.vcs = "jj";
-        row.push_command = "jj --no-pager git push";
         row.remote = std.mem.trim(u8, try jjRead(i, repo, &.{ "git", "remote", "list" }), " \t\r\n").len > 0;
         const eligible = "::(working_copies() | bookmarks()) ~ empty() ~ root()";
         const rev = if (row.remote) eligible ++ " ~ ::(remote_bookmarks() | remote_tags())" else eligible;
         output = try jjRead(i, repo, &.{ "log", "--no-graph", "-r", rev, "-T", "commit_id ++ \"\\t\" ++ change_id ++ \"\\t\" ++ committer.timestamp().format(\"%Y-%m-%d\") ++ \"\\t\" ++ if(description, description.first_line(), \"(no description)\") ++ \"\\t\" ++ local_bookmarks.map(|b| b.name()).join(\",\") ++ \"\\n\"" });
     } else if (vcs.exists(i, try i.r.path(&.{ repo, ".git" }))) {
         row.vcs = "git";
-        row.push_command = "git push";
         row.remote = std.mem.trim(u8, try vcs.gitRead(i, repo, &.{"remote"}), " \t\r\n").len > 0;
         var args: std.array_list.Managed([]const u8) = .init(i.r.a);
         try args.appendSlice(&.{ "log", "--format=%H%x09%x09%cs%x09%s%x09%D", "--abbrev=8", "--branches", "HEAD" });
@@ -115,7 +113,6 @@ fn scan(i: Instance, row: *Row) !void {
     }
     row.commits = commits.items;
     row.ahead_count = commits.items.len;
-    row.head = try head(i, repo, std.mem.eql(u8, row.vcs, "jj"));
 }
 pub fn run(i: Instance) ![]Row {
     const tree = try vcs.repositoryTree(i);
@@ -129,33 +126,20 @@ pub fn run(i: Instance) ![]Row {
     }
     return rows;
 }
-fn head(i: Instance, path: Str, jj: bool) !Str {
-    return std.mem.trim(u8, if (jj) try jjRead(i, path, &.{ "log", "--no-graph", "-r", "@", "-T", "commit_id" }) else try vcs.gitRead(i, path, &.{ "rev-parse", "HEAD" }), " \r\n");
-}
-const Result = struct { schema: u8 = 1, status: Str = "ok", path: Str, head: Str, action: Str, summary: Str = "" };
-pub fn action(i: Instance, path: Str, expected: Str) !Result {
+const Result = struct { schema: u8 = 1, status: Str = "ok", path: Str, summary: Str };
+pub fn diff(i: Instance, path: Str) !Result {
     for (try repositories(i, try vcs.repositoryTree(i), try inventory.issues(i))) |repo| {
         if (!std.mem.eql(u8, repo, path)) continue;
         for ([_]Str{ "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_NAMESPACE" }) |key| if (i.r.env.get(key) != null) return i.r.fail("clear {s} before selecting a repository", .{key});
         const jj = try vcs.useJJ(i, path);
         if (!jj and (vcs.exists(i, try i.r.path(&.{ path, ".jj" })) or !vcs.exists(i, try i.r.path(&.{ path, ".git" })))) return i.r.fail("repository unavailable", .{});
-        const current = try head(i, path, jj);
-        if (expected.len == 0) {
-            const argv: []const Str = if (jj) &.{ i.config.tools.jj, "--ignore-working-copy", "--at-op=@", "--color=never", "-R", path, "log", "-n", "8", "-r", "::@", "--stat", "--no-graph" } else &.{ i.config.tools.git, "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", path, "log", "-8", "--oneline", "--stat=100,60,30", "--no-ext-diff", "--no-textconv" };
-            const result = try @import("process.zig").captureFor(i.r, i.root, argv, 10, .limited(16388));
-            if (result.term != .exited or result.term.exited != 0) return i.r.fail("cannot read commit summary", .{});
-            const stat = result.stdout;
-            var n = @min(stat.len, 16384);
-            while (n < stat.len and n > 0 and stat[n] & 0xc0 == 0x80) n -= 1;
-            return .{ .path = path, .head = current, .action = "diff", .summary = stat[0..n] };
-        }
-        if (!std.mem.eql(u8, expected, current)) return i.r.fail("HEAD changed; refresh local-changes before pushing", .{});
-        if (jj) {
-            _ = try i.command(i.config.tools.jj, &.{ "--no-pager", "--ignore-working-copy", "-R", path, "git", "push" });
-        } else {
-            _ = try i.command(i.config.tools.git, &.{ "-C", path, "push" });
-        }
-        return .{ .path = path, .head = current, .action = "push" };
+        const argv: []const Str = if (jj) &.{ i.config.tools.jj, "--ignore-working-copy", "--at-op=@", "--color=never", "-R", path, "log", "-n", "8", "-r", "::@", "--stat", "--no-graph" } else &.{ i.config.tools.git, "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", path, "log", "-8", "--oneline", "--stat=100,60,30", "--no-ext-diff", "--no-textconv" };
+        const result = try @import("process.zig").captureFor(i.r, i.root, argv, 10, .limited(16388));
+        if (result.term != .exited or result.term.exited != 0) return i.r.fail("cannot read commit summary", .{});
+        const stat = result.stdout;
+        var n = @min(stat.len, 16384);
+        while (n < stat.len and n > 0 and stat[n] & 0xc0 == 0x80) n -= 1;
+        return .{ .path = path, .summary = stat[0..n] };
     }
     return i.r.fail("not a tracked repository", .{});
 }

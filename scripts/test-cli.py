@@ -546,7 +546,7 @@ class CLI(unittest.TestCase):
         self.assertEqual("board", calls["block.method"]["block_id"])
         self.assertEqual("board", calls["session.focus_block"]["block_id"])
 
-    def test_confirmed_push(self):
+    def test_local_changes_inspection_only(self):
         (self.root/"src").mkdir()
         (self.home/".git").mkdir()
         (self.home/".beads").mkdir()
@@ -567,12 +567,8 @@ elif sys.argv[-1]=='push': Path('sent').touch()
         self.assertEqual(1, repo["ahead_count"])
         self.assertIn("change", self.read_json("local-changes", "diff", repo["path"])["summary"])
         args = ("local-changes", "push", str(self.home))
-        self.run_cli(*args, "--yes", code=2)
-        self.run_cli(*args, "--if-head", repo["head"], code=2)
-        self.run_cli(*args, "--if-head", "b"*40, "--yes", code=1)
+        self.run_cli(*args, "--if-head", "a"*40, "--yes", code=2)
         self.assertFalse((self.home/"sent").exists())
-        self.assertEqual("ok", json.loads(self.run_cli(*args, "--if-head", repo["head"], "--yes"))["status"])
-        self.assertTrue((self.home/"sent").exists())
 
     def test_terminal_cleanup_rechecks_target(self):
         self.housekeeping_fixture()

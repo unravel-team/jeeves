@@ -376,8 +376,8 @@ tab. Use `--plain` for terminal output. Press 1–4 to switch views:
 2. Work: select a worker and press `J` to focus its verified local pane
    in the same session. **Jump to worker** opens this list.
 3. Local Changes: review the commits and recent file statistics.
-   Press `P` to review a push. The commit ID guards against a changed
-   checkout. It does not select which bookmarks the repository pushes.
+   Press `P` to review a push in a terminal split, or `o` to open a shell
+   without pushing. Press `r` to refresh the list.
 4. Housekeeping: press `x` to review the safe action for the selected item.
 
 For push and cleanup, check the full command and target. Press `y` to
@@ -1280,10 +1280,9 @@ For Git, it means commits reachable from HEAD, local branches or registered work
 No-remote repositories count all eligible commits and show **none** in the table.
 Local remote-tracking refs can be stale. Inventory never fetches, adds remotes or pushes.
 Use `jeeves local-changes diff PATH --json` to inspect up to eight recent commits.
-Only after explicit approval, use `jeeves local-changes push PATH --if-head COMMIT --yes`.
-Copy path and head from the same repository row. head is the full jj @ or Git HEAD
-commit ID, not necessarily the first local commit. The command checks that ID
-before running the repository's default push. It does not pin other bookmarks.
+Only after explicit approval, press `P` and check the command and repository.
+Press `y` to run `jj git push` or `git push` in a focused terminal split.
+The split closes on success. On failure, it opens your login shell there.
 Local-changes does not snapshot jj workspaces, merge concurrent jj operations, or include uncommitted Git edits.
 The JSON rows retain errors for each failed repository. The table includes these errors too.
 The count summary includes repositories with errors or no remote as pending, even with zero known commits.

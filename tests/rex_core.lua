@@ -310,7 +310,7 @@ result(core.reduce(m,{type='result',ok=true,seq=closed.seq,archived=14,closed=tr
 assert(grid(100):find('Archived 14 closed%-task entries'))
 
 local path='/tmp/one repo; echo test'
-local repo={repo=path,path=path,head=string.rep('b',40),vcs='jj',remote=true,ahead_count=1,
+local repo={repo=path,path=path,vcs='jj',remote=true,ahead_count=1,
   error='',commits={{id='bbbbbbbb',subject='Local change'}}}
 local diff=result(key('3'),{['local-changes']={repo}})
 assert(diff.type=='diff' and diff.path==path)
@@ -318,14 +318,17 @@ core.reduce(m,{type='result',seq=diff.seq,ok=true,summary='sample | 2 ++'})
 assert(grid(120):find('sample | 2 ++',1,true))
 key('p'); assert(grid(80):find('P push') and not key('y'))
 key('P'); assert(grid(30,3):find('Enlarge')); assert(not key('y'))
-key('P'); assert(grid(160):find(path,1,true) and grid(160):find(repo.head))
+key('P'); assert(grid(160):find(path,1,true) and grid(160):find('jj git push'))
 assert(not core.rpc(m,'show',{view='work'}))
 assert(not key('4') and not key('y'))
 key('P'); grid(160)
 local push=key('y')
-assert(push.argv[3]==path and push.argv[5]==repo.head and not key('y'))
-result(result(push,nil),{['local-changes']={}})
-assert(grid(80):find('Outcome unknown'))
+assert(push.type=='terminal' and push.target==path and not key('y'))
+result(push,{})
+repo.vcs='git'
+key('P'); assert(grid(160):find('git push') and not grid(160):find('jj git push'))
+key('n')
+result(key('r'),{['local-changes']={}})
 local _,empty=grid(100)
 assert(#empty[2]==1 and empty[2][1].text:find('No local%-only commits'))
 for _,v in ipairs({'2','3','4'}) do

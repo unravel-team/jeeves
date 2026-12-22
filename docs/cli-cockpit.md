@@ -1,5 +1,9 @@
 # Daily commands in Rex
 
+Rex is a hard dependency of Jeeves. The rich views live in Rex blocks.
+The minimal `--plain` fallback is temporary while the Rex custom-block
+APIs are in preview. Use `--json` for automation.
+
 After upgrading Jeeves, save any cockpit drafts and run `jeeves rex setup`.
 Setup reloads the running local Rex server's configuration.
 If `org.jeeves.cockpit` is loaded, setup restarts it. A configuration reload alone can leave
@@ -107,12 +111,19 @@ artifact to focus its export directory.
 
 ## Review actions
 
-Press `P` in Local Changes or `x` in Housekeeping to review the command.
-Check the target before you press `y`. Any other key cancels. The board
-checks its placement and passes separate arguments to the local CLI.
-The CLI rechecks the checkout or cleanup target. The board then reloads
-the list, even on failure. Check for remaining commits: the head ID
-guards the checkout, but repository settings determine what gets pushed.
+In Local Changes, `p` moves to the previous row. Press `o` to open a
+focused terminal split in the selected repository without pushing.
+For example, use that shell to push a specific bookmark instead of the tip.
+
+Press `P` to review the repository and command (`jj git push` or `git push`).
+Press `y` to run it in a focused split. Any other key cancels.
+The command uses the checkout and repository settings at execution time.
+On success, Rex closes the split. On failure, the split shows the exit
+status and opens your login shell there. Exit the shell to close the split.
+Press `r` to refresh Local Changes.
+
+In Housekeeping, press `x` to review cleanup. Check the target and press
+`y` to confirm. The CLI rechecks the target and the board reloads the list.
 Only use a session where you trust all connected clients.
 
 The board reads schema 1 of `overview`, `local-changes`, its diff,

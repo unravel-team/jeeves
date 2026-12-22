@@ -130,6 +130,24 @@ return function(rex,home,exe)
     end
     return 'Opened '..path:match('[^/]+$')..((ext=='html' or ext=='htm') and ' in browser' or ' in default app')
   end
+  function api.terminal(ctx,path,argv)
+    assert(path:sub(1,1)=='/' and not path:find('%c'),'Invalid repository path')
+    local options={cwd=path,exit={on_completion=true,quick_exit_threshold_ms=0}}
+    if argv then
+      options.command={'/bin/sh','-c',[[
+"$@" && exit 0
+printf 'Push failed (exit %s). Opening a shell.\n' "$?" >&2
+exec "${SHELL:-/bin/zsh}" -l
+]],'jeeves-push'}
+      for _,arg in ipairs(argv) do table.insert(options.command,arg) end
+    end
+    local made=api.call('session.new_split',{session_id=ctx.session_id,anchor_id=ctx.block_id,
+      direction='horizontal',side='after',focus=true,layout={block={
+        flavor='com.superlogical.terminal.shell',options=options}}})
+    local id=made.block_ids[1]
+    assert(id and id~='','Missing terminal block')
+    api.call('session.focus_block',{session_id=ctx.session_id,block_id=id})
+  end
   function api.preview(ctx,host,view,path,browse)
     local function focus(id)
       assert(id and id~='','Missing viewer block')

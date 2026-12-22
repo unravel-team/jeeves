@@ -131,7 +131,7 @@ pub fn interview(i: Instance, req: Request, context: Context) !std.json.Value {
         try @import("agents.zig").writeRules(r, try i.state("agy/intake"), guide)
     else
         i.root;
-    const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), try @import("agents.zig").managerArgv(i, i.config.agents.manager, "", "", prompt) });
+    const payload = try std.mem.concat(r.a, []const u8, &.{ try @import("process.zig").terminalEnv(r), try @import("agents.zig").managerArgv(i, i.config.agents.manager, "", "", "", prompt) });
     return (try (try @import("terminal_host.zig").mutation(i)).launch(.{ .group = live.sid, .label = label, .cwd = cwd, .argv = payload })).raw;
 }
 pub fn stdin(r: *Runtime) ![]const u8 {

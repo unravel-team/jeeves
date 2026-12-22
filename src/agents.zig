@@ -39,6 +39,11 @@ pub const Agent = struct {
         };
         try j.endObject();
     }
+    pub fn freshSession(a: Agent, r: *Runtime, prefix: []const u8) ![]const u8 {
+        var random: [16]u8 = undefined;
+        try r.io.randomSecure(&random);
+        return a.sessionID(r, try std.mem.concat(r.a, u8, &.{ prefix, &std.fmt.bytesToHex(random, .lower) }));
+    }
     pub fn sessionID(a: Agent, r: *Runtime, id: []const u8) ![]const u8 {
         if (!eql(u8, a.program, "claude")) return id;
         var hash: [32]u8 = undefined;
@@ -246,9 +251,9 @@ fn piLaunch(i: Instance, agent: Agent, role: []const u8, name: []const u8, sessi
     });
 }
 
-pub fn managerArgv(i: Instance, agent: Agent, name: []const u8, system: []const u8, prompt: []const u8) ![]const []const u8 {
-    if (eql(u8, agent.program, "pi")) return piLaunch(i, agent, if (name.len == 0) "interview" else "manager", name, "", system, prompt, false, .default);
-    return argv(i.r, i.config, agent, name, "", system, prompt);
+pub fn managerArgv(i: Instance, agent: Agent, name: []const u8, session: []const u8, system: []const u8, prompt: []const u8) ![]const []const u8 {
+    if (eql(u8, agent.program, "pi")) return piLaunch(i, agent, if (name.len == 0) "interview" else "manager", name, session, system, prompt, false, .default);
+    return argv(i.r, i.config, agent, name, session, system, prompt);
 }
 
 pub fn workerArgvWithRules(i: Instance, agent: Agent, name: []const u8, session_id: []const u8, prompt: []const u8, options: WorkerOptions) ![]const []const u8 {

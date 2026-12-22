@@ -11,6 +11,7 @@ const host = @import("terminal_host.zig");
 pub const Receipt = struct {
     terminal: host.Ownership = .{},
     phase: []const u8 = "",
+    agent_session_id: []const u8 = "",
     session_id: []const u8 = "",
     window_id: []const u8 = "",
     block_id: []const u8 = "",
@@ -195,7 +196,9 @@ pub fn startLocked(i: Instance, open_app: bool) !Receipt {
     if (!std.mem.startsWith(u8, endpoint, "unix://")) return r.fail("startup requires a local terminal server", .{});
     const terminal = try host.read(i);
     const live = try inspectWith(i, terminal, .{ .terminal = terminal.owned, .heartbeat = heartbeat });
-    if (live.manager) |manager| {
+    if (live.manager) |found| {
+        var manager = found;
+        if (previous.terminal.same(manager.terminal) and std.mem.eql(u8, previous.block_id, manager.block_id) and (previous.pid == 0 or previous.pid == manager.pid)) manager.agent_session_id = previous.agent_session_id;
         try state.atomicJSON(r, path, manager);
         return manager;
     }
@@ -207,7 +210,7 @@ pub fn startLocked(i: Instance, open_app: bool) !Receipt {
         return r.fail("recent launch is not visible yet; inspect the terminal before retrying. Startup blocks a duplicate launch for {d:.0} seconds (startup.grace_seconds) unless the recorded pane is confirmed gone; {d:.0} seconds remain", .{ grace, @ceil(remaining) });
     }
     const prompt = try managerPrompt(i);
-    var intent: Receipt = .{ .terminal = (try host.selection(i)).terminal, .phase = "launching", .cwd = i.root, .started_at = r.now(), .note = "Launch intent; no terminal creation has been confirmed." };
+    var intent: Receipt = .{ .agent_session_id = try i.config.agents.manager.freshSession(r, "jeeves-manager-"), .terminal = (try host.selection(i)).terminal, .phase = "launching", .cwd = i.root, .started_at = r.now(), .note = "Launch intent; no terminal creation has been confirmed." };
     try state.atomicJSON(r, path, intent);
     const agents = @import("agents.zig");
     const manager_agent = i.config.agents.manager;
@@ -219,7 +222,7 @@ pub fn startLocked(i: Instance, open_app: bool) !Receipt {
         try dirs.appendSlice(&.{ rules_dir, i.config.state_dir });
         if (i.config.log_dir.len != 0) try dirs.append(i.config.log_dir);
         break :blk try agents.argvWithDirs(r, i.config, manager_agent, i.config.identity.name, "", "", "Jeeves automated session v1: manager\n" ++ startup_trigger, dirs.items);
-    } else try agents.managerArgv(i, manager_agent, i.config.identity.name, prompt, startup_trigger);
+    } else try agents.managerArgv(i, manager_agent, i.config.identity.name, intent.agent_session_id, prompt, startup_trigger);
     const payload = try std.mem.concat(r.a, []const u8, &.{ try process.terminalEnv(r), agent_argv });
     const created = try (try host.mutation(i)).launch(.{ .group = live.sid, .group_label = i.config.rex.session_label, .label = i.config.rex.manager_tab, .cwd = i.root, .argv = payload });
     intent.phase = "launched";

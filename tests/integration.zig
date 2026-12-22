@@ -1064,6 +1064,7 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     try startManager(h);
     const manager = try launchArgs(h, "Jeeves agent");
     try assertAgent(h, manager, "claude", manager_model_value, manager_thinking_value);
+    try equal((try json(h.a, try h.read("state/manager.json"))).object.get("agent_session_id").?.string, argValue(manager, "--session-id") orelse return error.MissingAgentSession);
     const instructions = argValue(manager, "--append-system-prompt") orelse return error.MissingManagerInstructions;
     try assertStartup(instructions);
     try contains(instructions, "rex skill show");
@@ -1101,6 +1102,7 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     _ = try h.run(&.{ "deputy", "alpha", "epic" }, "", 0);
     const deputy_args = try launchArgs(h, "Jeeves deputy: alpha");
     try assertAgent(h, deputy_args, "claude", deputy_model_value, deputy_thinking_value);
+    try equal((try json(h.a, try h.read("state/deputies/alpha/manager.json"))).object.get("agent_session_id").?.string, argValue(deputy_args, "--session-id") orelse return error.MissingAgentSession);
     const deputy_instructions = argValue(deputy_args, "--append-system-prompt") orelse return error.MissingManagerInstructions;
     try assertStartup(deputy_instructions);
     try contains(deputy_instructions, "projects/jeeves/handoff-alpha.md");

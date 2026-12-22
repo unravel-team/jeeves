@@ -89,7 +89,8 @@ pub fn appoint(i: Instance, name: []const u8, epics: []const []const u8, project
         try mutate(i, task.id, &.{ "--assignee", deputy.config.identity.actor });
         try moved.append(task.id);
     };
-    try state.atomicJSON(r, try deputy.state("manager.json"), start.Receipt{ .terminal = (try host.selection(i)).terminal, .phase = "launching", .cwd = i.root, .started_at = r.now(), .note = "Ownership transferred; inspect ledger and terminal before retrying any failed launch." });
+    const session = try i.config.agents.deputy.freshSession(r, "jeeves-deputy-");
+    try state.atomicJSON(r, try deputy.state("manager.json"), start.Receipt{ .agent_session_id = session, .terminal = (try host.selection(i)).terminal, .phase = "launching", .cwd = i.root, .started_at = r.now(), .note = "Ownership transferred; inspect ledger and terminal before retrying any failed launch." });
     const agents = @import("agents.zig");
     const deputy_agent = i.config.agents.deputy;
     const is_agy = eql(u8, deputy_agent.program, "agy");
@@ -100,10 +101,10 @@ pub fn appoint(i: Instance, name: []const u8, epics: []const []const u8, project
         try dirs.appendSlice(&.{ rules_dir, i.base_state });
         if (i.config.log_dir.len != 0) try dirs.append(i.config.log_dir);
         break :blk try agents.argvWithDirs(r, i.config, deputy_agent, deputy.config.identity.name, "", "", try std.mem.concat(r.a, u8, &.{ "Jeeves automated session v1: deputy\n", deputy_trigger }), dirs.items);
-    } else try agents.managerArgv(deputy, deputy_agent, deputy.config.identity.name, prompt, deputy_trigger);
+    } else try agents.managerArgv(deputy, deputy_agent, deputy.config.identity.name, session, prompt, deputy_trigger);
     const payload = try std.mem.concat(r.a, []const u8, &.{ try process.terminalEnv(r), &.{try std.mem.concat(r.a, u8, &.{ "JEEVES_DEPUTY=", name })}, deputy_argv });
     const created = (try host.mutation(i)).launch(.{ .group = s.session_id, .label = try tab(i, name), .cwd = i.root, .argv = payload }) catch |err| return r.fail("ownership transferred; inspect before retrying: {s}", .{r.diagnostic orelse @import("errors.zig").reason(err)});
-    const receipt: start.Receipt = .{ .terminal = created.location.terminal, .phase = "launched", .session_id = created.location.group, .window_id = created.location.tab, .block_id = created.location.pane, .cwd = i.root, .started_at = r.now(), .note = "Verify deputy and watcher before relying on them." };
+    const receipt: start.Receipt = .{ .agent_session_id = session, .terminal = created.location.terminal, .phase = "launched", .session_id = created.location.group, .window_id = created.location.tab, .block_id = created.location.pane, .cwd = i.root, .started_at = r.now(), .note = "Verify deputy and watcher before relying on them." };
     try state.atomicJSON(r, try deputy.state("manager.json"), receipt);
     return .{ .deputy = name, .intercom_name = deputy.config.identity.name, .initiatives = epics, .projects = projects, .reassigned = moved.items, .session_id = receipt.session_id, .window_id = receipt.window_id, .block_id = receipt.block_id, .note = receipt.note };
 }

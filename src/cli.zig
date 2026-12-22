@@ -56,6 +56,8 @@ pub const Options = struct {
     rest: []const []const u8 = &.{},
     initialize: @import("initialize.zig").Options = .{},
     json: bool = false,
+    plain: bool = false,
+
     rex_action: enum { setup, status, remove } = .status,
     dry_run: bool = false,
     report_action: enum { read, mark, reply, pending, ack } = .read,
@@ -91,6 +93,14 @@ pub const Options = struct {
     attach: workers.AttachOptions = .{},
     worker_launch: workers.LaunchOptions = .{},
     keep_tab: bool = false,
+    pub fn view(o: Options) ?[]const u8 {
+        return switch (o.command) {
+            .projects, .unread => "reports",
+            .tasks, .status => "work",
+            .housekeeping, .@"local-changes" => @tagName(o.command),
+            else => null,
+        };
+    }
 };
 
 pub fn flagError(r: *Runtime, command: Command, comptime format: []const u8, args: anytype) error{ Usage, OutOfMemory } {
@@ -498,8 +508,12 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
             r.prelude = @import("usage.zig").forCommand(o.command);
             return r.usage("help requested", .{});
         }
+        if (o.view() != null and eql(u8, raw, "--plain")) {
+            o.plain = true;
+            continue;
+        }
         switch (o.command) {
-            .doctor, .activity, .projects => {
+            .doctor, .activity, .projects, .housekeeping => {
                 if (!eql(u8, f.key, "json")) return flagError(r, o.command, "unknown flag --{s}", .{f.key});
                 o.json = try parseBool(r, o.command, f.key, f.value);
             },
@@ -579,12 +593,13 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
                     o.finish_start = try needValue(r, o.command, rest, &n, f.key, f.value);
                 } else return flagError(r, o.command, "unknown flag --{s}", .{f.key});
             },
-            .stop, .watchdog, .housekeeping => {
+            .stop, .watchdog => {
                 return flagError(r, o.command, "unknown flag --{s}", .{f.key});
             },
             else => unreachable,
         }
     }
+    if (o.json and o.plain) return r.usage("choose --json or --plain", .{});
     if (o.command == .events and o.follow and o.wait) return r.usage("--follow and --wait are mutually exclusive", .{});
     if (o.command == .note and o.project.len == 0) return r.usage("note requires a project folder", .{});
     return o;

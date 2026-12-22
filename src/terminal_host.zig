@@ -116,7 +116,7 @@ pub const Host = struct {
         }
         return sessions;
     }
-    fn api(h: Host, method: Str, params: anytype) !Str {
+    pub fn api(h: Host, method: Str, params: anytype) !Str {
         const body = try std.json.Stringify.valueAlloc(h.i.r.a, params, .{});
         const server = h.owned.server;
         return rex(h.i, Str, false, if (server.len == 0)
@@ -179,7 +179,7 @@ pub const Host = struct {
         return h.requireSolePane(try h.snapshot(group), tab, id, label);
     }
     pub fn current(h: Host) Location {
-        return .{ .terminal = h.owned, .group = h.i.r.env.get("REX_SESSION") orelse "", .pane = h.i.r.env.get("REX_BLOCK") orelse "" };
+        return .{ .terminal = h.owned, .group = h.i.r.env.get("REX_SESSION_ID") orelse h.i.r.env.get("REX_SESSION") orelse "", .pane = callerPane(h.i) };
     }
     pub fn foreground(h: Host, group: Str, block: Pane) !Snapshot {
         if (block.classify(h) != .terminal) return h.i.r.fail("cannot inspect possible manager: {s} block", .{@tagName(block.classify(h))});
@@ -259,7 +259,7 @@ pub fn accessSelected(i: Instance, owned: Ownership, mutate: bool, allow_start: 
 }
 /// The pane that the calling process runs in, from the terminal host's environment.
 pub fn callerPane(i: Instance) []const u8 {
-    return i.r.env.get("REX_BLOCK") orelse "";
+    return i.r.env.get("REX_BLOCK_ID") orelse i.r.env.get("REX_BLOCK") orelse "";
 }
 pub fn caller(i: Instance) !Location {
     const selected = (try selection(i)).terminal;

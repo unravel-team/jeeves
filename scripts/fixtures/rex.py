@@ -51,6 +51,10 @@ elif command == "api":
     method, params = args[2], json.loads(args[3])
     if method == "server.status":
         out = dict(host_id="local")
+    elif method == "block_creator.list":
+        out = dict(creators=s.get("creators", []))
+    elif method in ("block.method", "session.focus_block", "session.new_split"):
+        out = {}
     elif method == "session.view":
         sid = params["session_id"]
         out = dict(sessions[sid], revision=35, session_id=sid)

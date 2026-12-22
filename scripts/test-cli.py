@@ -468,6 +468,43 @@ class CLI(unittest.TestCase):
                 self.assertEqual(b"", result.stdout)
                 self.assertEqual(f"jeeves: {tool}: {detail}; inspect before retrying\n".encode(), result.stderr)
 
+    def test_daily_cockpit(self):
+        import pty
+        for name in (b"report, overview", b"artifacts, artifact"):
+            self.assertNotIn(name, self.run_cli("--help"))
+            self.assertIn(name, self.run_cli("help", "agent"))
+        self.housekeeping_fixture()
+        path = Path(self.env["JEEVES_TEST_REX"])
+        creator = "org.jeeves.cockpit"
+        blocks = [dict(block_id="shell")]
+        state = dict(sessions=dict(s=dict(label="test", windows=[
+            dict(window_id="w", layers=[dict(blocks=blocks)])])))
+        self.env.update(REX_SESSION_ID="s", REX_BLOCK_ID="shell")
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+
+        def invoke(*args):
+            path.write_text(json.dumps(state))
+            result = subprocess.run([BINARY, "tasks", *args], stdout=slave,
+                                    stderr=subprocess.PIPE, env=self.env, timeout=10)
+            self.assertEqual((0, b""), (result.returncode, result.stderr))
+            return {c[-2]: json.loads(c[-1]) for c in json.loads(path.read_text()).get("calls", [])
+                    if "api" in c}
+
+        self.assertNotIn("session.new_split", invoke())
+        state["creators"] = [dict(name=creator, host_id="local", flavors=[dict(flavor=creator+".board")])]
+        self.assertEqual({}, invoke("--plain"))
+        self.assertEqual({}, invoke("--json"))
+        split = invoke()["session.new_split"]
+        self.assertEqual("shell", split["anchor_id"])
+        self.assertEqual("work", split["layout"]["block"]["options"]["view"])
+        blocks.append(dict(block_id="board", creator_name=creator, flavor=creator+".board"))
+        calls = invoke()
+        self.assertNotIn("session.new_split", calls)
+        self.assertEqual("board", calls["block.method"]["block_id"])
+        self.assertEqual("board", calls["session.focus_block"]["block_id"])
+
     def housekeeping_fixture(self):
         tree = self.root / "src"
         repo = tree / "org/project/project.root"

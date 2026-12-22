@@ -22,8 +22,6 @@ const help =
     \\  start, stop, restart   Manage the interactive manager.
     \\  intake, new            File a request or start an interview.
     \\  projects, unread, note Read and write project reports.
-    \\  report, overview       Read full reports and task groups as JSON.
-    \\  artifacts, artifact    List and open project evidence as JSON.
     \\  rex                    Set up, check or remove optional Rex actions.
     \\  housekeeping           Inventory terminal tabs and workspaces.
     \\  local-changes          List local-only commits.
@@ -35,6 +33,8 @@ const help =
 ;
 const agent_help =
     \\Agent and automation commands (use <command> --help for options):
+    \\  report, overview           Read full reports and task groups as JSON.
+    \\  artifacts, artifact        List and open project evidence as JSON.
     \\  worker, deputy, release    Launch workers or project reviewers; transfer or recover ownership.
     \\  brief, handoff, home     Write coordination files and commit owned paths.
     \\  guard                    Audit tool calls or report counts.
@@ -75,13 +75,14 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
         .intake, .new => return @import("intake.zig").run(r, @tagName(options.command), options.rest, options.home, out),
         else => {},
     }
+    const i = try instance.resolve(r, options.home);
+    if (@import("cockpit.zig").open(i, options)) return;
     const explicit_width = options.width != 0;
     if (!explicit_width) options.width = @import("terminal.zig").stdoutWidth();
     if ((options.command == .tasks or options.command == .status or (options.command == .worker and options.worker_action == .list)) and !options.json and options.width < 11) {
         if (explicit_width and options.command != .worker) return r.usage("table needs at least 11 terminal columns; widen the terminal or use --json", .{});
         return r.fail("table needs at least 11 terminal columns; widen the terminal or use --json", .{});
     }
-    const i = try instance.resolve(r, options.home);
     switch (options.command) {
         .rex => try @import("rex_assets.zig").run(i, options, out),
         .housekeeping => try writeJSON(out, try @import("inventory.zig").run(i)),

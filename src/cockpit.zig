@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+const std = @import("std");
+const host = @import("terminal_host.zig");
+const Instance = @import("instance.zig").Instance;
+const Options = @import("cli.zig").Options;
+const Str = []const u8;
+const eql = std.mem.eql;
+const creator = "org.jeeves.cockpit";
+const board = creator ++ ".board";
+
+pub fn open(i: Instance, o: Options) bool {
+    const view = o.view() orelse return false;
+    if (o.plain or o.json or i.r.env.get("JEEVES_HOST") != null or host.callerPane(i).len == 0 or !(std.Io.File.stdout().isTty(i.r.io) catch false)) return false;
+    const guard = i.r.guardDiagnostic();
+    defer guard.deinit();
+    return dispatch(i, o, view) catch false;
+}
+fn dispatch(i: Instance, o: Options, view: Str) !bool {
+    const h = try host.read(i);
+    const here = h.current();
+    if (here.group.len == 0 or h.host_id.len == 0) return false;
+    const Creator = struct { name: Str, host_id: Str, flavors: []struct { flavor: Str } };
+    const list = try i.r.json(struct { creators: []Creator }, try h.api("block_creator.list", struct {}{}));
+    const connected = outer: for (list.creators) |c| {
+        if (!eql(u8, c.name, creator) or !eql(u8, c.host_id, h.host_id)) continue;
+        for (c.flavors) |f| if (eql(u8, f.flavor, board)) break :outer true;
+    } else false;
+    if (!connected) return false;
+    const args = .{ .session_id = here.group, .host_id = h.host_id, .view = view, .command = @tagName(o.command), .project = o.project, .decisions = o.decisions, .needs_you = o.needs_you, .commits = o.commits };
+    for ((try h.snapshot(here.group)).windows) |win| {
+        var anchor = false;
+        var existing: ?Str = null;
+        for (win.layers) |layer| for (layer.blocks) |b| {
+            if (eql(u8, b.block_id, here.pane) and b.classify(h) == .terminal) anchor = true;
+            if (eql(u8, b.flavor, board)) {
+                if (existing != null or b.availability != null or !eql(u8, b.creator_name, creator) or !eql(u8, b.host_id, h.host_id)) return false;
+                existing = b.block_id;
+            }
+        };
+        if (!anchor) continue;
+        if (existing) |id| {
+            _ = try h.api("block.method", .{ .session_id = here.group, .block_id = id, .method = "show", .args = args });
+            _ = try h.api("session.focus_block", .{ .session_id = here.group, .block_id = id });
+        } else {
+            _ = try h.api("session.new_split", .{ .session_id = here.group, .anchor_id = here.pane, .direction = "horizontal", .side = "after", .focus = true, .layout = .{ .block = .{ .flavor = board, .options = args } } });
+        }
+        return true;
+    }
+    return false;
+}

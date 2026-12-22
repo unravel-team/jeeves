@@ -162,6 +162,20 @@ pub fn argvWithDirs(r: *Runtime, c: Config, a: Agent, name: []const u8, session_
 }
 
 pub const Profile = enum { coordinate, inspect, edit };
+pub const Role = enum {
+    manager,
+    deputy,
+    worker,
+    reviewer,
+    watchdog,
+    pub fn profile(role: Role, read_only: bool) Profile {
+        return switch (role) {
+            .manager, .deputy => .coordinate,
+            .watchdog => .inspect,
+            .worker, .reviewer => if (read_only) .inspect else .edit,
+        };
+    }
+};
 
 fn launchArgv(r: *Runtime, c: Config, a: Agent, name: []const u8, session_id: []const u8, system: []const u8, prompt: []const u8, add_dirs: []const []const u8, profile: Profile, auto_review: bool) ![]const []const u8 {
     var args: std.array_list.Managed([]const u8) = .init(r.a);

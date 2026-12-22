@@ -108,6 +108,53 @@ class CLI(unittest.TestCase):
         return result.stdout
 
 
+    def test_guard_audit_and_enforcement(self):
+        def guard(role, event, *flags, program="claude"):
+            return json.loads(self.run_cli("guard", "--role", role, "--program", program, *flags,
+                                           input=json.dumps(event).encode()))
+
+        def claude(tool, **args):
+            return dict(tool_name=tool, tool_input=args, cwd=str(self.home))
+
+        project = self.root / "home with spaces-other"
+        project.mkdir()
+        (self.home / "link").symlink_to(project)
+        (self.home / "dangling").symlink_to(project / "new")
+        outside = claude("Write", file_path=str(project / "private"), content="never-log")
+        launch = claude("Bash", command="claude auto-mode --help")
+        for _ in range(2):
+            self.assertEqual({}, guard("manager", outside))
+        self.assertEqual({}, guard("worker", launch))
+        self.assertEqual({}, guard("worker", claude("never-log")))
+        log = self.state / "guard.jsonl"
+        self.assertEqual(0o600, log.stat().st_mode & 0o777)
+        self.assertNotIn("never-log", log.read_text())
+        self.assertEqual(["ROLE TOOL RULE COUNT", "manager write A 2", "worker bash B 1", "worker other none 1"],
+                         self.run_cli("guard", "report").decode().splitlines())
+        self.assertEqual("deny", guard("manager", outside, "--enforce")["hookSpecificOutput"]["permissionDecision"])
+        self.config.update(guard_enforce=True, log_dir=str(self.root / "logs"))
+        self.save_config()
+        for path in ("projects/new", str(self.state / "new"), str(self.root / "logs/new")):
+            self.assertEqual({}, guard("manager", claude("Edit", file_path=path)))
+        for path in ("link/new", "dangling", "../escape", ""):
+            self.assertIn("hookSpecificOutput", guard("deputy", claude("Edit", file_path=path)))
+        for role in ("worker", "reviewer"):
+            self.assertEqual({}, guard(role, outside))
+            self.assertIn("hookSpecificOutput", guard(role, outside, "--read-only"))
+        agy = dict(toolCall=dict(name="write_file", args=dict(Path=str(self.home / "file"))))
+        self.assertEqual("deny", guard("watchdog", agy, program="agy")["decision"])
+        self.assertEqual({}, guard("manager", agy, program="agy"))
+        for tool in ("invoke_subagent", "run_workflow", "swarm"):
+            self.assertEqual("deny", guard("worker", dict(toolCall=dict(name=tool)), program="agy")["decision"])
+        self.assertIn("hookSpecificOutput", guard("reviewer", claude("Agent")))
+        self.assertTrue(guard("worker", dict(toolName="bash", input=dict(command="/bin/pi task")), program="pi")["block"])
+        for command in ("claude auto-mode --help", "agy", "env FOO=1 codex task", "echo ok && pi -p never-log"):
+            self.assertIn("jeeves worker launch", guard("manager", claude("Bash", command=command))["hookSpecificOutput"]["permissionDecisionReason"])
+        for command in ("claude --help", "pi --version", "jeeves worker launch", "echo claude"):
+            self.assertEqual({}, guard("manager", claude("Bash", command=command)))
+        for sensitive in ("never-log", "auto-mode", str(project)):
+            self.assertNotIn(sensitive, log.read_text())
+
     def test_redirected_streams_and_closed_stdout(self):
         for command in ([BINARY], [PACKAGES/"spring_cleaning/bin/inventory", "inventory"], [PACKAGES/"session_learning/bin/learning", "extract"]):
             with self.subTest(command=command):

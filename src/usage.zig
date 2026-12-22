@@ -19,6 +19,7 @@ pub fn forCommand(command: Command) []const u8 {
         .worker => "Usage: jeeves [--home PATH] worker <launch|exec|attach|resume|park|list|stop> [options]\n  launch --name NAME --task ID --cwd PATH --brief PATH [--role worker|reviewer] [--add-dir PATH]... [--session NAME] [--title TEXT] [--read-only] [--prompt TEXT]\n  list [--json] [--width N]\n  resume NAME\n  park NAME\n  exec NAME --claim NONCE\n  attach [--id ID] [--path PATH] [--source assigned|environment|hook]\n  stop NAME [--keep-tab]\n",
         .deputy => "Usage: jeeves [--home PATH] deputy NAME EPIC... [--projects FOLDER]...\n",
         .release => "Usage: jeeves [--home PATH] release NAME\n",
+        .guard => "Usage: jeeves guard report\n       jeeves guard --role manager|deputy|watchdog|worker|reviewer --program claude|agy|pi [--read-only] [--enforce]\n",
         .watchdog => "Usage: jeeves [--home PATH] watchdog\n",
         .intake => "Usage: jeeves [--home PATH] intake [--drop] [--title TEXT] [--brief TEXT|-] [--words TEXT] [--project PATH|--no-project]\n",
         .new => "Usage: jeeves [--home PATH] new [TOPIC] [--project PATH|--no-project]\n",

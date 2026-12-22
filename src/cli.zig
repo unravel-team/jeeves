@@ -27,6 +27,7 @@ pub const Command = enum {
     deputy,
     release,
     watchdog,
+    guard,
     intake,
     new,
     note,
@@ -440,6 +441,10 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
         .report, .overview, .artifacts, .artifact => return parseReader(r, o, cmd_args),
         .init => return parseInit(r, o, cmd_args),
         .deputy, .release => return parseDeputy(r, o, cmd_args),
+        .guard => {
+            o.rest = cmd_args;
+            return o;
+        },
         .worker => return parseWorker(r, o, cmd_args),
         .rex => {
             if (cmd_args.len == 0) return r.usage("expected rex setup, status or remove", .{});

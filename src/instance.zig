@@ -5,6 +5,7 @@ const Runtime = @import("runtime.zig").Runtime;
 const process = @import("process.zig");
 
 pub const Config = struct {
+    guard_enforce: bool = false,
     agents: struct { manager: @import("agents.zig").Agent = .{}, deputy: @import("agents.zig").Agent = .{}, worker: @import("agents.zig").Agent = .{}, reviewer: @import("agents.zig").Agent = .{}, watchdog: @import("agents.zig").Agent = .{} } = .{},
     terminal: struct { backend: []const u8 = "", session_label: ?[]const u8 = null, manager_tab: ?[]const u8 = null, deputy_tab_prefix: ?[]const u8 = null, app: ?[]const u8 = null } = .{},
     repositories: struct { root: []const u8 = "" } = .{},

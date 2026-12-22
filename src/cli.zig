@@ -28,6 +28,9 @@ pub const Command = enum {
     release,
     watchdog,
     guard,
+    brief,
+    handoff,
+    home,
     intake,
     new,
     note,
@@ -441,7 +444,7 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
         .report, .overview, .artifacts, .artifact => return parseReader(r, o, cmd_args),
         .init => return parseInit(r, o, cmd_args),
         .deputy, .release => return parseDeputy(r, o, cmd_args),
-        .guard => {
+        .guard, .brief, .handoff, .home => {
             o.rest = cmd_args;
             return o;
         },

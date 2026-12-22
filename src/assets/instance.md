@@ -724,6 +724,15 @@ Release removes folder ownership but retains other runtime evidence.
 It does not change completed task status or terminate workers.
 The main manager then tells those workers that their coordinator changed back.
 
+## Write a brief or handoff and commit home changes
+
+Run these commands in the selected home or add `--home PATH`. They print the file path after a successful atomic write. Supply nonempty UTF-8 text on standard input.
+
+- `jeeves brief write --task ID [--attempt N] --stdin` writes `tasks/ID/attempt-N.md` under the caller's state directory. Attempts start at 1. Specify the next number to keep the previous brief.
+- `jeeves handoff write --stdin` replaces `projects/jeeves/handoff.md`. For deputy `alpha`, it replaces `projects/jeeves/handoff-alpha.md` instead.
+
+Run `jeeves home commit [--message MSG] [PATHS...]` to commit your handoff and the progress and decisions files in your report folders. Only the main manager commits `projects/INDEX.md` and the shared `.beads/issues.jsonl`. Jeeves runs `br sync --flush-only` before including the ledger. To limit the commit, name exact home-relative files. The command refuses unowned paths. It holds the same lock as deputy appointment and release. It leaves unrelated edits and staged files out of the commit.
+
 ## Restart the main manager
 
 Do not use restart against a running Jeeves home during development.

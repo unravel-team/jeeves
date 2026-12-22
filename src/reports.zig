@@ -13,7 +13,7 @@ const safe = @import("confined.zig");
 const Str = []const u8;
 const trimSpace = @import("text.zig").trim;
 
-fn validName(folder: Str) bool {
+pub fn validName(folder: Str) bool {
     if (folder.len == 0 or (!std.ascii.isLower(folder[0]) and !std.ascii.isDigit(folder[0]))) return false;
     for (folder) |c| if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '.' and c != '-') return false;
     return true;

@@ -108,6 +108,88 @@ class CLI(unittest.TestCase):
         return result.stdout
 
 
+    def test_coordination_writes(self):
+        brief = ("brief", "write", "--stdin", "--task")
+        self.assertEqual(self.state / "tasks/work.1/attempt-1.md",
+                         Path(self.run_cli(*brief, "work.1", input=b"first").decode().strip()))
+        deputy = dict(self.env, JEEVES_DEPUTY="alpha")
+        self.run_cli(*brief, "work.1", "--attempt", "2", env=deputy, input=b"second")
+        path = self.state / "deputies/alpha/tasks/work.1/attempt-2.md"
+        self.assertEqual(b"second", path.read_bytes())
+        self.assertEqual(0o600, path.stat().st_mode & 0o777)
+        self.run_cli(*brief, "../escape", input=b"bad", code=2)
+        self.run_cli(*brief, "work", "--attempt", "0", input=b"bad", code=2)
+        (self.state / "tasks/link").symlink_to(self.root)
+        self.run_cli(*brief, "link", input=b"bad", code=1)
+        self.assertFalse((self.root / "attempt-1.md").exists())
+        handoff = ("handoff", "write", "--stdin")
+        self.run_cli(*handoff, input=b"main")
+        self.run_cli(*handoff, input=b"deputy", env=deputy)
+        self.run_cli(*handoff, input=b"  ", code=1)
+        self.run_cli(*handoff, input=b"worker", env=dict(self.env, JEEVES_WORKER_NAME="editor"), code=1)
+        folder = self.home / "projects/jeeves"
+        self.assertEqual(b"main", (folder / "handoff.md").read_bytes())
+        self.assertEqual(b"deputy", (folder / "handoff-alpha.md").read_bytes())
+        target = self.root / "target"
+        (folder / "handoff-beta.md").symlink_to(target)
+        self.run_cli(*handoff, input=b"unsafe", env=dict(self.env, JEEVES_DEPUTY="beta"), code=1)
+        self.assertFalse(target.exists())
+
+    def test_home_commit_git(self):
+        self.check_home_commit(False)
+
+    @unittest.skipUnless(shutil.which("jj"), "jj not installed")
+    def test_home_commit_jj(self):
+        self.check_home_commit(True)
+
+    def check_home_commit(self, jj):
+        self.env.update(JJ_USER="Fixture", JJ_EMAIL="fixture@example.invalid",
+                        GIT_AUTHOR_NAME="Fixture", GIT_AUTHOR_EMAIL="fixture@example.invalid",
+                        GIT_COMMITTER_NAME="Fixture", GIT_COMMITTER_EMAIL="fixture@example.invalid")
+        def vcs(*args):
+            return subprocess.check_output(["jj" if jj else "git", *args], cwd=self.home, env=self.env, stderr=subprocess.PIPE)
+        def last():
+            if jj:
+                return set(vcs("diff", "-r", "@-", "--name-only").decode().splitlines())
+            return set(vcs("show", "--pretty=", "--name-only", "HEAD").decode().splitlines())
+        if jj:
+            vcs("git", "init", "--colocate")
+        else:
+            vcs("init")
+            vcs("add", "fixture.json")
+        (self.home / ".beads").mkdir()
+        (self.root / "tools/br").write_text('#!/bin/sh\n[ "$*" = "sync --flush-only" ] || exit 1\necho exported > .beads/issues.jsonl\n')
+        (self.state / "deputies/alpha").mkdir(parents=True)
+        (self.state / "deputies/alpha/projects.json").write_text('{"projects":["atlas"]}')
+        deputy = dict(self.env, JEEVES_DEPUTY="alpha")
+        self.run_cli("handoff", "write", "--stdin", env=deputy, input=b"deputy")
+        self.run_cli("handoff", "write", "--stdin", input=b"manager")
+        (self.home / "projects/atlas").mkdir()
+        (self.home / "projects/atlas/progress.md").write_text("deputy work")
+        (self.home / "projects/INDEX.md").write_text("index")
+        cmd = ("home", "commit")
+        self.run_cli(*cmd, "projects/atlas/progress.md", code=1)
+        for bad in ("projects/INDEX.md", "projects/jeeves/handoff.md", "../outside", "projects/atlas/*"):
+            self.run_cli(*cmd, bad, env=deputy, code=1)
+        self.run_cli(*cmd, "--message", "docs: record handoff", "projects/jeeves/handoff.md")
+        self.assertEqual({"projects/jeeves/handoff.md"}, last())
+        self.run_cli(*cmd, env=deputy)
+        self.assertEqual({"projects/atlas/progress.md", "projects/jeeves/handoff-alpha.md"}, last())
+        self.assertFalse((self.home / ".beads/issues.jsonl").exists())
+        self.run_cli(*cmd)
+        self.assertEqual({"projects/INDEX.md", ".beads/issues.jsonl"}, last())
+        self.assertIn(b"No owned changes", self.run_cli(*cmd))
+        (self.home / "projects/INDEX.md").unlink()
+        self.run_cli(*cmd)
+        self.assertEqual({"projects/INDEX.md"}, last())
+        target = self.root / "outside"
+        (self.home / ".beads/issues.jsonl").unlink()
+        (self.home / ".beads/issues.jsonl").symlink_to(target)
+        self.run_cli(*cmd, code=1)
+        self.assertFalse(target.exists())
+        if not jj:
+            self.assertEqual(b"fixture.json\n", vcs("diff", "--cached", "--name-only"))
+
     def test_guard_audit_and_enforcement(self):
         def guard(role, event, *flags, program="claude"):
             return json.loads(self.run_cli("guard", "--role", role, "--program", program, *flags,

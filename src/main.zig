@@ -36,6 +36,7 @@ const help =
 const agent_help =
     \\Agent and automation commands (use <command> --help for options):
     \\  worker, deputy, release    Launch workers or project reviewers; transfer or recover ownership.
+    \\  brief, handoff, home     Write coordination files and commit owned paths.
     \\  guard                    Audit tool calls or report counts.
     \\  activity, watch, watchdog  Read activity, monitor tasks, and check workers.
     \\  events, intercom           Read events and exchange local messages.
@@ -142,6 +143,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
         .artifacts, .artifact => try @import("artifacts.zig").run(i, options, out),
         .deputy => try writeJSON(out, try @import("deputies.zig").appoint(i, options.name, options.epics, options.projects)),
         .release => try writeJSON(out, try @import("deputies.zig").release(i, options.name)),
+        .brief, .handoff, .home => try @import("coordination.zig").run(i, options.command, options.rest, out),
         .guard => try @import("guard.zig").run(i, options.rest, out),
         .watchdog => {
             try std.json.Stringify.value(try @import("watchdog.zig").dispatch(i), .{ .emit_null_optional_fields = false }, out);

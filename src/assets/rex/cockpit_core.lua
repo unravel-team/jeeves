@@ -101,13 +101,24 @@ local function items(m,view,project,filter,group)
   end
   return result
 end
-local function rebuild(m, preserve)
+local function workers(m,x)
+  local list = {}
+  for _,w in ipairs(m.data.workers) do
+    if w.task_id==x.id then list[#list+1]=w end
+  end
+  return list
+end
+local function rebuild(m, preserve, worker)
   local old = current(m)
   m.list = items(m,m.view,m.project,m.filter,m.group)
   arrange(m)
   if preserve and old then
     local n = find(m.list,old.id,'id')
-    if n then m.pos,m.worker = n,0; return end
+    if n then
+      m.pos=n
+      m.worker=worker and find(workers(m,current(m)),worker.name,'name') or 0
+      return
+    end
     m.notice = 'Selection disappeared. Choose another row.'
   end
   select_row(m,preserve and 0 or 1)
@@ -118,8 +129,10 @@ local function issue(m,fx)
   fx.seq, m.pending = m.seq, fx.type
   return fx
 end
-local function refresh(m)
-  return issue(m,{type='load',view=m.view,project=m.project,section=m.section,worker=m.link})
+local function refresh(m,poll)
+  m.poll=poll
+  return issue(m,{type='load',view=m.view,project=m.project,section=m.section,worker=m.link,
+    poll=poll,auto=m.auto})
 end
 function M.init(opts)
   local m = {opts=opts,view='reports',auto=true,section='unread',group=1,filter='',
@@ -129,16 +142,9 @@ function M.init(opts)
 end
 local function change(m,view)
   m.view,m.auto,m.mode,m.reader,m.section,m.link = view,false,'list',false,'unread',nil
-  m.filter,m.group,m.notice,m.reset = '',1,'',true
+  m.filter,m.group,m.notice,m.reset = '',view=='tasks' and 4 or 1,'',true
   rebuild(m,false)
   return refresh(m)
-end
-local function workers(m,x)
-  local list = {}
-  for _,w in ipairs(m.data.workers) do
-    if w.task_id == x.id then list[#list+1] = w end
-  end
-  return list
 end
 local function command(x,op)
   local argv = {'report',op,x.project,x.kind,'--entry',x.id,'--if-revision',x.revision}
@@ -163,14 +169,17 @@ local function complete(m,e)
   local op = m.pending
   m.pending = nil
   if op == 'input' then
-    if not e.draft or not e.draft:find('%S') then cancel(m); return end
-    m.mode,m.draft,m.scroll = 'review',e.draft,0
+    if not e.draft or not e.draft:find('%S') then
+      if m.draft~='' then m.mode='review' else cancel(m) end
+      return
+    end
+    m.mode,m.draft,m.scroll = 'review',e.draft:gsub('[\r\n]+',' '),0
     return
   end
   if not e.ok then
-    m.stale,m.notice = true,'Refresh with R before acting.'
+    m.stale,m.notice = true,e.reason or 'Refresh with R before acting.'
     if m.saved then
-      m.notice,m.saved = m.saved.notice..' Refresh failed. Press R.',nil
+      m.notice,m.saved = m.saved.notice..' '..m.notice,nil
     elseif op == 'write' then
       m.mode = m.draft and 'conflict' or 'list'
       m.notice = e.conflict and 'Revision conflict. R reloads. Nothing saved.' or
@@ -182,16 +191,18 @@ local function complete(m,e)
     local reply = m.draft ~= nil
     cancel(m)
     m.notice = reply and 'Saved for manager review (pending)' or 'Marked read.'
-    m.saved = {notice=m.notice,id=reply and e.entry_id,reader=m.reader}
+    m.saved = {notice=m.notice,id=reply and e.entry_id,reader=m.reader,pos=m.pos}
     return refresh(m)
   end
   if op ~= 'load' then return end
   local first = not m.at
-  m.data,m.at,m.stale,m.notice = e.data,e.at,false,e.warning or ''
+  local worker = current(m) and workers(m,current(m))[m.worker]
+  m.data,m.at,m.stale = e.data,e.at,false
+  if not m.poll or m.notice=='' then m.notice=e.warning or '' end
   if m.auto then m.view,m.auto = #m.data.decisions > 0 and 'decisions' or 'reports',false end
-  rebuild(m,not first and not m.reset and not m.saved)
+  rebuild(m,not first and not m.reset and not m.saved,worker)
   if m.saved then
-    select_row(m,find(m.list,m.saved.id,'id') or 1)
+    select_row(m,find(m.list,m.saved.id,'id') or m.saved.pos)
     m.reader,m.notice,m.saved = m.saved.reader and current(m) ~= nil,m.saved.notice,nil
   end
   m.reset = false
@@ -203,40 +214,76 @@ local function complete(m,e)
     else m.notice = 'Target missing. Copy your draft before Escape.' end
   end
 end
-local function append(m,txt)
-  if txt and not txt:find('[%z\1-\8\11-\31\127]') and #m.draft+#txt <= 8192 then
-    m.draft = m.draft..txt
+local function move(k,pos,page)
+  if k=='j' or k=='Down' then return pos+1 end
+  if k=='k' or k=='Up' then return pos-1 end
+  if k=='g' then return 0 end
+  if k=='G' then return math.huge end
+  if k=='PageDown' then return pos+page end
+  if k=='PageUp' then return pos-page end
+end
+local function typed(s,k,text)
+  if k=='Backspace' then return (s:gsub('[^\128-\191][\128-\191]*$','')) end
+  text = text or (#k==1 and k or nil)
+  if text and not text:find('%c') and #s+#text<=128 then return s..text end
+  return s
+end
+local function choices(m,query)
+  m.query,m.choices,m.choice,m.project_top = query,{},1,0
+  if m.mode=='project' and query=='' then m.choices[1]={title='All projects'} end
+  for _,p in ipairs(m.data.projects) do
+    if (p.project..' '..(p.title or '')):lower():find(query:lower(),1,true) then
+      table.insert(m.choices,p)
+      if p.project==m.project then m.choice=#m.choices end
+    end
   end
 end
 local function modal(m,k,text)
-  if k == 'Escape' then cancel(m); return end
-  if m.mode == 'mark' and k == 'y' and not m.stale then return send(m,'mark-read') end
-  if m.mode == 'review' then
-    if k == 's' and not m.stale then return send(m,'reply') end
-    if k == 'e' then return input(m) end
-  elseif m.mode == 'conflict' and k == 'R' then return refresh(m)
-  elseif m.mode == 'project' then
-    if k == 'j' or k == 'Down' then m.choice = math.min(#m.data.projects,m.choice+1)
-    elseif k == 'k' or k == 'Up' then m.choice = math.max(0,m.choice-1)
-    elseif k == 'Enter' then
-      local p = m.data.projects[m.choice]
-      m.project,m.reset = p and p.project,true
-      return change(m,m.view)
-    end
-  elseif m.mode == 'filter' then
-    if k == 'Backspace' then m.draft = m.draft:gsub('[^\128-\191][\128-\191]*$','')
-    elseif k == 'Enter' then
-      m.filter = m.draft; cancel(m); rebuild(m,false)
-    else append(m,text or (#k == 1 and k or nil)) end
+  if m.mode=='discard' then
+    if k=='y' then cancel(m)
+    elseif k=='n' or k=='Escape' then m.mode=m.previous end
     return
   end
-  if k == 'PageDown' then m.scroll = m.scroll+(m.page or 1)
-  elseif k == 'PageUp' then m.scroll = math.max(0,m.scroll-(m.page or 1)) end
+  if k=='Escape' then
+    if m.draft then m.previous,m.mode=m.mode,'discard'; return end
+    if m.mode=='filter' then m.filter=m.original; rebuild(m,false) end
+    cancel(m)
+    return
+  end
+  if m.mode=='filter' then
+    if k=='Enter' then cancel(m)
+    else m.filter=typed(m.filter,k,text); rebuild(m,false) end
+    return
+  end
+  if m.mode=='project' or m.mode=='index' then
+    local n = move(k,m.choice,m.page or 1)
+    if k=='Enter' then
+      local p = m.choices[m.choice]
+      if p then m.project=p.project; return change(m,m.view) end
+    elseif n and not (m.typing and #k==1) then
+      m.choice=math.max(1,math.min(n,#m.choices))
+    elseif k=='/' and not m.typing then m.typing=true
+    else
+      local query = typed(m.query,k,text)
+      if query~=m.query then m.typing=query~=''; choices(m,query) end
+    end
+    return
+  end
+  if m.mode=='mark' and k=='y' and not m.stale then return send(m,'mark-read') end
+  if m.mode=='review' then
+    if k=='s' and not m.stale then return send(m,'reply') end
+    if k=='e' then return input(m) end
+  elseif m.mode=='conflict' and k=='R' then return refresh(m) end
+  m.scroll = math.max(0,move(k,m.scroll,m.page or 1) or m.scroll)
 end
 function M.reduce(m,e)
   if e.type == 'result' then return complete(m,e) end
   local k = e.key or ''
   if m.pending == 'write' or m.saved then return end
+  if e.type=='poll' then
+    if m.view=='tasks' and not m.pending and m.mode=='list' then return refresh(m,true) end
+    return
+  end
   if e.type == 'reconnect' then
     m.stale = true
     if m.target then m.mode = m.draft and 'conflict' or 'list' end
@@ -255,9 +302,10 @@ function M.reduce(m,e)
   if k == 'R' then return refresh(m)
   elseif k == 'Escape' then m.reader,m.scroll = false,0
   elseif k == '?' then m.mode,m.scroll = 'help',0
-  elseif k == '/' then m.mode,m.draft = 'filter',''
-  elseif k == 'p' then m.mode,m.choice,m.scroll = 'project',0,0
-  elseif k == 'i' then m.mode,m.scroll = 'index',0
+  elseif k == '/' then m.mode,m.original,m.reader = 'filter',m.filter,false
+  elseif k=='p' or k=='i' then
+    m.mode,m.typing=k=='p' and 'project' or 'index',false
+    choices(m,'')
   elseif k == 'u' or k == 'l' then
     if k == 'l' and not m.project then m.notice = 'Choose a project with p first.'; return end
     local fx = change(m,m.view == 'decisions' and 'decisions' or 'reports')
@@ -266,40 +314,41 @@ function M.reduce(m,e)
     return fx
   elseif k == 't' and m.view == 'tasks' then
     m.group = m.group % #groups + 1; rebuild(m,false)
-  elseif k == 'Enter' or k == 'Tab' then m.reader = x and (k == 'Enter' or not m.reader)
-  elseif k == 'j' or k == 'Down' or k == 'k' or k == 'Up' then
-    local step = (k == 'j' or k == 'Down') and 1 or -1
-    if m.reader then m.scroll = math.max(0,m.scroll+step)
-    else select_row(m,math.max(1,m.pos+step)) end
-  elseif k == 'PageDown' or k == 'PageUp' or k == 'g' or k == 'G' then
-    m.reader = true
-    if k == 'G' then m.scroll = math.huge elseif k == 'g' then m.scroll = 0
-    else m.scroll = math.max(0,m.scroll+(k == 'PageDown' and 1 or -1)*(m.page or 1)) end
-  elseif not x then return
-  elseif k == 'w' and x.groups then
+  elseif k=='Enter' or k=='Tab' then m.reader = x and not m.reader
+  elseif move(k,0,1) then
+    if m.reader then m.scroll=math.max(0,move(k,m.scroll,m.page or 1))
+    else select_row(m,math.max(1,move(k,m.pos,m.page or 1))) end
+  elseif not ({m=true,r=true,o=true,b=true,J=true,w=true})[k] then return
+  elseif m.stale then m.notice='Stale data. Refresh with R before acting.'
+  elseif not x then m.notice='Select a row first.'
+  elseif k=='w' or k=='J' then
     local ws = workers(m,x)
-    if #ws > 0 then m.worker,m.reader,m.scroll = m.worker % #ws+1,true,0
-    else m.notice = 'No linked worker.' end
-  elseif m.stale then return
-  elseif k == 'm' and x.section == 'unread' then
-    m.mode,m.target,m.target_host,m.scroll = 'mark',x,m.opts.host,0
-  elseif k == 'r' and x.kind then
-    m.target,m.target_host,m.draft = x,m.opts.host,''
-    return input(m)
-  elseif k == 'J' and x.groups then
+    local w = ws[m.worker]
+    if not x.groups then m.notice='Select a task to use workers.'
+    elseif #ws==0 then m.notice='No linked worker.'
+    elseif k=='w' then m.worker,m.reader,m.scroll=m.worker%#ws+1,true,0
+    elseif not w then m.notice='Choose a linked worker with w first.'
+    elseif w.live~='running' then m.notice='Worker is not running.'
+    elseif w.backend~='rex' or w.host_id~=m.opts.host then m.notice='Worker is not on this Rex host.'
+    elseif w.session_id~=m.opts.session then m.notice='Worker is in another session.'
+    else return issue(m,{type='jump',worker=w}) end
+  elseif k=='m' or k=='r' then
+    if not x.kind then m.notice='Select a report entry, not a task or file.'
+    elseif k=='m' and x.section~='unread' then m.notice='Already in Log. Only unread entries can move.'
+    else
+      m.target,m.target_host,m.scroll = x,m.opts.host,0
+      if k=='m' then m.mode='mark' else m.draft=''; return input(m) end
+    end
+  elseif x.source then return issue(m,{type='export',browser=k=='b',item=x})
+  elseif not x.groups then m.notice='Select a file in Research (4).'
+  elseif not x.project then m.notice='This task has no project.'
+  else
     local w = workers(m,x)[m.worker]
-    if w and w.backend == 'rex' and w.live == 'running' and w.host_id == m.opts.host and w.session_id == m.opts.session then
-      return issue(m,{type='jump',worker=w})
-    end
-    m.notice = 'Use w. Only a live local pane in this session can receive focus.'
-  elseif k == 'o' or k == 'b' then
-    if x.source then return issue(m,{type='export',browser=k=='b',item=x}) end
-    if x.groups and x.project then
-      local w = workers(m,x)[m.worker]
-      if not w then m.notice = 'Choose a linked worker with w first.'; return end
-      m.project,m.reset = x.project,true
-      local fx = change(m,'research'); m.link,fx.worker = w.name,w.name; return fx
-    end
+    if not w then m.notice='Choose a linked worker with w first.'; return end
+    m.project = x.project
+    local fx = change(m,'research')
+    m.link,fx.worker = w.name,w.name
+    return fx
   end
 end
 
@@ -316,15 +365,24 @@ function M.rpc(m,method,args)
     for _,v in ipairs(views) do counts[v] = #m.data[v] end
     return {view=m.view,selected_id=x and x.id,stale=m.stale,counts=counts}
   end
-  if m.mode ~= 'list' or m.pending then return nil,'busy' end
+  if m.pending or (m.mode~='list' and not (method=='show' and
+     (m.mode=='help' or m.mode=='filter' or m.mode=='index' or m.mode=='project'))) then
+    return nil,'Finish the current action before switching views.'
+  end
   if method == 'refresh' then return {accepted=true},refresh(m) end
   if method ~= 'show' or not find(views,args.view) or
      (args.project and not find(m.data.projects,args.project,'project')) then return nil,'invalid selection' end
-  local list = items(m,args.view,args.project)
+  local project = args.project or (not args.id and m.project or nil)
+  local list = items(m,args.view,project)
   if args.id and (m.stale or not find(list,args.id,'id')) then return nil,'stale selection' end
-  m.project = args.project
+  m.project = project
   local fx = change(m,args.view)
-  if args.id then select_row(m,find(m.list,args.id,'id')); m.reset = false end
+  if args.id then
+    m.group=1
+    rebuild(m,false)
+    select_row(m,find(m.list,args.id,'id'))
+    m.reset = false
+  end
   x = current(m)
   return {view=m.view,selected_id=x and x.id},fx
 end
@@ -455,6 +513,29 @@ local function viewport(top,pos,total,page)
   local context = math.min(2,math.floor((page-1)/2))
   return math.max(0,math.min(total-page,math.max(pos-page+context,math.min(top,pos-1-context))))
 end
+local function project_rows(m,width,measure,add)
+  local title = m.mode=='index' and 'Project index' or 'Choose project'
+  local counts = 'Unread Decisions Needs you'
+  local col = math.max(1,width-#counts-1)
+  local function row(text,values,style)
+    local label,w = clip(text,col,measure)
+    add(label..string.rep(' ',col-w+1)..values,style)
+  end
+  row(title..(m.typing and ' / '..m.query or ''),counts,'heading')
+  m.project_top = viewport(m.project_top,m.choice,#m.choices,m.page)
+  for n=1,m.page do
+    local i = n+m.project_top
+    local p = m.choices[i]
+    if p then
+      local label = p.title or p.project
+      if p.project and label~=p.project then label=label..' ('..p.project..')' end
+      row((i==m.choice and '> ' or '  ')..label,p.project and
+        string.format('%6d %9d %9d',p.unread,p.decisions,p.needs_you) or '',
+        i==m.choice and 'selected' or 'text')
+    else add(i==1 and 'No projects match '..m.query or '','text') end
+  end
+  add('Type to filter  / search  arrows move  PgUp/PgDn  Enter select  Esc back','footer')
+end
 function M.rows(m,width,height)
   if width<1 or height<1 then return {} end
   local result,measure = {},m.opts.width or fallback_width
@@ -462,6 +543,10 @@ function M.rows(m,width,height)
     if #result<height then result[#result+1]={{text=clip(s,width,measure),style=style}} end
   end
   m.page = math.max(1,height-2)
+  if m.mode=='index' or m.mode=='project' then
+    project_rows(m,width,measure,add)
+    return result
+  end
   add(header(m,width,measure),'heading')
   local browsing = m.mode=='list' or m.mode=='filter'
   local split = width>=90 and browsing

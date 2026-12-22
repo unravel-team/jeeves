@@ -88,7 +88,7 @@ local function apply(self,fx)
   while fx do
     local ok,result
     if fx.type=='input' then
-      local draft = self:input{title='Reply to Jeeves (Enter to review, Esc to cancel)',text=fx.draft}
+      local draft = self:input{title='Shared reply: no secrets. Enter to review, Esc to cancel',text=fx.draft}
       ok,result = true,{draft=draft}
     else
       local co = coroutine.create(execute)
@@ -106,7 +106,7 @@ local function apply(self,fx)
 end
 local function poll(self)
   local m = self.cache.model
-  if m.view=='tasks' and not m.pending and m.mode=='list' then apply(self,core.reduce(m,{key='R'})) end
+  apply(self,core.reduce(m,{type='poll'}))
   self:after(m.stale and 60 or 10,poll)
 end
 local function method(name,args)

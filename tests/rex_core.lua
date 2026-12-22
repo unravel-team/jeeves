@@ -73,7 +73,10 @@ local function answer(fx,draft)
   core.reduce(m,{type='result',seq=fx.seq,ok=true,draft=draft})
 end
 answer(key('r'),nil); assert(not key('s'))
-answer(key('r'),'cancel'); key('Escape'); assert(not key('s'))
+answer(key('r'),'cancel\r\nthis'); assert(grid(80):find('Your reply') and grid(80):find('In reply to'))
+key('Escape'); assert(not key('s') and grid(80):find('Discard'))
+key('n'); assert(grid(80):find('cancel this'))
+key('Escape'); key('y'); assert(not key('s'))
 key('m'); assert(grid(80):find('Log')); key('Escape'); assert(not key('y'))
 key('m'); local move = key('y'); assert(move.argv[2]=='mark-read' and not key('y'))
 local after = result(move,{}); result(after,snapshot())
@@ -103,10 +106,79 @@ result(result(retry,{}),newer); assert(not key('s') and grid(80):find('Saved for
 answer(key('r'),'retain')
 result(key('s'),nil); result(key('R'),snapshot())
 assert(grid(80):find('Target missing') and grid(80):find('retain') and not key('s'))
-key('Escape')
+key('Escape'); key('y')
 local tasks = snapshot()
 tasks.tasks={{id='issue',title='work',groups={'active'},owner='operator',assignee='worker',status='open'}}
 tasks.workers={{task_id='issue',name='alice',agent='agent',role='worker',live='running',backend='rex',host_id='wrong',session_id='s',window_id='w',block_id='b'}}
 result(key('3'),tasks); key('w'); assert(not key('J'))
-tasks.workers[1].host_id='local'; result(key('R'),tasks); key('w'); assert(key('J').worker.block_id=='b')
+assert(grid(80):find('not on this Rex host'))
+tasks.workers[1].host_id='local'
+tasks.workers[1].session_id='other'
+result(key('R'),tasks); key('J'); assert(grid(80):find('another session'))
+tasks.workers[1].session_id='s'
+tasks.workers[1].live='gone'
+result(key('R'),tasks); key('J'); assert(grid(80):find('not running'))
+tasks.workers[1].live='running'
+result(key('R'),tasks); key('w'); key('o')
+core.reduce(m,{type='result',ok=true,seq=core.reduce(m,{type='poll'}).seq,data=tasks,at='12:01'})
+local workers = grid(120,40)
+assert(workers:find('no project') and workers:find('%* issue') and workers:find('alice, agent, worker, running, this session'))
+assert(not workers:find('session:') and not workers:find('window:') and not workers:find('block:'))
+assert(key('J').worker.block_id=='b')
 result(key('2'),newer); result(key('3'),tasks); key('w'); result(key('R'),nil); key('w'); assert(not key('J'))
+assert(grid(80):find('Refresh with R'))
+m,load=core.init(opts)
+result(load,realistic)
+for _,k in ipairs({'m','r','o','b'}) do
+  assert(not key(k) and grid(80):find((k=='m' or k=='r') and 'report entry' or 'no project'))
+end
+local many = snapshot()
+for i=1,100 do many.reports[i]=note(i) end
+many.reports[1].id=string.rep('ab',32)
+many.projects={}
+for i=1,47 do
+  many.projects[i]={project=i==1 and 'demo' or 'p'..i,title='Sample '..i,unread=i,decisions=2,needs_you=3}
+end
+result(key('1'),many)
+grid(80,24)
+key('G'); assert(grid(80,24):find('100/100'))
+key('g'); assert(grid(80,24):find('1/100'))
+key('PageDown'); assert(grid(80,24):find('23/100'))
+key('PageUp'); key('Enter'); key('G'); assert(grid(80,8):find('A quote'))
+key('g'); assert(grid(80,8):find('2026-12-22',1,true))
+key('Tab'); key('/'); key('a'); key('b')
+assert(grid(80):find('No rows match ab') and grid(80):match('^[^\n]+filter: ab'))
+key('Backspace'); key('Escape')
+key('?'); key('G'); assert(grid(80):find('Host: local'))
+key('g'); assert(grid(80):find('Jeeves cockpit'))
+key('Escape'); key('i')
+assert(grid(80,24):match('> Sample 1 %(demo%)%s+1%s+2%s+3'))
+key('j'); assert(grid(80):find('> Sample 2 '))
+key('k'); result(key('Enter'),many)
+key('p'); assert(grid(80):find('> Sample 1 '))
+key('PageDown'); assert(grid(80):find('> Sample 9 '))
+key('G'); assert(grid(80):find('> Sample 47 '))
+key('g'); key('p'); key('4'); key('6'); assert(grid(80):find('> Sample 46 '))
+key('Escape'); key('?')
+local response,fx=core.rpc(m,'show',{view='decisions'})
+assert(response and fx.project=='demo'); result(fx,many)
+key('/'); response,fx=core.rpc(m,'show',{view='reports'})
+assert(response and fx.project=='demo')
+for i=100,6,-1 do many.reports[i]=nil end
+result(fx,many)
+key('j'); key('j'); key('m')
+local reload=result(key('y'),{})
+table.remove(many.reports,3); result(reload,many)
+assert(grid(80):find('3/4') and core.rpc(m,'summary',{}).selected_id=='4')
+many.reports[1].section='log'
+result(key('l'),many); key('m'); assert(grid(80):find('Already in Log'))
+key('b'); assert(grid(80):find('Research'))
+many.research={}
+for _,name in ipairs({'design.md','diagram.pdf'}) do
+  table.insert(many.research,{project='demo',id=name,path='architecture/'..name,bytes=2411725,
+    source='architecture',revision=string.rep('a',64)})
+end
+result(key('4'),many)
+local files=grid(120,40)
+assert(files:find('2.3 MB  design.md') and files:find('diagram.pdf'))
+assert(files:find('Revision aaaaaaaaaaaa') and not files:find(string.rep('a',13)))

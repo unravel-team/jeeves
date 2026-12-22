@@ -6,7 +6,7 @@ local actions,choices,blocks = {},{},{}
 local ctx = {session_id='s',host_id='h'}
 local count,window,focus,show,registered = 0,nil,nil,nil,false
 local responses = {
-  projects={index={text='Index'},projects={{project='demo',unread=0,decisions=1}}},
+  projects={index={text='Index'},projects={{project='demo',title='Demo',unread=0,decisions=1,needs_you=0}}},
   unread={entries={{project='demo',kind='decisions',section='unread',revision='rev',id='note',text='Read "this"'}}},
   overview={workers={},tasks={{id='t1',title='Example',groups={'active'},owner='op',assignee='agent',status='open'}},warnings={},observed_at='now'},
   artifacts={items={{id='paper',source='research',project='demo',path='research/paper.md',bytes=20,revision='abc'}}},
@@ -101,7 +101,7 @@ blocks={}
 keys('s')
 assert(#writes==2 and definition.methods.summary.run(self,{}).stale)
 blocks={board('one')}
-keys('esc','4')
+keys('esc','y','4')
 assert(definition.methods.summary.run(self,{}).selected_id=='paper')
 blocks={}
 local previous=window

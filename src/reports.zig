@@ -276,7 +276,16 @@ fn updateCount(r: *Runtime, cell: Str, folder: Str, kind: Str, count: usize) !St
     const suffix = if (count == 0) "" else try std.fmt.allocPrint(r.a, " ({d})", .{count});
     return std.mem.concat(r.a, u8, &.{ cell[0..at], suffix, cell[end..] });
 }
-fn updateIndex(r: *Runtime, index: Str, folder: Str, counts: [2]usize) !Str {
+fn headline(r: *Runtime, raw: Str) !Str {
+    const line = trimSpace(raw[0 .. std.mem.indexOfAny(u8, raw, "\r\n") orelse raw.len]);
+    if (line.len == 0) return "—";
+    var it = (try std.unicode.Utf8View.init(line)).iterator();
+    const prefix = it.peek(139);
+    const clipped = if (it.peek(140).len < line.len) try std.mem.concat(r.a, u8, &.{ prefix, "…" }) else line;
+    return std.mem.replaceOwned(u8, r.a, clipped, "|", "/");
+}
+
+fn updateIndex(r: *Runtime, index: Str, folder: Str, counts: [2]usize, latest: ?Str) !Str {
     const needle = try std.fmt.allocPrint(r.a, "]({s}/progress.md)", .{folder});
     var lines = std.mem.splitScalar(u8, index, '\n');
     var table = false;
@@ -296,9 +305,93 @@ fn updateIndex(r: *Runtime, index: Str, folder: Str, counts: [2]usize) !Str {
         var updated = cell;
         for ([_]Str{ "progress", "decisions" }, counts) |kind, count| updated = try updateCount(r, updated, folder, kind, count);
         const at = @intFromPtr(cell.ptr) - @intFromPtr(index.ptr);
-        result = try std.mem.concat(r.a, u8, &.{ index[0..at], updated, index[at + cell.len ..] });
+        const news = cells.next().?;
+        const old = news[0 .. std.mem.indexOf(u8, news, "; ") orelse news.len];
+        const title = try headline(r, if (counts[0] + counts[1] == 0) "" else latest orelse old);
+        result = try std.mem.concat(r.a, u8, &.{ index[0..at], updated, "| ", title, " ", index[at + cell.len + 1 + news.len ..] });
     }
     return result orelse return r.fail("invalid: missing project row in index", .{});
+}
+// An ambiguous suffix must never make a mixed entry eligible.
+const Ledger = std.StringHashMap(bool);
+fn ledger(i: Instance) !Ledger {
+    var ids = Ledger.init(i.r.a);
+    const issues = try @import("tasks.zig").br(i, &.{ "list", "--status", "all", "--limit", "0", "--no-auto-import", "--no-auto-flush" });
+    for (issues) |issue| {
+        if (issue.id.len == 0) return i.r.fail("invalid Beads id", .{});
+        const closed = eql(u8, issue.status, "closed");
+        const full = try ids.getOrPut(issue.id);
+        full.value_ptr.* = !full.found_existing and closed;
+        if (std.mem.lastIndexOfScalar(u8, issue.id, '-')) |at| {
+            const alias = try ids.getOrPut(issue.id[at + 1 ..]);
+            alias.value_ptr.* = !alias.found_existing and closed;
+        }
+    }
+    return ids;
+}
+fn allClosed(ids: Ledger, text: Str) bool {
+    var found = false;
+    var start: usize = 0;
+    for (0..text.len + 1) |n| {
+        if (n < text.len and (std.ascii.isAlphanumeric(text[n]) or std.mem.indexOfScalar(u8, "-._", text[n]) != null)) continue;
+        const token = trim(u8, text[start..n], ".");
+        start = n + 1;
+        if (ids.get(token)) |closed| {
+            if (!closed) return false;
+            found = true;
+        }
+    }
+    return found;
+}
+
+pub fn archive(i: Instance, o: @import("cli.zig").Options) !Str {
+    const r = i.r;
+    const held = if (o.dry_run) null else try store.lock(i);
+    defer if (held) |file| file.close(r.io);
+    const ids = if (o.closed) try ledger(i) else null;
+    const path = "projects/INDEX.md";
+    var index = (try safe.document(i, path)) orelse return r.fail("invalid: missing report index", .{});
+    var totals = [_]usize{ 0, 0 };
+    for (try folders(i, o.project)) |folder| {
+        var writes: std.array_list.Managed(store.Write) = .init(r.a);
+        var counts = [_]usize{ 0, 0 };
+        var latest: ?Str = null;
+        var present = false;
+        for ([_]Str{ "progress", "decisions" }, 0..) |kind, n| {
+            const bytes = (try safe.document(i, try pathFor(i, folder, kind))) orelse continue;
+            present = true;
+            const view = try parse(i, folder, kind, bytes, true);
+            var keep = List.init(r.a);
+            var move = List.init(r.a);
+            for (view.unread) |entry| {
+                if ((o.all or o.decisions == (n == 1)) and (ids == null or allClosed(ids.?, entry.text))) {
+                    try move.append(entry.text);
+                } else {
+                    if (latest == null) latest = stripDate(entry.text);
+                    try keep.append(entry.text);
+                }
+            }
+            counts[n] = keep.items.len;
+            if (move.items.len == 0) continue;
+            totals[n] += move.items.len;
+            const unread_h = findHeading(bytes, "## Unread").?;
+            const log = findHeading(bytes, "## Log").?;
+            const eol: Str = if (std.mem.indexOf(u8, bytes, "\r\n") != null) "\r\n" else "\n";
+            const gap = try std.mem.concat(r.a, u8, &.{ eol, eol });
+            const edited = try std.mem.concat(r.a, u8, &.{ bytes[0..unread_h.end], eol, try std.mem.join(r.a, gap, keep.items), if (keep.items.len == 0) "" else gap, bytes[log.start..log.end], if (bytes[log.end - 1] == '\n') "" else eol, eol, try std.mem.join(r.a, gap, move.items), eol, bytes[log.end..] });
+            const next = try parse(i, folder, kind, edited, true);
+            if (next.unread.len != keep.items.len or next.log.len != view.log.len + move.items.len) return r.fail("invalid: cannot archive report safely", .{});
+            try writes.append(.{ .path = view.document.path, .old = view.document.revision, .bytes = edited });
+        }
+        if (!present) continue;
+        const updated = try updateIndex(r, index, folder, counts, if (writes.items.len > 0) latest else null);
+        try writes.append(.{ .path = path, .old = try safe.digest(r, index), .bytes = updated });
+        if (!o.dry_run) try store.commit(i, writes.items);
+        index = updated;
+    }
+    const total = totals[0] + totals[1];
+    if (o.json) return lineJSON(r, .{ .status = "ok", .schema = 1, .dry_run = o.dry_run, .archived = total, .progress = totals[0], .decisions = totals[1] });
+    return std.fmt.allocPrint(r.a, "{s} {d} {s} ({d} progress, {d} decisions).\n", .{ if (o.dry_run) "Would archive" else "Archived", total, if (total == 1) "entry" else "entries", totals[0], totals[1] });
 }
 const Selection = struct { entry: Entry, n: usize };
 fn locate(r: *Runtime, view: Report, id: Str) !Selection {
@@ -336,9 +429,10 @@ pub fn change(i: Instance, o: @import("cli.zig").Options, body: ?Str) !Str {
     const index = (try safe.document(i, "projects/INDEX.md")) orelse return r.fail("invalid: missing report index", .{});
     const progress = eql(u8, o.kind, "progress");
     const other: Str = if (progress) "decisions" else "progress";
-    const other_count = (try parse(i, o.project, other, try readReport(i, o.project, other), true)).unread.len;
+    const other_entries = (try parse(i, o.project, other, try readReport(i, o.project, other), true)).unread;
+    const other_count = other_entries.len;
     const remaining = next.unread.len;
-    const updated = try updateIndex(r, index, o.project, if (progress) .{ remaining, other_count } else .{ other_count, remaining });
+    const updated = try updateIndex(r, index, o.project, if (progress) .{ remaining, other_count } else .{ other_count, remaining }, if (remaining > 0) stripDate(next.unread[0].text) else if (other_count > 0) stripDate(other_entries[0].text) else null);
     const report_write: store.Write = .{ .path = path, .old = o.revision, .bytes = edited };
     const revision = next.document.revision;
     if (quoted) |quote| {
@@ -439,7 +533,7 @@ pub fn note(i: Instance, folder: []const u8, text: []const u8, opts: NoteOptions
         try links.append(link);
     };
     cells[1] = try std.mem.join(r.a, ", ", links.items);
-    if (opts.whats_new.len > 0) cells[2] = if (cells[2].len > 0) try std.fmt.allocPrint(r.a, "{s}; {s}", .{ opts.whats_new, cells[2] }) else opts.whats_new;
+    cells[2] = try headline(r, if (opts.whats_new.len > 0) opts.whats_new else body);
     try lines.insert(table.? + 1, try std.fmt.allocPrint(r.a, "| {s} |", .{try std.mem.join(r.a, " | ", &cells)}));
     if (create) try store.create(i, i.root, "projects", folder);
     var writes: std.array_list.Managed(store.Write) = .init(r.a);

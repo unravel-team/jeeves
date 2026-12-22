@@ -191,7 +191,11 @@ for unread progress and decisions. Use `{{.Command}} note <project> --home {{.Ho
 text on stdin. For a saved entry, redirect stdin from the file rather than writing a heredoc. Add --decision for a decision or --title 'Project title' for a
 new folder. The instance needs projects/INDEX.md with its three-column Unread
 table. Use --whats-new for a short index summary. Notes get today's date.
-Keep completed entries in ## Log and put new entries in ## Unread.
+Keep completed entries in ## Log. Reserve ## Unread for decisions, blockers
+and results the operator needs to see. Include the relevant full Beads IDs.
+{{if .Deputy}}{{else}}After closing or accepting a task or initiative, run
+`{{.Command}} read --closed --all --home {{.Home}}`. Check any remaining
+entries before moving them: they can also refer to open work.{{end}}
 
 {{if .Deputy}}Send report questions to the main manager. Only the main manager reviews pending receipts.
 {{else}}At startup and on each operator-replies hint, run

@@ -20,6 +20,7 @@ const help =
     \\
     \\Daily commands:
     \\  projects, tasks, unread       Open project, task or unread report blocks in Rex.
+    \\  read                          Move unread reports to Log by project or closed task.
     \\  intake, new, note             File a request, start an interview or write a note.
     \\  start, stop, restart, status  Control the manager and check its health.
     \\
@@ -156,6 +157,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
             const text = try input.interface.allocRemaining(r.a, .unlimited);
             try out.writeAll(try reports.note(i, options.project, text, options.note));
         },
+        .read => try out.writeAll(try reports.archive(i, options)),
         .unread => try out.writeAll(try reports.unread(i, options.project, options.decisions, options.needs_you, options.json)),
         .projects => try out.writeAll(if (options.project.len == 0) try reports.projects(i, options.json) else try reports.unread(i, options.project, true, false, options.json)),
         .report => switch (options.report_action) {

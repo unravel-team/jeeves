@@ -34,6 +34,7 @@ pub const Command = enum {
     intake,
     new,
     note,
+    read,
     projects,
     report,
     overview,
@@ -79,6 +80,8 @@ pub const Options = struct {
     project: []const u8 = "",
     note: reports.NoteOptions = .{},
     decisions: bool = false,
+    closed: bool = false,
+    all: bool = false,
     needs_you: bool = false,
     // Deputies
     name: []const u8 = "",
@@ -549,6 +552,21 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
             o.id = a[4];
             return o;
         }
+    }
+    if (o.command == .read) {
+        var positional = false;
+        var k: usize = 0;
+        while (k < cmd_args.len) : (k += 1) {
+            const arg = cmd_args[k];
+            if (eql(u8, arg, "--closed")) o.closed = true else if (eql(u8, arg, "--decisions")) o.decisions = true else if (eql(u8, arg, "--all")) o.all = true else if (eql(u8, arg, "--dry-run")) o.dry_run = true else if (eql(u8, arg, "--json")) o.json = true else {
+                if (o.project.len != 0) return r.usage("read expects one project", .{});
+                positional = !eql(u8, arg, "--project");
+                o.project = if (positional) arg else try needValue(r, .read, cmd_args, &k, "project", null);
+                try reports.validFolder(r, o.project);
+            }
+        }
+        if (positional == o.closed or (o.dry_run and !o.closed) or (o.decisions and o.all)) return r.usage("use read PROJECT or read --closed [--project PROJECT] [--dry-run]; choose --all or --decisions", .{});
+        return o;
     }
     var rest = cmd_args;
     if ((o.command == .note or o.command == .unread or o.command == .projects) and rest.len > 0 and rest[0].len > 0 and rest[0][0] != '-') {

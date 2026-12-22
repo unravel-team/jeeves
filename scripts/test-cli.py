@@ -1695,7 +1695,8 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         today = datetime.datetime.now().strftime("%Y-%m-%d")
         progress = (reports / "alpha/progress.md").read_text()
         self.assertIn(f"- **{today}** NEEDS YOU: choose.\n  Keep detail.", progress)
-        self.assertIn("Decision; Question", index.read_text())
+        self.assertIn("| Decision |", index.read_text())
+        self.assertNotIn("Question", index.read_text())
         self.assertIn("[decisions](alpha/decisions.md) (1)", index.read_text())
         unread = self.run_cli("unread", "alpha", "--needs-you", "--decisions")
         self.assertIn(b"choose", unread)
@@ -1930,6 +1931,44 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
                             "## Log\n\n* **Old** text\n")
         return progress, index
 
+    def test_archive_reports(self):
+        path, index = self.reports_fixture()
+        self.run_cli("note", "alpha", "--whats-new", "界"*180, input=b"Latest")
+        self.assertIn("| " + "界"*139 + "… |", index.read_text())
+        self.assertEqual(3, self.read_json("read", "alpha")["archived"])
+        view = self.read_json("report", "alpha", "progress")
+        self.assertFalse(view["unread"])
+        self.assertEqual(["Latest", "yes", "yes", "text"], [e["text"].split()[-1] for e in view["log"]])
+        self.assertEqual(1, self.read_json("read", "alpha", "--decisions")["decisions"])
+        self.assertIn("[extra](more.md) | — |", index.read_text())
+        self.assertEqual(0, self.read_json("read", "alpha", "--all")["archived"])
+        for args in ((), ("alpha", "--closed"), ("--project","alpha"), ("alpha","--dry-run")):
+            self.run_cli("read", *args, code=2)
+
+    def test_closed_report_preview_and_archive(self):
+        path, index = self.reports_fixture()
+        issues = [{"id": name, "status": status} for name,status in
+                  [("demo-abc.1","closed"), ("demo-abc.2","open"), ("demo-abc.3","closed"),
+                   ("other-abc.3","closed"), ("demo-abc.4","in_progress")]]
+        (self.home / "fixture.json").write_text(json.dumps({"raw_response": json.dumps(issues)}))
+        moved = ["demo-abc.1 and abc.1.", "Done\n  see `abc.1`"]
+        kept = ["abc.2", "abc.1 demo-abc.4", "none", "abc.10", "abc.3", "demo-abc.1\n> abc.2"]
+        path.write_text("## Unread\n" + "".join("- **Q** "+s+"\n" for s in moved+kept) + "## Log\n")
+        self.run_cli("note","alpha","--decision",input=b"demo-abc.3")
+        self.run_cli("note","beta","--title","Beta",input=b"abc.1")
+        def files():
+            return {p:p.read_bytes() for p in index.parent.rglob("*.md")}
+        before = files()
+        preview = self.read_json("read","--closed","--dry-run","--all")
+        self.assertEqual((True,4), (preview["dry_run"],preview["archived"]))
+        self.assertEqual(before,files())
+        self.assertEqual(2,self.read_json("read","--closed","--project","alpha")["archived"])
+        view = self.read_json("report","alpha","progress")
+        for key, entries in [("unread",kept), ("log",moved)]:
+            self.assertEqual(["- **Q** "+s for s in entries], [e["text"] for e in view[key]])
+        self.assertEqual(2,self.read_json("read","--closed","--all")["archived"])
+        self.assertEqual(0,self.read_json("read","--closed","--all")["archived"])
+
     def change_args(self, entry, action="reply"):
         args = ["report", action, entry["project"], entry["kind"], "--entry", entry["id"],
                 "--if-revision", entry["revision"]]
@@ -1964,7 +2003,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.assertEqual(moved["revision"], view["document"]["revision"])
         self.assertEqual(moved["entry_id"], view["log"][0]["id"])
         self.assertEqual([after[1]["text"], "* **Old** text"], [x["text"] for x in view["log"]])
-        self.assertEqual(original.replace(b"(8)", b"(1)").replace(b"decisions.md)", b"decisions.md) (1)"), index.read_bytes())
+        self.assertEqual(original.replace(b"(8)", b"(1)").replace(b"decisions.md)", b"decisions.md) (1)").replace(b"| Read |", b"| - **Q** Needs YOU |"), index.read_bytes())
         self.read_json(*move, code=1)
         pending = self.read_json("report", "pending")["replies"]
         self.assertEqual([quote], [x["text"] for x in pending])

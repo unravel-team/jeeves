@@ -37,10 +37,11 @@ local function load(fx)
       push(argv,'--json')
       entries=api.run(argv).entries
     end
-    data.reports,data.decisions={},{}
+    data.reports={}
+    if decisions then data.decisions={} end
     for _,x in ipairs(entries) do
       if x.kind=='progress' then push(data.reports,x) end
-      if x.kind=='decisions' or x.needs_you then push(data.decisions,x) end
+      if decisions and (x.kind=='decisions' or x.needs_you) then push(data.decisions,x) end
     end
     for _,x in ipairs(data.tasks or {}) do
       for _,g in ipairs(x.groups) do if g=='needs-you' then push(data.decisions,x) end end

@@ -129,6 +129,11 @@ end
 local function keys(...)
   for _,k in ipairs({...}) do definition.key(self,{key=k}) end
 end
+local notes=responses.unread.entries
+responses.unread.entries={}
+keys('1')
+responses.unread.entries=notes
+assert(definition.methods.show.run(self,{view='decisions',id='note'}).selected_id=='note')
 keys('r','e','s','s','m','y','y')
 assert(#writes==2 and not next(self.state))
 assert(writes[1].cmd=='report reply demo decisions --entry note --if-revision rev --stdin --json')

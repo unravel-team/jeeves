@@ -45,10 +45,9 @@ local function title(m,x)
   end
   return (live and '* ' or '')..x.id:gsub('^[^%-]+%-','')..' '..x.title
 end
-local function matches(x,filter)
-  if not filter or filter=='' then return true end
+local function index_entry(x)
   local text = x.kind and prose(x.text) or x.source and basename(x) or x.id..' '..x.title
-  return ((x.project or '')..' '..text):lower():find(filter:lower(),1,true)
+  x.search = ((x.project or '')..' '..text):lower()
 end
 local sections = {'Tasks waiting on you','Decision notes','Progress asks'}
 local function section(x)
@@ -89,14 +88,15 @@ local function arrange(m)
       end
     end
   end
-  m.display,m.positions,m.top = display,positions,0
+  m.display,m.positions = display,positions
 end
 local function items(m,view,project,filter,group)
   local result = {}
+  local query = (filter or ''):lower()
   for _,x in ipairs(m.data[view]) do
     if (not project or x.project == project) and
        (not group or group == 1 or view ~= 'tasks' or find(x.groups,groups[group])) and
-       matches(x,filter) then
+       (query=='' or x.search:find(query,1,true)) then
       result[#result+1] = x
     end
   end
@@ -110,6 +110,7 @@ local function workers(m,x)
   return list
 end
 local function rebuild(m, preserve, worker)
+  if not preserve and not m.saved then m.top=0 end
   local old = current(m)
   m.list = items(m,m.view,m.project,m.filter,m.group)
   arrange(m)
@@ -199,7 +200,12 @@ local function complete(m,e)
   if op ~= 'load' then return end
   local first = not m.at
   local worker = current(m) and workers(m,current(m))[m.worker]
-  for name,items in pairs(e.data) do m.data[name]=items end
+  for name,entries in pairs(e.data) do
+    if find(views,name) then
+      for _,x in ipairs(entries) do if not x.search then index_entry(x) end end
+    end
+    m.data[name]=entries
+  end
   m.at,m.stale = e.at,false
   if not m.poll or m.notice=='' or m.load_error then m.notice=e.warning or '' end
   m.load_error=nil

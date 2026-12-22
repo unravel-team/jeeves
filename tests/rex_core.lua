@@ -136,6 +136,23 @@ result(load,realistic)
 for _,k in ipairs({'m','r','o','b'}) do
   assert(not key(k) and grid(80):find((k=='m' or k=='r') and 'report entry' or 'no project'))
 end
+local active = snapshot()
+for i=1,100 do
+  active.tasks[i]={id='row-'..i,title='Task '..i,groups={'active'},status='open',owner='',assignee=''}
+end
+result(key('3'),active)
+local function first_row()
+  local _,rows=grid(120,24)
+  return rows[2][1].text
+end
+first_row()
+for i=1,40 do key('Down'); first_row() end
+for i=1,6 do key('Up'); first_row() end
+local before=first_row()
+result(core.reduce(m,{type='poll'}),active)
+assert(first_row()==before)
+result(key('R'),active)
+assert(first_row()==before)
 local many = snapshot()
 for i=1,100 do many.reports[i]=note(i) end
 many.reports[1].id=string.rep('ab',32)

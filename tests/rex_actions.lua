@@ -25,8 +25,12 @@ end
 local function board(id)
   return {block_id=id,creator_name='org.jeeves.cockpit',flavor='org.jeeves.cockpit.board',host_id='h'}
 end
+local function width(text)
+  local _,cells=text:gsub('[^\128-\191]','')
+  return cells
+end
 rex = {
-  text={width=utf8.len},
+  text={width=width},
   tui={style=function() return function(s) return s end end},
   block_type=function(spec) definition=spec end,
   json={decode=function(key)
@@ -115,7 +119,7 @@ local before=count
 local rows={}
 local frame={width=100,height=8,print=function(_,x,y,text)
   rows[y]=(x==1 and '' or rows[y])..text
-  return x+utf8.len(text)
+  return x+width(text)
 end}
 definition.draw(self,frame)
 assert(count==before and rows[2]:find('Read "this"'))
@@ -157,9 +161,21 @@ local previous=window
 definition.key(self,{key='o'})
 assert(window==previous and definition.methods.summary.run(self,{}).stale)
 blocks={board('one')}
+for n=2,20 do
+  responses.overview.tasks[n]={id='t'..n,project='demo',title='Example '..n,groups={'active'},
+    owner='team',assignee='worker',status='open'}
+end
 keys('3')
-keys('p','pageup','pagedown','esc','tab','tab','/','x','backspace','enter')
-assert(definition.methods.summary.run(self,{}).selected_id=='t1')
+definition.draw(self,frame)
+local function selected() return definition.methods.summary.run(self,{}).selected_id end
+keys('pagedown'); assert(selected()=='t7')
+keys('pageup'); assert(selected()=='t1')
+definition.key(self,{key='shift+g',text='G'})
+assert(selected()=='t20')
+keys('g','tab','down'); assert(selected()=='t1')
+keys('tab','down'); assert(selected()=='t2')
+keys('/','z'); assert(not selected())
+keys('backspace','enter'); assert(selected()=='t1')
 commands={}
 timer(self)
 assert(#commands==1 and commands[1]=='overview')

@@ -12,6 +12,11 @@ local function result(fx,data)
   return core.reduce(m,{type='result',ok=data~=nil,seq=fx.seq,data=data,at='12:00'})
 end
 local function key(k) return core.reduce(m,{key=k}) end
+local function cells(s)
+  local _,count=s:gsub('[^\128-\191]','')
+  local _,wide=s:gsub('界','')
+  return count+wide
+end
 local function grid(width,height)
   local rows = core.rows(m,width,height or 10)
   local texts = {}
@@ -19,8 +24,7 @@ local function grid(width,height)
     local parts = {}
     for _,span in ipairs(row) do parts[#parts+1]=span.text end
     local line = table.concat(parts)
-    local _,wide = line:gsub('界','')
-    assert(utf8.len(line)+wide <= width)
+    assert(cells(line)<=width)
     texts[#texts+1] = line
   end
   return table.concat(texts,'\n'),rows
@@ -52,7 +56,7 @@ assert(screen:find('Shipped X %(details%) café') and screen:find('See notes her
 assert(spans[2][3].text=='2026-12-22' and spans[4][3].style=='heading')
 assert(spans[5][3].style=='text' and spans[5][3].text=='#2066 merged')
 for i=2,29 do
-  assert(utf8.len(spans[i][1].text)==48 and spans[i][2].text==' | ')
+  assert(cells(spans[i][1].text)==48 and spans[i][2].text==' | ')
   if i>=7 and spans[i][3].style=='text' then
     for word in spans[i][3].text:gmatch('%S+') do assert(word=='alpha' or word=='bravo') end
   end
@@ -146,7 +150,14 @@ key('g'); assert(grid(80,24):find('1/100'))
 key('PageDown'); assert(grid(80,24):find('23/100'))
 key('PageUp'); key('Enter'); key('G'); assert(grid(80,8):find('A quote'))
 key('g'); assert(grid(80,8):find('2026-12-22',1,true))
-key('Tab'); key('/'); key('a'); key('b')
+key('Tab')
+answer(key('r'),'review this')
+key('G'); assert(grid(80,8):find('A quote'))
+key('g'); assert(grid(80,8):find('Your reply'))
+key('Down'); assert(not grid(80,8):find('s sends once'))
+key('Up'); assert(grid(80,8):find('s sends once'))
+key('Escape'); key('y')
+key('/'); key('a'); key('b')
 assert(grid(80):find('No rows match ab') and grid(80):match('^[^\n]+filter: ab'))
 key('Backspace'); key('Escape')
 key('?'); key('G'); assert(grid(80):find('Host: local'))

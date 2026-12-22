@@ -3,7 +3,7 @@
 .{
     .name = .jeeves_zig,
     .fingerprint = 0x6fa2a17b79ce31cb,
-    .version = "2.2.0", // Development package metadata; VERSION owns release major.minor.
+    .version = "3.0.0", // Development package metadata; VERSION owns release major.minor.
     .minimum_zig_version = "0.17.0",
     .dependencies = .{},
     .paths = .{ "build.zig", "build.zig.zon", "VERSION", ".claude-plugin", "src", "plugins", "tests", "Makefile", "cliff.toml", "install.sh", "scripts", "README.md", "LICENSE", "NOTICE", "AGENTS.md", ".gitignore" },

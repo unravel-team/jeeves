@@ -7,7 +7,16 @@ const workspaces = @import("workspaces.zig");
 const host = @import("terminal_host.zig");
 const Str = []const u8;
 const eql = std.mem.eql;
+const vcs = @import("vcs.zig");
+const workers = @import("workers.zig");
+const Dir = std.Io.Dir;
 const Item = struct {
+    repository: Str = "",
+    session: Str = "",
+    program: Str = "",
+    reason: Str = "",
+    open_beads: usize = 0,
+    empty_dir: bool = false,
     id: Str,
     kind: Str,
     path: Str = "",
@@ -15,17 +24,46 @@ const Item = struct {
     summary: Str,
     safe_actions: []const Str = &.{},
 };
+fn owned(i: Instance, receipts: []const workers.Receipt, path: Str) !bool {
+    // Receipts survive crashes and resume. Only worker stop releases the claim.
+    for (receipts) |rec| {
+        if (rec.cwd.len > 0 and vcs.contained(path, try @import("instance.zig").canonicalFuture(i.r, rec.cwd))) return true;
+    }
+    return false;
+}
+
+fn sibling(i: Instance, tree: Str, repo: Str, path: Str) !bool {
+    const parent = std.fs.path.dirname(repo) orelse return false;
+    const base = std.fs.path.basename(parent);
+    const prefix = try std.mem.concat(i.r.a, u8, &.{ base, "." });
+    const leaf = std.fs.path.basename(path);
+    if (!vcs.contained(tree, parent) or eql(u8, tree, parent) or !eql(u8, parent, std.fs.path.dirname(path) orelse "") or
+        !std.mem.startsWith(u8, leaf, prefix) or leaf.len <= prefix.len or eql(u8, path, repo) or
+        !eql(u8, std.fs.path.basename(repo), try std.mem.concat(i.r.a, u8, &.{ prefix, "root" }))) return false;
+    for ([_]Str{ repo, path, try i.r.path(&.{ repo, ".jj/repo" }) }) |p| {
+        const canonical = (try vcs.canonicalDir(i, tree, p)) orelse return false;
+        if (!eql(u8, p, canonical)) return false;
+    }
+    return true;
+}
+
+fn actionableFirst(_: void, a: Item, b: Item) bool {
+    return a.safe_actions.len > b.safe_actions.len;
+}
+
 fn items(i: Instance, data: inventory.Result) ![]Item {
     var rows: std.array_list.Managed(Item) = .init(i.r.a);
-    const clear = data.errors.len == 0;
+    const clear = !data.incomplete_tabs;
+    const tree = try vcs.repositoryTree(i);
+    const receipts = try workers.loadAll(i);
     for (data.tabs) |s| {
-        if (s.empty) try rows.append(.{ .kind = "session", .id = s.session_id, .status = "empty", .summary = s.session, .safe_actions = if (clear and !eql(u8, s.session_id, (try host.caller(i)).group) and !eql(u8, s.session, i.config.rex.session_label)) &.{"kill-session"} else &.{} });
+        if (s.empty) try rows.append(.{ .kind = "session", .id = s.session_id, .status = "empty", .summary = s.session, .session = s.session, .reason = if (!clear) "incomplete Rex inventory" else "current or manager session", .safe_actions = if (clear and !eql(u8, s.session_id, (try host.caller(i)).group) and !eql(u8, s.session, i.config.rex.session_label)) &.{"kill-session"} else &.{} });
         for (s.windows) |w| {
             const idle = !w.protected and w.blocks.len == 1 and w.blocks[0].idle_shell;
             const busy = for (w.beads) |b| {
                 if (!eql(u8, b.status, "closed")) break true;
             } else false;
-            try rows.append(.{ .id = w.window_id, .kind = "tab", .path = if (w.blocks.len == 1) w.blocks[0].cwd else "", .status = if (w.protected) "protected" else if (idle) "idle" else "busy", .summary = w.label, .safe_actions = if (clear and idle and !busy) &.{"close-tab"} else &.{} });
+            try rows.append(.{ .id = w.window_id, .kind = "tab", .path = if (w.blocks.len == 1) w.blocks[0].cwd else "", .status = if (w.protected) "protected" else if (idle) "idle" else "busy", .summary = w.label, .session = s.session, .program = if (w.blocks.len == 1) w.blocks[0].program else "", .reason = if (!clear) "incomplete Rex inventory" else if (busy) "open Bead" else if (!idle) "tab in use" else "", .safe_actions = if (clear and idle and !busy) &.{"close-tab"} else &.{} });
         }
     }
     for (data.workspaces) |w| {
@@ -36,20 +74,60 @@ fn items(i: Instance, data: inventory.Result) ![]Item {
         const name = obj.get("name").?;
         const repo = obj.get("repo").?.string;
         const forgotten = if (obj.get("forgotten_workspace")) |f| f.bool else false;
-        const landed = if (obj.get("unlanded_commits")) |c| c == .array and c.array.items.len == 0 and obj.get("clean").?.bool else false;
-        const free = clear and path.len > 0 and !eql(u8, path, repo) and !@import("vcs.zig").contained(path, i.root) and !obj.get("in_use_by_tab").?.bool and !obj.get("kept_by_jeeves_config").?.bool and obj.get("open_beads").?.array.items.len == 0;
-        try rows.append(.{ .id = if (path.len > 0) path else try std.mem.concat(i.r.a, u8, &.{ repo, ":", name.string }), .kind = "workspace", .path = path, .summary = if (name == .string) name.string else repo, .status = if (forgotten) "forgotten" else if (!obj.get("exists").?.bool) "dangling" else if (landed) "landed" else "retained", .safe_actions = if (free and forgotten) &.{"trash-workspace"} else if (free and landed and std.mem.indexOfNone(u8, name.string, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-") == null) &.{"forget-workspace"} else &.{} });
+        if (obj.contains("not_a_workspace") and !forgotten) continue;
+        const empty = if (obj.get("empty_dir")) |v| v.bool else false;
+        const count = obj.get("open_beads").?.array.items.len;
+        const exists = obj.get("exists").?.bool;
+        const active = exists and try owned(i, receipts, path);
+        const failed = obj.contains("error") or obj.contains("extras_error") or (!forgotten and (!obj.contains("unlanded_commits") or obj.get("unlanded_commits").? != .array));
+        const status: Str = blk: {
+            if (!exists) break :blk "missing";
+            if (active) break :blk "active";
+            if (failed) break :blk "unknown";
+            if (!obj.get("clean").?.bool) break :blk "dirty";
+            const pending = if (forgotten) obj.get("forgotten_unlanded").?.bool else obj.get("unlanded_commits").?.array.items.len > 0;
+            if (pending) break :blk "unlanded";
+            break :blk if (forgotten) "forgotten" else "landed";
+        };
+        const reason: Str = blk: {
+            if (!exists) break :blk "folder missing";
+            if (active) break :blk "active worker receipt";
+            if (failed) break :blk "workspace check failed";
+            if (eql(u8, status, "dirty")) break :blk "uncommitted edits";
+            if (eql(u8, status, "unlanded")) break :blk "unlanded commits";
+            if (!clear) break :blk "incomplete Rex inventory";
+            if (vcs.contained(path, i.root)) break :blk "Jeeves home";
+            if (obj.get("in_use_by_tab").?.bool) break :blk "open Rex tab";
+            if (obj.get("kept_by_jeeves_config").?.bool) break :blk "Jeeves configuration";
+            if (count > 0) break :blk "open Bead";
+            if (!try sibling(i, tree, repo, path) or (!empty and !eql(u8, try workspaces.pointer(i, path), try i.r.path(&.{ repo, ".jj/repo" })))) break :blk "not a verified sibling workspace";
+            break :blk "";
+        };
+        try rows.append(.{
+            .id = if (path.len > 0) path else try std.mem.concat(i.r.a, u8, &.{ repo, ":", name.string }),
+            .kind = "workspace",
+            .path = path,
+            .repository = repo,
+            .summary = if (name == .string) name.string else std.fs.path.basename(path),
+            .status = status,
+            .reason = reason,
+            .empty_dir = empty,
+            .open_beads = count,
+            .safe_actions = if (reason.len == 0) &.{"trash-workspace"} else &.{},
+        });
     }
+    std.mem.sort(Item, rows.items, {}, actionableFirst);
     return rows.items;
 }
-fn act(i: Instance, data: inventory.Result, rows: []Item, id: Str, kind: Str) !void {
+fn act(i: Instance, data: inventory.Result, rows: []Item, id: Str, kind: Str, expected: Str, destination: *Str, forgot: *bool) !void {
     var target: ?Item = null;
     for (rows) |row| if (eql(u8, row.id, id)) {
         if (target != null) return i.r.fail("ambiguous target", .{});
         target = row;
     };
     const row = target orelse return i.r.fail("target not found", .{});
-    if (row.safe_actions.len != 1 or !eql(u8, row.safe_actions[0], kind)) return i.r.fail("action not safe for this target", .{});
+    if (row.safe_actions.len != 1 or !eql(u8, row.safe_actions[0], kind)) return i.r.fail("action not safe for this target: {s}", .{row.reason});
+    if (expected.len > 0 and !eql(u8, expected, row.status)) return i.r.fail("workspace status changed; refresh", .{});
     if (eql(u8, kind, "kill-session")) return (try host.mutation(i)).killEmpty(id);
     if (eql(u8, kind, "close-tab")) {
         for (data.tabs) |s| for (s.windows) |win| {
@@ -63,11 +141,59 @@ fn act(i: Instance, data: inventory.Result, rows: []Item, id: Str, kind: Str) !v
         };
         unreachable;
     }
-    const repo = for (data.workspaces) |w| {
-        const p = w.object.get("path").?;
-        if (p == .string and eql(u8, p.string, id)) break w.object.get("repo").?.string;
-    } else unreachable;
-    const forget = eql(u8, kind, "forget-workspace");
+    const repo = row.repository;
+    const forget = eql(u8, row.status, "landed");
+    const tree = try vcs.repositoryTree(i);
+    if (!try sibling(i, tree, repo, id)) return i.r.fail("not a canonical sibling workspace", .{});
+    const cwd = Dir.cwd();
+    const before = try cwd.statFile(i.r.io, id, .{ .follow_symlinks = false });
+    const home = try i.r.realPath(i.r.env.get("HOME") orelse return error.MissingHome);
+    const trash = try i.r.path(&.{ home, ".Trash" });
+    cwd.createDir(i.r.io, trash, .fromMode(0o700)) catch |err| if (err != error.PathAlreadyExists) return i.r.failPath("create Trash", trash, err);
+    var dest = try cwd.openDir(i.r.io, trash, .{ .follow_symlinks = false });
+    defer dest.close(i.r.io);
+    var parent = try cwd.openDir(i.r.io, std.fs.path.dirname(id).?, .{ .follow_symlinks = false });
+    defer parent.close(i.r.io);
+    const leaf = std.fs.path.basename(id);
+    if (forget) try workspaces.checkRegistered(i, id) else if (!row.empty_dir) switch (try workspaces.forgottenState(i, repo, id)) {
+        .clean => {},
+        .dirty => return i.r.fail("uncommitted edits", .{}),
+        .unlanded => return i.r.fail("unlanded commits", .{}),
+    };
+    try registration(i, row, forget);
+    try verify(i, row, tree, before);
+    if (forget) {
+        _ = try i.command(i.config.tools.jj, &.{ "--no-pager", "--ignore-working-copy", "-R", repo, "workspace", "forget", "--", row.summary });
+        forgot.* = true;
+        try registration(i, row, false);
+        try verify(i, row, tree, before);
+    }
+    for (0..1000) |n| {
+        const name = if (n == 0) leaf else try std.fmt.allocPrint(i.r.a, "{s}-{d}", .{ leaf, n });
+        const to = try i.r.path(&.{ trash, name });
+        parent.renamePreserve(leaf, dest, name, i.r.io) catch |err| switch (err) {
+            error.PathAlreadyExists => continue,
+            else => return i.r.fail("cannot move {s} to Trash ({s}); folder left in place, jj forget ran: {}", .{ id, @errorName(err), forgot.* }),
+        };
+        destination.* = to;
+        return;
+    }
+    return i.r.fail("no available name in Trash; folder left in place", .{});
+}
+
+fn verify(i: Instance, row: Item, tree: Str, before: std.Io.File.Stat) !void {
+    const id = row.path;
+    const now = try Dir.cwd().statFile(i.r.io, id, .{ .follow_symlinks = false });
+    if (now.kind != .directory or before.inode != now.inode or !try sibling(i, tree, row.repository, id)) return i.r.fail("workspace path changed", .{});
+    if (row.empty_dir) {
+        if ((try vcs.directories(i, id)).len != 0) return i.r.fail("folder is no longer empty", .{});
+    } else if (!eql(u8, try workspaces.pointer(i, id), try i.r.path(&.{ row.repository, ".jj/repo" }))) return i.r.fail("workspace pointer changed", .{});
+    if (try owned(i, try workers.loadAll(i), id)) return i.r.fail("active worker receipt", .{});
+}
+
+fn registration(i: Instance, row: Item, forget: bool) !void {
+    const id = row.path;
+    const repo = row.repository;
     const listing = try workspaces.workspaceList(i, repo);
     var lines = std.mem.tokenizeScalar(u8, listing, '\n');
     var found = false;
@@ -76,7 +202,7 @@ fn act(i: Instance, data: inventory.Result, rows: []Item, id: Str, kind: Str) !v
         const sep = std.mem.indexOfScalar(u8, line, '\t') orelse return error.InvalidWorkspaceList;
         const name = line[0..sep];
         const path = line[sep + 1 ..];
-        if (path.len == 0) return i.r.fail("cannot verify workspace paths", .{});
+        if (!std.fs.path.isAbsolute(path) or std.mem.indexOfScalar(u8, path, '\t') != null) return i.r.fail("cannot verify workspace paths", .{});
         const canonical = try @import("instance.zig").canonicalFuture(i.r, path);
         if (eql(u8, canonical, repo)) root_seen = true;
         if (eql(u8, canonical, id) or (forget and eql(u8, name, row.summary))) {
@@ -85,24 +211,19 @@ fn act(i: Instance, data: inventory.Result, rows: []Item, id: Str, kind: Str) !v
         }
     }
     if (!root_seen or found != forget) return i.r.fail("cannot verify workspace registration", .{});
-    if (forget) {
-        _ = try i.command(i.config.tools.jj, &.{ "--ignore-working-copy", "-R", repo, "workspace", "forget", "--", row.summary });
-        return;
-    }
-    if (!eql(u8, try workspaces.pointer(i, id), try i.r.realPath(try i.r.path(&.{ repo, ".jj/repo" })))) return i.r.fail("workspace pointer changed", .{});
-    // Only a sibling with a matching .jj/repo pointer absent from the fresh
-    // workspace list can have the trash action. Never replace a Trash entry.
-    const trash = try i.r.path(&.{ i.r.env.get("HOME") orelse return error.MissingHome, ".Trash" });
-    if (!eql(u8, try i.r.realPath(id), id) or !eql(u8, try i.r.realPath(trash), trash)) return i.r.fail("refusing redirected workspace or Trash", .{});
-    const cwd = std.Io.Dir.cwd();
-    try cwd.renamePreserve(id, cwd, try i.r.path(&.{ trash, std.fs.path.basename(id) }), i.r.io);
 }
 pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !void {
     const data = try inventory.run(i);
     const rows = try items(i, data);
     if (o.id.len > 0) {
-        try act(i, data, rows, o.id, o.kind);
-        try std.json.Stringify.value(.{ .status = "ok", .schema = 1, .action = o.kind, .target = o.id }, .{}, out);
+        var destination: Str = "";
+        var forgot = false;
+        try act(i, data, rows, o.id, o.kind, o.expected_status, &destination, &forgot);
+        if (o.json) {
+            try std.json.Stringify.value(.{ .status = "ok", .schema = 1, .action = o.kind, .target = o.id, .forgot = forgot, .destination = destination }, .{}, out);
+        } else if (destination.len > 0) {
+            try out.print("Moved {s} to {s} (jj workspace forget: {})", .{ o.id, destination, forgot });
+        } else try out.print("{s}: {s}", .{ o.kind, o.id });
     } else if (o.json) {
         try std.json.Stringify.value(.{ .status = "ok", .schema = 1, .items = rows, .tabs = data.tabs, .workspaces = data.workspaces, .errors = data.errors }, .{}, out);
     } else {

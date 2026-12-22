@@ -449,6 +449,8 @@ fn inventories(h: *Harness) !void {
     const before = try h.effects();
     const result = try h.run(&.{ "housekeeping", "--json" }, "", 0);
     try contains(result.stdout, "\"workspaces\"");
+    const refused = try h.run(&.{ "housekeeping", "act", "--kind", "trash-workspace", "--target", try h.path("repositories"), "--yes", "--json" }, "", 1);
+    try contains(refused.stdout, "target not found");
     try equal(before, try h.effects());
 }
 fn initHome(h: *Harness) !void {

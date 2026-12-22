@@ -590,36 +590,89 @@ elif sys.argv[-1]=='push': Path('sent').touch()
         self.run_cli(*args, "kill-session", "--target", "s", "--yes")
         self.assertFalse(json.loads(path.read_text())["sessions"])
 
-    def test_trash_requires_forgotten_workspace(self):
-        path = self.housekeeping_fixture()
-        trash = self.root/".Trash"
-        trash.mkdir()
-        args = ("housekeeping", "act", "--kind", "trash-workspace", "--target", str(path))
-        self.run_cli(*args, code=2)
-        self.run_cli(*args, "--yes", code=1)
-        self.assertTrue(path.exists())
-        repo = path.parent/"project.root"
-        (repo/".jj/repo").mkdir()
-        (path/".jj/repo").write_text(str(repo/".jj/repo"))
+    @unittest.skipUnless(shutil.which("jj") and shutil.which("git"), "requires jj and git")
+    def test_housekeeping_trash(self):
+        old = self.housekeeping_fixture()
+        repo = old.parent / "project.root"
+        old.joinpath(".jj").rmdir()
+        old.rmdir()
+        repo.joinpath(".jj").rmdir()
+        self.config["tools"].update(jj=shutil.which("jj"), git=shutil.which("git"))
+        self.save_config()
+
+        def jj(*args, cwd=repo):
+            return subprocess.check_output([self.config["tools"]["jj"], *args], cwd=cwd,
+                                           env=self.env, stderr=subprocess.PIPE)
+        jj("git", "init")
+        (repo/"file").write_text("base")
+        jj("commit", "-m", "base")
+        jj("bookmark", "create", "main", "-r", "@-")
+        def add(name):
+            path = repo.with_name("project." + name)
+            jj("workspace", "add", "--name", name, str(path), "-r", "main")
+            return path
+        path = add("work")
+        forgotten = add("old")
+        jj("workspace", "forget", "old")
+        link = add("dirty")
+        (link/"file").write_text("changed")
+        pending = add("pending")
+        (pending/"file").write_text("unique")
+        jj("commit", "-m", "pending", cwd=pending)
+        jj("bookmark", "create", "topic", "-r", "@-", cwd=pending)
+        alias = repo.with_name("project.alias")
+        alias.symlink_to(forgotten)
+        outside = self.root/"project.outside"
+        outside.mkdir()
+        unrelated = repo.with_name("project.data")
+        unrelated.mkdir()
+        (unrelated/"important").touch()
+
+        def rows():
+            report = json.loads(self.run_cli("housekeeping", "--json"))
+            self.assertFalse(report["errors"], report["errors"])
+            return {Path(x["path"]): x for x in report["items"]}
+
+        args = ("housekeeping", "act", "--kind", "trash-workspace", "--target")
+        self.run_cli(*args, str(path), code=2)
+        self.assertEqual("open Bead", rows()[path]["reason"])
         (self.home/".beads/issues.jsonl").write_text("")
-        (self.root/"tools/jj").write_text(f"""#!{sys.executable}
-import sys
-from pathlib import Path
-forgotten = Path('forgotten')
-if 'forget' in sys.argv:
-    assert sys.argv[-1] == 'work'
-    forgotten.touch()
-elif 'workspace' in sys.argv:
-    print("default\\t{repo}")
-    if not forgotten.exists(): print("work\\t{path}")
-elif 'status' in sys.argv: print("The working copy has no changes")
-""")
-        self.run_cli("housekeeping", "act", "--kind", "forget-workspace", "--target", str(path), "--yes")
-        self.assertTrue(path.exists())
-        item, = self.read_json("housekeeping")["items"]
-        self.assertEqual(["trash-workspace"], item["safe_actions"])
-        self.run_cli(*args, "--yes")
-        self.assertTrue((trash/path.name/".jj").exists())
+        items = rows()
+        self.assertEqual({path:"landed", forgotten:"forgotten", link:"dirty", pending:"unlanded"},
+                         {k:v["status"] for k,v in items.items()})
+        self.assertEqual([path, forgotten], sorted([p for p in items if items[p]["safe_actions"]], reverse=True))
+        for target in (repo, alias, outside, unrelated, link, pending):
+            self.run_cli(*args, str(target), "--yes", code=1)
+            self.assertTrue(target.exists())
+        (forgotten/"file").write_text("unsaved")
+        self.assertEqual("dirty", rows()[forgotten]["status"])
+        self.run_cli(*args, str(forgotten), "--yes", code=1)
+        (forgotten/"file").write_text("base")
+        self.claim("owner", "s", os.getpid())
+        receipt = self.state/"workers/runs/owner.json"
+        receipt.write_text(json.dumps(dict(json.loads(receipt.read_text()), cwd=str(path/"child"))))
+        self.assertEqual("active", rows()[path]["status"])
+        self.run_cli(*args, str(path), "--yes", code=1)
+        receipt.unlink()
+        self.run_cli(*args, str(path), "--yes", "--expect", "forgotten", code=1)
+        self.assertIn(b"work:", jj("workspace", "list"))
+        trash = self.root/".Trash"
+        trash.mkdir(exist_ok=True)
+        (trash/forgotten.name).mkdir()
+        for target, forget in ((forgotten, False), (path, True)):
+            result = json.loads(self.run_cli(*args, str(target), "--yes", "--expect",
+                                             items[target]["status"], "--json"))
+            self.assertEqual((1, str(target), forget), (result["schema"], result["target"], result["forgot"]))
+            dest = Path(result["destination"])
+            self.assertEqual(trash, dest.parent)
+            self.assertEqual("base", (dest/"file").read_text())
+            self.assertFalse(target.exists())
+            self.assertNotIn(target, rows())
+        self.assertNotIn(b"work:", jj("workspace", "list"))
+        self.assertFalse(list((trash/forgotten.name).iterdir()))
+        empty = repo.with_name("project.empty")
+        empty.mkdir()
+        self.assertIn(str(trash/empty.name).encode(), self.run_cli(*args, str(empty), "--yes"))
 
     def housekeeping_fixture(self):
         tree = self.root / "src"

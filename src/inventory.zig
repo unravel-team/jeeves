@@ -67,7 +67,7 @@ pub fn references(i: Instance, all: []Issue, needles: []const []const u8, open_o
 pub const Block = struct { creator_name: []const u8, flavor: []const u8, host_id: []const u8, availability: ?host.Availability, probe: host.Probe, block_id: []const u8, own: bool, program: []const u8, idle_shell: bool, cwd: []const u8, args: []const u8, title: []const u8, @"error": []const u8 };
 pub const Window = struct { label: []const u8, window_id: []const u8, blocks: []Block, beads: []Issue, protected: bool };
 pub const Session = struct { session: []const u8, session_id: []const u8, windows: []Window, empty: bool };
-pub const Result = struct { tabs: []Session, workspaces: []std.json.Value, errors: [][]const u8 };
+pub const Result = struct { incomplete_tabs: bool, tabs: []Session, workspaces: []std.json.Value, errors: [][]const u8 };
 fn tabs(i: Instance, all: []Issue, errors: *std.array_list.Managed([]const u8)) ![]Session {
     const terminal = host.read(i) catch |err| {
         try errors.append(vcs.errorText(i, err));
@@ -154,6 +154,7 @@ pub fn run(i: Instance) !Result {
     for (ts) |s| for (s.windows) |w| for (w.blocks) |b| {
         if (b.cwd.len > 0) try cwds.append(try @import("instance.zig").canonicalFuture(i.r, b.cwd));
     };
+    const incomplete_tabs = errors.items.len != 0;
     const workspaces = try @import("workspaces.zig").run(i, tree, all, cwds.items, &errors);
-    return .{ .tabs = ts, .workspaces = workspaces, .errors = errors.items };
+    return .{ .incomplete_tabs = incomplete_tabs, .tabs = ts, .workspaces = workspaces, .errors = errors.items };
 }

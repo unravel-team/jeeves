@@ -62,6 +62,7 @@ pub const Options = struct {
     rex_action: enum { setup, status, remove } = .status,
     dry_run: bool = false,
     report_action: enum { read, mark, reply, pending, ack } = .read,
+    expected_status: []const u8 = "",
     kind: []const u8 = "",
     id: []const u8 = "",
     revision: []const u8 = "",
@@ -170,7 +171,6 @@ pub fn wantsJson(args: []const []const u8) bool {
     var rest = args;
     if (rest.len > 2 and eql(u8, rest[0], "--home")) rest = rest[2..] else if (rest.len > 1 and std.mem.startsWith(u8, rest[0], "--home=")) rest = rest[1..];
     if (rest.len != 0 and eql(u8, rest[0], "plugin")) rest = rest[1..][0..pluginFlagEnd(rest[1..])];
-    if (rest.len >= 2 and eql(u8, rest[0], "housekeeping") and eql(u8, rest[1], "act")) return true;
     var enabled = false;
     for (rest) |arg| {
         if (eql(u8, arg, "--")) break;
@@ -540,12 +540,17 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
             return o;
         }
         if (o.command == .housekeeping) {
-            if (a.len != 6 or !eql(u8, a[0], "act") or !eql(u8, a[1], "--kind") or !eql(u8, a[3], "--target") or a[4].len == 0 or !eql(u8, a[5], "--yes")) return r.usage("use act --kind ACTION --target ID --yes", .{});
-            o.json = true;
+            o.json = eql(u8, a[a.len - 1], "--json");
+            const action_args = a[0 .. a.len - @as(usize, @intFromBool(o.json))];
+            if ((action_args.len != 6 and action_args.len != 8) or !eql(u8, a[0], "act") or !eql(u8, a[1], "--kind") or !eql(u8, a[3], "--target") or a[4].len == 0 or !eql(u8, a[5], "--yes")) return r.usage("use act --kind ACTION --target ID --yes [--json]", .{});
             o.kind = a[2];
-            for ([_][]const u8{ "close-tab", "kill-session", "forget-workspace", "trash-workspace" }) |kind| {
+            for ([_][]const u8{ "close-tab", "kill-session", "trash-workspace" }) |kind| {
                 if (eql(u8, kind, o.kind)) break;
             } else return r.usage("unknown housekeeping action", .{});
+            if (action_args.len == 8) {
+                if (!eql(u8, o.kind, "trash-workspace") or !eql(u8, a[6], "--expect") or (!eql(u8, a[7], "landed") and !eql(u8, a[7], "forgotten"))) return r.usage("expected --expect landed|forgotten", .{});
+                o.expected_status = a[7];
+            }
             o.id = a[4];
             return o;
         }

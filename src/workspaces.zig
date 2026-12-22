@@ -64,26 +64,35 @@ fn appendError(i: Instance, row: *V, key: []const u8, err: anyerror, errors: *st
     try errors.append(message);
     try put(i, row, key, message);
 }
-fn inspect(i: Instance, row: *V, root: []const u8, path: []const u8, name: []const u8, head: []const u8, jj: bool, errors: *std.array_list.Managed([]const u8)) !void {
+fn unlanded(i: Instance, path: Str, revision: Str) !Str {
+    // A topic bookmark does not mean the work reached main.
+    const revset = try std.fmt.allocPrint(i.r.a, "(::{s} ~ ::(trunk() | bookmarks(exact:\"main\"))) ~ empty()", .{revision});
+    return vcs.jjRead(i, path, &.{ "log", "--no-graph", "-r", revset, "-T", "change_id.short() ++ \" \" ++ description.first_line() ++ \"\\n\"" });
+}
+
+fn inspect(i: Instance, row: *V, root: Str, path: []const u8, head: []const u8, jj: bool, errors: *std.array_list.Managed([]const u8)) !void {
     const status = (if (jj) i.command(i.config.tools.jj, &.{ "--color=never", "-R", path, "status" }) else vcs.gitRead(i, path, &.{ "status", "--porcelain=v1", "--untracked-files=all" })) catch |err| blk: {
         try appendError(i, row, "error", err, errors);
         break :blk null;
     };
-    try put(i, row, "clean", if (status) |s| (if (jj) std.mem.indexOf(u8, s, "The working copy has no changes") != null else s.len == 0) else false);
-    const commits = (if (jj) vcs.jjRead(i, root, &.{ "log", "--no-graph", "-r", try std.fmt.allocPrint(i.r.a, "(::{s}@ ~ ::(default@ | trunk() | bookmarks())) ~ empty()", .{name}), "-T", "change_id.short() ++ \" \" ++ description.first_line() ++ \"\\n\"" }) else vcs.gitRead(i, root, &.{ "log", "--format=%h %s", head, "--not", "HEAD", "--remotes" })) catch |err| blk: {
+    try put(i, row, "clean", if (status) |s| (if (jj) std.mem.startsWith(u8, s, "The working copy has no changes") else s.len == 0) else false);
+    const commits = (if (jj) unlanded(i, path, "@") else vcs.gitRead(i, root, &.{ "log", "--format=%h %s", head, "--not", "HEAD", "--remotes" })) catch |err| blk: {
         try appendError(i, row, "unlanded_commits", err, errors);
         break :blk null;
     };
     if (commits) |text| try put(i, row, "unlanded_commits", try vcs.lines(i, text));
-    const tracked = (if (jj) vcs.jjRead(i, root, &.{ "file", "list", "-r", try std.mem.concat(i.r.a, u8, &.{ name, "@" }), "-T", "path ++ \"\\n\"" }) else vcs.gitRead(i, path, &.{ "ls-files", "-z" })) catch |err| blk: {
+    const tracked = (if (jj) vcs.jjRead(i, path, &.{ "file", "list", "-r", "@", "-T", "path ++ \"\\n\"" }) else vcs.gitRead(i, path, &.{ "ls-files", "-z" })) catch |err| blk: {
         try appendError(i, row, "extras_error", err, errors);
         break :blk null;
     };
     if (tracked) |text| try extras(i, row, path, text, if (jj) '\n' else 0, errors);
 }
 pub fn pointer(i: Instance, path: []const u8) ![]const u8 {
+    const meta = try i.r.path(&.{ path, ".jj" });
+    const dir = std.Io.Dir.cwd().statFile(i.r.io, meta, .{ .follow_symlinks = false }) catch return "";
+    if (dir.kind != .directory) return "";
     const marker = try i.r.path(&.{ path, ".jj/repo" });
-    const st = std.Io.Dir.cwd().statFile(i.r.io, marker, .{}) catch return "";
+    const st = std.Io.Dir.cwd().statFile(i.r.io, marker, .{ .follow_symlinks = false }) catch return "";
     if (st.kind != .file) return "";
     const text = std.mem.trim(u8, (try i.r.read(marker)) orelse return "", " \t\r\n");
     return @import("instance.zig").canonicalFuture(i.r, try i.r.path(&.{ std.fs.path.dirname(marker).?, text }));
@@ -91,6 +100,45 @@ pub fn pointer(i: Instance, path: []const u8) ![]const u8 {
 pub fn workspaceList(i: Instance, root: []const u8) ![]const u8 {
     return vcs.jjRead(i, root, &.{ "workspace", "list", "-T", "name ++ \"\\t\" ++ self.root() ++ \"\\n\"" });
 }
+const Str = []const u8;
+
+// After forget, even a modified folder reports "No working copy". Read the
+// checkout's own operation and compare against its tree, not today's trunk.
+// A private index keeps Git away from the primary checkout's staging area.
+pub fn forgottenState(i: Instance, root: Str, path: Str) !enum { clean, dirty, unlanded } {
+    const state = try vcs.jjRead(i, path, &.{ "debug", "working-copy" });
+    const prefix = "Current operation: OperationId(\"";
+    const start = (std.mem.indexOf(u8, state, prefix) orelse return error.UnknownCheckout) + prefix.len;
+    const op = state[start..][0 .. std.mem.indexOfScalar(u8, state[start..], '"') orelse return error.UnknownCheckout];
+    if (op.len != 128 or std.mem.indexOfNone(u8, op, "0123456789abcdef") != null) return error.UnknownCheckout;
+    const commit = try vcs.jjRead(i, path, &.{ "--at-op", op, "log", "--no-graph", "-r", "@", "-T", "commit_id" });
+    if (commit.len != 40 or std.mem.indexOfNone(u8, commit, "0123456789abcdef") != null) return error.UnknownCheckout;
+    if ((try unlanded(i, root, commit)).len > 0) return .unlanded;
+    const git = std.mem.trimEnd(u8, try vcs.jjRead(i, root, &.{ "git", "root" }), "\r\n");
+    if (!std.fs.path.isAbsolute(git)) return error.UnknownCheckout;
+    var random: [16]u8 = undefined;
+    try i.r.io.randomSecure(&random);
+    const index = try i.r.path(&.{ i.base_state, &std.fmt.bytesToHex(random, .lower) });
+    const dir = std.Io.Dir.cwd();
+    _ = try dir.createDirPathStatus(i.r.io, i.base_state, .fromMode(0o700));
+    const args = &[_]Str{ try std.mem.concat(i.r.a, u8, &.{ "GIT_INDEX_FILE=", index }), i.config.tools.git, "--git-dir", git, "--work-tree", path, "-C", path, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null" };
+    _ = try i.command("/usr/bin/env", try std.mem.concat(i.r.a, Str, &.{ args, &.{ "read-tree", commit } }));
+    defer dir.deleteFile(i.r.io, index) catch {};
+    const diff = try i.command("/usr/bin/env", try std.mem.concat(i.r.a, Str, &.{ args, &.{ "diff", "--no-ext-diff", "--no-textconv", "--name-only", commit, "--" } }));
+    if (diff.len != 0) return .dirty;
+    const extra = try i.command("/usr/bin/env", try std.mem.concat(i.r.a, Str, &.{ args, &.{ "ls-files", "--others", "--exclude-standard", "--exclude=/.jj/" } }));
+    return if (extra.len == 0) .clean else .dirty;
+}
+
+pub fn checkRegistered(i: Instance, path: Str) !void {
+    var row = try value(i, .{ .path = path });
+    var errors: std.array_list.Managed(Str) = .init(i.r.a);
+    try inspect(i, &row, path, path, "", true, &errors);
+    if (errors.items.len != 0) return i.r.fail("cannot verify workspace: {s}", .{errors.items[0]});
+    if (!row.object.get("clean").?.bool) return i.r.fail("uncommitted edits", .{});
+    if (row.object.get("unlanded_commits").?.array.items.len != 0) return i.r.fail("unlanded commits", .{});
+}
+
 fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bool, keep: []const u8, all: []inventory.Issue, cwds: []const []const u8, errors: *std.array_list.Managed([]const u8), result: *std.array_list.Managed(V)) !void {
     const jj = try vcs.useJJ(i, root);
     if (!jj and !vcs.exists(i, try i.r.path(&.{ root, ".git" }))) return;
@@ -132,9 +180,10 @@ fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bo
             if (path.len == 0) continue;
             name = std.fs.path.basename(path);
         }
+        const original = path;
         path = try @import("instance.zig").canonicalFuture(i.r, path);
         try registered.put(path, {});
-        if ((jj and std.mem.eql(u8, name, "default")) or (!jj and std.mem.eql(u8, path, root))) continue;
+        if ((jj and (std.mem.eql(u8, name, "default") or !std.mem.eql(u8, original, path))) or std.mem.eql(u8, path, root)) continue;
         if (!vcs.contained(tree, path)) {
             try errors.append(try std.mem.concat(i.r.a, u8, &.{ if (jj) "workspace outside repositories.root: " else "worktree outside repositories.root: ", path }));
             continue;
@@ -144,7 +193,7 @@ fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bo
         if (!jj) try put(i, &row, "branch", branch);
         if (locked) |v| try put(i, &row, "locked", v);
         if (prunable) |v| try put(i, &row, "prunable", v);
-        if (exists) try inspect(i, &row, root, path, name, head, jj, errors);
+        if (exists) try inspect(i, &row, root, path, head, jj, errors);
         try refs(i, &row, path, keep, all, cwds);
         try result.append(row);
     }
@@ -159,8 +208,10 @@ fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bo
     const prefix = try std.mem.concat(i.r.a, u8, &.{ base[0 .. base.len - 5], "." });
     const repo_pointer = try @import("instance.zig").canonicalFuture(i.r, try i.r.path(&.{ root, ".jj/repo" }));
     for (try vcs.directories(i, parent)) |entry| {
-        if (!std.mem.startsWith(u8, entry, prefix)) continue;
-        const path = (try vcs.canonicalDir(i, tree, try i.r.path(&.{ parent, entry }))) orelse continue;
+        if (!std.mem.startsWith(u8, entry, prefix) or entry.len == prefix.len) continue;
+        const candidate = try i.r.path(&.{ parent, entry });
+        const path = (try vcs.canonicalDir(i, tree, candidate)) orelse continue;
+        if (!std.mem.eql(u8, path, candidate)) continue;
         if (registered.contains(path)) continue;
         const contents = vcs.directories(i, path) catch |err| blk: {
             try errors.append(vcs.errorText(i, err));
@@ -169,7 +220,17 @@ fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bo
         var row = try value(i, .{ .repo = root, .name = @as(?[]const u8, null), .path = path, .exists = true, .not_a_workspace = true, .empty_dir = if (contents) |c| c.len == 0 else false });
         if (jj) {
             const p = try pointer(i, path);
-            try put(i, &row, "forgotten_workspace", std.mem.eql(u8, p, repo_pointer));
+            const empty = row.object.get("empty_dir").?.bool;
+            const forgotten = std.mem.eql(u8, p, repo_pointer) or empty;
+            try put(i, &row, "forgotten_workspace", forgotten);
+            if (forgotten) {
+                const state = if (empty) .clean else forgottenState(i, root, path) catch |err| blk: {
+                    try appendError(i, &row, "error", err, errors);
+                    break :blk .dirty;
+                };
+                try put(i, &row, "clean", state != .dirty);
+                try put(i, &row, "forgotten_unlanded", state == .unlanded);
+            }
             try put(i, &row, "other_repo", if (p.len > 0 and !std.mem.eql(u8, p, repo_pointer)) std.fs.path.dirname(std.fs.path.dirname(p).?) else null);
         }
         try refs(i, &row, path, keep, all, cwds);

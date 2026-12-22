@@ -72,40 +72,58 @@ local function command(x,op)
   return argv
 end
 local function cancel(m)
-  m.mode,m.draft,m.target,m.notice,m.scroll = 'list',nil,nil,'',0
+  m.mode,m.draft,m.target,m.target_host,m.notice,m.scroll = 'list',nil,nil,nil,'',0
+end
+local function input(m)
+  m.mode,m.scroll = 'edit',0
+  return issue(m,{type='input',draft=m.draft})
 end
 local function send(m,op)
   local x = m.target
   m.mode = 'sending'
-  return issue(m,{type='write',argv=command(x,op),stdin=m.draft,host=m.opts.host})
+  return issue(m,{type='write',argv=command(x,op),stdin=m.draft,host=m.target_host})
 end
 local function complete(m,e)
   if not m.pending or e.seq ~= m.seq then return end
   local op = m.pending
   m.pending = nil
+  if op == 'input' then
+    if not e.draft or not e.draft:find('%S') then cancel(m); return end
+    m.mode,m.draft,m.scroll = 'review',e.draft,0
+    return
+  end
   if not e.ok then
     m.stale,m.notice = true,'Refresh with R before acting.'
-    if op == 'write' then
+    if m.saved then
+      m.notice,m.saved = m.saved.notice..' Refresh failed. Press R.',nil
+    elseif op == 'write' then
       m.mode = m.draft and 'conflict' or 'list'
-      m.notice = 'Write failed or outcome unknown. Check the report before retrying.'
+      m.notice = e.conflict and 'Revision conflict. R reloads. Nothing saved.' or
+        'Write failed or outcome unknown. Check the report before retrying.'
     end
     return
   end
   if op == 'write' then
+    local reply = m.draft ~= nil
     cancel(m)
-    m.notice = 'Saved. Refreshing...'
+    m.notice = reply and 'Saved for manager review (pending)' or 'Marked read.'
+    m.saved = {notice=m.notice,id=reply and e.entry_id,reader=m.reader}
     return refresh(m)
   end
   if op ~= 'load' then return end
   local first = not m.at
   m.data,m.at,m.stale,m.notice = e.data,e.at,false,e.warning or ''
   if m.auto then m.view,m.auto = #m.data.decisions > 0 and 'decisions' or 'reports',false end
-  rebuild(m,not first and not m.reset)
+  rebuild(m,not first and not m.reset and not m.saved)
+  if m.saved then
+    select_row(m,find(m.list,m.saved.id,'id') or 1)
+    m.reader,m.notice,m.saved = m.saved.reader and current(m) ~= nil,m.saved.notice,nil
+  end
   m.reset = false
   if m.mode == 'conflict' then
     local x = current(m)
-    if x and x.id == m.target.id then
-      m.target,m.mode,m.scroll = x,'edit',0
+    if x and x.id == m.target.id and x.project == m.target.project and x.kind == m.target.kind then
+      m.target,m.mode,m.scroll = x,'review',0
       m.notice = 'Check the refreshed entry. Review again before sending.'
     else m.notice = 'Target missing. Copy your draft before Escape.' end
   end
@@ -120,7 +138,7 @@ local function modal(m,k,text)
   if m.mode == 'mark' and k == 'y' and not m.stale then return send(m,'mark-read') end
   if m.mode == 'review' then
     if k == 's' and not m.stale then return send(m,'reply') end
-    if k == 'e' then m.mode = 'edit' end
+    if k == 'e' then return input(m) end
   elseif m.mode == 'conflict' and k == 'R' then return refresh(m)
   elseif m.mode == 'project' then
     if k == 'j' or k == 'Down' then m.choice = math.min(#m.data.projects,m.choice+1)
@@ -130,13 +148,10 @@ local function modal(m,k,text)
       m.project,m.reset = p and p.project,true
       return change(m,m.view)
     end
-  elseif m.mode == 'edit' or m.mode == 'filter' then
+  elseif m.mode == 'filter' then
     if k == 'Backspace' then m.draft = m.draft:gsub('[^\128-\191][\128-\191]*$','')
-    elseif k == 'Enter' and m.mode == 'filter' then
+    elseif k == 'Enter' then
       m.filter = m.draft; cancel(m); rebuild(m,false)
-    elseif k == 'Ctrl+Enter' and m.mode == 'edit' and m.draft:find('%S') then
-      m.mode,m.scroll = 'review',0
-    elseif k == 'Enter' then append(m,'\n')
     else append(m,text or (#k == 1 and k or nil)) end
     return
   end
@@ -146,7 +161,7 @@ end
 function M.reduce(m,e)
   if e.type == 'result' then return complete(m,e) end
   local k = e.key or ''
-  if m.pending == 'write' then return end
+  if m.pending == 'write' or m.saved then return end
   if e.type == 'reconnect' then
     m.stale = true
     if m.target then m.mode = m.draft and 'conflict' or 'list' end
@@ -160,6 +175,7 @@ function M.reduce(m,e)
   local view = views[tonumber(k)]
   if view and (not m.pending or view ~= m.view) then return change(m,view) end
   if m.pending then return end
+  if k == 's' or k == 'y' then return end
   m.notice = ''
   if k == 'R' then return refresh(m)
   elseif k == 'Escape' then m.reader,m.scroll = false,0
@@ -191,11 +207,10 @@ function M.reduce(m,e)
     else m.notice = 'No linked worker.' end
   elseif m.stale then return
   elseif k == 'm' and x.section == 'unread' then
-    m.mode,m.target,m.scroll = m.opts.read_only and 'manual_mark' or 'mark',x,0
+    m.mode,m.target,m.target_host,m.scroll = 'mark',x,m.opts.host,0
   elseif k == 'r' and x.kind then
-    m.target,m.scroll = x,0
-    if m.opts.private_input_verified == true then m.mode,m.draft = 'edit',''
-    else m.mode = 'headless' end
+    m.target,m.target_host,m.draft = x,m.opts.host,''
+    return input(m)
   elseif k == 'J' and x.groups then
     local w = workers(m,x)[m.worker]
     if w and w.backend == 'rex' and w.live == 'running' and w.host_id == m.opts.host and w.session_id == m.opts.session then
@@ -287,10 +302,13 @@ local help = [[1 Reports  2 Decisions  3 Tasks  4 Research
 p project  / filter  i index  u unread  l log
 j/k move  Enter read  Tab switch  Escape back
 PageUp/PageDown scroll  g/G ends  R refresh
-m preview move  y confirm  r reply (private session only)
+m preview mark-read  y confirm  r reply  Enter review  e edit  s send
+Rex self:input uses the block grid. Attached clients can see and answer.
+Never type secrets or credentials in a shared Rex session.
+> <operator> (via another agent): adds context and a durable operator-replies
+receipt for manager review. No automatic approval, terminal input or VCS commit.
 t group  w worker  J local focus  o evidence/view  b browse
 No approval or task changes. Running means pane present.]]
-local function quote(s) return "'"..s:gsub("'","'\\''").."'" end
 local function screen(m)
   local mode = m.mode
   if mode == 'help' then return help end
@@ -303,18 +321,11 @@ local function screen(m)
     end
     return table.concat(choices,'\n')
   end
-  if mode == 'headless' or mode == 'manual_mark' then
-    local argv = {quote(m.opts.exe),'--home',quote(m.opts.home)}
-    local reply = mode=='headless'
-    for _,v in ipairs(command(m.target,reply and 'reply' or 'mark-read')) do argv[#argv+1] = quote(v) end
-    return 'Private input disabled. In a trusted terminal:\n'..table.concat(argv,' ')..
-      (reply and ' < reply.txt' or '\nMove this entry to Log:\n'..m.target.text)
-  end
   if mode == 'list' then return detail(m,current(m)) end
-  local hint = ({mark='Move this entry to Log? y confirms.',edit='Ctrl+Enter reviews. Escape discards.',
+  local hint = ({mark='Move this entry to Log? y confirms.',edit='Shared grid: never type secrets or credentials.',
     review='s sends once. e edits. Escape discards.',conflict='Check outcome. R reloads.',sending='Sending...'})[mode]
-  return hint..'\n'..m.target.project..' / '..m.target.kind..'\n'..m.target.text..
-    (m.draft and '\n# Draft\n'..m.draft or '')
+  return hint..'\n'..m.target.project..' / '..m.target.kind..'\n'..
+    (m.draft and '# Draft\n'..m.draft..'\n' or '')..m.target.text
 end
 function M.rows(m,width,height)
   if width < 1 or height < 1 then return {} end
@@ -322,7 +333,7 @@ function M.rows(m,width,height)
   local function add(row)
     if #result < height then result[#result+1] = row end
   end
-  local status = (m.stale and 'STALE ' or '')..(m.pending and 'Loading ' or '')
+  local status = (m.stale and 'STALE ' or '')..(m.pending == 'load' and 'Loading ' or '')
   add(clip(status..m.view..' '..(m.project or '*')..' '..m.section..' '..groups[m.group]..
     ' '..m.opts.host..' '..m.opts.home..' '..(m.at or '-'),width))
   m.page = math.max(1,height-2)
@@ -330,7 +341,6 @@ function M.rows(m,width,height)
   local left = split and math.floor(width*0.35) or 0
   local body = lines(screen(m),split and width-left-3 or width,true)
   if m.mode == 'project' then m.scroll = math.max(0,m.choice-m.page+1) end
-  if m.mode == 'edit' then m.scroll = #body end
   m.scroll = math.min(m.scroll,math.max(0,#body-m.page))
   local start = math.max(0,m.pos-m.page)
   for n=1,m.page do

@@ -12,7 +12,11 @@ return function(rex,home,exe)
     assert(not ctx.server and ctx.session_id and ctx.session_id~='', 'Select a local manager session')
     local host = api.call('server.status',{}).host_id
     assert(type(host)=='string' and host~='' and (not ctx.host_id or ctx.host_id==host),'Wrong manager host')
-    local view = api.call('session.view',{session_id=ctx.session_id})
+    local args = {session_id=ctx.session_id}
+    -- Action streams are already attached. A plugin stream is not.
+    local view
+    if ctx.block_id then view = api.call('session.attach',args).view
+    else view = api.call('session.view',args) end
     assert(view.session_id==ctx.session_id,'Session changed')
     return host,view
   end
@@ -35,9 +39,15 @@ return function(rex,home,exe)
         'JEEVES_WORKER_SESSION_ID','JEEVES_WORKER_PID'}) do
       assert((os.getenv(key) or '')=='','Use a clean local operator environment')
     end
-    local cmd = {exe,'--home',home}
+    local cmd = {exe}
     for _,a in ipairs(argv) do cmd[#cmd+1]=a end
+    cmd[#cmd+1]='--home'
+    cmd[#cmd+1]=home
     local result = rex.exec(cmd,{timeout=5,stdin=stdin})
+    if result and result.code==1 and not result.timed_out and argv[1]=='report' then
+      local failure = rex.json.decode(result.stdout)
+      if failure.status=='runtime_error' and failure.message:match('^stale:') then error('stale',0) end
+    end
     assert(result and result.ok and not result.timed_out and result.code==0,'Jeeves command failed; check in a trusted terminal')
     local obj = rex.json.decode(result.stdout)
     assert(type(obj)=='table' and obj.status=='ok' and obj.schema==1,'Invalid Jeeves response')

@@ -855,7 +855,7 @@ class CLI(unittest.TestCase):
         self.config['state_dir'] = str(self.root / 'state "x"\\1')
         self.save_config()
         setup = json.loads(self.run_cli('rex', 'setup', '--json'))
-        subprocess.run(['lua', 'tests/rex_actions.lua', setup['include'], setup['directory'], BINARY, str(self.home)],
+        subprocess.run(['lua', 'tests/rex_actions.lua', setup['include'], setup['wrapper'], BINARY, str(self.home)],
                        cwd=ROOT, env=self.env, check=True, timeout=10)
 
     def test_installed_skills_are_neutral_and_preserve_edits(self):

@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 -- Exercise the exact include printed by setup. No Rex process or network.
-local include,dir,exe,home = arg[1],arg[2],arg[3],arg[4]
+local include,wrapper,exe,home = arg[1],arg[2],arg[3],arg[4]
 local actions,choices,blocks = {},{},{}
 local ctx = {session_id='s',host_id='h'}
 local count,window,focus,show,registered = 0,nil,nil,nil,false
@@ -13,7 +13,7 @@ local responses = {
   artifact={item={id='paper',revision='abc'},viewer_path='/private/evidence/abc'},
   report={document={},unread={},log={}},
 }
-local definition
+local definition,writes = nil,{}
 local function board(id)
   return {block_id=id,creator_name='org.jeeves.cockpit',flavor='org.jeeves.cockpit.board',host_id='h'}
 end
@@ -34,6 +34,7 @@ rex = {
     if method=='server.status' then return {host_id='h'} end
     if method=='block_creator.list' then return {creators=registered and {{name='org.jeeves.cockpit',host_id='h',flavors={{flavor='org.jeeves.cockpit.board'}}}} or {}} end
     assert(args.session_id=='s')
+    if method=='session.attach' then return {view={session_id='s',windows={{window_id='w',layers={{blocks=blocks}}}}}} end
     if method=='session.view' then return {session_id='s',windows={{window_id='w',layers={{blocks=blocks}}}}} end
     if method=='session.new_window' then
       window=args
@@ -44,9 +45,15 @@ rex = {
     assert(method=='session.focus_block'); focus=args.block_id; return true
   end,
   exec=function(argv,options)
-    assert(argv[1]==exe and argv[2]=='--home' and argv[3]==home and not options.stdin and argv[#argv]=='--json')
+    assert(argv[1]==exe and argv[#argv-1]=='--home' and argv[#argv]==home and argv[#argv-2]=='--json')
     count=count+1
-    return {ok=true,code=0,stdout=argv[4]}
+    if argv[3]=='reply' or argv[3]=='mark-read' then
+      assert(options.timeout==5)
+      writes[#writes+1]={cmd=table.concat(argv,' ',2,#argv-2),stdin=options.stdin}
+      responses.report.result=options.stdin and 'saved' or 'moved'
+      responses.report.notification=options.stdin and 'pending'
+    else assert(not options.stdin) end
+    return {ok=true,code=0,stdout=argv[2]}
   end,
 }
 assert((loadstring or load)(include))()
@@ -64,7 +71,7 @@ assert(window.window_label=='Jeeves Cockpit' and show.args.view=='decisions' and
 blocks={board('one'),board('two')}; choices={'two'}; actions.jeeves_open(ctx); assert(focus=='two')
 blocks={board('one')}; choices={'t','t1'}; actions.jeeves_filter(ctx)
 assert(show.block_id=='one' and show.args.id=='t1' and focus=='one')
-dofile(dir..'/cockpit_plugin.lua')
+assert((loadstring or load)(wrapper))()
 local self={id='one',options=window.layout.block.options,cache={},state={},after=function() end}
 definition.create(self)
 local summary=definition.methods.summary.run(self,{})
@@ -74,11 +81,23 @@ local rows={}
 local frame={width=100,height=8,print=function(_,x,y,text) assert(x==1); rows[y]=text end}
 definition.draw(self,frame)
 assert(count==before and rows[2]:find('Read "this"'))
-for _,k in ipairs({'r','s','esc','m','y'}) do definition.key(self,{key=k}) end
-definition.draw(self,frame)
-assert(table.concat(rows):find('mark%-read') and count==before and not next(self.state))
-definition.key(self,{key='esc'})
-definition.key(self,{key='4'})
+function self:input(prompt)
+  return prompt.text..'details'
+end
+local function keys(...)
+  for _,k in ipairs({...}) do definition.key(self,{key=k}) end
+end
+keys('r','e','s','s','m','y','y')
+assert(#writes==2 and not next(self.state))
+assert(writes[1].cmd=='report reply demo decisions --entry note --if-revision rev --stdin --json')
+assert(writes[1].stdin=='detailsdetails')
+assert(writes[2].cmd=='report mark-read demo decisions --entry note --if-revision rev --json' and not writes[2].stdin)
+keys('r')
+blocks={}
+keys('s')
+assert(#writes==2 and definition.methods.summary.run(self,{}).stale)
+blocks={board('one')}
+keys('esc','4')
 assert(definition.methods.summary.run(self,{}).selected_id=='paper')
 blocks={}
 local previous=window

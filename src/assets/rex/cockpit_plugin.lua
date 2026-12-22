@@ -1,8 +1,13 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Copyright (C) 2026 Unravel.tech, Vedang Manerikar
--- Explicit opt-in only. Keep private input and writes out of the shared grid.
 local core = dofile(dir..'/cockpit_core.lua')
-local api = dofile(dir..'/bridge.lua')(rex,home,exe)
+-- Rex cannot suspend inside pcall. Yield I/O to the callback, so resume
+-- catches validation errors without leaving the model permanently busy.
+local api = dofile(dir..'/bridge.lua')({
+  json=rex.json,
+  call=function(...) return coroutine.yield(rex.call,...) end,
+  exec=function(...) return coroutine.yield(rex.exec,...) end,
+},home,exe)
 local function push(list,x) list[#list+1]=x end
 local function load(fx)
   local catalog = api.run({'projects','--json'})
@@ -70,16 +75,31 @@ local function execute(ctx,host,fx)
     api.window(ctx.session_id,'Jeeves evidence',layout)
     return {}
   end
-  -- Even mark-read waits for private key delivery and stdin verification.
-  error('Writes disabled pending the isolated preview test')
+  assert(fx.type=='write' and fx.host==host)
+  local result = api.run(fx.argv,fx.stdin)
+  if fx.stdin then assert(result.result=='saved' and result.notification=='pending')
+  else assert(result.result=='moved') end
+  return result
 end
 
 -- preview.2: self.cache is per-block and transient. Never serialize the model.
 local function apply(self,fx)
   local m = self.cache.model
   while fx do
-    local ok,result = pcall(execute,{session_id=m.opts.session,host_id=m.opts.host,block_id=self.id},m.opts.host,fx)
-    if not ok then result={} end
+    local ok,result
+    if fx.type=='input' then
+      local draft = self:input{title='Reply to Jeeves (Enter to review, Esc to cancel)',text=fx.draft}
+      ok,result = true,{draft=draft}
+    else
+      local co = coroutine.create(execute)
+      local ctx = {session_id=m.opts.session,host_id=m.opts.host,block_id=self.id}
+      local a,b
+      ok,result,a,b = coroutine.resume(co,ctx,m.opts.host,fx)
+      while ok and coroutine.status(co)=='suspended' do
+        ok,result,a,b = coroutine.resume(co,result(a,b))
+      end
+      if not ok then result={conflict=result=='stale'} end
+    end
     result.ok,result.type,result.seq = ok,'result',fx.seq
     fx = core.reduce(m,result)
   end
@@ -105,7 +125,7 @@ rex.block_type{
   options={session_id='string',host_id='string'},
   create=function(self)
     local m,fx = core.init{host=self.options.host_id,session=self.options.session_id,
-      home=home,exe=exe,read_only=true}
+      home=home}
     self.cache.model=m
     apply(self,fx)
     self:after(10,poll)

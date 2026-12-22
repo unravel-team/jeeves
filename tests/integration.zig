@@ -1181,12 +1181,13 @@ fn profiles(comptime program: []const u8) fn (*Harness) anyerror!void {
             try h.write("home/config/jeeves.json", try std.json.Stringify.valueAlloc(h.a, cfg, .{}));
             _ = try h.run(&.{"start"}, "", 0);
             try h.write("output/ledger.json", "[{\"id\":\"work.1\",\"status\":\"in_progress\",\"assignee\":\"jeeves\"}]");
+            try h.write("state/progress.json", "[{\"id\":\"work.1\",\"last_change\":0}]");
             _ = try h.run(&.{"watchdog"}, "", 0);
             try h.write("output/brief.md", "Edit.");
             _ = try h.run(&.{ "worker", "launch", "--name", "editor", "--task", "work.1", "--cwd", try h.path("output"), "--brief", try h.path("output/brief.md") }, "", 0);
             const expected = if (std.mem.eql(u8, program, "agy")) [3][]const u8{ "--mode auto", "--mode plan", "--mode auto" } else if (std.mem.eql(u8, program, "pi")) [3][]const u8{ "", "--no-mcp --tools read,grep,find,ls,jeeves_list,jeeves_send,jeeves_ask,jeeves_reply", "" } else [3][]const u8{ "", "--permission-mode plan", "" };
             for ([_][]const u8{ "Jeeves agent", "Jeeves watchdog", "editor" }, expected) |label, snapshot| {
-                const args = try launchArgs(h, label);
+                const args = if (std.mem.eql(u8, label, "editor")) try workerArgs(h, label) else try launchArgs(h, label);
                 var flags: std.array_list.Managed([]const u8) = .init(h.a);
                 for (args, 0..) |arg, n| {
                     if (std.mem.eql(u8, arg.string, "--no-mcp")) try flags.append(arg.string);

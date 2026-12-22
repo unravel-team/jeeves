@@ -475,7 +475,8 @@ class CLI(unittest.TestCase):
         runs = self.state/"workers/runs"
         self.claim("w", "session", os.getpid())
         receipt = json.loads((runs/"w.json").read_text())
-        receipt.update(coordinator="Jeeves", task_id="alpha", cwd=str(self.root), generation=3, attached_at=time.time())
+        receipt.update(coordinator="Jeeves", task_id="alpha", cwd=str(self.root), generation=3, attached_at=time.time(),
+                       phase="launched", terminal=dict(backend="rex"))
         (runs/"w.json").write_text(json.dumps(receipt))
         self.run_cli("watch", "--checks", "2", "--interval", "0", "--watchdog-interval", "0")
         self.assertFalse((self.state/"watchdog.json").exists())
@@ -529,6 +530,9 @@ class CLI(unittest.TestCase):
         state["creators"] = [dict(name=creator, host_id="local", flavors=[dict(flavor=creator+".board")])]
         self.assertEqual({}, invoke("--plain"))
         self.assertEqual({}, invoke("--json"))
+        self.env.pop("REX_SESSION_ID")
+        self.env.pop("REX_BLOCK_ID")
+        self.env["REX_BLOCK"] = "shell"
         split = invoke()["session.new_split"]
         self.assertEqual("shell", split["anchor_id"])
         self.assertEqual("work", split["layout"]["block"]["options"]["view"])
@@ -790,6 +794,10 @@ elif 'status' in sys.argv: print("The working copy has no changes")
         self.run_cli("worker", "attach", env=dog)
         self.run_cli("intercom", "send", "--to", "Jeeves watchdog", "--text", "check")
         self.assertEqual("check", json.loads(self.run_cli("events", env=dog))["text"])
+        alert = ("intercom", "send", "--to", "main", "--text", "watchdog alpha rev stall-or-drift")
+        for _ in range(3):
+            self.run_cli(*alert, env=dog)
+        self.run_cli(*alert, env=dog, code=1)
         stale = self.claim("review", "first", os.getpid())
         path = self.state / "workers/runs/review.json"
         record = json.loads(path.read_text())
@@ -865,8 +873,8 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
                     self.assertGreater(record["attached_at"], 0)
                     self.assertEqual(dict(id=record["agent_session_id"], path="/synthetic/pi.jsonl",
                                           source="environment"), record["native"])
-                        worker.stdin.write(b'{"tool":"write","params":{"path":"/tmp/project"}}\n')
-                        self.assertTrue(read()["block"])
+                    worker.stdin.write(b'{"tool":"write","params":{"path":"/tmp/project"}}\n')
+                    self.assertTrue(read()["block"])
                     receipt = json.loads(self.run_cli("intercom", "ask", "--to", "pi-review", "--text", "ready?"))
                     wake = read()
                     self.assertTrue(wake["triggerTurn"])
@@ -2146,7 +2154,7 @@ sys.stdin.readline()
         pane = argv[argv.index("--") + 1:]
         self.assertNotIn("private prompt", str(pane))
         self.assertEqual(wire["intent_at_creation"]["nonce"], pane[pane.index("--claim") + 1])
-        env = dict(self.env, REX_SESSION="session:1", REX_BLOCK="block:1")
+        env = dict(self.env, REX_BLOCK="block:1")
         def dispatch():
             return subprocess.Popen(pane, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, bufsize=0)
@@ -2165,6 +2173,8 @@ sys.stdin.readline()
                 self.assertEqual(owner.pid, rec["claim"]["pid"])
                 self.assertTrue(rec["claim"]["started"])
                 self.assertEqual("block:1", rec["claim"]["block_id"])
+                self.assertEqual("session:1", rec["claim"]["session_id"])
+                self.assertEqual("window:1", rec["window_id"])
                 self.assertEqual(1, rec["generation"])
                 self.assertNotIn("nonce", rec)
                 self.run_cli(*launch, code=1)

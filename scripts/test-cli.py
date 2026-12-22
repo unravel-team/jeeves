@@ -51,7 +51,7 @@ if args[0] == "show":
 if args[0] == "ready": key = "ready"
 elif "epic" in args: key = "epics"
 elif "jeeves:inbox" in args: key = "inbox"
-elif "jeeves:track" in args: key = "tracked"
+elif "jeeves:track" in args: sys.exit("unexpected legacy queue query")
 elif "--limit" in args: key = "all_active"
 else: key = "active"
 value = data.get(key, data.get("active", []) if key == "all_active" else [])
@@ -992,25 +992,23 @@ class CLI(unittest.TestCase):
         self.assertEqual(expected, json.loads(self.run_cli("tasks", "--json")))
         self.assertEqual([], list(self.state.iterdir()), "read-only query created state")
 
-    def test_tasks_json_scoping_and_due_dates(self):
+    def test_tasks_json_scoping(self):
         ready = issue("demo.1", labels=["jeeves:ready"])
         inbox = issue("demo.2")
-        due = issue("demo.3", defer_until="2000-01-01T01:30:00.123456789+01:30")
         active = dict(issue("demo.4"), assignee="jeeves")
         owned = issue("owned.1")
         nested = issue("owned.2.1")
-        self.seed(ready=[ready, owned, nested], active=[active], inbox=[inbox], tracked=[due,
-                  issue("future", defer_until="2999-01-01T00:00:00Z"), issue("undated")],
+        self.seed(ready=[ready, owned, nested], active=[active], inbox=[inbox],
                   epics=[issue("owned", labels=["jeeves:deputy:other"]), issue("owned.2", labels=["jeeves:deputy:inner"])])
-        expected = dict(status="ok", ready=[ready], active=[active], inbox=[inbox], revisit=[due])
+        expected = dict(status="ok", ready=[ready], active=[active], inbox=[inbox])
         actual = self.run_cli("tasks", "--json")
         self.assertEqual(expected, json.loads(actual))
         deputy = dict(self.env, JEEVES_DEPUTY="inner")
         actual = self.run_cli("tasks", "--home", str(self.home), "--json=true", env=deputy)
-        self.assertEqual(dict(status="ok", ready=[nested], active=[], inbox=[], revisit=[]), json.loads(actual))
+        self.assertEqual(dict(status="ok", ready=[nested], active=[], inbox=[]), json.loads(actual))
 
     def test_human_tasks(self):
-        empty = b"\nReady\n  (none)\n\nActive\n  (none)\n\nInbox\n  (none)\n\nRevisit\n  (none)\n"
+        empty = b"\nReady\n  (none)\n\nActive\n  (none)\n\nInbox\n  (none)\n"
         self.assertEqual(empty, self.run_cli("tasks"))
         self.seed(ready=[dict(issue("demo.1", labels=["long-label-for-wrap", "second"]), title="hello\n\u001bworld 界👩‍💻 é")],
                   all_active=[dict(issue("owned.1"), assignee="different")],
@@ -1187,7 +1185,6 @@ class CLI(unittest.TestCase):
 
     def test_errors_never_print_partial_results(self):
         for fixture in [dict(fail=True), dict(malformed=True),
-                        dict(tracked=[issue("bad", defer_until="2026-02-30T00:00:00Z")]),
                         dict(epics=[issue("epic", labels=["jeeves:deputy:other", "jeeves:deputy:conflict"])])]:
             self.seed(**fixture)
             failure = json.loads(self.run_cli("tasks", "--json", code=1))
@@ -1609,24 +1606,30 @@ print("agy-preserved")
         task = issue("main.1", updated_at="2000-01-01T00:00:00Z")
         other = issue("main.2")
         delegated = issue("epic.1")
-        tracked = issue("track.1", defer_until="2000-01-01T00:00:00Z")
-        data = dict(epics=[epic], ready=[delegated], active=[task, other], tracked=[tracked])
+        legacy = [dict(issue("idle." + label), issue_type="epic", labels=["jeeves:" + label],
+                       status="deferred", defer_until="2000-01-01T00:00:00Z")
+                  for label in ("track", "drive")]
+        self.seed(epics=legacy)
+        self.assertEqual(dict(status="ok", ready=[], active=[], inbox=[]),
+                         json.loads(self.run_cli("tasks", "--json")))
+        self.assertEqual([], self.watch(2))
+        data = dict(epics=[epic, *legacy], ready=[delegated], active=[task, other])
 
-        def event(*, ready=(), active=(), inbox=(), revisit=()):
+        def event(*, ready=(), active=(), inbox=()):
             return dict(event="tasks", **{
                 bucket: [dict(id=row["id"], title=row["title"]) for row in rows]
-                for bucket, rows in dict(ready=ready, active=active, inbox=inbox, revisit=revisit).items()
+                for bucket, rows in dict(ready=ready, active=active, inbox=inbox).items()
             })
 
         self.seed(**data)
-        self.assertEqual([event(active=[task, other], revisit=[tracked])], self.watch(2))
+        self.assertEqual([event(active=[task, other])], self.watch(2))
         self.assertEqual([event(ready=[delegated])], self.watch(2, deputy))
         # Both processes restart after the other scope wrote its heartbeat.
         self.assertEqual([], self.watch(1))
         self.assertEqual([], self.watch(1, deputy))
 
         task.update(updated_at="2000-01-02T00:00:00Z", labels=["jeeves:needs-you"])
-        tracked.update(defer_until="2000-01-02T00:00:00Z")
+        legacy[0]["defer_until"] = "invalid"
         data["active"] = [other, task]
         self.seed(**data)
         self.assertEqual([], self.watch(1))
@@ -1634,14 +1637,10 @@ print("agy-preserved")
         task["title"] = "Renamed task"
         data["active"] = [task, other]
         self.seed(**data)
-        self.assertEqual([event(active=[task, other], revisit=[tracked])], self.watch(1))
+        self.assertEqual([event(active=[task, other])], self.watch(1))
         self.assertEqual([], self.watch(1, deputy))
 
         data.update(active=[other], ready=[delegated, task])
-        self.seed(**data)
-        self.assertEqual([event(ready=[task], active=[other], revisit=[tracked])], self.watch(1))
-
-        data["tracked"] = []
         self.seed(**data)
         self.assertEqual([event(ready=[task], active=[other])], self.watch(1))
 
@@ -1653,10 +1652,9 @@ print("agy-preserved")
         self.seed(**data)
         self.assertEqual([], self.watch(2))
         # The same work can return after a quiet empty snapshot, even across restart.
-        for source, bucket, row in [("active", "active", other), ("ready", "ready", task),
-                                    ("inbox", "inbox", task), ("tracked", "revisit", tracked)]:
+        for bucket, row in [("active", other), ("ready", task), ("inbox", task)]:
             with self.subTest(bucket=bucket):
-                self.seed(**{source: [row]})
+                self.seed(**{bucket: [row]})
                 self.assertEqual([event(**{bucket: [row]})], self.watch(2))
                 self.seed()
                 self.assertEqual([], self.watch(1))

@@ -37,7 +37,7 @@ pub fn tasksTable(i: Instance, width: usize) ![]const u8 {
     const t = try tasks.queryWithOwners(i, owners, true);
     var output: std.Io.Writer.Allocating = .init(a);
     const out = &output.writer;
-    inline for (.{ "ready", "active", "inbox", "revisit" }, .{ "Ready", "Active", "Inbox", "Revisit" }) |field, heading| {
+    inline for (.{ "ready", "active", "inbox" }, .{ "Ready", "Active", "Inbox" }) |field, heading| {
         try out.print("\n{s}\n", .{heading});
         const items = @field(t, field);
         if (items.len == 0) try out.writeAll("  (none)\n") else {

@@ -11,7 +11,6 @@ pub const Issue = struct {
     description: ?[]const u8 = null,
     parent: []const u8 = "",
     updated_at: ?[]const u8 = null,
-    defer_until: ?[]const u8 = null,
     labels: ?[]const []const u8 = null,
     pub fn jsonStringify(v: Issue, j: *std.json.Stringify) !void {
         try j.beginObject();
@@ -23,10 +22,6 @@ pub const Issue = struct {
             try j.objectField("updated_at");
             try j.write(s);
         }
-        if (v.defer_until) |s| {
-            try j.objectField("defer_until");
-            try j.write(s);
-        }
         if (v.labels) |s| {
             try j.objectField("labels");
             try j.write(s);
@@ -34,7 +29,7 @@ pub const Issue = struct {
         try j.endObject();
     }
 };
-pub const Tasks = struct { ready: []Issue, active: []Issue, inbox: []Issue, revisit: []Issue };
+pub const Tasks = struct { ready: []Issue, active: []Issue, inbox: []Issue };
 
 pub const Detail = struct { id: []const u8 = "", description: []const u8 = "", parent: []const u8 = "", issue_type: []const u8 = "", status: []const u8 = "" };
 
@@ -60,9 +55,6 @@ pub fn br(i: Instance, args: []const []const u8) ![]Issue {
     for (items) |*item| {
         if (item.updated_at) |s| if (s.len == 0) {
             item.updated_at = null;
-        };
-        if (item.defer_until) |s| if (s.len == 0) {
-            item.defer_until = null;
         };
         if (item.labels) |s| if (s.len == 0) {
             item.labels = null;
@@ -119,14 +111,5 @@ pub fn queryWithOwners(i: Instance, map: Owners, all_active: bool) !Tasks {
     const ready = try br(i, &.{ "ready", "--label", "jeeves:ready", "--unassigned" });
     const active = if (all_active) try br(i, &.{ "list", "--status", "in_progress", "--limit", "0" }) else try br(i, &.{ "list", "--status", "in_progress", "--assignee", i.config.identity.actor });
     const inbox = if (i.deputy.len == 0) try br(i, &.{ "list", "--label", "jeeves:inbox", "--status", "open" }) else try i.r.a.alloc(Issue, 0);
-    const tracked = try br(i, &.{ "list", "--label", "jeeves:track", "--status", "deferred" });
-    var revisit: std.array_list.Managed(Issue) = .init(i.r.a);
-    const now = std.Io.Timestamp.now(i.r.io, .real).nanoseconds;
-    for (tracked) |item| {
-        const due = item.defer_until orelse continue;
-        if (!std.mem.eql(u8, owner(item.id, map), i.deputy)) continue;
-        const stamp = @import("util").rfc3339.timestamp(due) catch return i.r.fail("invalid defer_until on {s}", .{item.id});
-        if (stamp <= now) try revisit.append(item);
-    }
-    return .{ .ready = try scoped(i, ready, map), .active = if (all_active) active else try scoped(i, active, map), .inbox = inbox, .revisit = revisit.items };
+    return .{ .ready = try scoped(i, ready, map), .active = if (all_active) active else try scoped(i, active, map), .inbox = inbox };
 }

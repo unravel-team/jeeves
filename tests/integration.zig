@@ -295,7 +295,7 @@ fn basic(h: *Harness) !void {
 fn tasks(h: *Harness) !void {
     const r = try h.run(&.{ "tasks", "--json" }, "", 0);
     const v = try json(h.a, r.stdout);
-    for ([_][]const u8{ "ready", "active", "inbox", "revisit" }) |key| if (v.object.get(key).?.array.items.len != 0) return error.TaskContract;
+    for ([_][]const u8{ "ready", "active", "inbox" }) |key| if (v.object.get(key).?.array.items.len != 0) return error.TaskContract;
     try equal("", r.stderr);
     try contains((try h.run(&.{"tasks"}, "", 0)).stdout, "(none)");
 }

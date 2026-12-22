@@ -87,7 +87,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
         .tasks => {
             if (options.json) {
                 const result = try tasks.query(i);
-                try std.json.Stringify.value(.{ .status = "ok", .ready = result.ready, .active = result.active, .inbox = result.inbox, .revisit = result.revisit }, .{ .emit_null_optional_fields = false }, out);
+                try std.json.Stringify.value(.{ .status = "ok", .ready = result.ready, .active = result.active, .inbox = result.inbox }, .{ .emit_null_optional_fields = false }, out);
                 try out.writeByte('\n');
             } else try out.writeAll(try @import("views.zig").tasksTable(i, options.width));
         },

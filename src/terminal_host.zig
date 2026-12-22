@@ -105,14 +105,8 @@ pub const Host = struct {
         return (try rex(h.i, struct { endpoint: []const u8 = "" }, allow, &.{ "whoami", "--json" })).endpoint;
     }
     pub fn callerSession(h: Host, pane: Str) !Str {
-        const here = try rex(h.i, struct { session_id: Str = "", block_id: Str = "" }, false, &.{ "whoami", "--json" });
-        if (eql(u8, here.block_id, pane) and here.session_id.len != 0) return here.session_id;
-        for (try h.groups()) |s| {
-            for ((try h.snapshot(s.session_id)).windows) |win| for (win.layers) |layer| for (layer.blocks) |b| {
-                if (eql(u8, b.block_id, pane)) return s.session_id;
-            };
-        }
-        return error.UnknownCaller;
+        const here = try rex(h.i, struct { session_id: Str }, false, &.{ "block", "inspect", pane, "--json" });
+        return here.session_id;
     }
     pub fn groups(h: Host) ![]Session {
         const Summary = struct { session_id: Str, label: Str = "" };

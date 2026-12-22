@@ -44,6 +44,10 @@ def create(sid, label):
 command = args[0]
 if command == "whoami":
     out = dict(endpoint=s.get("endpoint", "unix:///synthetic.sock"))
+elif args[:2] == ["block", "inspect"]:
+    out = dict(session_id=next(sid for sid, session in sessions.items()
+                               for w in session["windows"] for layer in w["layers"]
+                               for b in layer["blocks"] if b["block_id"] == args[2]))
 elif command == "ls":
     out = dict(sessions=[dict(session_id=id, label=v["label"]) for id, v in sessions.items()])
 elif command == "kill":

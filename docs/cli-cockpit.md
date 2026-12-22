@@ -3,7 +3,7 @@
 When stdout is a local terminal, Jeeves checks block_creator.list for
 org.jeeves.cockpit on the local host. Rex identifies the caller with
 REX_SESSION_ID and REX_BLOCK_ID or REX_SESSION and REX_BLOCK.
-With only a pane ID, Jeeves uses whoami or session.view to find the session.
+With only a pane ID, Jeeves uses `rex block inspect` to find the session.
 It never starts Rex or guesses a tab
 from another client's focus. Use --plain for text or --json for automation.
 If dispatch fails, the command prints its normal text.

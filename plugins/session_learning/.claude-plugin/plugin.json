@@ -1,5 +1,5 @@
 {
   "name": "session_learning",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Extract private redacted session evidence and request an approved review after two quiet hours"
 }

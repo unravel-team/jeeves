@@ -4,7 +4,7 @@ const std = @import("std");
 const R = @import("runtime.zig").Runtime;
 const m = @import("plugin_manifest.zig");
 const eq = m.eq;
-const catalog = .{ .{ "spring_cleaning", "1.1.0" }, .{ "session_learning", "1.1.0" } };
+const catalog = .{ .{ "spring_cleaning", "1.1.1" }, .{ "session_learning", "1.1.1" } };
 pub fn official(id: []const u8) ?[]const u8 {
     inline for (catalog) |row| if (eq(id, row[0])) return "unravel-team/jeeves@" ++ row[0] ++ "-v" ++ row[1];
     return null;

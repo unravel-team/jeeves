@@ -785,6 +785,79 @@ class CLI(unittest.TestCase):
                 self.assertLess(len(output), 12000)
                 self.assertEqual([], list(self.state.iterdir()), "doctor created runtime state")
 
+    def test_rex_asset_ownership(self):
+        self.state = self.root / 'state "x"\\1'
+        self.config['state_dir'] = str(self.state)
+        self.save_config()
+        target = self.state / 'rex'
+
+        def rex(*args, **kwargs):
+            return json.loads(self.run_cli('rex', *args, '--json', **kwargs))
+
+        preview = rex('setup', '--dry-run')
+        self.assertEqual('missing', preview['state'])
+        self.assertFalse(self.state.exists())
+        self.assertEqual('usage_error', rex('remove', '--dry-run', code=2)['status'])
+        self.assertEqual('runtime_error', rex('setup', env=dict(self.env, JEEVES_HOST='elsewhere'), code=1)['status'])
+        installed = rex('setup')
+        self.assertEqual('installed', rex('status')['state'])
+        self.assertEqual(preview['include'], installed['include'])
+        self.assertEqual(0o700, target.stat().st_mode & 0o777)
+        for asset in installed['assets']:
+            self.assertEqual(asset['sha256'], hashlib.sha256((target / asset['name']).read_bytes()).hexdigest())
+        action = target / 'actions.lua'
+        original = action.read_bytes()
+        other = shutil.copy(BINARY, self.root / 'alternate-jeeves')
+        def alternate(op):
+            return json.loads(subprocess.check_output([other, 'rex', op, '--json'], env=self.env))
+        self.assertEqual('outdated', alternate('status')['state'])
+        self.assertEqual('installed', alternate('setup')['state'])
+        self.assertEqual('outdated', rex('status')['state'])
+        rex('setup')
+        self.assertEqual(original, action.read_bytes())
+        action.unlink()
+        self.assertEqual('missing', rex('status')['state'])
+        rex('setup')
+        self.assertEqual(original, action.read_bytes())
+        foreign = target / 'notes'
+        foreign.write_text('keep')
+        self.assertEqual('modified', rex('setup', '--dry-run')['state'])
+        rex('remove', code=1)
+        self.assertEqual('keep', foreign.read_text())
+        foreign.unlink()
+        action.write_text('edit')
+        self.assertEqual('modified', rex('status')['state'])
+        for op in ('setup', 'remove'):
+            rex(op, code=1)
+            self.assertEqual('edit', action.read_text())
+        action.unlink()
+        outside = self.root / 'outside'
+        outside.write_bytes(original)
+        action.symlink_to(outside)
+        rex('setup', code=1)
+        rex('remove', code=1)
+        self.assertTrue(action.is_symlink())
+        action.unlink()
+        action.write_bytes(original)
+        moved = target.rename(self.state / 'moved')
+        target.symlink_to(moved)
+        rex('setup', code=1)
+        rex('remove', code=1)
+        target.unlink()
+        moved.rename(target)
+        rex('remove')
+        self.assertFalse(target.exists())
+        self.assertEqual(original, outside.read_bytes())
+
+    @unittest.skipUnless(shutil.which('lua'), 'Lua is optional')
+    def test_rex_offline(self):
+        subprocess.run(['lua', 'tests/rex_core.lua'], cwd=ROOT, env=self.env, check=True, timeout=10)
+        self.config['state_dir'] = str(self.root / 'state "x"\\1')
+        self.save_config()
+        setup = json.loads(self.run_cli('rex', 'setup', '--json'))
+        subprocess.run(['lua', 'tests/rex_actions.lua', setup['include'], setup['directory'], BINARY, str(self.home)],
+                       cwd=ROOT, env=self.env, check=True, timeout=10)
+
     def test_installed_skills_are_neutral_and_preserve_edits(self):
         target = self.root / "skills"
         self.run_cli("skill", "setup", "--target", str(target))

@@ -24,6 +24,7 @@ const help =
     \\  projects, unread, note Read and write project reports.
     \\  report, overview       Read full reports and task groups as JSON.
     \\  artifacts, artifact    List and open project evidence as JSON.
+    \\  rex                    Set up, check or remove optional Rex actions.
     \\  housekeeping           Inventory terminal tabs and workspaces.
     \\  local-changes          List local-only commits.
     \\  init, doctor, update   Set up, check, or update Jeeves.
@@ -80,6 +81,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
     }
     const i = try instance.resolve(r, options.home);
     switch (options.command) {
+        .rex => try @import("rex_assets.zig").run(i, options, out),
         .housekeeping => try writeJSON(out, try @import("inventory.zig").run(i)),
         .@"local-changes" => {
             const rows = try @import("local_changes.zig").run(i);

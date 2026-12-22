@@ -39,6 +39,7 @@ pub const Command = enum {
     housekeeping,
     @"local-changes",
     plugin,
+    rex,
     skill,
     prompt,
 };
@@ -51,6 +52,8 @@ pub const Options = struct {
     rest: []const []const u8 = &.{},
     initialize: @import("initialize.zig").Options = .{},
     json: bool = false,
+    rex_action: enum { setup, status, remove } = .status,
+    dry_run: bool = false,
     report_action: enum { read, mark, reply, pending, ack } = .read,
     kind: []const u8 = "",
     id: []const u8 = "",
@@ -305,7 +308,7 @@ pub fn helpCommand(argv: []const []const u8) ?Command {
     const cmd = std.meta.stringToEnum(Command, args[0]) orelse return null;
     if (args.len == 2) return cmd;
     if (args.len == 3 and !flagShaped(args[1])) switch (cmd) {
-        .worker, .intercom, .skill, .prompt => return cmd,
+        .worker, .intercom, .skill, .prompt, .rex => return cmd,
         else => {},
     };
     return null;
@@ -421,6 +424,14 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
         .init => return parseInit(r, o, cmd_args),
         .deputy, .release => return parseDeputy(r, o, cmd_args),
         .worker => return parseWorker(r, o, cmd_args),
+        .rex => {
+            if (cmd_args.len == 0) return r.usage("expected rex setup, status or remove", .{});
+            o.rex_action = std.meta.stringToEnum(@TypeOf(o.rex_action), cmd_args[0]) orelse return r.usage("expected rex setup, status or remove", .{});
+            for (cmd_args[1..]) |arg| {
+                if (eql(u8, arg, "--json")) o.json = true else if (o.rex_action == .setup and eql(u8, arg, "--dry-run")) o.dry_run = true else return r.usage("unexpected rex argument: {s}", .{arg});
+            }
+            return o;
+        },
         .plugin => {
             const end = pluginFlagEnd(cmd_args);
             var operands: std.ArrayList([]const u8) = .empty;

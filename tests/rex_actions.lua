@@ -174,7 +174,7 @@ keys('backspace'); assert(draw():find('Demo'))
 assert(dispatch('reports','unread').view=='reports' and paints>1 and draw():find('Read "this"'))
 local input=self.input
 self.input=function() return nil,'no_client' end
-keys('r'); assert(draw():find('no_client'))
+keys('r'); assert(draw():find('Connect a Rex client'))
 self.input=input
 keys('r','e','s','s','m')
 assert(#writes==2 and not next(self.state))
@@ -264,9 +264,9 @@ keys('p'); assert(not draw():find('jeeves local%-changes push'))
 keys('shift+p'); assert(draw():find('jeeves local%-changes push'))
 keys('n','y'); assert(draw():find('Ship it'))
 keys('shift+p'); draw(); keys('y')
-assert(draw():find('push completed') and draw():find('No local%-only commits'))
+assert(draw():find('Push completed') and draw():find('No local%-only commits'))
 keys('4','x'); assert(draw():find('close%-tab') and draw():find('tab:1'))
-keys('y'); assert(draw():find('close%-tab completed') and draw():find('No cleanup candidates'))
+keys('y'); assert(draw():find('Done: close tab') and draw():find('No cleanup candidates'))
 dispatch('work','status')
 definition.draw(self,frame)
 local function selected() return definition.methods.summary.run(self,{}).selected_id end

@@ -840,6 +840,42 @@ class CLI(unittest.TestCase):
         self.assertEqual(wiring, (self.root / 'custom/rex/init.lua').read_text())
         self.assertEqual(load, (self.root / 'custom/rex/jeeves_cockpit.lua').read_text())
 
+    def test_rex_status_reads_linked_config(self):
+        def checks():
+            return json.loads(self.run_cli('rex', 'status', '--json'))['rex_config']
+
+        setup = json.loads(self.run_cli('rex', 'setup', '--json'))
+        dotfiles = self.root / 'dotfiles/rex'
+        dotfiles.mkdir(parents=True)
+        (self.root / '.config').mkdir(exist_ok=True)
+        (self.root / '.config/rex').symlink_to(dotfiles, target_is_directory=True)
+        shared, init, wrapper = (dotfiles / n for n in ('shared.lua', 'init.lua', 'jeeves_cockpit.lua'))
+        wiring = setup['include'] + '\n' + setup['plugin'] + '\n'
+        shared.write_text(wiring)
+        init.symlink_to('shared.lua')
+        wrapper.write_text(setup['wrapper'])
+        self.assertIn('current and wired', self.run_cli('rex', 'status').decode())
+        self.assertTrue(init.is_symlink())
+        self.assertEqual(wiring, shared.read_text())
+        init.unlink()
+        init.symlink_to('absent.lua')
+        self.assertEqual('missing', checks()['actions'])
+
+        def refused():
+            found = checks()
+            self.assertEqual(['conflict', 'conflict', 'current'], [found[k] for k in ('actions', 'plugin', 'wrapper')])
+
+        init.unlink()
+        init.mkdir()
+        refused()
+        init.rmdir()
+        os.mkfifo(init)
+        refused()
+        init.unlink()
+        init.symlink_to('shared.lua')
+        os.truncate(shared, 16 * 1024 * 1024 + 1)
+        refused()
+
     def test_rex_asset_ownership(self):
         self.state = self.root / 'state "x"\\1'
         self.config['state_dir'] = str(self.state)

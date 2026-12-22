@@ -61,8 +61,25 @@ const File = union(enum) {
 };
 
 fn read(r: *Runtime, dir: Str, name: Str) File {
-    const data = safe.read(r, dir, name) catch |err| return .{ .absent = if (err == error.FileNotFound) .missing else .conflict };
+    const data = load(r, dir, name) catch |err| return .{ .absent = if (err == error.FileNotFound) .missing else .conflict };
     return .{ .lua = data };
+}
+
+// Dotfiles managers link the Rex directory and the files in it. Inspection only
+// reads, so it follows links. It still requires a regular file within the limit.
+fn load(r: *Runtime, dir: Str, name: Str) !Str {
+    var d = try std.Io.Dir.cwd().openDir(r.io, dir, .{});
+    defer d.close(r.io);
+    // Check the kind before opening. Opening a pipe can wait forever.
+    const stat = try d.statFile(r.io, name, .{ .follow_symlinks = true });
+    if (stat.kind != .file) return error.UnsafePath;
+    const f = try d.openFile(r.io, name, .{ .allow_directory = false });
+    defer f.close(r.io);
+    const actual = try f.stat(r.io);
+    if (actual.kind != .file or actual.inode != stat.inode) return error.UnsafePath;
+    var buf: [4096]u8 = undefined;
+    var reader = f.reader(r.io, &buf);
+    return reader.interface.allocRemaining(r.a, .limited(safe.limit));
 }
 
 // Inspect literal calls without executing user code. Keep strings opaque so

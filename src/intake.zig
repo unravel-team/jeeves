@@ -74,7 +74,7 @@ pub fn provenance(r: *Runtime) ![][]const u8 {
         try lines.appendSlice(&.{ "From harness: pi", try std.fmt.allocPrint(r.a, "From session_id: {s}", .{pi}) });
         if (transcript.len != 0) try lines.append(try std.fmt.allocPrint(r.a, "From transcript: {s}", .{transcript}));
     }
-    inline for (.{ .{ "REX_SESSION", "rex_session" }, .{ "REX_BLOCK", "rex_block" }, .{ "HERDR_SESSION", "herdr_session" }, .{ "HERDR_SOCKET_PATH", "herdr_socket_path" }, .{ "HERDR_WORKSPACE_ID", "herdr_workspace_id" }, .{ "HERDR_TAB_ID", "herdr_tab_id" }, .{ "HERDR_PANE_ID", "herdr_pane_id" } }) |pair| if (r.env.get(pair[0])) |v| if (v.len != 0) {
+    inline for (.{ .{ "REX_SESSION", "rex_session" }, .{ "REX_BLOCK", "rex_block" } }) |pair| if (r.env.get(pair[0])) |v| if (v.len != 0) {
         try lines.append(try std.fmt.allocPrint(r.a, "From {s}: {s}", .{ pair[1], v }));
     };
     return lines.items;

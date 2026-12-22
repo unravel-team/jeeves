@@ -45,7 +45,7 @@ const remote_help =
     \\JEEVES_HOST declares remote operation for all commands except local commands. Plugin commands refuse remote operation.
     \\Set JEEVES_REMOTE_BIN and JEEVES_HOME to absolute remote-host paths.
     \\JEEVES_REMOTE_SHELL selects sh (default) or fish quoting. JEEVES_SSH defaults to ssh.
-    \\Bare intake edits locally before remote filing. Remote new uses the remote terminal backend.
+    \\Bare intake edits locally before remote filing. Remote new uses the remote Rex session.
     \\Runtime commands require config/jeeves.json in the selected Jeeves home.
     \\Only init --start-at-login can install a service, after confirmation.
     \\Interactive tab launches require operator approval.

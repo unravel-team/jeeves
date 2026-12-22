@@ -59,11 +59,11 @@ pub fn managerAlive(i: Instance, pid: i32) bool {
 }
 /// Pi runs under Node on some installations. The interpreter name alone is not
 /// manager evidence: require the live, scoped Jeeves watcher as its direct child.
-pub fn managerProgramMatches(i: Instance, program: []const u8, pid: i32, sid: []const u8, tab: []const u8, block: []const u8) !bool {
-    return matches(i, program, pid, sid, tab, block, null);
+pub fn managerProgramMatches(i: Instance, program: []const u8, pid: i32, sid: []const u8, block: []const u8) !bool {
+    return matches(i, program, pid, sid, block, null);
 }
 const Evidence = struct { terminal: host.Ownership, heartbeat: ?Heartbeat };
-fn matches(i: Instance, program: []const u8, pid: i32, sid: []const u8, tab: []const u8, block: []const u8, evidence: ?Evidence) !bool {
+fn matches(i: Instance, program: []const u8, pid: i32, sid: []const u8, block: []const u8, evidence: ?Evidence) !bool {
     const eq = std.mem.eql;
     const base = std.fs.path.basename(program);
     const configured = i.config.agents.manager.program;
@@ -71,7 +71,7 @@ fn matches(i: Instance, program: []const u8, pid: i32, sid: []const u8, tab: []c
     if (!eq(u8, configured, "pi") or !(eq(u8, base, "node") or eq(u8, base, "bun")) or pid <= 1) return false;
     const h = (if (evidence) |e| e.heartbeat else try readHeartbeat(i)) orelse return false;
     const terminal = if (evidence) |e| e.terminal else (try host.selection(i)).terminal;
-    if (!h.enabled or !h.terminal.same(terminal) or !eq(u8, sid, h.session_id) or !eq(u8, block, h.block_id) or (eq(u8, terminal.backend, "herdr") and !eq(u8, tab, h.tab_id)) or h.pid <= 1) return false;
+    if (!h.enabled or !h.terminal.same(terminal) or !eq(u8, sid, h.session_id) or !eq(u8, block, h.block_id) or h.pid <= 1) return false;
     const watcher = try std.fmt.allocPrint(i.r.a, "{d}", .{h.pid});
     const proof = std.mem.trim(u8, i.command("/bin/ps", &.{ "-p", watcher, "-o", "ppid=", "-o", "comm=" }) catch return false, " \t\r\n");
     const at = std.mem.indexOfAny(u8, proof, " \t") orelse return false;
@@ -81,14 +81,17 @@ fn matches(i: Instance, program: []const u8, pid: i32, sid: []const u8, tab: []c
 pub fn inspect(i: Instance) !Inspection {
     return inspectWith(i, try host.read(i), null);
 }
-fn readHeartbeat(i: Instance) !?Heartbeat {
-    return i.r.json(?Heartbeat, (try i.r.read(try i.state("heartbeat.json"))) orelse return null);
+const readHeartbeat = @import("watch.zig").readHeartbeat;
+pub fn readReceipt(i: Instance) !?Receipt {
+    const receipt = try i.r.json(?Receipt, (try i.r.read(try i.state("manager.json"))) orelse return null);
+    if (receipt) |rec| try host.validateReceipt(i, rec.terminal, "manager.json");
+    return receipt;
 }
 fn inspectWith(i: Instance, terminal: host.Host, evidence: ?Evidence) !Inspection {
     const listing = try terminal.groups();
     var sid: []const u8 = "";
     for (listing) |s| if (std.mem.eql(u8, s.label, i.config.rex.session_label)) {
-        if (sid.len != 0) return i.r.fail("multiple {s} sessions named {s}; ask the operator which to use", .{ host.name(i), try std.json.Stringify.valueAlloc(i.r.a, i.config.rex.session_label, .{}) });
+        if (sid.len != 0) return i.r.fail("multiple Rex sessions named {s}; ask the operator which to use", .{try std.json.Stringify.valueAlloc(i.r.a, i.config.rex.session_label, .{})});
         sid = s.session_id;
     };
     if (sid.len == 0) return .{};
@@ -102,8 +105,7 @@ fn inspectWith(i: Instance, terminal: host.Host, evidence: ?Evidence) !Inspectio
         for (w.layers) |layer| for (layer.blocks) |block| {
             if (block.classify(terminal) == .nonterminal) continue;
             const p = try terminal.foreground(sid, block);
-            if (std.mem.eql(u8, p.location.terminal.backend, "herdr") and !std.mem.eql(u8, p.location.tab, w.window_id)) return i.r.fail("manager pane changed tabs during observation", .{});
-            if (!try matches(i, p.foreground.argv0, p.foreground.pid, sid, w.window_id, block.block_id, evidence) or !std.mem.eql(u8, p.foreground.cwd, i.root)) continue;
+            if (!try matches(i, p.foreground.argv0, p.foreground.pid, sid, block.block_id, evidence) or !std.mem.eql(u8, p.foreground.cwd, i.root)) continue;
             if (found != null) return i.r.fail("multiple matching managers; ask the operator which to use", .{});
             found = .{
                 .phase = try std.mem.concat(i.r.a, u8, &.{ "existing-unmanaged-", manager_program }),
@@ -120,7 +122,7 @@ fn inspectWith(i: Instance, terminal: host.Host, evidence: ?Evidence) !Inspectio
         const h: Heartbeat = (if (evidence) |e| e.heartbeat else try readHeartbeat(i)) orelse .{};
         const selected = terminal.owned;
         manager.terminal = selected;
-        if (h.enabled and h.terminal.same(selected) and std.mem.eql(u8, h.session_id, sid) and std.mem.eql(u8, h.block_id, manager.block_id) and (!std.mem.eql(u8, selected.backend, "herdr") or std.mem.eql(u8, h.tab_id, manager.window_id)) and managerAlive(i, h.pid)) manager.phase = "running";
+        if (h.enabled and h.terminal.same(selected) and std.mem.eql(u8, h.session_id, sid) and std.mem.eql(u8, h.block_id, manager.block_id) and managerAlive(i, h.pid)) manager.phase = "running";
     }
     return .{ .sid = sid, .manager = found };
 }
@@ -131,9 +133,9 @@ fn validate(i: Instance) !void {
 pub fn status(i: Instance) !Status {
     try validate(i);
     const selected = try host.selection(i);
+    const recorded = try readReceipt(i);
     const heartbeat = try readHeartbeat(i);
     const live = try inspectWith(i, try host.accessSelected(i, selected.terminal, false, false), .{ .terminal = selected.terminal, .heartbeat = heartbeat });
-    const recorded = if (try i.r.read(try i.state("manager.json"))) |bytes| try i.r.json(?Receipt, bytes) else null;
     return .{ .terminal = selected.terminal, .terminal_reason = selected.reason, .manager = live.manager, .recorded_manager = recorded, .heartbeat = heartbeat };
 }
 pub fn managerPrompt(i: Instance) ![]const u8 {
@@ -156,7 +158,7 @@ pub fn managerPrompt(i: Instance) ![]const u8 {
     const keys = [_][]const u8{ "HomeVCS", "VCS", "HistoryRules", "Name", "Operator", "Actor", "Instance", "Command", "Br", "State", "Log", "SessionID", "Deputy" };
     const vals = [_][]const u8{ home_vcs, vcs, history, i.config.identity.name, i.config.operator.name, i.config.identity.actor, i.root, command, try template.shellQuote(r, i.config.tools.br), i.config.state_dir, i.config.log_dir, i.config.identity.session_id, i.deputy };
     for (keys, vals) |key, value| try values.put(key, value);
-    try values.put("Terminal", host.name(i));
+    try values.put("Terminal", "Rex");
     try values.put("TerminalGuide", host.guide(i));
     try values.put("ManagerProgram", if (i.deputy.len != 0) i.config.agents.deputy.program else i.config.agents.manager.program);
     try values.put("WorkerProgram", i.config.agents.worker.program);
@@ -183,16 +185,16 @@ fn launchGone(terminal: host.Host, previous: Receipt) !bool {
 pub fn startLocked(i: Instance, open_app: bool) !Receipt {
     const r = i.r;
     const path = try i.state("manager.json");
-    const previous: Receipt = if (try r.read(path)) |bytes| try r.json(Receipt, bytes) else .{};
+    const previous = (try readReceipt(i)) orelse Receipt{};
+    const heartbeat = try readHeartbeat(i);
     if (open_app) {
-        if (!std.mem.eql(u8, (try host.selection(i)).terminal.backend, "rex")) return r.fail("--open-app is not supported by Herdr; use an existing caller-scoped local server", .{});
+        _ = try host.selection(i);
         _ = try i.command("/usr/bin/open", &.{ "-g", "-a", i.config.rex.app });
     }
     const endpoint = try host.probe(i, true);
     if (!std.mem.startsWith(u8, endpoint, "unix://")) return r.fail("startup requires a local terminal server", .{});
     const terminal = try host.read(i);
-    if (std.mem.eql(u8, terminal.owned.backend, "herdr") and previous.phase.len != 0) try @import("terminal_herdr_launch.zig").checkPending(i);
-    const live = try inspect(i);
+    const live = try inspectWith(i, terminal, .{ .terminal = terminal.owned, .heartbeat = heartbeat });
     if (live.manager) |manager| {
         try state.atomicJSON(r, path, manager);
         return manager;

@@ -125,6 +125,7 @@ pub fn loadAll(i: Instance) ![]Receipt {
     for (names.items) |name| {
         const bytes = (try r.read(try r.path(&.{ dir_path, name }))) orelse continue;
         const rec = r.json(Receipt, bytes) catch continue;
+        try host.validateReceipt(i, rec.terminal, name);
         if (rec.name.len > 0) try result.append(rec);
     }
     return result.items;
@@ -162,7 +163,7 @@ const Observation = struct {
     }
     fn membership(o: *Observation, rec: Receipt) !Presence {
         const t = o.terminal;
-        if (!rec.terminal.same(t.owned) or rec.session_id.len == 0 or rec.block_id.len == 0 or rec.window_id.len == 0 or (t.socket == null and t.host_id.len == 0)) return .uncertain;
+        if (!rec.terminal.same(t.owned) or rec.session_id.len == 0 or rec.block_id.len == 0 or rec.window_id.len == 0 or t.host_id.len == 0) return .uncertain;
         for (o.groups) |group| if (eql(u8, group.session_id, rec.session_id)) {
             const s = try o.snapshot(group.session_id) orelse return .uncertain;
             for (s.windows) |w| for (w.layers) |l| for (l.blocks) |b| {
@@ -287,10 +288,9 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     }
     const held = try state.lock(r, try r.path(&.{ i.base_state, "workers.lock" }), true);
     defer held.close(r.io);
-    if (opts.session != null and !eql(u8, (try host.selection(i)).terminal.backend, "rex")) return r.fail("--session selects a Rex session only", .{});
+    const existing = try loadAll(i);
     const terminal = try host.mutation(i);
-    const rex = eql(u8, terminal.owned.backend, "rex");
-    const label = if (rex) opts.session orelse projectLabel(cwd) else i.config.rex.session_label;
+    const label = opts.session orelse projectLabel(cwd);
     try validateLabel(r, "--session", label);
     var observation = try Observation.init(terminal);
     const sessions = observation.groups;
@@ -300,8 +300,6 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
         if (s.session_id.len == 0) return r.fail("session '{s}' has no ID", .{label});
         sid = s.session_id;
     };
-    if (!rex and sid.len == 0) return r.fail("run start first: expected a coordination workspace", .{});
-    const existing = try loadAll(i);
     for (existing) |rec| {
         const same_project = reviewer and rec.role == .reviewer and eql(u8, cwd, rec.cwd);
         if (!same_project and !eql(u8, rec.name, opts.name) and (read_only or rec.read_only or !eql(u8, rec.cwd, cwd))) continue;
@@ -454,6 +452,7 @@ pub fn stop(i: Instance, name: []const u8, keep_tab: bool) !StopResult {
     const path = try receiptPath(i, name);
     const bytes = (try r.read(path)) orelse return r.fail("no recorded worker named {s}", .{name});
     const rec = try r.json(Receipt, bytes);
+    try host.validateReceipt(i, rec.terminal, "worker receipt");
     if (!eql(u8, rec.name, name) or !eql(u8, rec.phase, "launched")) return r.fail("worker receipt is not a confirmed launch; inspect before retrying", .{});
     if (rec.block_id.len > 0 and eql(u8, host.callerPane(i), rec.block_id)) {
         return r.fail("worker stop cannot run inside the worker's own pane", .{});
@@ -482,7 +481,7 @@ pub fn stop(i: Instance, name: []const u8, keep_tab: bool) !StopResult {
     {
         const p = observed.foreground;
         const prog = if (p.argv0.len > 0) p.argv0 else p.name;
-        if (p.pid <= 1 or prog.len == 0 or (terminal.socket != null and !eql(u8, observed.location.tab, rec.window_id))) return r.fail("cannot confirm worker foreground; kept its receipt", .{});
+        if (p.pid <= 1 or prog.len == 0) return r.fail("cannot confirm worker foreground; kept its receipt", .{});
         if (@import("detection.zig").shellProgram(std.fs.path.basename(prog)) == null) {
             const expected = std.fs.path.basename(agents.executable(i.config, rec.agent.program));
             if (!eql(u8, p.cwd, rec.cwd) or !eql(u8, std.fs.path.basename(prog), expected) or !start.managerAlive(i, p.pid)) return r.fail("worker foreground changed; refusing signal", .{});

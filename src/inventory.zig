@@ -37,13 +37,6 @@ pub fn issues(i: Instance) ![]Issue {
     }
     return result.items;
 }
-fn herdrOrigin(s: []const u8) bool {
-    const prefix = "From herdr_";
-    if (!std.mem.startsWith(u8, s, prefix)) return false;
-    var at = prefix.len;
-    while (at < s.len and ((s[at] >= 'a' and s[at] <= 'z') or s[at] == '_')) : (at += 1) {}
-    return at > prefix.len and std.mem.startsWith(u8, s[at..], ": ");
-}
 pub fn references(i: Instance, all: []Issue, needles: []const []const u8, open_only: bool, strip_source: bool) ![]Issue {
     var result: std.array_list.Managed(Issue) = .init(i.r.a);
     for (all) |item| {
@@ -53,7 +46,7 @@ pub fn references(i: Instance, all: []Issue, needles: []const []const u8, open_o
             var b: std.Io.Writer.Allocating = .init(i.r.a);
             var p: usize = 0;
             while (p < text.len) {
-                if (std.mem.startsWith(u8, text[p..], "From rex_session: ") or std.mem.startsWith(u8, text[p..], "From rex_block: ") or herdrOrigin(text[p..])) {
+                if (std.mem.startsWith(u8, text[p..], "From rex_session: ") or std.mem.startsWith(u8, text[p..], "From rex_block: ")) {
                     while (p < text.len and text[p] != '\\' and text[p] != '"' and text[p] != '\r' and text[p] != '\n') : (p += 1) {}
                 } else {
                     try b.writer.writeByte(text[p]);
@@ -75,7 +68,11 @@ pub const Block = struct { creator_name: []const u8, flavor: []const u8, host_id
 pub const Window = struct { label: []const u8, window_id: []const u8, blocks: []Block, beads: []Issue, protected: bool };
 pub const Session = struct { session: []const u8, session_id: []const u8, windows: []Window, empty: bool };
 pub const Result = struct { tabs: []Session, workspaces: []std.json.Value, errors: [][]const u8 };
-pub fn hostTabs(i: Instance, terminal: host.Host, all: []Issue, errors: *std.array_list.Managed([]const u8)) ![]Session {
+fn tabs(i: Instance, all: []Issue, errors: *std.array_list.Managed([]const u8)) ![]Session {
+    const terminal = host.read(i) catch |err| {
+        try errors.append(vcs.errorText(i, err));
+        return &.{};
+    };
     var result: std.array_list.Managed(Session) = .init(i.r.a);
     const listing = terminal.groups() catch |err| {
         try errors.append(vcs.errorText(i, err));
@@ -86,12 +83,8 @@ pub fn hostTabs(i: Instance, terminal: host.Host, all: []Issue, errors: *std.arr
             return vcs.less({}, a.session_id, b.session_id);
         }
     }.less);
-    const current = blk: {
-        const guard = i.r.guardDiagnostic();
-        defer guard.deinit();
-        break :blk terminal.current() catch host.Location{};
-    };
-    const worker_receipts = @import("workers.zig").loadAll(i) catch &.{};
+    const current = terminal.current();
+    const worker_receipts = try @import("workers.zig").loadAll(i);
     for (listing) |s| {
         const detail = terminal.snapshot(s.session_id) catch |err| {
             try errors.append(vcs.errorText(i, err));
@@ -101,8 +94,7 @@ pub fn hostTabs(i: Instance, terminal: host.Host, all: []Issue, errors: *std.arr
         for (detail.windows) |w| {
             var blocks: std.array_list.Managed(Block) = .init(i.r.a);
             var needles: std.array_list.Managed([]const u8) = .init(i.r.a);
-            const qualified = std.mem.startsWith(u8, s.session_id, "herdr:");
-            try needles.append(if (qualified) try std.mem.concat(i.r.a, u8, &.{ s.session_id, "/", w.window_id }) else w.window_id);
+            try needles.append(w.window_id);
             var protected = std.mem.eql(u8, w.label, i.main_manager_tab) or std.mem.eql(u8, w.label, "Jeeves watchdog") or std.mem.startsWith(u8, w.label, i.config.rex.deputy_tab_prefix);
             for (worker_receipts) |wr| {
                 if (std.mem.eql(u8, wr.session_id, s.session_id) and std.mem.eql(u8, wr.window_id, w.window_id) and wr.task_id.len > 0) {
@@ -111,9 +103,9 @@ pub fn hostTabs(i: Instance, terminal: host.Host, all: []Issue, errors: *std.arr
             }
             for (w.layers) |layer| for (layer.blocks) |b| {
                 const probe = b.classify(terminal);
-                const own = (std.mem.eql(u8, current.group, s.session_id) or (std.mem.eql(u8, current.terminal.backend, "rex") and current.group.len == 0)) and std.mem.eql(u8, current.pane, b.block_id);
-                protected = protected or own or probe != .terminal or (terminal.socket == null and blocks.items.len != 0);
-                try needles.append(if (qualified) try std.mem.concat(i.r.a, u8, &.{ s.session_id, "/", b.block_id }) else b.block_id);
+                const own = (std.mem.eql(u8, current.group, s.session_id) or current.group.len == 0) and std.mem.eql(u8, current.pane, b.block_id);
+                protected = protected or own or probe != .terminal or blocks.items.len != 0;
+                try needles.append(b.block_id);
                 var message: []const u8 = "";
                 const p = if (probe != .terminal) host.Snapshot{} else terminal.foreground(s.session_id, b) catch |err| blk: {
                     message = vcs.errorText(i, err);
@@ -154,7 +146,7 @@ pub fn run(i: Instance) !Result {
     const tree = try vcs.repositoryTree(i);
     const all = try issues(i);
     var errors: std.array_list.Managed([]const u8) = .init(i.r.a);
-    const ts = try @import("terminal_inventory.zig").tabs(i, all, &errors);
+    const ts = try tabs(i, all, &errors);
     var cwds: std.array_list.Managed([]const u8) = .init(i.r.a);
     for (ts) |s| for (s.windows) |w| for (w.blocks) |b| {
         if (b.cwd.len > 0) try cwds.append(try @import("instance.zig").canonicalFuture(i.r, b.cwd));

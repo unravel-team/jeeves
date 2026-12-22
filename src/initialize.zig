@@ -170,7 +170,7 @@ pub fn run(r: *Runtime, options: Options, out: *std.Io.Writer) !void {
         const guard = r.guardDiagnostic();
         defer guard.deinit();
         if (@import("terminal_host.zig").detect(i)) |_| {} else |err| switch (err) {
-            error.Reported => try stderr.interface.print("Warning: {s}\n", .{r.diagnostic orelse "install Rex or Herdr"}),
+            error.Reported => try stderr.interface.print("Warning: {s}\n", .{r.diagnostic orelse "install Rex"}),
             else => return err,
         }
     }

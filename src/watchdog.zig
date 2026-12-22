@@ -80,9 +80,10 @@ pub fn dispatch(i: Instance) !Run {
     }
     if (selected.items.len == 0) return .{};
     if (@import("agents.zig").executable(i.config, i.config.agents.watchdog.program).len == 0) return r.fail("watchdog executable is required for active work", .{});
-    const s = try deputies.coordinationSession(i);
     const path = try i.state("watchdog.json");
     const prior: Run = if (try r.read(path)) |bytes| try r.json(Run, bytes) else .{};
+    if (prior.terminal) |owned| try host.validateReceipt(i, owned, "watchdog.json");
+    const s = try deputies.coordinationSession(i);
     var close_id: ?[]const u8 = null;
     for (s.windows) |w| if (std.mem.eql(u8, w.label, tab)) {
         const terminal = try host.read(i);

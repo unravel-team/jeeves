@@ -60,7 +60,7 @@ pub fn run(i: Instance) !Overview {
     var warnings: std.array_list.Managed(Str) = .init(a);
     for (try @import("workers.zig").list(i)) |w| {
         if (i.deputy.len != 0 and !eql(u8, tasks.owner(w.task_id, owners), i.deputy)) continue;
-        if (eql(u8, w.live, "unknown") or (eql(u8, w.backend, "rex") and w.host_id == null)) try warnings.append(try std.fmt.allocPrint(a, "unavailable: cannot verify terminal for {s}", .{w.name}));
+        if (eql(u8, w.live, "unknown") or w.host_id == null) try warnings.append(try std.fmt.allocPrint(a, "unavailable: cannot verify terminal for {s}", .{w.name}));
         try workers.append(.{ .name = w.name, .task_id = w.task_id, .role = w.role, .agent = w.agent.program, .coordinator = w.coordinator, .read_only = w.read_only, .phase = w.phase, .live = w.live, .backend = w.backend, .host_id = w.host_id, .session_id = w.session_id, .window_id = w.window_id, .block_id = w.block_id });
     }
     std.mem.sort(Worker, workers.items, {}, workerBefore);

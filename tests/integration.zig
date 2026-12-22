@@ -5,7 +5,7 @@ const std = @import("std");
 const A = std.mem.Allocator;
 const Dir = std.Io.Dir;
 const Value = std.json.Value;
-const tools = [_][]const u8{ "br", "rex", "herdr", "pi", "claude", "agy", "jj", "git", "gh", "ssh", "ps", "lsof", "dscl", "launchctl", "open" };
+const tools = [_][]const u8{ "br", "rex", "pi", "claude", "agy", "jj", "git", "gh", "ssh", "ps", "dscl", "launchctl", "open" };
 
 const Harness = struct {
     a: A,
@@ -260,8 +260,6 @@ fn fake(init: std.process.Init, args: []const []const u8, name: []const u8) !voi
         output = try @import("fake_br.zig").run(a, io, root, args);
     } else if (std.mem.eql(u8, name, "rex")) {
         output = try @import("fake_rex.zig").run(a, io, root, args);
-    } else if (std.mem.eql(u8, name, "herdr")) {
-        output = try @import("fake_herdr.zig").run(a, io, root, args);
     } else if (std.mem.eql(u8, name, "git") and args.len == 3 and std.mem.eql(u8, args[2], "HEAD:projects/jeeves/handoff.md")) {
         output = Dir.cwd().readFileAlloc(io, try std.fs.path.join(a, &.{ root, "committed-handoff" }), a, .limited(65536)) catch "";
     } else if (std.mem.eql(u8, name, "jj")) {
@@ -415,19 +413,6 @@ fn restartRefusal(h: *Harness) !void {
     try contains((try h.run(&.{"restart"}, "", 1)).stderr, "commit");
     _ = try h.run(&.{ "restart", "--finish-pid", "42" }, "", 2);
 }
-fn herdrRefusal(h: *Harness) !void {
-    try h.config("herdr");
-    const guide = (try h.run(&.{ "--home", try h.path("home"), "skill", "show", "housekeeping" }, "", 0)).stdout;
-    try contains(guide, "v0.9.5/skills/herdr/SKILL.md");
-    try contains(guide, "recorded local socket scope");
-    if (std.mem.indexOf(u8, guide, "rex skill show") != null) return error.WrongTerminalGuide;
-    try h.write("state/startup.lock", "");
-    const before = try h.effects();
-    const r = try h.run(&.{"start"}, "", 1);
-    try contains(r.stderr, "Herdr");
-    // No caller pane means no server bootstrap, terminal scope or manager receipt.
-    try equal(before, try h.effects());
-}
 fn watch(h: *Harness) !void {
     _ = try h.run(&.{ "watch", "--checks", "2", "--interval", "0" }, "", 0);
     const hb = try json(h.a, try h.read("state/heartbeat.json"));
@@ -579,8 +564,8 @@ fn managerLifecycle(h: *Harness) !void {
     try h.write("rex-mode", "other-server");
     try contains((try h.run(&.{ "status", "--json" }, "", 1)).stdout, "pinned ownership");
     try equal(owned, try h.read("state/terminal.json"));
-    try h.config("herdr");
-    try contains((try h.run(&.{"start"}, "", 1)).stderr, "conflicts");
+    try h.config("unknown");
+    try contains((try h.run(&.{"start"}, "", 1)).stderr, "terminal.backend must be rex");
 }
 fn rexAmbiguity(h: *Harness) !void {
     try h.write("rex-mode", "duplicate-sessions");
@@ -889,25 +874,6 @@ fn springSections(h: *Harness) !void {
     if (std.mem.indexOf(u8, all.stdout, "ghp_Ab7QAb7QAb7QAb7QAb7QAb7Q") != null) return error.CredentialDisclosure;
     try equal(before, try h.effects());
 }
-fn herdrStatus(h: *Harness) !void {
-    try h.config("herdr");
-    try h.env.put("HERDR_ENV", "1");
-    try h.env.put("HERDR_PANE_ID", "pane:caller-alias");
-    // This symbolic scope reaches only the fake CLI. There is no real server.
-    try h.env.put("HERDR_SOCKET_PATH", "/synthetic/jeeves-herdr.sock");
-    const before = try h.effects();
-    const result = try json(h.a, (try h.run(&.{ "status", "--json" }, "", 0)).stdout);
-    try equal("herdr", result.object.get("terminal").?.object.get("backend").?.string);
-    try equal("existing-unmanaged-claude", result.object.get("manager").?.object.get("phase").?.string);
-    try equal("pane:manager", result.object.get("manager").?.object.get("block_id").?.string);
-    try equal(before, try h.effects());
-    try h.write("herdr-mode", "wrong-id");
-    try contains((try h.run(&.{ "status", "--json" }, "", 1)).stdout, "invalid or failed Herdr");
-    try h.write("herdr-mode", "moved-pane");
-    try contains((try h.run(&.{ "status", "--json" }, "", 1)).stdout, "Herdr");
-    try equal(before, try h.effects());
-}
-
 fn agentConfig(h: *Harness, manager: []const u8, worker: []const u8, manager_model: ?[]const u8, worker_model: ?[]const u8, manager_thinking: ?[]const u8, worker_thinking: ?[]const u8, deputy_model: ?[]const u8, deputy_thinking: ?[]const u8, watchdog_model: ?[]const u8, watchdog_thinking: ?[]const u8) !void {
     var manager_agent: std.json.ObjectMap = .{};
     try manager_agent.put(h.a, "program", .{ .string = manager });
@@ -1367,9 +1333,6 @@ fn reviewerLifecycle(h: *Harness) !void {
         try contains(denied.stderr, "unsafe reviewer directory");
     }
     if (Dir.cwd().access(h.io, try h.path("state/workers.lock"), .{})) return error.InvalidReviewCreatedState else |_| {}
-    try h.config("herdr");
-    try contains((try h.run(try std.mem.concat(h.a, []const u8, &.{ base, review, &.{ "--session", "atlas" } }), "", 1)).stderr, "--session");
-    try h.config("rex");
     try startManager(h);
     _ = try h.run(try std.mem.concat(h.a, []const u8, &.{ base, &.{ "--name", "editor" } }), "", 0);
     for ([_][]const u8{ "claude", "agy", "pi" }) |program| {
@@ -1840,7 +1803,6 @@ const scenarios = [_]Scenario{
     .{ .name = "extract-private-review", .run = extractPrivateReview },
     .{ .name = "extract-symlink-roots", .run = extractSymlinkRoots },
     .{ .name = "remote-shell-quoting", .run = remoteQuoting },
-    .{ .name = "herdr-read-only-topology", .run = herdrStatus },
 
     .{ .name = "rex-manager-lifecycle", .run = managerLifecycle },
     .{ .name = "rex-ambiguity-and-remote", .run = rexAmbiguity },
@@ -1861,7 +1823,6 @@ const scenarios = [_]Scenario{
     .{ .name = "intercom-contract-missing", .run = intercomRefusal },
     .{ .name = "deputy-main-only", .run = ownershipRefusals },
     .{ .name = "restart-handoff-refusal", .run = restartRefusal },
-    .{ .name = "herdr-no-caller", .run = herdrRefusal },
     .{ .name = "watch-empty-heartbeat", .run = watch },
     .{ .name = "maintenance-read-only", .run = inventories },
     .{ .name = "init-home", .run = initHome },

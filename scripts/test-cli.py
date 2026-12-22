@@ -5,9 +5,6 @@
 import fcntl
 import hashlib
 import socket
-import socketserver
-import threading
-from urllib.parse import quote_plus
 import signal
 import datetime
 import shutil
@@ -1403,7 +1400,7 @@ class CLI(unittest.TestCase):
         transport = json.loads(self.rex_state.read_text())
         transport["endpoint"] = "unix:///different.sock"
         self.rex_state.write_text(json.dumps(transport))
-        for terminal in ({}, {"backend": "herdr"}, {"backend": "unknown"}):
+        for terminal in ({}, {"backend": "unknown"}):
             self.config["terminal"] = terminal
             self.save_config()
             self.run_cli("status", "--json", code=1)
@@ -1411,64 +1408,20 @@ class CLI(unittest.TestCase):
         calls = json.loads(self.rex_state.read_text())["calls"]
         self.assertEqual(1, sum(c[0] == "new" for c in calls))
 
-    @unittest.skipUnless(Path("/usr/sbin/lsof").exists(), "Herdr shell admission requires lsof")
-    def test_herdr_launch_receipts_use_created_locations(self):
-        class Pong(socketserver.StreamRequestHandler):
-            def handle(self):
-                ping = json.loads(self.rfile.readline())
-                self.wfile.write(json.dumps(dict(id=ping["id"], result=dict(type="pong", version="0.9.5", protocol=23))).encode() + b"\n")
-
-        self.config.update(terminal={"backend": "herdr"}, tools={"claude": "/usr/bin/true"},
-                           operator={"name": "Operator"}, log_dir="logs", identity={"session_id": "synthetic"})
-        self.save_config()
-        fixture = self.root / "tools/herdr"
-        fixture.symlink_to(ROOT / "scripts/fixtures/herdr.py")
-        dscl = self.root / "tools/dscl"
-        dscl.write_text("#!/bin/sh\necho 'UserShell: /bin/bash'\n")
-        dscl.chmod(0o755)
-        tabs = self.root / "tabs.json"
-        tabs.write_text("[]")
-        with tempfile.TemporaryDirectory(dir="/tmp") as tmp, subprocess.Popen(
-                ["/bin/bash", "--noprofile", "--norc", "-l"], stdin=subprocess.PIPE) as shell:
-            sock = tmp + "/socket"
-            with socketserver.UnixStreamServer(sock, Pong) as server:
-                thread = threading.Thread(target=server.serve_forever, daemon=True)
-                thread.start()
-                try:
-                    owned = dict(backend="herdr", server="unix://" + sock)
-                    (self.state / "terminal.json").write_text(json.dumps(owned))
-                    env = dict(self.env, JEEVES_TEST_TABS=str(tabs), JEEVES_TEST_SHELL_PID=str(shell.pid), SHELL="/bin/bash")
-                    self.run_cli("start", env=env)
-                    self.run_cli("worker", "launch", "--name", "review", "--task", "job.1", "--cwd", str(self.root),
-                                 "--brief", str(tabs), env=env)
-                    for path, tab in (("manager.json", "T1"), ("workers/runs/review.json", "T2")):
-                        receipt = json.loads((self.state / path).read_text())
-                        self.assertEqual(("launched", owned, "herdr:" + quote_plus(sock) + ":ws-A", tab, "pane-" + tab),
-                                         tuple(receipt[k] for k in ("phase", "terminal", "session_id", "window_id", "block_id")))
-                    self.assertEqual([], list((self.state / "terminal-launches").iterdir()))
-                    uncertain = ("worker", "launch", "--read-only", "--name", "uncertain", "--task", "job.2",
-                                 "--cwd", str(self.root), "--brief", str(tabs))
-                    for _ in range(2):
-                        self.run_cli(*uncertain, env=dict(env, JEEVES_TEST_MOVED_PANE="1"), code=1)
-                    self.assertEqual("launching", json.loads((self.state / "workers/runs/uncertain.json").read_text())["phase"])
-                    self.assertEqual("dispatch-unconfirmed", json.loads((self.state / "terminal-pending.json").read_text())["phase"])
-                    self.assertEqual(["T1", "T2", "T3"], json.loads(tabs.read_text()))
-                finally:
-                    server.shutdown()
-                    thread.join()
-                    shell.stdin.close()
-
-    def test_herdr_bootstrap_refuses_before_host_effects(self):
-        # The Rex fixture records any accidental fallback, independently of errors.
+    def test_unsupported_receipt_cannot_target_rex(self):
         self.runtime_fixture()
-        self.config["terminal"] = {"backend": "herdr"}
-        self.save_config()
-        env = {k: v for k, v in self.env.items() if not k.startswith("HERDR_")}
-        self.run_cli("start", code=1, env=env)
-        self.assertEqual([], json.loads(self.rex_state.read_text())["calls"])
-        self.assertFalse((self.state / "terminal.json").exists())
-        self.assertFalse((self.state / "manager.json").exists())
-        self.assertFalse((self.state / "terminal-pending.json").exists())
+        legacy = {"backend": "herdr", "server": "unix:///synthetic.sock"}
+        for filename, data in (("terminal.json", legacy),
+                               ("manager.json", {"terminal": legacy, "phase": "launched"}),
+                               ("heartbeat.json", {"terminal": legacy})):
+            path = self.state / filename
+            path.write_text(json.dumps(data))
+            result = subprocess.run([BINARY, "start"], env=self.env, capture_output=True, timeout=15)
+            self.assertEqual(1, result.returncode)
+            self.assertIn(b"unsupported terminal backend", result.stderr)
+            self.assertEqual(data, json.loads(path.read_text()))
+            self.assertEqual([], json.loads(self.rex_state.read_text())["calls"])
+            path.unlink()
 
     def read_json(self, *args, **kw):
         data = self.run_cli(*args, "--json", **kw)

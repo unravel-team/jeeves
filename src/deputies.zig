@@ -76,6 +76,7 @@ pub fn appoint(i: Instance, name: []const u8, epics: []const []const u8, project
         if (occupied.contains(p)) return r.fail("projects/{s} already belongs to a deputy", .{p});
     }
     const deputy = try @import("instance.zig").deputyScope(i, name);
+    _ = try start.readReceipt(deputy);
     const prompt = try start.managerPrompt(deputy);
     const active = try tasks.br(i, &.{ "list", "--status", "in_progress", "--assignee", i.main_actor });
     for (epics) |id| {

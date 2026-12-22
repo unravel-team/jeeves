@@ -21,14 +21,12 @@ fn closeTab(i: Instance, receipt: start.Receipt) !bool {
         const terminal = try host.read(i);
         const observed = try terminal.foreground(receipt.session_id, try terminal.guard(receipt.session_id, receipt.window_id, receipt.block_id, i.config.rex.manager_tab));
         const p = observed.foreground;
-        const herdr = std.mem.eql(u8, terminal.owned.backend, "herdr");
-        if (herdr and !std.mem.eql(u8, observed.location.tab, receipt.window_id)) return i.r.fail("manager pane changed tabs; inspect the terminal", .{});
         const raw_foreground = if (observed.raw == .object) observed.raw.object.get("foreground") else null;
         const empty = if (raw_foreground) |value| value == .null else false;
         if (!empty) {
             const program = std.fs.path.basename(if (p.argv0.len != 0) p.argv0 else p.name);
             const is_shell = @import("detection.zig").shellProgram(program) != null;
-            if (!is_shell or p.pid <= 1 or !(observed.is_pane_shell orelse true)) return false;
+            if (!is_shell or p.pid <= 1) return false;
         }
     }
     try (try host.mutation(i)).closeTab(receipt.session_id, receipt.window_id, receipt.block_id, i.config.rex.manager_tab);
@@ -41,8 +39,7 @@ pub fn run(i: Instance) !Result {
     try @import("deputies.zig").mainOnly(i);
     const held = try state.lock(r, try i.state("startup.lock"), true);
     defer held.close(r.io);
-    const path = try i.state("manager.json");
-    var receipt: start.Receipt = if (try r.read(path)) |bytes| try r.json(start.Receipt, bytes) else .{};
+    var receipt = (try start.readReceipt(i)) orelse start.Receipt{};
     var birth: []const u8 = "";
     receipt.pid = 0;
     const live = try start.inspect(i);

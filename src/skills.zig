@@ -21,14 +21,13 @@ pub fn skill(r: *Runtime, name: []const u8, instance: ?Instance) ![]const u8 {
     const vals = [_][]const u8{ "the operator", "Select a Jeeves home explicitly with --home PATH, or JEEVES_HOME, or a cwd marker. Never infer it from this skill's installation directory.", "jeeves", "the configured repositories.root tree", "the coordination group label", "the manager tab label" };
     for (keys, vals) |k, v| try data.put(k, v);
     try data.put("Home", "HOME");
-    try data.put("Terminal", "the selected terminal host");
+    try data.put("Terminal", "Rex");
     try data.put("TerminalGuide", "Select a home first. Run `jeeves skill show housekeeping --home HOME` for its terminal guide before inspecting a pane.");
     const v = try vcs.preferred(r, if (instance) |i| i.config.tools.jj else "jj");
     try data.put("VCS", v);
     try data.put("HistoryRules", vcs.history(v));
     if (instance) |i| {
         if (i.config.operator.name.len == 0) return r.fail("operator.name is required", .{});
-        try data.put("Terminal", @import("terminal_host.zig").name(i));
         try data.put("TerminalGuide", @import("terminal_host.zig").guide(i));
         try data.put("Operator", i.config.operator.name);
         try data.put("Context", try std.fmt.allocPrint(r.a, "Selected Jeeves home: {s}. Coordinator: {s}.", .{ i.root, i.config.identity.name }));
@@ -53,7 +52,7 @@ pub fn workerBrief(i: Instance) ![]const u8 {
     const vals = [_][]const u8{ v, vcs.history(v), i.config.state_dir, i.config.identity.name, try template.shellQuote(r, i.config.tools.br), i.root, memory, i.config.operator.name };
     for (keys, vals) |k, value| try data.put(k, value);
     try data.put("CoordinatorID", i.config.identity.session_id);
-    try data.put("Terminal", @import("terminal_host.zig").name(i));
+    try data.put("Terminal", "Rex");
     try data.put("TerminalGuide", @import("terminal_host.zig").guide(i));
     try data.put("Home", try template.shellQuote(r, i.root));
     try data.put("Peer", try template.shellQuote(r, i.config.identity.name));

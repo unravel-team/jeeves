@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 const std = @import("std");
 
-// External tools (br, rex, herdr) may emit explicit JSON null for omitted string/array fields.
+// External tools (br, rex) may emit explicit JSON null for omitted string/array fields.
 // Stripping null object entries lets Zig struct field defaults apply cleanly.
 fn omitNullFields(value: *std.json.Value) void {
     switch (value.*) {

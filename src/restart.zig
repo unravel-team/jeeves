@@ -28,12 +28,11 @@ pub fn target(i: Instance, candidate: start.Receipt, expected: i32, stamp: []con
     const terminal = try host.read(i);
     const pane = try terminal.requireSolePane(s, receipt.window_id, receipt.block_id, i.config.rex.manager_tab);
     const foreground = try terminal.foreground(s.session_id, pane);
-    if (eql(u8, selected.backend, "herdr") and !eql(u8, foreground.location.tab, receipt.window_id)) return r.fail("manager pane changed tabs; refusing signal", .{});
     const p = foreground.foreground;
-    if (p.pid <= 1 or !start.managerAlive(i, p.pid) or !eql(u8, p.cwd, i.root) or !try start.managerProgramMatches(i, p.argv0, p.pid, receipt.session_id, receipt.window_id, receipt.block_id) or (expected != 0 and expected != p.pid) or (receipt.pid != 0 and receipt.pid != p.pid)) return r.fail("recorded manager is not live or matching; inspect before restarting", .{});
+    if (p.pid <= 1 or !start.managerAlive(i, p.pid) or !eql(u8, p.cwd, i.root) or !try start.managerProgramMatches(i, p.argv0, p.pid, receipt.session_id, receipt.block_id) or (expected != 0 and expected != p.pid) or (receipt.pid != 0 and receipt.pid != p.pid)) return r.fail("recorded manager is not live or matching; inspect before restarting", .{});
     const pid = try std.fmt.allocPrint(r.a, "{d}", .{p.pid});
     const comm = try i.command("/bin/ps", &.{ "-p", pid, "-o", "comm=" });
-    if (!try start.managerProgramMatches(i, std.mem.trim(u8, comm, " \t\r\n"), p.pid, receipt.session_id, receipt.window_id, receipt.block_id)) return r.fail("OS process does not match configured manager; refusing signal", .{});
+    if (!try start.managerProgramMatches(i, std.mem.trim(u8, comm, " \t\r\n"), p.pid, receipt.session_id, receipt.block_id)) return r.fail("OS process does not match configured manager; refusing signal", .{});
     const birth = std.mem.trim(u8, try i.command("/bin/ps", &.{ "-p", pid, "-o", "lstart=" }), " \t\r\n");
     if (birth.len == 0 or (stamp.len != 0 and !eql(u8, birth, stamp))) return r.fail("manager PID was replaced; refusing signal", .{});
     receipt.pid = p.pid;
@@ -116,7 +115,7 @@ fn restart(i: Instance, finish_pid: i32, stamp: []const u8) !Result {
     const held = try state.lock(r, try i.state("startup.lock"), true);
     defer held.close(r.io);
     try committedHandoff(i);
-    const candidate: start.Receipt = if (try r.read(try i.state("manager.json"))) |bytes| try r.json(start.Receipt, bytes) else .{};
+    const candidate = (try start.readReceipt(i)) orelse start.Receipt{};
     const t = try target(i, candidate, finish_pid, stamp);
     const receipt = t.receipt;
     if (finish_pid == 0) {

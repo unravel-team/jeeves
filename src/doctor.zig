@@ -154,18 +154,16 @@ pub fn run(r: *Runtime, home: ?[]const u8, machine: bool, out: *std.Io.Writer) !
     }
     const host = @import("terminal_host.zig");
     const selected_terminal = (if (selected != null) host.selection(i) else host.detect(i)) catch null;
-    check = .{ .name = "terminal backend", .fix = "Install Rex or Herdr, or resolve the selected home's terminal ownership before changing terminal.backend." };
+    check = .{ .name = "terminal backend", .fix = "Install Rex and check the selected home's terminal ownership." };
     if (selected_terminal) |s| {
         check.ok = true;
         check.detail = try std.fmt.allocPrint(r.a, "{s}; {s}", .{ s.terminal.backend, s.reason });
     } else check.detail = r.diagnostic orelse "terminal selection failed";
     try emit(r, out, check, &report);
-    if (selected_terminal) |s| {
-        if (std.mem.eql(u8, s.terminal.backend, "herdr")) try emit(r, out, try version(r, "Herdr", "herdr", "Install Herdr 0.9.5 and expose its CLI on PATH: https://herdr.dev", false, true), &report) else {
-            const cli = try version(r, "Rex", i.config.tools.rex, "Install Rex and enable its CLI: https://rex.so", false, true);
-            try emit(r, out, cli, &report);
-            if (cli.ok) try rexLoaders(i, out, &report);
-        }
+    if (selected_terminal != null) {
+        const cli = try version(r, "Rex", i.config.tools.rex, "Install Rex and enable its CLI: https://rex.so", false, true);
+        try emit(r, out, cli, &report);
+        if (cli.ok) try rexLoaders(i, out, &report);
     }
     const jj = std.mem.eql(u8, try @import("vcs.zig").preferred(r, i.config.tools.jj), "jj");
     const Tool = struct { name: []const u8, path: []const u8, fix: []const u8, optional: bool = false, agent: bool = false };

@@ -73,13 +73,18 @@ const TaskEvent = struct {
         return std.fmt.bytesToHex(digest, .lower);
     }
 };
+pub fn readHeartbeat(i: Instance) !?Heartbeat {
+    const heartbeat = try i.r.json(?Heartbeat, (try i.r.read(try i.state("heartbeat.json"))) orelse return null);
+    if (heartbeat) |h| try @import("terminal_host.zig").validateReceipt(i, h.terminal, "heartbeat.json");
+    return heartbeat;
+}
 pub fn run(i: Instance, interval: f64, checks: usize, watchdog_every: f64) !usize {
     const r = i.r;
     const held = try state.lock(r, try i.state("watch.lock"), false);
     defer held.close(r.io);
     const heartbeat_path = try i.state("heartbeat.json");
     const events_path = try i.state("events.jsonl");
-    var previous = if (try r.read(heartbeat_path)) |bytes| (try r.json(Heartbeat, bytes)).tasks_fingerprint else null;
+    var previous = if (try readHeartbeat(i)) |h| h.tasks_fingerprint else null;
     var previous_replies: ?[64]u8 = null;
     var ticks: std.Io.Group = .init;
     defer ticks.cancel(r.io);

@@ -15,6 +15,7 @@ pub const Owner = struct {
     receipt: []const u8,
     session: []const u8,
     generation: u64,
+    started: []const u8,
 
     pub fn current(w: Owner, i: Instance) !bool {
         if (!@import("start.zig").alive(w.pid)) return false;
@@ -24,7 +25,7 @@ pub const Owner = struct {
         r.a = arena.allocator();
         const record = try r.json(struct { generation: u64 = 0, agent_session_id: []const u8, claim: ?workers.Claim = null }, (try r.read(w.receipt)) orelse return false);
         const claim = record.claim orelse return false;
-        return record.generation == w.generation and claim.pid == w.pid and std.mem.eql(u8, record.agent_session_id, w.session);
+        return record.generation == w.generation and claim.pid == w.pid and std.mem.eql(u8, claim.started, w.started) and std.mem.eql(u8, record.agent_session_id, w.session);
     }
 };
 pub const Scope = struct { instance: Instance, owner: ?Owner = null };
@@ -47,7 +48,7 @@ pub fn resolve(i: Instance) !Scope {
     if (pid != owner_claim.pid or !std.mem.eql(u8, session, rec.agent_session_id) or !try owner_claim.alive(i))
         return r.fail("worker identity does not match the current claim", .{});
     const path = if (dog) try i.state("watchdog.json") else try workers.receiptPath(i, name);
-    return .{ .instance = try workerScope(i, name, session), .owner = .{ .pid = pid, .session = session, .receipt = path, .generation = rec.generation } };
+    return .{ .instance = try workerScope(i, name, session), .owner = .{ .pid = pid, .session = session, .receipt = path, .generation = rec.generation, .started = owner_claim.started } };
 }
 
 pub fn workerScope(i: Instance, name: []const u8, session: []const u8) !Instance {

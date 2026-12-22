@@ -132,8 +132,11 @@ fn drain(i: Instance, out: *std.Io.Writer, mode: Mode, poll: f64, owner: ?@impor
             line.clearRetainingCapacity();
             var read_at = offset;
             var advanced = false;
-            while (true) {
-                const n = try f.readPositional(r.io, &.{&buffer}, read_at);
+            // Drain only this snapshot. A steady stream of appends must not
+            // postpone the next generation check or checkpoint indefinitely.
+            while (read_at < st.size) {
+                const count = @min(buffer.len, st.size - read_at);
+                const n = try f.readPositional(r.io, &.{buffer[0..count]}, read_at);
                 if (n == 0) break;
                 read_at += n;
                 var begin: usize = 0;
@@ -153,6 +156,7 @@ fn drain(i: Instance, out: *std.Io.Writer, mode: Mode, poll: f64, owner: ?@impor
                 // batching fsyncs per drained burst instead of per single line.
                 if (owner) |w| if (!try w.current(i)) return;
                 try out.flush();
+                if (owner) |w| if (!try w.current(i)) return;
                 try cursors.put(path, .{ .inode = current_inode, .offset = offset });
                 cursor_dirty = true;
             }

@@ -158,17 +158,32 @@ fn dispatch(i: Instance, targets: []Target, sub: Str, to: ?Str, id: ?Str, messag
     var random: [16]u8 = undefined;
     try r.io.randomSecure(&random);
     const key = try std.fmt.allocPrint(r.a, "{x}", .{&random});
+
+    const now = r.now();
+    const event = .{
+        .v = 1,
+        .event = "message",
+        .enqueued_at = now,
+        .at = try @import("util").rfc3339.formatTime(r, @intFromFloat(now)),
+        .id = key,
+        .from = sender.name,
+        .from_id = sender.session_id,
+        .cwd = if (r.env.get("JEEVES_WORKER_NAME") != null) try std.process.currentPathAlloc(r.io, r.a) else i.root,
+        .reply_to = id,
+        .expects_reply = eql(u8, sub, "ask"),
+        .no_wake = silent,
+        .text = message,
+    };
+    const bytes = try std.json.Stringify.valueAlloc(r.a, event, .{ .emit_null_optional_fields = false });
+    if (bytes.len >= limit) return r.fail("message must fit in a 256 KiB JSON line", .{});
+    const line = try std.mem.concat(r.a, u8, &.{ bytes, "\n" });
+    // Serialize only the check-and-append. Never hold two inbox locks.
     const held = try state.lock(r, target.path, true);
     defer held.close(r.io);
     if (ask) |a| {
         if (try find(r, target.path, id.?, true) != null) return r.fail("ask already answered", .{});
         if (r.now() - a.enqueued_at >= 600) return r.fail("ask expired", .{});
     }
-    const now = r.now();
-    const event = .{ .v = 1, .event = "message", .enqueued_at = now, .at = try @import("util").rfc3339.formatTime(r, @intFromFloat(now)), .id = key, .from = sender.name, .from_id = sender.session_id, .cwd = if (r.env.get("JEEVES_WORKER_NAME") != null) try std.process.currentPathAlloc(r.io, r.a) else i.root, .reply_to = id, .expects_reply = eql(u8, sub, "ask"), .no_wake = silent, .text = message };
-    const bytes = try std.json.Stringify.valueAlloc(r.a, event, .{ .emit_null_optional_fields = false });
-    if (bytes.len >= limit) return r.fail("message must fit in a 256 KiB JSON line", .{});
-    const line = try std.mem.concat(r.a, u8, &.{ bytes, "\n" });
     try held.writePositionalAll(r.io, line, try held.length(r.io));
     return .{ .id = key, .delivery = if (online) "stored, recipient live" else "stored" };
 }

@@ -4,7 +4,7 @@ local core = dofile('src/assets/rex/cockpit_core.lua')
 local question = {project='demo',id='a',revision='one',kind='decisions',section='unread',
   text='# Question\n> \27[31mred\27[0m\27]52;c;hidden\7\n'..string.rep('界',80)}
 local function snapshot(x)
-  return {projects={{project='demo'}},reports={},decisions={x},tasks={},workers={},research={}}
+  return {projects={{project='demo',unread=1}},reports={},decisions={x},tasks={},workers={},research={}}
 end
 local opts = {launch={view='reports',command='unread',decisions=true},host='local',session='s',home='/home/demo',exe='/bin/jeeves'}
 local m,load = core.init(opts)
@@ -276,7 +276,10 @@ for i,state in ipairs({'dormant','working','needs_review','suspect','failed','tr
   work.workers[i]={name='agent'..i,agent='pi',role='worker',task_id=id,attention_state=state,
     progress_age=180,suspect='',live='running',backend='rex',host_id='local',session_id='s',block_id='b'..i}
 end
+table.insert(work.workers,{name='old',task_id='closed',attention_state='failed',live='gone'})
+table.insert(work.tasks,{id='closed',status='closed',groups={'needs-you'}})
 result(key('2'),work)
+assert(#m.list==6)
 local board=grid(120,20)
 assert(board:find('Manager running | Deputies 1/2') and board:find('1 needs you | 1 failed | 1 suspect | 1 working'))
 assert(board:find('last progress 3m ago') and board:find('agent6, pi, worker'))
@@ -286,6 +289,25 @@ for i=6,1,-1 do
 end
 key('g')
 local focus=key('J'); assert(focus.worker.block_id=='b6'); result(focus,{})
+
+local catalog={projects={{project='empty',unread=0},{project='single',unread=1},{project='urgent',decisions=2,needs_you=1}}}
+result(key('1'),catalog)
+assert(m.list[1].project=='urgent' and #m.list==2)
+key('a'); assert(#m.list==3); key('a')
+key('M'); assert(grid(100):find('read urgent %-%-all'))
+key('n'); assert(not key('y'))
+key('M'); grid(100)
+local bulk=key('y')
+assert(bulk.type=='archive' and bulk.argv[2]=='urgent')
+result(core.reduce(m,{type='result',ok=true,seq=bulk.seq,archived=2}),catalog)
+assert(grid(100):find('Archived 2 entries'))
+key('n'); local one=key('M')
+assert(one.argv[2]=='single')
+result(core.reduce(m,{type='result',ok=true,seq=one.seq,archived=1}),catalog)
+local closed=key('c')
+assert(closed.argv[2]=='--closed')
+result(core.reduce(m,{type='result',ok=true,seq=closed.seq,archived=14,closed=true}),catalog)
+assert(grid(100):find('Archived 14 closed%-task entries'))
 
 local path='/tmp/one repo; echo test'
 local repo={repo=path,path=path,head=string.rep('b',40),vcs='jj',remote=true,ahead_count=1,

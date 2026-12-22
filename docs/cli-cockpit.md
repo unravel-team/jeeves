@@ -71,7 +71,21 @@ In a text field, letters are literal. Esc cancels input. In reply review,
 
 ## Read reports and open files
 
-Press `i` for projects. Press `u` for unread entries and decisions.
+Press `i` for projects. Projects that need you come first, followed by
+unread or active projects. Press `a` to include quiet projects.
+Press `M` to move all unread progress and decisions in the selected
+project to Log. For multiple entries, press `y` to confirm.
+Press `c` to archive closed-task progress across projects.
+
+The CLI equivalent is `jeeves read PROJECT --all`. Omit `--all` for
+progress only, or use `--decisions` for decisions only.
+Use `jeeves read --closed --dry-run` to preview cleanup. Add
+`--project PROJECT` to limit the scan. Remove `--dry-run` to apply it.
+An entry must name at least one known task, and all referenced tasks
+must be closed. Use full IDs or unique short IDs. Ambiguous IDs keep
+the entry unread.
+
+Press `u` for unread entries and decisions.
 In that list, press `f` to choose a project. On a report entry, press
 `m` once to mark just that entry Read. Jeeves checks the file revision,
 updates the index and selects the next entry when available. If the

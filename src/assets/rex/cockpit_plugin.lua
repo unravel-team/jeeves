@@ -12,10 +12,23 @@ local function push(list,x) list[#list+1]=x end
 local function load(fx)
   local data,warning = {},nil
   if fx.catalog then data.projects=api.run({'projects','--json'}).projects end
-  if fx.view=='tasks' or (fx.view=='decisions' and fx.decisions) then
+  if fx.view=='projects' or fx.view=='tasks' or (fx.view=='decisions' and fx.decisions) then
     local overview = api.run({'overview','--json'})
     data.tasks,data.workers,data.health=overview.tasks,overview.workers,overview.health
     warning=overview.warnings[1]
+    if fx.view=='projects' then
+      local projects={}
+      for _,p in ipairs(data.projects) do projects[p.project]=p end
+      for _,task in ipairs(data.tasks) do
+        local p=projects[task.project]
+        if p then
+          for _,group in ipairs(task.groups) do
+            if group=='needs-you' then p.attention=true end
+            if group=='active' or group=='needs-review' then p.active=true end
+          end
+        end
+      end
+    end
   end
   if fx.view=='local-changes' then
     data[fx.view]={}
@@ -93,6 +106,11 @@ local function execute(ctx,host,fx)
     local diff=api.run({'local-changes','diff',fx.path,'--json'})
     assert(diff.action=='diff' and diff.path==fx.path and diff.head==fx.head,'Repository changed. Refresh with R.')
     return {summary=diff.summary}
+  end
+  if fx.type=='archive' then
+    local result=api.run(fx.argv)
+    assert(type(result.archived)=='number' and not result.dry_run,'Unexpected read result')
+    return {archived=result.archived,closed=fx.closed}
   end
   if fx.type=='act' then
     local r=api.run(fx.argv)

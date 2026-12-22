@@ -43,7 +43,7 @@ return function(rex,home,exe)
     for _,a in ipairs(argv) do cmd[#cmd+1]=a end
     cmd[#cmd+1]='--home'
     cmd[#cmd+1]=home
-    local timeout = (argv[1]=='local-changes' or argv[1]=='housekeeping' or argv[1]=='overview') and 60 or 5
+    local timeout = (argv[1]=='local-changes' or argv[1]=='housekeeping' or argv[1]=='overview' or argv[1]=='read') and 60 or 5
     local result = rex.exec(cmd,{timeout=timeout,stdin=stdin})
     local command = 'Jeeves '..argv[1]
     if result and result.timed_out then error(command..' timed out after '..timeout..'s',0) end

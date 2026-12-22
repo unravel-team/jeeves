@@ -67,7 +67,7 @@ local function basename(x) return x.path:match('[^/]+$') end
 local function title(m,x)
   if m and m.view=='projects' then
     local label=x.title or x.project
-    return label..(label~=x.project and ' ('..x.project..')' or '')
+    return (x.attention and 'Needs you · ' or x.active and 'Active · ' or '')..label..(label~=x.project and ' ('..x.project..')' or '')
   end
   if x.document then return x.document..'.md' end
   if x.repo then return basename(x)..'  '..x.vcs..' +'..x.ahead_count..'  '..(x.commits[1] and x.commits[1].subject or x.error) end
@@ -135,11 +135,19 @@ local function arrange(m)
   end
   m.display,m.positions = display,positions
 end
+local function unread_count(p)
+  return (p.unread or 0)+(p.decisions or 0)
+end
+local function project_rank(p)
+  if p.attention or (p.needs_you or 0)>0 then return 1 end
+  return (unread_count(p)>0 or p.active) and 2 or 3
+end
 local function items(m,view,project,filter,group)
   local result = {}
   local query = (filter or ''):lower()
   for _,x in ipairs(m.data[view] or {}) do
     if (not project or x.project == project) and
+       (view~='projects' or m.show_all or query~='' or project_rank(x)<3) and
        (view~='reports' or not m.section or x.section==m.section) and
        (not group or group == 1 or view ~= 'tasks' or find(x.groups,groups[group])) and
        (query=='' or x.search:find(query,1,true)) then
@@ -161,7 +169,9 @@ local function work_rows(m)
     if find(t.groups,'needs-you') or state=='trust_blocked' or state=='trust-blocked' or
        (w and (w.suspect or ''):find('trust')) then state='needs_you' end
     x.attention=state or (find(t.groups,'needs-review') and 'needs_review' or 'dormant')
+    if find(t.groups,'needs-review') and (x.attention=='working' or x.attention=='dormant') then x.attention='needs_review' end
     x.rank=find(ranks,x.attention) or 6
+    x.priority=x.rank<6 and x.rank or find(t.groups,'active') and 6 or find(t.groups,'ready') and 7 or 8
     counts[x.rank]=counts[x.rank]+1
     x.order=#rows+1
     index_entry(x)
@@ -169,13 +179,13 @@ local function work_rows(m)
   end
   for _,w in ipairs(m.data.workers) do
     local t=by_id[w.task_id]
-    if t or w.live=='running' or w.attached or (w.attention_state and w.attention_state~='dormant') then
-      row(t or {id=w.task_id,title=w.task_id,status=w.phase or w.live,groups={'active'}},w)
+    if t and t.status~='closed' then
+      row(t,w)
       linked[w.task_id]=true
     end
   end
-  for _,t in ipairs(m.data.tasks) do if not linked[t.id] then row(t) end end
-  table.sort(rows,function(a,b) return a.rank<b.rank or (a.rank==b.rank and a.order<b.order) end)
+  for _,t in ipairs(m.data.tasks) do if not linked[t.id] and t.status~='closed' then row(t) end end
+  table.sort(rows,function(a,b) return a.priority<b.priority or (a.priority==b.priority and a.order<b.order) end)
   m.counts,m.data.tasks=counts,rows
 end
 local function workers(m,x)
@@ -302,6 +312,15 @@ local function complete(m,e)
     else m.notice=(m.notice~='' and m.notice..' ' or '')..(e.reason or 'Diff unavailable.') end
     return
   end
+  if op=='archive' then
+    m.mode,m.confirm='list',nil
+    local kind=e.closed and 'closed-task ' or ''
+    m.notice=not e.ok and (e.reason or 'Check reports before retrying.') or
+      (e.archived==0 and 'No '..kind..'unread entries' or
+      'Archived '..e.archived..' '..kind..(e.archived==1 and 'entry' or 'entries'))
+    m.saved={notice=m.notice,pos=m.pos}
+    return refresh(m)
+  end
   if op=='act' then
     m.mode='list'
     if e.ok then
@@ -348,6 +367,13 @@ local function complete(m,e)
   local worker = m.worker>0 and current(m) and workers(m,current(m))[m.worker]
   for name,entries in pairs(e.data) do m.data[name]=entries end
   if m.view=='tasks' then work_rows(m) end
+  if e.data.projects then
+    for i,p in ipairs(m.data.projects) do p.order=i end
+    table.sort(m.data.projects,function(a,b)
+      local x,y=project_rank(a),project_rank(b)
+      return x<y or (x==y and a.order<b.order)
+    end)
+  end
   for _,x in ipairs(m.data[m.view]) do
     if m.view=='projects' then x.id,x.search=x.project,(x.project..' '..(x.title or '')):lower() end
     if x.repo then x.id=x.path end
@@ -480,7 +506,7 @@ local function modal(m,k,text)
   m.scroll = math.max(0,move(k,m.scroll,m.page or 1) or m.scroll)
 end
 local review_action={
-  push='Push local commits', ['close-tab']='Close this tab', ['kill-session']='End this session',
+  read='Mark all progress and decisions read', push='Push local commits', ['close-tab']='Close this tab', ['kill-session']='End this session',
   ['forget-workspace']='Forget this workspace', ['trash-workspace']='Move this workspace to the trash',
 }
 local function can_push(x)
@@ -509,7 +535,7 @@ end
 function M.reduce(m,e)
   if e.type == 'result' then return complete(m,e) end
   local k = e.key or ''
-  if m.pending == 'write' or m.pending=='act' or m.saved then return end
+  if m.pending=='archive' or m.pending == 'write' or m.pending=='act' or m.saved then return end
   if e.type=='poll' then
     if m.view=='tasks' and not m.pending and m.mode=='list' then return refresh(m,true) end
     return
@@ -535,6 +561,18 @@ function M.reduce(m,e)
   if k == 's' or k == 'y' then return end
   m.notice = ''
   if k == 'R' then return refresh(m)
+  elseif k=='a' and m.view=='projects' then
+    m.show_all=not m.show_all
+    rebuild(m,false)
+  elseif (k=='M' or k=='c') and (m.view=='projects' or m.view=='decisions' or m.view=='reports') then
+    if m.stale then m.notice='Refresh first.'; return end
+    if k=='c' then return issue(m,{type='archive',closed=true,argv={'read','--closed','--json'}}) end
+    local project=x and x.project or m.project
+    if not project then m.notice='Select a project first.'; return end
+    local p=m.data.projects[find(m.data.projects,project,'project')]
+    local fx={type='archive',action='read',argv={'read',project,'--all','--json'}}
+    if p and unread_count(p)==1 then return issue(m,fx) end
+    m.mode,m.confirm,m.visible='confirm',fx,false
   elseif k=='B' and not (x and x.source) then return
   elseif (k=='u' and m.parent and m.parent.view=='decisions') or
          (k=='o' and m.view=='reports' and m.parent) then
@@ -767,6 +805,10 @@ local function help(m)
       end
     end
     if m.view=='tasks' then add('t cycle task group') end
+    if m.view=='projects' then add('a toggle all projects') end
+    if m.view=='projects' or m.view=='reports' or m.view=='decisions' then
+      add('M read whole project | c archive closed-task progress')
+    end
     if m.view=='reports' then add('v cycle All / Unread / Read') end
     add('i projects'..(m.view~='decisions' and ' | u unread and decisions' or ' | f choose project'))
   end
@@ -823,7 +865,7 @@ local function footer(m,width,progress)
   end
   local x=current(m)
   local actions=''
-  if m.view=='projects' then actions=x and 'Enter files  u unread' or 'u unread'
+  if m.view=='projects' then actions=(x and 'Enter files  M read  ' or '')..'c closed  '..(m.show_all and 'a unread' or 'a all')
   elseif m.view=='tasks' then actions=(x and x.worker and 'J jump  o evidence  ' or '')..'t group'
   elseif can_push(x) then actions='P push'
   elseif cleanup(x) then actions='x cleanup'
@@ -844,6 +886,7 @@ local function footer(m,width,progress)
   if x then offer('n/p') end
   if progress then offer(progress) end
   offer(actions)
+  if m.view=='reports' or m.view=='decisions' then offer('M project  c closed') end
   if x then offer(m.reader and 'Tab list' or 'Tab detail') end
   offer('/ find')
   offer('R refresh')
@@ -948,7 +991,7 @@ function M.rows(m,width,height)
         label = m.pending and 'Loading...' or m.stale and 'Data unavailable. Press R to retry.' or
           m.filter~='' and 'No rows match '..m.filter or
           m.view=='local-changes' and 'No local-only commits' or m.view=='housekeeping' and 'No cleanup candidates' or
-          m.view=='projects' and 'No projects' or m.view=='tasks' and (m.group==1 and 'No work' or 'No work in this group. Press t to switch groups.') or
+          m.view=='projects' and (m.show_all and 'No projects' or 'No unread or active projects. Press a for all.') or m.view=='tasks' and (m.group==1 and 'No work' or 'No work in this group. Press t to switch groups.') or
           m.view=='decisions' and 'All caught up' or m.view=='research' and 'No files available' or
           m.section=='unread' and 'All caught up. Press v to see Read entries.' or
           m.section=='log' and 'No Read entries. Press v for all entries.' or 'No report entries'

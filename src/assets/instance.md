@@ -317,10 +317,23 @@ jeeves rex status
 
 Each command also accepts `--json`. Setup pins the absolute Jeeves executable
 and home. It writes Lua files and a SHA-256 receipt under the instance state
-directory in `rex/`. It does not start Rex, edit `init.lua`, bind keys or reload
-the server. Status checks files, not the running server. Run setup again for
-missing or outdated files. If status says modified, inspect the files first.
-Jeeves will not replace or remove edits, links or unrelated files.
+directory in `rex/`. No command edits `init.lua` or `jeeves_cockpit.lua`,
+starts Rex, binds keys or reloads the server.
+
+Status compares the four files with the receipt and the bundled files.
+For `missing` or `outdated` files, run `jeeves rex setup` again.
+For `modified` or `conflict`, inspect the directory first. Jeeves refuses
+to replace or remove edits, links or unrelated files.
+
+Status also checks for the two literal `dofile` calls and the cockpit
+declaration. It reads `$XDG_CONFIG_HOME/rex`. If `XDG_CONFIG_HOME` is empty
+or unset, it reads `$HOME/.config/rex`. It does not run Lua or check the running server.
+If a line points to an old path, correct it instead of adding a second call.
+If you only use the reader, ignore the two cockpit checks. When all three
+checks and all four files pass, the summary says `current and wired`.
+
+In JSON schema 2, `files` replaces `assets` and `current` replaces `installed`.
+Use `state` for the managed files and `rex_config` for the configuration checks.
 
 1. Add only the printed `actions.lua` line to the server's
    `$XDG_CONFIG_HOME/rex/init.lua` (normally `~/.config/rex/init.lua`).

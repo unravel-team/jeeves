@@ -73,8 +73,11 @@ durable receipt in `operator-replies` for manager review. They do not grant
 approval, send input to a terminal or create a version control commit.
 
 See [setup and removal](src/assets/instance.md#optional-rex-cockpit)
-before enabling the cockpit. Use `jeeves rex status` to check the files. Remove the
-includes and reload Rex before running `jeeves rex remove`.
+before enabling the cockpit. Run `jeeves rex status` to check the four managed
+files and the lines in `init.lua` and `jeeves_cockpit.lua`. If you only use the
+reader, ignore the cockpit checks. Jeeves never edits your Rex configuration.
+Remove the includes and plugin declaration and reload Rex before you run
+`jeeves rex remove`.
 
 ## Review a project against its requirements
 

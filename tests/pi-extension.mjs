@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Unravel.tech, Vedang Manerikar
-// Model-free Pi API boundary. Helpers, broker, tools and cursor are real.
+// Model-free Pi API boundary. Helpers, mailbox, tools and cursor are real.
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 
 const callbacks = new Map();
 const tools = new Map();
 const output = value => console.log(JSON.stringify(value));
-if (process.env.JEEVES_PI_ROLE === 'worker') process.env.JEEVES_WORKER_PID = String(process.pid);
 const { default: load } = await import(pathToFileURL(process.env.JEEVES_PI_EXTENSION));
 load({
   on: (event, callback) => callbacks.set(event, callback),

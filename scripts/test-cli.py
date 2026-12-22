@@ -542,7 +542,7 @@ class CLI(unittest.TestCase):
         self.assertNotRegex(smoke.stderr.decode().lower(), r"failed|conflict|duplicate|error:")
 
     @unittest.skipUnless(shutil.which("node"), "Node not installed")
-    def test_pi_wake_and_correlated_reply_over_native_broker(self):
+    def test_pi_reads_offline_mail_and_replies(self):
         with tempfile.TemporaryDirectory(prefix="jv-", dir="/tmp") as short:
             state = Path(short)
             self.runtime_fixture()
@@ -567,43 +567,37 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
                          "--cwd", str(self.root), "--brief", str(brief))
             argv = next(c for c in json.loads(self.rex_state.read_text())["calls"] if c[0] == "new")
             pane = argv[argv.index("--") + 1:]
-            with subprocess.Popen([BINARY, "intercom", "listen"], env=self.env, stdout=subprocess.PIPE,
-                                  bufsize=0) as manager:
+            queued = json.loads(self.run_cli("intercom", "send", "--to", "pi-review", "--no-wake", "--text", "queued"))
+            self.assertEqual("stored", queued["delivery"])
+            with subprocess.Popen(pane, env=self.env, cwd=self.root, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, bufsize=0) as worker:
+                def read():
+                    self.assertTrue(select.select([worker.stdout], [], [], 8)[0], "missing Pi event")
+                    return json.loads(worker.stdout.readline())
                 try:
-                    self.assertTrue(select.select([manager.stdout], [], [], 8)[0])
-                    self.assertEqual("connected", json.loads(manager.stdout.readline())["event"])
-                    with subprocess.Popen(pane, env=self.env, cwd=self.root, stdin=subprocess.PIPE,
-                                          stdout=subprocess.PIPE, bufsize=0) as worker:
-                        def read():
-                            self.assertTrue(select.select([worker.stdout], [], [], 8)[0], "missing Pi event")
-                            return json.loads(worker.stdout.readline())
-                        try:
-                            self.assertFalse(read()["triggerTurn"])
-                            record = json.loads(Path(self.env["JEEVES_TEST_RECEIPT"]).read_text())
-                            self.assertEqual(worker.pid, record["claim"]["pid"])
-                            self.assertGreater(record["attached_at"], 0)
-                            self.assertEqual(dict(id=record["agent_session_id"], path="/synthetic/pi.jsonl",
-                                                  source="environment"), record["native"])
-                            receipt = json.loads(self.run_cli("intercom", "ask", "--to", "pi-review", "--text", "ready?"))
-                            wake = read()
-                            self.assertTrue(wake["triggerTurn"])
-                            self.assertIn("sender and scope rules", wake["content"])
-                            self.assertIn(receipt["id"], wake["content"])
-                            worker.stdin.write(json.dumps(dict(tool="jeeves_reply", params=dict(id=receipt["id"], text="ready"))).encode() + b"\n")
-                            self.assertTrue(read()["result"]["ok"])
-                            self.assertTrue(select.select([manager.stdout], [], [], 8)[0])
-                            self.assertEqual(receipt["id"], json.loads(manager.stdout.readline())["reply_to"])
-                        finally:
-                            worker.stdin.close()
-                            worker.wait(timeout=8)
-                    sessions = json.loads(self.run_cli("intercom", "list"))["sessions"]
-                    self.assertEqual(["manager"], [peer["name"] for peer in sessions])
+                    silent = read()
+                    self.assertFalse(silent["triggerTurn"])
+                    self.assertIn(queued["id"], silent["content"])
+                    record = json.loads(Path(self.env["JEEVES_TEST_RECEIPT"]).read_text())
+                    self.assertEqual(worker.pid, record["claim"]["pid"])
+                    self.assertGreater(record["attached_at"], 0)
+                    self.assertEqual(dict(id=record["agent_session_id"], path="/synthetic/pi.jsonl",
+                                          source="environment"), record["native"])
+                    receipt = json.loads(self.run_cli("intercom", "ask", "--to", "pi-review", "--text", "ready?"))
+                    wake = read()
+                    self.assertTrue(wake["triggerTurn"])
+                    self.assertIn("sender and scope rules", wake["content"])
+                    self.assertIn(receipt["id"], wake["content"])
+                    worker.stdin.write(json.dumps(dict(tool="jeeves_reply", params=dict(id=receipt["id"], text="ready"))).encode() + b"\n")
+                    self.assertTrue(read()["result"]["ok"])
+                    self.assertEqual("stored, recipient live", receipt["delivery"])
+                    self.assertEqual(receipt["id"], json.loads(self.run_cli("events"))["reply_to"])
                 finally:
-                    manager.terminate()
-                    manager.wait(timeout=8)
-                    pidfile = state / "intercom/broker.pid"
-                    if pidfile.exists():
-                        os.kill(int(pidfile.read_text()), signal.SIGTERM)
+                    worker.stdin.close()
+                    worker.wait(timeout=8)
+            sessions = json.loads(self.run_cli("intercom", "list"))["sessions"]
+            peer = next(p for p in sessions if p["name"] == "pi-review")
+            self.assertEqual(("offline", True), (peer["status"], peer["attached"]))
 
     @unittest.skipUnless(shutil.which("node"), "Node not installed")
     def test_pi_manager_receives_durable_events_and_stops_helpers(self):
@@ -634,10 +628,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
                 finally:
                     pi.stdin.close()
                     pi.wait(timeout=8)
-                    pidfile = state / "intercom/broker.pid"
-                    if pidfile.exists():
-                        os.kill(int(pidfile.read_text()), signal.SIGTERM)
-                for lock in ("watch.lock", "events.lock", "intercom/listen.lock"):
+                for lock in ("watch.lock", "events.lock"):
                     with (state / lock).open() as file:
                         fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
@@ -2054,7 +2045,7 @@ assert sys.argv[sys.argv.index("--model") + 1] == "manager model 'quoted'"
 assert sys.argv[sys.argv.index("--effort") + 1] == "medium"
 assert not any(x in sys.argv for x in ("--permission-mode", "--print", "--continue", "--resume"))
 prompt = sys.argv[sys.argv.index("--append-system-prompt") + 1]
-assert "Morgan" in prompt and "intercom listen" in prompt and "{{" not in prompt
+assert "Morgan" in prompt and "events --follow" in prompt and "{{" not in prompt
 print("preserved")
 ''')
         probe.chmod(0o755)

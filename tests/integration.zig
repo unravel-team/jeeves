@@ -1036,7 +1036,6 @@ fn assertStartup(instructions: []const u8) !void {
     const startup = instructions[begin..end];
     for ([_][]const u8{
         "watch --home ",
-        "intercom listen --home ",
         "events --follow --home ",
         "worker list --home ",
         "Read each active Bead and inspect its recorded worker",
@@ -1103,7 +1102,7 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
             try contains(text, "'[unique-worker-session-uuid]'");
             try contains(text, "JEEVES_WORKER_PID");
             try contains(text, "--append-system-prompt");
-            try contains(text, "intercom listen");
+            try contains(text, "worker attach");
             if (worker_model_value.len != 0) try contains(text, model_fragment);
             if (worker_thinking_value.len != 0) try contains(text, thinking_fragment);
         } else {
@@ -1726,10 +1725,10 @@ fn agyManagerAndDeputy(h: *Harness) !void {
     const worker_rules = try h.read("state/workers/agy/agy-w1/AGENTS.md");
     try contains(worker_rules, "Read-only worker");
     try contains(worker_rules, "events --wait");
-    try contains(worker_rules, "IsDaemon: true");
+    try contains(worker_rules, "worker attach");
     const brief = (try h.run(&.{ "prompt", "show", "worker-brief" }, "", 0)).stdout;
     try contains(brief, "events --wait");
-    try contains(brief, "IsDaemon: true");
+    try contains(brief, "worker attach");
     try contains(brief, "worker launch --name");
 
     _ = try h.run(&.{"watchdog"}, "", 0);

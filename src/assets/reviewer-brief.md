@@ -5,10 +5,10 @@ Owner: {{.Name}}. Reviewer host: {{.Program}}. The owner fills in the project, i
 
 ## Connect before review
 
-{{if eq .Program "agy"}}Start exactly one `{{.Command}} intercom listen --home {{.Home}}` daemon with IsDaemon: true. Arm `{{.Command}} events --wait --home {{.Home}}` with WaitMsBeforeAsync: 500. It prints queued JSONL and exits. Handle the burst and re-arm before ending the turn.
-{{else}}{{if eq .Program "claude"}}Start one `{{.Command}} intercom listen --home {{.Home}}` with background Bash. Use Monitor on `{{.Command}} events --follow --home {{.Home}}` with the maximum timeout. Re-arm it on expiry.
-{{else}}Use the bundled Pi extension's jeeves_list, jeeves_send, jeeves_ask and jeeves_reply. It owns your listener and event reader. Do not start another listener. During review, use the packet, not shell commands.
-{{end}}{{end}}{{if eq .Program "pi"}}Send ready to {{.Name}} with jeeves_send.{{else}}Keep your launch identity. Send ready with `{{.Command}} intercom send --to {{.Peer}} --text ready --home {{.Home}}`. Answer asks with `{{.Command}} intercom reply --id ID --text TEXT --home {{.Home}}`.{{end}} If blocked, tell the owner. Do not take over a listener or widen permissions.
+{{if eq .Program "agy"}}Run `{{.Command}} worker attach --home {{.Home}}` once. Arm `{{.Command}} events --wait --home {{.Home}}` with WaitMsBeforeAsync: 500. It prints queued JSONL and exits. Handle the burst and re-arm before ending the turn.
+{{else}}{{if eq .Program "claude"}}Run `{{.Command}} worker attach --home {{.Home}}` once. Use Monitor on `{{.Command}} events --follow --home {{.Home}}` with the maximum timeout. Re-arm it on expiry.
+{{else}}Use the bundled Pi extension's jeeves_list, jeeves_send, jeeves_ask and jeeves_reply. It attaches your session and runs the event reader. During review, use the packet, not shell commands.
+{{end}}{{end}}{{if eq .Program "pi"}}Send ready to {{.Name}} with jeeves_send.{{else}}Keep your launch identity. Send ready with `{{.Command}} intercom send --to {{.Peer}} --text ready --home {{.Home}}`. Answer asks with `{{.Command}} intercom reply --id ID --text TEXT --home {{.Home}}`.{{end}} If blocked, tell the owner. Do not take over an event reader or widen permissions.
 
 ## Phase 1: Review first
 

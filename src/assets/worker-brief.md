@@ -18,7 +18,7 @@ Use the absolute workspace and brief paths. Add `--read-only` for inspection. Je
 Your launch exports JEEVES_WORKER_NAME, JEEVES_WORKER_SESSION_ID and
 JEEVES_WORKER_PID. Keep these unchanged. They select your own identity and
 private inbox, lock and event cursor, not the coordinator's.
-1. Start `{{.Command}} intercom listen --home {{.Home}}` with Bash `run_in_background`.
+1. Run `{{.Command}} worker attach --home {{.Home}}` once.
 2. Start a Monitor on `{{.Command}} events --follow --home {{.Home}}` with the maximum timeout.
    When it expires, re-arm it. It reads only your inbox. Interrupted checkpoints
    can replay events. Do not start the manager's watch.
@@ -30,13 +30,12 @@ private inbox, lock and event cursor, not the coordinator's.
 6. Reply to an inbound ask with `{{.Command}} intercom reply --id MESSAGE_ID --text ANSWER --home {{.Home}}`.
    Use `--text -` and stdin for multiline text.
 If a lock or identity is held, report it instead of taking it over. Keep your
-listener and Monitor running until this session ends, including during review.
-When the launch owner process ends, both helpers exit. A new session needs a new UUID.
+Monitor running during review. If the owner exits or the claim changes, the reader stops.
 {{else}}{{if eq .WorkerProgram "agy"}}
 Your launch exports JEEVES_WORKER_NAME, JEEVES_WORKER_SESSION_ID and
 JEEVES_WORKER_PID. Keep these unchanged. They select your own identity and
 private inbox, lock and event cursor, not the coordinator's.
-1. Start `{{.Command}} intercom listen --home {{.Home}}` using `run_command` with `IsDaemon: true`.
+1. Run `{{.Command}} worker attach --home {{.Home}}` once.
 2. Start `{{.Command}} events --wait --home {{.Home}}` using `run_command` with `WaitMsBeforeAsync: 500`.
    It blocks until an event arrives for your inbox, prints JSONL, and exits 0 to wake you
    reactively. After handling the event, re-launch `{{.Command}} events --wait --home {{.Home}}` before
@@ -50,10 +49,9 @@ private inbox, lock and event cursor, not the coordinator's.
 6. Reply to an inbound ask with `{{.Command}} intercom reply --id MESSAGE_ID --text ANSWER --home {{.Home}}`.
    Use `--text -` and stdin for multiline text.
 If a lock or identity is held, report it instead of taking it over. Keep your
-listener running and `events --wait` armed until this session ends, including during review.
-When the launch owner process ends, both helpers exit. A new session needs a new UUID.
+`events --wait` armed during review. If the owner exits or the claim changes, the reader stops.
 {{else}}
-Use the bundled Jeeves tools: jeeves_list, jeeves_send, jeeves_ask and jeeves_reply. The extension owns your listener and delivers incoming events. Do not start a second listener.
+Use the bundled Jeeves tools: jeeves_list, jeeves_send, jeeves_ask and jeeves_reply. The extension attaches your session and delivers incoming events. Do not start another reader.
 {{end}}{{end}}
 {{if .CoordinatorID}}{{.Operator}} authorizes {{.Name}} to relay clarifications and revisions to this task's requirements.
 Use only intercom message events with `from` equal to `{{.Name}}` and `from_id` equal to `{{.CoordinatorID}}`.

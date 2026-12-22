@@ -34,7 +34,7 @@ Read [the module map](../../../docs/layout.md) for the launch and worker-messagi
 Claude workers receive a derived UUID and private intercom instructions.
 Their launch wrapper records the worker name, session ID, and owner PID before execution.
 That evidence controls worker messaging lifetime, not task ownership or approval.
-Pi workers use the same identity wrapper. Jeeves passes a verified installed extension to Pi or writes the bundled copy to private runtime state. Only the selected extension path activates the tools. A Pi manager or deputy starts its watcher after listener registration. An interview starts neither helper.
+Pi workers use the same identity wrapper. Jeeves passes a verified installed extension to Pi or writes the bundled copy to private runtime state. Only the selected extension path activates the tools. A Pi manager or deputy starts its watcher and event reader on session start. An interview starts neither helper.
 
 ## Evidence and limits
 

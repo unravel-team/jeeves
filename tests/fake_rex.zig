@@ -49,7 +49,8 @@ pub fn run(a: std.mem.Allocator, io: std.Io, root: []const u8, argv: []const []c
         for (state.windows) |w| {
             if (if (other_session) moved else std.mem.eql(u8, w.session_id, sid)) try windows.append(w);
         }
-        return std.json.Stringify.valueAlloc(a, .{ .session_id = sid, .label = if (moved) "Other work" else "Jeeves", .windows = windows.items }, .{});
+        if (windows.items.len == 0) return std.json.Stringify.valueAlloc(a, .{ .revision = 35, .session_id = sid, .label = "Jeeves" }, .{});
+        return std.json.Stringify.valueAlloc(a, .{ .revision = 35, .session_id = sid, .label = if (moved) "Other work" else "Jeeves", .windows = windows.items }, .{});
     } else if (api and (std.mem.eql(u8, args[4], "com.superlogical.terminal.process") or std.mem.eql(u8, args[4], "com.superlogical.terminal.title"))) {
         if (params.?.session_id.len == 0 or params.?.block_id.len == 0) return error.InvalidRexProtocol;
         if (std.mem.eql(u8, args[4], "com.superlogical.terminal.title")) return "{\"title\":\"Shell\"}";

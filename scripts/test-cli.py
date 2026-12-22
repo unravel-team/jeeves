@@ -1736,6 +1736,40 @@ class CLI(unittest.TestCase):
         self.assertEqual([("process", "shell"), ("title", "shell"), ("process", "failed")],
                          [(c[-2].split(".")[-1], json.loads(c[-1])["block_id"]) for c in calls])
 
+    def test_worker_list_empty_rex_session(self):
+        self.runtime_fixture()
+        brief = self.root / "brief.md"
+        brief.write_text("Inspect only.")
+        self.env["JEEVES_TEST_RECEIPT"] = str(self.state / "workers/runs/review.json")
+        launch = json.loads(self.run_cli("worker", "launch", "--name", "review", "--task", "review.1",
+                                         "--cwd", str(self.root), "--brief", str(brief)))
+        wire = json.loads(self.rex_state.read_text())
+        sid = launch["session_id"]
+        empty = dict(revision=35, session_id=sid, label="Review")
+        for view, listing, live in [
+            (empty, {"blocks": []}, "pane-gone"),
+            (dict(empty, revision=0, windows=None), {}, "pane-gone"),
+            (dict(empty, windows=[]), {"blocks": None}, "pane-gone"),
+            (dict(session_id=sid), {}, "unknown"),
+            (dict(revision=35), {}, "unknown"),
+            (dict(revision=35, session_id="other"), {}, "unknown"),
+            (dict(session_id=sid, revision=-1), {}, "unknown"),
+            (dict(session_id=sid, revision="35"), {}, "unknown"),
+            (dict(empty, windows={}), {}, "unknown"),
+            (dict(empty, windows=[dict(window_id="w")]), {}, "unknown"),
+            (dict(empty, windows=[dict(window_id="w", layers=[{}])]), {}, "unknown"),
+            (dict(empty, windows=[dict(window_id="w", layers=None)]), {}, "pane-gone"),
+            (dict(empty, windows=[dict(window_id="w", layers=[dict(blocks=None)])]), {}, "pane-gone"),
+            (empty, {"blocks": {}}, "unknown"),
+            (empty, {"blocks": [{"block_id": launch["block_id"]}]}, "unknown"),
+        ]:
+            with self.subTest(view=view, listing=listing):
+                wire["view"] = view
+                wire["list_blocks"] = listing
+                self.rex_state.write_text(json.dumps(wire))
+                worker, = json.loads(self.run_cli("worker", "list", "--json"))["workers"]
+                self.assertEqual(live, worker["live"])
+
     def test_mixed_manager_probe_targets(self):
         self.runtime_fixture()
         self.run_cli("start")

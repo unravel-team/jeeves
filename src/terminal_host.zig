@@ -125,28 +125,31 @@ pub const Host = struct {
             &.{ "-S", server, "api", "call", method, body });
     }
     pub fn snapshot(h: Host, group: Str) !Session {
-        const WireLayer = struct { blocks: []Pane };
-        const WireWindow = struct { window_id: Str, label: Str = "", layers: []WireLayer };
-        const view = try strict(h.i, struct { session_id: Str, label: Str = "", windows: []WireWindow }, try h.api("session.view", .{ .session_id = group }));
-        if (group.len == 0 or !eql(u8, group, view.session_id)) return error.InvalidRexIdentity;
+        const WireLayer = struct { blocks: ?[]Pane };
+        const WireWindow = struct { window_id: Str, label: Str = "", layers: ?[]WireLayer };
+        const view = try strict(h.i, struct { revision: std.json.Value, session_id: Str, label: Str = "", windows: ?[]WireWindow = null }, try h.api("session.view", .{ .session_id = group }));
+        if (view.revision != .integer or view.revision.integer < 0) return h.i.r.fail("invalid Rex snapshot; inspect the terminal", .{});
+        if (std.mem.trim(u8, group, " \r\n\t").len == 0 or !eql(u8, group, view.session_id)) return error.InvalidRexIdentity;
         var windows = std.StringHashMap(void).init(h.i.r.a);
         var blocks = std.StringHashMap(void).init(h.i.r.a);
-        const result = try h.i.r.a.alloc(Window, view.windows.len);
-        for (view.windows, result) |w, *out| {
+        const items = view.windows orelse &.{};
+        const result = try h.i.r.a.alloc(Window, items.len);
+        for (items, result) |w, *out| {
             try unique(&windows, w.window_id);
-            out.* = .{ .window_id = w.window_id, .label = w.label, .layers = try h.i.r.a.alloc(Layer, w.layers.len) };
-            for (w.layers, out.layers) |l, *layer| {
-                for (l.blocks) |p| try unique(&blocks, p.block_id);
-                layer.* = .{ .blocks = l.blocks };
+            const layers = w.layers orelse &.{};
+            out.* = .{ .window_id = w.window_id, .label = w.label, .layers = try h.i.r.a.alloc(Layer, layers.len) };
+            for (layers, out.layers) |l, *layer| {
+                layer.* = .{ .blocks = l.blocks orelse &.{} };
+                for (layer.blocks) |p| try unique(&blocks, p.block_id);
             }
         }
         return .{ .session_id = group, .label = view.label, .windows = result };
     }
     pub fn listedBlocks(h: Host, group: Str) !std.StringHashMap(void) {
         var ids = std.StringHashMap(void).init(h.i.r.a);
-        const all = try strict(h.i, struct { session_id: ?Str = null, blocks: []struct { block_id: Str } }, try h.api("session.list_blocks", .{ .session_id = group }));
+        const all = try strict(h.i, struct { session_id: ?Str = null, blocks: ?[]struct { block_id: Str } = null }, try h.api("session.list_blocks", .{ .session_id = group }));
         if (all.session_id) |sid| if (!eql(u8, group, sid)) return error.InvalidRexIdentity;
-        for (all.blocks) |p| try unique(&ids, p.block_id);
+        for (all.blocks orelse &.{}) |p| try unique(&ids, p.block_id);
         return ids;
     }
     pub fn gone(h: Host, id: Str) !bool {

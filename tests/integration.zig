@@ -1467,15 +1467,15 @@ fn workerLifecycle(h: *Harness) !void {
     try equal("running", listed.object.get("workers").?.array.items[0].object.get("live").?.string);
     try contains((try h.run(&.{ "worker", "list" }, "", 0)).stdout, "worker-a");
     const before_stop = try h.read("state/workers/runs/worker-a.json");
-    const start_view = "{\"session_id\":\"session:2\",\"windows\":[{\"label\":\"worker-a\",\"window_id\":\"window:2\",\"layers\":";
+    const start_view = "{\"revision\":35,\"session_id\":\"session:2\",\"windows\":[{\"label\":\"worker-a\",\"window_id\":\"window:2\",\"layers\":";
     const shell = "{\"block_id\":\"block:2\",\"creator_name\":\"com.superlogical.terminal\",\"flavor\":\"com.superlogical.terminal.shell\",\"host_id\":\"local\"}";
     for ([_][]const u8{
-        start_view ++ "null}]}",
+        start_view ++ "{}}]}",
         start_view ++ "[{}]}]}",
-        start_view ++ "[{\"blocks\":null}]}]}",
+        start_view ++ "[{\"blocks\":{}}]}]}",
         start_view ++ "[{\"blocks\":[" ++ shell ++ "," ++ shell ++ "]}]}]}",
         start_view ++ "[{\"blocks\":[" ++ shell ++ "]},{\"blocks\":[{\"block_id\":\"board\",\"creator_name\":\"org.jeeves.cockpit\",\"flavor\":\"org.jeeves.cockpit.board\"}]}]}]}",
-        "{\"session_id\":\"session:2\",\"windows\":[],\"windows\":[]}",
+        "{\"revision\":35,\"session_id\":\"session:2\",\"windows\":[],\"windows\":[]}",
     }) |view| {
         try h.write("snapshot.json", view);
         _ = try h.run(&.{ "worker", "stop", "worker-a" }, "", 1);
@@ -1520,6 +1520,12 @@ fn workerLifecycle(h: *Harness) !void {
     const ambiguous = try h.run(&.{ "worker", "launch", "--name", "another", "--task", "task.4", "--cwd", try h.path("output/repo-a"), "--brief", try h.path("output/brief.md"), "--session", "Jeeves", "--read-only" }, "", 1);
     try contains(ambiguous.stderr, "multiple sessions named 'Jeeves'");
     if (try windowCount(h) != 3) return error.AmbiguousWorkerCreated;
+
+    // Review has one tab. Rex omits windows on the post-close read.
+    try h.write("rex-mode", "idle-shell");
+    const last = try json(h.a, (try h.run(&.{ "worker", "stop", "worker-b" }, "", 0)).stdout);
+    if (!last.object.get("tab_closed").?.bool or try windowCount(h) != 2) return error.LastWorkerTabNotClosed;
+    try std.testing.expectError(error.FileNotFound, h.read("state/workers/runs/worker-b.json"));
 }
 
 fn watchInboxAndInspectFilter(h: *Harness) !void {

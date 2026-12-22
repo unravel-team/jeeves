@@ -53,15 +53,16 @@ elif command == "api":
         out = dict(host_id="local")
     elif method == "session.view":
         sid = params["session_id"]
-        out = dict(sessions[sid], session_id=sid)
+        out = dict(sessions[sid], revision=35, session_id=sid)
         for window in out["windows"]:
             for layer in window["layers"]:
                 for block in layer["blocks"]:
                     block.setdefault("creator_name", "com.superlogical.terminal")
                     block.setdefault("flavor", "com.superlogical.terminal.shell")
                     block.setdefault("host_id", "local")
+        out = s.get("view", out)
     elif method == "session.list_blocks":
-        out = dict(blocks=s.get("detached", []))
+        out = s.get("list_blocks", dict(blocks=s.get("detached", [])))
     elif method in ("com.superlogical.terminal.process", "com.superlogical.terminal.title"):
         bid = params["block_id"]
         assert params["session_id"] in sessions and bid

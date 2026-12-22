@@ -175,7 +175,7 @@ ls) echo '{"sessions":[{"label":"workspace","session_id":"sid"},{"label":"Jeeves
 api) case "$4" in
 server.status) echo '{"host_id":"local"}';;
 session.list_blocks) echo '{"blocks":[]}';;
-session.view) case "$5" in *coord*) id=coord;; *) id=sid;; esac; printf '{"session_id":"%s","windows":[]}' "$id";;
+session.view) case "$5" in *coord*) id=coord;; *) id=sid;; esac; printf '{"revision":35,"session_id":"%s","windows":[]}' "$id";;
 esac;;
 window) echo tab >> "$HOME/effects"; echo '{"window_id":"window","block_ids":["pane"]}';;
 esac

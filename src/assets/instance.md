@@ -326,7 +326,16 @@ jeeves rex status
 Each command also accepts `--json`. Setup pins the absolute Jeeves executable
 and home. It writes Lua files and a SHA-256 receipt under the instance state
 directory in `rex/`. No command edits `init.lua` or `jeeves_cockpit.lua`,
-starts Rex, binds keys or reloads the server.
+starts or restarts Rex, or binds keys.
+
+Save cockpit drafts before setup. After it installs or verifies the files,
+setup reloads the configuration on the local Rex server.
+If `org.jeeves.cockpit` is loaded, setup restarts it and discards drafts. Setup uses
+the local socket selected by Rex, including a local `REX_SERVER` override.
+If Rex is unavailable, setup still installs the files. When Rex is
+running, run setup again. A dry run previews both steps without contacting Rex.
+In setup JSON, `live` reports the reload and restart results and the reason
+for any skipped step.
 
 Status compares the four files with the receipt and the bundled files.
 For `missing` or `outdated` files, run `jeeves rex setup` again.
@@ -347,8 +356,11 @@ Use `state` for the managed files and `rex_config` for the configuration checks.
    `$XDG_CONFIG_HOME/rex/init.lua` (normally `~/.config/rex/init.lua`).
 2. Create `jeeves_cockpit.lua` beside `init.lua` with the printed wrapper
    line. Do not overwrite an existing module.
-3. Run `rex config reload --json` and check the diagnostics. Check
-   `rex api call server.status` for plugin errors. Look for
+3. Run `jeeves rex setup` again. For manual recovery, run
+   `rex --autostart=false config reload --json` and resolve any errors.
+   If the plugin is loaded, run
+   `rex --autostart=false api call server.plugin_restart '{"name":"org.jeeves.cockpit"}'`.
+   Look for
    `org.jeeves.cockpit.board` in `rex block types --json`.
 4. Choose **Jeeves: Open Reports**. Press Enter to open a project.
    Select a report or evidence file and press Enter again. Use Backspace

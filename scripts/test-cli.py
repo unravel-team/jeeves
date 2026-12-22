@@ -1072,7 +1072,53 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
                 self.assertLess(len(output), 12000)
                 self.assertEqual([], list(self.state.iterdir()), "doctor created runtime state")
 
+    def test_rex_setup_refreshes_running_cockpit(self):
+        self.runtime_fixture()
+        plugin = 'org.jeeves.cockpit'
+        self.rex_state.write_text(json.dumps(dict(plugins=[dict(name=plugin)])))
+        preview = json.loads(self.run_cli('rex', 'setup', '--dry-run', '--json'))
+        self.assertIn('would', preview['live']['reload'])
+        self.assertIn('would', preview['live']['restart'])
+        self.assertIn(b'would reload', self.run_cli('rex', 'setup', '--dry-run'))
+        self.assertFalse(json.loads(self.rex_state.read_text()).get('calls'))
+        setup = json.loads(self.run_cli('rex', 'setup', '--json'))
+        self.assertEqual('restarted', setup['live']['restart'])
+        calls = json.loads(self.rex_state.read_text())['calls']
+        self.assertEqual([('server.config_reload', {}), ('server.plugin_restart', {'name': plugin})],
+                         [(c[-2], json.loads(c[-1])) for c in calls if c[-2] in
+                          ('server.config_reload', 'server.plugin_restart')])
+        self.assertIn(b'restarted', self.run_cli('rex', 'setup'))
+
+    def test_rex_setup_without_cockpit_or_server(self):
+        self.runtime_fixture()
+        setup = json.loads(self.run_cli('rex', 'setup', '--json'))
+        self.assertEqual('reloaded', setup['live']['reload'])
+        self.assertEqual('skipped', setup['live']['restart'])
+        calls = json.loads(self.rex_state.read_text())['calls']
+        self.assertIn('server.config_reload', [c[-2] for c in calls])
+        self.assertNotIn('server.plugin_restart', [c[-2] for c in calls])
+        self.rex_state.write_text('{"offline":true}')
+        self.assertIn(b'no local Rex server', self.run_cli('rex', 'setup'))
+        offline = json.loads(self.run_cli('rex', 'setup', '--json'))
+        self.assertEqual('current', offline['state'])
+        self.assertEqual('skipped', offline['live']['reload'])
+        self.assertTrue(all(c[0] == 'whoami' for c in json.loads(self.rex_state.read_text())['calls']))
+
+    def test_rex_setup_reports_live_failures(self):
+        self.runtime_fixture()
+        for state, error in [({'diagnostics': [{'severity': 'error', 'message': 'init.lua:9: syntax error'}]},
+                              'init.lua:9: syntax error'),
+                             ({'plugins': [{'name': 'org.jeeves.cockpit'}], 'restart_error': 'plugin crashed'},
+                              'plugin crashed')]:
+            self.rex_state.write_text(json.dumps(state))
+            result = json.loads(self.run_cli('rex', 'setup', '--json', code=1))
+            self.assertIn(error, result['message'])
+            text = subprocess.run([BINARY, 'rex', 'setup'], env=self.env, capture_output=True, timeout=15)
+            self.assertEqual(1, text.returncode)
+            self.assertIn(error, text.stderr.decode())
+
     def test_rex_wiring(self):
+        self.runtime_fixture()
         def status():
             return self.run_cli('rex', 'status').decode()
 
@@ -1117,6 +1163,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.assertEqual(load, (self.root / 'custom/rex/jeeves_cockpit.lua').read_text())
 
     def test_rex_status_reads_linked_config(self):
+        self.runtime_fixture()
         def checks():
             return json.loads(self.run_cli('rex', 'status', '--json'))['rex_config']
 
@@ -1153,6 +1200,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         refused()
 
     def test_rex_asset_ownership(self):
+        self.config['tools'] = {'rex': str(self.root / 'absent')}
         self.state = self.root / 'state "x"\\1'
         self.config['state_dir'] = str(self.state)
         self.save_config()
@@ -1167,6 +1215,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.assertEqual('usage_error', rex('remove', '--dry-run', code=2)['status'])
         self.assertEqual('runtime_error', rex('setup', env=dict(self.env, JEEVES_HOST='elsewhere'), code=1)['status'])
         installed = rex('setup')
+        self.assertEqual('skipped', installed['live']['reload'])
         self.assertEqual('current', rex('status')['state'])
         self.assertEqual(preview['include'], installed['include'])
         self.assertEqual(0o700, target.stat().st_mode & 0o777)
@@ -1226,6 +1275,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
 
     @unittest.skipUnless(shutil.which('lua'), 'Lua is optional')
     def test_rex_offline(self):
+        self.config['tools'] = {'rex': str(self.root / 'absent')}
         subprocess.run(['lua', 'tests/rex_core.lua'], cwd=ROOT, env=self.env, check=True, timeout=10)
         self.config['state_dir'] = str(self.root / 'state "x"\\1')
         self.save_config()

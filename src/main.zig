@@ -23,6 +23,8 @@ const help =
     \\  intake, new            File a request or start an interview.
     \\  projects, unread, note Read and write project reports.
     \\  rex                    Set up, check or remove optional Rex actions.
+    \\  rex setup [--dry-run]  Reload local Rex config and restart the loaded cockpit
+    \\                         after setup. Dry run previews only. Add --json for details.
     \\  housekeeping           Inventory terminal tabs and workspaces.
     \\  local-changes          List local-only commits.
     \\  init, doctor, update   Set up, check, or update Jeeves.

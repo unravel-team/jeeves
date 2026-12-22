@@ -58,7 +58,11 @@ Jeeves keeps idle projects in Beads and `projects/` without reminders. To resume
 
 On the manager host, run `jeeves rex setup --dry-run` to preview the files.
 Run `jeeves rex setup` and follow the printed instructions for both
-`init.lua` and `jeeves_cockpit.lua`. Reload Rex and choose **Jeeves: Open Reports**.
+`init.lua` and `jeeves_cockpit.lua`. Run setup again after editing those files.
+When local Rex is running, setup reloads the configuration and restarts
+`org.jeeves.cockpit` if loaded. Save any cockpit drafts first.
+If Rex is offline, setup still installs the files. When Rex is available,
+run setup again, then choose **Jeeves: Open Reports**.
 
 In a local Rex terminal, run `jeeves projects` to open the board beside
 the terminal. Press Enter to browse a project or `u` to read unread entries

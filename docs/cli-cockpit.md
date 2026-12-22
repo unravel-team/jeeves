@@ -1,5 +1,18 @@
 # Daily commands in Rex
 
+After upgrading Jeeves, save any cockpit drafts and run `jeeves rex setup`.
+Setup reloads the running local Rex server's configuration.
+If `org.jeeves.cockpit` is loaded, setup restarts it. A configuration reload alone can leave
+the old board options in memory. Setup never starts or restarts the server.
+If Rex is offline, run setup again when it is available. For manual recovery,
+run these commands in order. Resolve any reload errors before restarting
+the plugin. If the plugin is not loaded, skip the restart.
+
+    rex --autostart=false config reload --json
+    rex --autostart=false api call server.plugin_restart '{"name":"org.jeeves.cockpit"}'
+
+Use `jeeves rex setup --dry-run` to preview the steps without contacting Rex.
+
 When stdout is a local terminal, Jeeves checks block_creator.list for
 org.jeeves.cockpit on the local host. Rex identifies the caller with
 REX_SESSION_ID and REX_BLOCK_ID or REX_SESSION and REX_BLOCK.

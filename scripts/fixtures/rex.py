@@ -43,6 +43,9 @@ def create(sid, label):
 
 command = args[0]
 if command == "whoami":
+    if s.get('offline'):
+        path.write_text(json.dumps(s))
+        sys.exit('no local Rex server running')
     out = dict(endpoint=s.get("endpoint", "unix:///synthetic.sock"))
 elif args[:2] == ["block", "inspect"]:
     out = dict(session_id=next(sid for sid, session in sessions.items()
@@ -58,7 +61,14 @@ elif command == "api":
     assert args[1] == "call"
     method, params = args[2], json.loads(args[3])
     if method == "server.status":
-        out = dict(host_id="local")
+        out = dict(host_id="local", plugins=s.get('plugins', []))
+    elif method == 'server.config_reload':
+        out = dict(generation=2, diagnostics=s.get('diagnostics', []))
+    elif method == 'server.plugin_restart':
+        if s.get('restart_error'):
+            path.write_text(json.dumps(s))
+            sys.exit(s['restart_error'])
+        out = {}
     elif method == "block_creator.list":
         out = dict(creators=s.get("creators", []))
     elif method in ("block.method", "session.focus_block", "session.new_split"):

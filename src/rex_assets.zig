@@ -67,6 +67,43 @@ fn install(r: *Runtime, d: Dir, name: Str, data: Str, replace: bool) !void {
     try tmp.file.writeStreamingAll(r.io, data);
     if (replace) try tmp.replace(r.io) else try tmp.link(r.io);
 }
+const Live = struct {
+    reload: Str = "skipped",
+    restart: Str = "skipped",
+    reason: ?Str = null,
+};
+
+fn refresh(i: Instance, dry_run: bool, blocked: bool) !Live {
+    if (blocked) return .{ .reason = "review managed files first" };
+    if (dry_run) return .{ .reload = "would reload if local Rex is running", .restart = "would restart if loaded" };
+    const r = i.r;
+    var host: @import("terminal_host.zig").Host = .{ .i = i, .owned = .{ .backend = "rex" } };
+    // Pin both mutations to the local socket selected by the Rex CLI.
+    const endpoint = host.probe(false) catch |err| {
+        _ = r.takeDiagnostic(err);
+        return .{ .reason = "no local Rex server reachable or rex unavailable" };
+    };
+    if (!std.mem.startsWith(u8, endpoint, "unix://")) return .{ .reason = "no local Rex server selected" };
+    host.owned.server = endpoint;
+    const reload = host.api("server.config_reload", struct {}{}) catch |err|
+        return r.fail("Rex files current; config reload failed: {s}", .{r.takeDiagnostic(err)});
+    const result = r.json(struct { diagnostics: []const std.json.Value = &.{} }, reload) catch
+        return r.fail("Rex files current; invalid config reload response: {s}", .{reload});
+    if (result.diagnostics.len != 0) return r.fail("Rex files current; config reload diagnostics: {s}", .{reload});
+
+    const status = host.api("server.status", struct {}{}) catch |err|
+        return r.fail("Rex config reloaded; server.status failed: {s}", .{r.takeDiagnostic(err)});
+    const server = r.json(struct { plugins: []const struct { name: Str } = &.{} }, status) catch
+        return r.fail("Rex config reloaded; invalid server.status response", .{});
+    for (server.plugins) |p| {
+        if (!eq(u8, p.name, "org.jeeves.cockpit")) continue;
+        _ = host.api("server.plugin_restart", .{ .name = p.name }) catch |err|
+            return r.fail("Rex config reloaded; restart of {s} failed: {s}", .{ p.name, r.takeDiagnostic(err) });
+        return .{ .reload = "reloaded", .restart = "restarted" };
+    }
+    return .{ .reload = "reloaded", .reason = "plugin not loaded" };
+}
+
 pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !void {
     const r = i.r;
     const path = try r.path(&.{ i.base_state, "rex" });
@@ -127,6 +164,7 @@ pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !voi
         try base.?.deleteDir(r.io, "rex");
         b.state = .missing;
     }
+    const live = if (o.rex_action == .setup) try refresh(i, o.dry_run, blocked) else null;
     const removing = o.rex_action == .remove;
     const summary: Str = if (removing) "not installed" else switch (b.state) {
         .missing => "needs setup",
@@ -135,11 +173,15 @@ pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !voi
         .current => if (checks.wired()) "current and wired" else "needs Rex config",
     };
     if (o.json) {
-        try std.json.Stringify.value(.{ .status = "ok", .schema = 2, .directory = path, .state = b.state, .summary = summary, .files = b.assets, .rex_config = checks, .include = include, .wrapper = wrapper, .plugin = config.plugin, .dry_run = o.dry_run }, .{}, out);
+        try std.json.Stringify.value(.{ .status = "ok", .schema = 2, .directory = path, .state = b.state, .summary = summary, .files = b.assets, .rex_config = checks, .include = include, .wrapper = wrapper, .plugin = config.plugin, .dry_run = o.dry_run, .live = live }, .{ .emit_null_optional_fields = false }, out);
         return out.writeByte('\n');
     }
     try out.print("Rex: {s}{s}\n", .{ summary, if (o.dry_run) " (dry run)" else "" });
     for (b.assets) |a| try out.print("{s}: {s}\n", .{ a.name, @tagName(a.state) });
+    if (live) |l| {
+        try out.print("Rex config reload: {s}\norg.jeeves.cockpit restart: {s}\n", .{ l.reload, l.restart });
+        if (l.reason) |reason| try out.print("Skipped: {s}.\n", .{reason});
+    }
     if (blocked) try out.print("Inspect {s} for edits, unrelated files, unsafe permissions or links.\n", .{path});
     if (!removing and (b.state == .missing or b.state == .outdated)) try out.writeAll("Run: jeeves rex setup\n");
     if (removing and checks.actions != .current and checks.plugin != .current and checks.wrapper != .current) return;

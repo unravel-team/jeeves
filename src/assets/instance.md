@@ -331,6 +331,24 @@ A missing marker or an error after creation retains known IDs in `terminal-pendi
 and `terminal-launches/<token>/launch.json`.
 It sends no more input and blocks further launches until operator inspection resolves the record.
 This brake does not expire with the normal startup grace period.
+### Mixed Rex windows
+
+Jeeves checks the creator, shell flavor, availability and server host ID before
+it asks a Rex block about local processes. A viewer beside the manager does
+not hide that manager. If Jeeves cannot inspect a possible manager, it refuses
+a duplicate start.
+
+Stop, restart and watchdog replacement count every block on every layer.
+A floating board also prevents a close. Jeeves asks Rex to close only the
+recorded block, never the window. If a split races the close, the new block
+survives. Rex cannot make the placement check and close one atomic operation.
+Inspect the window before you retry a failed close.
+
+In `worker list --json`, `running` means the expected pane is present.
+It does not prove agent health. A missing launch confirmation gives
+`unconfirmed`. A moved or detached pane or a failed check gives `unknown`.
+Only confirmed absence gives `pane-gone`.
+
 ### Project reviewer
 
 The owning coordinator launches a reviewer only when requested. Use the designated primary project directory even when editing workers use sibling workspaces. Supply an existing requirements directory and a private brief. Use a separate task directory for packets outside those roots.
@@ -663,9 +681,9 @@ It waits for process exit and the watch, events and intercom locks.
 A zombie, which is a terminated process whose PID still exists, counts as exited.
 `restart.timeout_seconds` defaults to 60 seconds and bounds those waits.
 The helper retries a held lock. Other lock errors fail with their cause.
-The helper releases the locks before launching through normal startup.
-It then closes only the recorded old manager tab.
-It does not type into the old terminal, change task ownership.
+After the locks clear, the helper checks the old tab again.
+It closes the recorded pane before it starts a replacement.
+It does not type into the old terminal or change task ownership.
 
 On timeout, the helper records failure without launching a replacement.
 Inspect `state_dir/restart.json`, `state_dir/restart.log`, live terminal and process evidence before another attempt.
@@ -688,7 +706,7 @@ An extra pane blocks stop. Refusal does not rewrite `state_dir/manager.json`.
 For a verified manager, stop sends SIGTERM and waits for exit and the watch, events and intercom locks.
 A zombie counts as exited. Stop retries only held locks and reports other lock errors at once.
 `restart.timeout_seconds` bounds those waits. On timeout, the receipt and tab stay.
-After teardown, stop removes the receipt, tries to close the verified tab, and reports phase `stopped`.
+After teardown, stop tries to close the verified tab. It reports phase `stopped`.
 
 With a stale receipt and no live manager, stop signals nothing. It removes the receipt and reports phase `cleared`.
 Stop can close only the recorded tab with its original label and single pane.
@@ -696,8 +714,9 @@ The pane must have a recognized shell or no foreground process.
 If the pane runs other work, stop leaves it open and explains why.
 With no manager and no receipt, stop changes nothing and reports phase `not-running`.
 
-Stop prints one JSON result for these phases. If the terminal rejects tab closure after receipt removal, stop still exits zero.
-The result has `tab_closed: false` and a note with the cause. Stop writes no separate result file.
+Stop prints one JSON result for these phases. If the terminal rejects the close,
+stop keeps the receipt for inspection. It exits zero with `tab_closed: false`
+and a note with the cause. Stop writes no separate result file.
 Removing the receipt ends the startup grace period. Herdr still reads `terminal-pending.json` before dispatch.
 
 Stop does not terminate deputies or workers, change task ownership, or unload the login LaunchAgent.
@@ -1001,7 +1020,73 @@ diff, responds in the same report, and preserves the reply. Claimed authorship
 does not prove permission. The manager must resolve unclear or expanded scope
 with the operator. When the operator marks a project as read, the manager moves
 those entries to Log, restores an empty Unread section, and updates index counts.
-There is no automatic read command or reply interpreter.
+Opening a report does not mark an entry read or interpret the reply.
+
+### Read and reply without a terminal host
+
+```sh
+jeeves projects --json
+jeeves unread example --decisions --json
+jeeves report example progress --json
+jeeves overview --json
+```
+
+Use `progress` or `decisions` as the report kind. Select one entry from
+`unread` or `log`. Replace ID and REV below with its `id` and `revision`.
+The revision covers the exact file bytes. A stale selection changes nothing.
+
+```sh
+jeeves report reply example progress --entry ID --if-revision REV --stdin --json < reply.txt
+jeeves report mark-read example progress --entry ID --if-revision REV --json
+```
+
+These are separate actions. After either action, use the new entry ID and
+revision. Mark-read moves one unread entry and its replies to the top of Log.
+It updates the counts without moving the index row. Reply accepts 1–8192
+bytes of nonblank UTF-8. It quotes each line and keeps the entry in place.
+SSH sends the text on stdin. If the connection breaks, reload the report
+before you decide whether to send again. Neither action commits files,
+approves a request, updates a task or sends terminal input.
+
+Saved does not mean seen. The main manager checks `jeeves report pending --json`
+at startup and on each `operator-replies` hint. Review the current file and
+diff with the project owner. Then use `jeeves report ack ID --json` with the
+receipt ID, not the entry ID. Acknowledgment means review, not approval.
+
+Overview combines task groups and worker receipts. One task can belong to
+several groups. Check `warnings` before you interpret worker status.
+A ledger failure stops the command.
+
+### Open project evidence
+
+```sh
+jeeves artifacts example --json
+jeeves artifacts example --worker w1 --json
+jeeves artifact example ID --if-revision REV --offset 0 --json
+```
+
+Use the item ID and revision from the listing. Jeeves lists regular files
+under research and architecture. The limits are 500 items and 16 MiB per
+file. Each text page holds up to 64 KiB. Use `next` as the next byte offset.
+A null offset means the end. Binary files have null text. On the same host,
+`viewer_path` names a private read-only copy. An explicit open removes copies
+older than 24 hours. Over SSH the path is null.
+
+The project owner can publish `projects/example/architecture/evidence.json`:
+
+```json
+{"items":[{"worker":"w1","task":"t1","path":".agents/plans/review.md","base":null,"head":null}]}
+```
+
+The worker receipt supplies the workspace under `repositories.root`.
+The ledger task must name this project. To publish a diff, set both pins
+to full Git commit IDs. Export the exact output of
+`git diff --no-ext-diff --no-textconv BASE HEAD --`. Jeeves compares bytes
+against the two commits, not the working tree. This check does not verify
+the author's claims. To keep evidence after the receipt expires, publish
+a copy under research.
+
+### Report notifications and recovery
 
 `events --wait` and `events --follow` check for project edits. The Jeeves home must be a jj working copy or Git worktree. The watcher waits for file contents to stay unchanged for three seconds.
 It then uses jj diff --summary projects or Git porcelain status to find uncommitted edits.
@@ -1021,10 +1106,13 @@ The event stream holds a process lock. A second reader fails instead of duplicat
 Errors emit projects-watch-error JSON lines. If report contents do not change, the next check still retries. The watcher saves its last reported fingerprint in `projects-watch-seen.json`. `jeeves note` records its own content stamp there. If this file is missing or cannot be saved, a restart can repeat a notification. Notifications are hints to read the
 current diff, not exactly-once delivery or proof of operator authority.
 
-Note commands share a blocking lock across report and index reads and writes.
-Each file is replaced atomically. The pair is not a crash transaction. If the
-index update fails after the report saves, inspect both files before retrying.
-Do not edit reports with an editor during a note command. See decision D16.
+Report commands share `reports.lock`. Before replacing files, Jeeves saves
+the staged names and hashes in `reports-recovery.json` under the main state
+directory. The next report command finishes an interrupted update.
+If a file no longer matches the expected hashes, Jeeves stops with `repair:`.
+Preserve the record and staged files. Compare both versions before you
+recover the edit. External editors do not take this lock. Avoid editing
+the files during a report command.
 
 L3 automated tests use temporary Jeeves homes and temporary jj repositories. They
 cover concurrent notes, report validation, filtering, save stabilization,

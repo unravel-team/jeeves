@@ -18,6 +18,7 @@ local function board(id)
   return {block_id=id,creator_name='org.jeeves.cockpit',flavor='org.jeeves.cockpit.board',host_id='h'}
 end
 rex = {
+  text={width=utf8.len},
   tui={style=function() return function(s) return s end end},
   block_type=function(spec) definition=spec end,
   json={decode=function(key)
@@ -78,7 +79,10 @@ local summary=definition.methods.summary.run(self,{})
 assert(not summary.stale and summary.view=='decisions' and summary.selected_id=='note')
 local before=count
 local rows={}
-local frame={width=100,height=8,print=function(_,x,y,text) assert(x==1); rows[y]=text end}
+local frame={width=100,height=8,print=function(_,x,y,text)
+  rows[y]=(x==1 and '' or rows[y])..text
+  return x+utf8.len(text)
+end}
 definition.draw(self,frame)
 assert(count==before and rows[2]:find('Read "this"'))
 function self:input(prompt)

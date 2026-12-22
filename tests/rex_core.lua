@@ -12,20 +12,60 @@ local function result(fx,data)
   return core.reduce(m,{type='result',ok=data~=nil,seq=fx.seq,data=data,at='12:00'})
 end
 local function key(k) return core.reduce(m,{key=k}) end
-local function grid(width)
-  local rows = core.rows(m,width,10)
+local function grid(width,height)
+  local rows = core.rows(m,width,height or 10)
   local texts = {}
   for _,row in ipairs(rows) do
-    local _,wide = row.text:gsub('界','')
-    assert(#row.text-wide <= width)
-    texts[#texts+1] = row.text
+    local parts = {}
+    for _,span in ipairs(row) do parts[#parts+1]=span.text end
+    local line = table.concat(parts)
+    local _,wide = line:gsub('界','')
+    assert(utf8.len(line)+wide <= width)
+    texts[#texts+1] = line
   end
   return table.concat(texts,'\n'),rows
 end
+assert(grid(80):find('Loading...') and not grid(80):find('STALE'))
+local realistic = snapshot()
+local function note(n,project)
+  return {project=project or 'demo',kind='progress',id=tostring(n),revision='rev',section='unread',
+    text='- **2026-12-22** **Shipped X** (details) café '..n..'\n  ### What shipped\n  #2066 merged\n'..
+      '  __See__ `notes` [here](url)\n  '..string.rep('alpha bravo ',26)..'\n  > A quote'}
+end
+local task = {id='ledger-17',title='Check delivery',groups={'needs-you'},status='open',
+  owner='team',assignee='lead',labels={'review'},updated_at='2026-12-21T11:30:00Z'}
+local ask = note(1)
+ask.needs_you=true
+local other = note(2,'other')
+other.kind='decisions'
+realistic.decisions={ask,other,task,question}
+result(load,realistic)
+for _,width in ipairs({80,120}) do
+  local screen = grid(width,width==80 and 24 or 40)
+  assert(screen:find('Tasks waiting on you %(1%)') < screen:find('Decision notes %(2%)'))
+  assert(screen:find('Decision notes') < screen:find('Progress asks %(1%)'))
+  assert(screen:find('  other') and screen:find('  demo') and not screen:find('%*%*'))
+end
+key('j')
+local screen,spans = grid(120,30)
+assert(screen:find('Shipped X %(details%) café') and screen:find('See notes here %(url%)'))
+assert(spans[2][3].text=='2026-12-22' and spans[4][3].style=='heading')
+assert(spans[5][3].style=='text' and spans[5][3].text=='#2066 merged')
+for i=2,29 do
+  assert(utf8.len(spans[i][1].text)==48 and spans[i][2].text==' | ')
+  if i>=7 and spans[i][3].style=='text' then
+    for word in spans[i][3].text:gmatch('%S+') do assert(word=='alpha' or word=='bravo') end
+  end
+end
+assert(spans[4][1].style~='heading' and spans[5][1].style~='quote')
+key('Enter')
+local _,focused = grid(120,30)
+assert(focused[2][2].style~=spans[2][2].style)
+m,load = core.init(opts)
 result(load,snapshot(question))
 local wide,rows = grid(90)
-assert(wide:find('decisions') and wide:find(' | ') and wide:find('red'))
-assert(rows[2].style=='heading' and rows[3].style=='quote' and not wide:find('\27') and not wide:find('hidden'))
+assert(wide:find('Decisions') and wide:find(' | ') and wide:find('red'))
+assert(rows[2][3].style=='heading' and rows[3][3].style=='quote' and not wide:find('\27') and not wide:find('hidden'))
 assert(not grid(89):find('red'))
 key('Enter'); assert(grid(40):find('red')); key('Escape'); assert(not grid(40):find('red'))
 local function answer(fx,draft)

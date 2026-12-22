@@ -11,17 +11,91 @@ local function current(m) return m.list[m.pos] end
 local function select_row(m, n)
   m.pos, m.scroll, m.worker = math.max(0, math.min(#m.list,n)), 0, 0
 end
-local function title(x)
-  if x.kind then return x.project..' '..x.kind..': '..(x.text:match('[^\n]+') or '') end
-  if x.source then return x.source..': '..x.path end
-  return x.id..' '..x.title
+-- Remove terminal control sequences before measuring or styling any text.
+local function clean(s)
+  return s:gsub('\27%].-\7',''):gsub('\27[%]PX_^].-\27\\','')
+    :gsub('\27%[[0-?]*[ -/]*[@-~]',''):gsub('\194[\128-\159]','')
+    :gsub('[%z\1-\8\11-\31\127]',''):gsub('\t','  ')
+end
+local function prose(s)
+  return clean(s):gsub('%*%*',''):gsub('__',''):gsub('`','')
+    :gsub('%[([^%]\n]+)%]%(([^%)\n]+)%)','%1 (%2)')
+end
+local function report(x)
+  local date,body = x.text:match('^%s*[%-%*]%s+%*%*(%d%d%d%d%-%d%d%-%d%d)%*%*%s*(.*)')
+  return date or '',body or x.text
+end
+local function size(bytes)
+  if bytes < 1024 then return bytes..' B' end
+  if bytes < 1048576 then return string.format('%.0f KB',bytes/1024) end
+  return string.format('%.1f MB',bytes/1048576)
+end
+local function basename(x) return x.path:match('[^/]+$') end
+local function title(m,x)
+  if x.kind then
+    local date,body = report(x)
+    local project = (m.project or m.view=='decisions') and '' or x.project:sub(1,10)..' '
+    return (date~='' and date:sub(6)..' ' or '')..project..prose(body:match('%S[^\n]*') or '')
+  end
+  if x.source then return size(x.bytes)..'  '..basename(x) end
+  local live = false
+  for _,w in ipairs(m.data.workers) do
+    if w.task_id==x.id and w.live=='running' then live=true end
+  end
+  return (live and '* ' or '')..x.id:gsub('^[^%-]+%-','')..' '..x.title
+end
+local function matches(x,filter)
+  if not filter or filter=='' then return true end
+  local text = x.kind and prose(x.text) or x.source and basename(x) or x.id..' '..x.title
+  return ((x.project or '')..' '..text):lower():find(filter:lower(),1,true)
+end
+local sections = {'Tasks waiting on you','Decision notes','Progress asks'}
+local function section(x)
+  return x.groups and 1 or x.kind=='decisions' and 2 or 3
+end
+-- Sort project groups by their newest row, retaining source order for date ties.
+-- Only the presentation index contains headings; pos always counts actual items.
+local function arrange(m)
+  local display,positions = {},{}
+  local function add(x)
+    local n = #positions+1
+    positions[n],display[#display+1] = #display+1,{index=n,item=x}
+  end
+  if m.view~='decisions' then
+    for _,x in ipairs(m.list) do add(x) end
+  else
+    local buckets = {{},{},{}}
+    for i,x in ipairs(m.list) do
+      local bucket = buckets[section(x)]
+      bucket[#bucket+1] = {item=x,date=x.updated_at or (x.kind and report(x)) or '',order=i}
+    end
+    m.list = {}
+    for i,bucket in ipairs(buckets) do
+      table.sort(bucket,function(a,b)
+        if a.date==b.date then return a.order<b.order end
+        return a.date>b.date
+      end)
+      local projects,order = {},{}
+      for _,row in ipairs(bucket) do
+        local p = row.item.project or 'No project'
+        if not projects[p] then projects[p]={}; order[#order+1]=p end
+        table.insert(projects[p],row.item)
+      end
+      display[#display+1]={label=sections[i]..' ('..#bucket..')',style='heading'}
+      for _,p in ipairs(order) do
+        if not m.project then display[#display+1]={label='  '..p,style='divider'} end
+        for _,x in ipairs(projects[p]) do m.list[#m.list+1]=x; add(x) end
+      end
+    end
+  end
+  m.display,m.positions,m.top = display,positions,0
 end
 local function items(m,view,project,filter,group)
   local result = {}
   for _,x in ipairs(m.data[view]) do
     if (not project or x.project == project) and
        (not group or group == 1 or view ~= 'tasks' or find(x.groups,groups[group])) and
-       (not filter or (title(x)..' '..x.id):lower():find(filter:lower(),1,true)) then
+       matches(x,filter) then
       result[#result+1] = x
     end
   end
@@ -30,6 +104,7 @@ end
 local function rebuild(m, preserve)
   local old = current(m)
   m.list = items(m,m.view,m.project,m.filter,m.group)
+  arrange(m)
   if preserve and old then
     local n = find(m.list,old.id,'id')
     if n then m.pos,m.worker = n,0; return end
@@ -48,7 +123,7 @@ local function refresh(m)
 end
 function M.init(opts)
   local m = {opts=opts,view='reports',auto=true,section='unread',group=1,filter='',
-    seq=0,stale=true,list={},pos=0,scroll=0,worker=0,mode='list',notice='',
+    seq=0,stale=false,list={},pos=0,scroll=0,worker=0,mode='list',notice='',
     data={reports={},decisions={},tasks={},research={},projects={},workers={}}}
   return m,refresh(m)
 end
@@ -254,107 +329,174 @@ function M.rpc(m,method,args)
   return {view=m.view,selected_id=x and x.id},fx
 end
 
--- Consume whole UTF-8 scalars. Reserve two cells for wide or ambiguous glyphs.
--- Drop control strings as a unit, including OSC hyperlinks and clipboard requests.
-local function clean(s)
-  return s:gsub('\27%].-\7',''):gsub('\27[%]PX_^].-\27\\','')
-    :gsub('\27%[[0-?]*[ -/]*[@-~]',''):gsub('\194[\128-\159]','')
-    :gsub('[%z\1-\8\11-\31\127]',''):gsub('\t','  ')
+local scalar = '[%z\1-\127\194-\244][\128-\191]*'
+local function fallback_width(s)
+  local n = 0
+  for c in s:gmatch(scalar) do
+    local b = c:byte()
+    n = n + (b>=228 and b~=239 and 2 or 1)
+  end
+  return n
 end
-local function lines(s,width,wrap)
+local function clip(s,width,measure)
+  s = clean(s):gsub('\n',' ')
+  local cells = measure(s)
+  if cells<=width then return s,cells end
+  local buf,n = {},0
+  for c in s:gmatch(scalar) do
+    local w = measure(c)
+    if n+w>width then break end
+    buf[#buf+1],n=c,n+w
+  end
+  return table.concat(buf),n
+end
+local function lines(s,width,measure)
   local out = {}
-  for line in (clean(s)..'\n'):gmatch('([^\n]*)\n') do
-    local style = line:match('^#') and 'heading' or line:match('^>') and 'quote' or 'text'
-    local buf,size = {},0
-    local function flush()
-      out[#out+1] = {text=table.concat(buf),cells=size,style=style}
-      buf,size = {},0
-    end
-    for c in line:gmatch('[%z\1-\127\194-\244][\128-\191]*') do
-      local n = #c == 1 and 1 or 2
-      if size+n > width then
-        if not wrap then break end
-        if size > 0 then flush() end
+  for raw in (clean(s)..'\n'):gmatch('([^\n]*)\n') do
+    local line = raw:match('^%s*(.-)%s*$')
+    if not line:match('^\096\096\096') and not line:match('^~~~') then
+      local heading = line:match('^#+%s+(.+)')
+      local style = heading and 'heading' or line:match('^>') and 'quote' or 'text'
+      line = heading or line
+      local indent = (line:match('^[%-%*+]%s') and width>3) and '  ' or ''
+      local buf,n = '',0
+      local function flush()
+        out[#out+1] = {text=buf,style=style}
+        buf,n = indent,#indent
       end
-      if n <= width then buf[#buf+1],size = c,size+n end
+      for word in line:gmatch('%S+') do
+        local w = measure(word)
+        if n>0 and n+1+w>width then flush()
+        elseif n>0 then buf,n=buf..' ',n+1 end
+        if w<=width-n then buf,n=buf..word,n+w
+        else
+          for c in word:gmatch(scalar) do
+            local cw = measure(c)
+            if n+cw>width then flush() end
+            if n+cw<=width then buf,n=buf..c,n+cw end
+          end
+        end
+      end
+      flush()
     end
-    flush()
   end
   return out
 end
-local function clip(s,width) return lines(s:gsub('\n',' '),width,false)[1] end
+local function body(x)
+  local date,s = report(x)
+  s = s:gsub('^%s*\096\096\096[^\n]*\n',''):gsub('\n[ \t]*\096\096\096[^\n]*','')
+  return (date~='' and '# '..date..'\n' or '')..prose(s)
+end
 local function detail(m,x)
   if not x then return 'No selection' end
-  if x.kind then return x.text end
+  if x.kind then return body(x) end
   if x.source then
-    return table.concat({x.source..' '..x.path,x.bytes..' bytes',x.revision,
+    return table.concat({'# '..basename(x),x.path,size(x.bytes)..'  Revision '..x.revision:sub(1,12),
       x.base and (x.base..'..'..x.head) or '', 'o viewer / b export directory'},'\n')
   end
-  local rows = {title(x),x.status..' / '..table.concat(x.groups,', '),
-    'Owner: '..x.owner..' / assigned: '..x.assignee,'Observed: '..m.at}
+  local updated = (x.updated_at or 'unknown'):sub(1,16):gsub('T',' ')
+  local rows = {'# '..x.title,x.id..' / '..(x.project or 'No project'),
+    x.status..' / '..table.concat(x.groups,', ')..' / updated '..updated,
+    'Labels: '..table.concat(x.labels or {},', '),'Owner: '..x.owner..' / assigned: '..x.assignee}
   for n,w in ipairs(workers(m,x)) do
+    local here = w.host_id==m.opts.host and w.session_id==m.opts.session
     rows[#rows+1] = (m.worker == n and '> ' or '')..table.concat({
-      w.name,w.agent,w.role,w.live,w.host_id or '?',w.session_id,w.window_id,w.block_id},' ')
+      w.name,w.agent,w.role,w.live,here and 'this session' or 'other session'},', ')
   end
   return table.concat(rows,'\n')
 end
-local help = [[1 Reports  2 Decisions  3 Tasks  4 Research
-p project  / filter  i index  u unread  l log
-j/k move  Enter read  Tab switch  Escape back
+local help = [[# Jeeves cockpit
+1 Reports  2 Decisions  3 Tasks  4 Research
+p project  i index  / filter  u unread  l log
+j/k move  Enter/Tab switch  Escape back
 PageUp/PageDown scroll  g/G ends  R refresh
 m preview mark-read  y confirm  r reply  Enter review  e edit  s send
-Rex self:input uses the block grid. Attached clients can see and answer.
+Attached clients can see and answer the shared reply prompt.
 Never type secrets or credentials in a shared Rex session.
-> <operator> (via another agent): adds context and a durable operator-replies
-receipt for manager review. No automatic approval, terminal input or VCS commit.
-t group  w worker  J local focus  o evidence/view  b browse
+Replies add context and a receipt for manager review. No automatic approval, terminal input or VCS commit.
+t group  * running worker  w select worker  J local focus  o evidence/view  b browse
 No approval or task changes. Running means pane present.]]
 local function screen(m)
-  local mode = m.mode
-  if mode == 'help' then return help end
-  if mode == 'index' then return m.data.index and m.data.index.text or 'No index' end
-  if mode == 'filter' then return 'Filter: '..m.draft end
-  if mode == 'project' then
-    local choices = {}
-    for n=0,#m.data.projects do
-      choices[#choices+1] = (n == m.choice and '> ' or '  ')..(n == 0 and 'All' or m.data.projects[n].project)
-    end
-    return table.concat(choices,'\n')
-  end
-  if mode == 'list' then return detail(m,current(m)) end
+  if m.mode=='help' then return help..'\nHost: '..m.opts.host end
+  if m.mode=='list' or m.mode=='filter' then return detail(m,current(m)) end
   local hint = ({mark='Move this entry to Log? y confirms.',edit='Shared grid: never type secrets or credentials.',
-    review='s sends once. e edits. Escape discards.',conflict='Check outcome. R reloads.',sending='Sending...'})[mode]
+    review='s sends once. e edits. Escape to cancel.',conflict='Check outcome. R reloads.',
+    discard='Discard your reply? y / n',sending='Sending...'})[m.mode]
   return hint..'\n'..m.target.project..' / '..m.target.kind..'\n'..
-    (m.draft and '# Draft\n'..m.draft..'\n' or '')..m.target.text
+    (m.draft and '# Your reply\n'..m.draft..'\n# In reply to\n' or '')..body(m.target)
+end
+local function header(m,width,measure)
+  local view = m.view:gsub('^%l',string.upper)
+  local scope = m.view=='tasks' and groups[m.group] or m.view=='research' and '' or
+    (m.section=='log' and 'Log' or 'Unread')
+  local status = m.pending=='load' and 'Loading...' or m.stale and 'STALE' or
+    'refreshed '..((m.at or ''):match('%d%d:%d%d') or '--:--')
+  local filter = m.filter~='' and ' | filter: '..m.filter or ''
+  local focus = m.reader and 'Reader' or 'List'
+  local left = view..' '..m.pos..'/'..#m.list..' | '
+  local right = (scope~='' and ' | '..scope or '')..filter..' | '..focus..' | '..status
+  local project = m.project or 'All projects'
+  if measure(left..project..right)>width then right=right:gsub('refreshed ','') end
+  if measure(left..project..right)>width then right=right:gsub(' | '..focus,'') end
+  return left..clip(project,math.max(0,width-measure(left..right)),measure)..right
+end
+local function footer(m)
+  if m.notice~='' then return m.notice,'notice' end
+  local hint = ({help='j/k scroll  g/G ends  Esc back',filter='Type to filter  Enter apply  Esc cancel',
+    review='s send  e edit  j/k scroll  Esc cancel',discard='Discard reply? y discard  n keep',
+    conflict='R reload  j/k scroll  Esc cancel',mark='y move to Log  Esc cancel',
+    edit='Shared session: never type secrets or credentials.',sending='Sending...'})[m.mode]
+  if hint then return hint,'footer' end
+  local actions = m.view=='tasks' and 't group  w worker  J jump' or
+    m.view=='research' and 'o view  b browse' or current(m) and current(m).groups and 'w worker  J jump' or 'm mark  r reply'
+  return (m.reader and 'Reader: j/k scroll  Tab list' or 'List: j/k move  Enter read')..'  '..actions..'  p project  / filter  ? keys','footer'
+end
+local function viewport(top,pos,total,page)
+  local context = math.min(2,math.floor((page-1)/2))
+  return math.max(0,math.min(total-page,math.max(pos-page+context,math.min(top,pos-1-context))))
 end
 function M.rows(m,width,height)
-  if width < 1 or height < 1 then return {} end
-  local result = {}
-  local function add(row)
-    if #result < height then result[#result+1] = row end
+  if width<1 or height<1 then return {} end
+  local result,measure = {},m.opts.width or fallback_width
+  local function add(s,style)
+    if #result<height then result[#result+1]={{text=clip(s,width,measure),style=style}} end
   end
-  local status = (m.stale and 'STALE ' or '')..(m.pending == 'load' and 'Loading ' or '')
-  add(clip(status..m.view..' '..(m.project or '*')..' '..m.section..' '..groups[m.group]..
-    ' '..m.opts.host..' '..m.opts.home..' '..(m.at or '-'),width))
   m.page = math.max(1,height-2)
-  local split = width >= 90 and m.mode == 'list'
-  local left = split and math.floor(width*0.35) or 0
-  local body = lines(screen(m),split and width-left-3 or width,true)
-  if m.mode == 'project' then m.scroll = math.max(0,m.choice-m.page+1) end
-  m.scroll = math.min(m.scroll,math.max(0,#body-m.page))
-  local start = math.max(0,m.pos-m.page)
-  for n=1,m.page do
-    local row = body[n+m.scroll] or {text='',style='text'}
-    if split or (m.mode == 'list' and not m.reader) then
-      local x = m.list[start+n]
-      local label = x and ((start+n == m.pos and '> ' or '  ')..title(x)) or ''
-      local col = clip(label,split and left or width)
-      if split then row.text = col.text..string.rep(' ',left-col.cells)..' | '..row.text
-      else row = col end
-    end
-    add({text=row.text,style=row.style})
+  add(header(m,width,measure),'heading')
+  local browsing = m.mode=='list' or m.mode=='filter'
+  local split = width>=90 and browsing
+  local left = split and math.floor(width*0.4) or width
+  local display = m.display or {}
+  local body_rows = {}
+  if split or not browsing or m.reader then
+    body_rows = lines(screen(m),split and width-left-3 or width,measure)
   end
-  add(clip(m.notice ~= '' and m.notice or (m.mode..'  ? keys  R refresh  Escape back'),width))
+  m.scroll = math.min(m.scroll,math.max(0,#body_rows-m.page))
+  m.top = viewport(m.top or 0,(m.positions or {})[m.pos] or 1,#display,m.page)
+  for n=1,m.page do
+    if #result>=height-1 then break end
+    local row = {}
+    if split or (browsing and not m.reader) then
+      local x = display[m.top+n]
+      local label,style = '','text'
+      if x and x.item then
+        local selected = x.index==m.pos
+        label = (selected and '> ' or '  ')..title(m,x.item)
+        if selected then style=m.reader and 'heading' or 'selected' end
+      elseif x then label,style=x.label,x.style end
+      if #m.list==0 and n==1 then
+        label = m.filter~='' and 'No rows match '..m.filter or
+          m.view=='research' and not m.project and 'Choose a project with p.' or
+          m.pending and 'Loading...' or 'No rows'
+      end
+      local text,cells = clip(label,left,measure)
+      row[1]={text=text..string.rep(' ',left-cells),style=style}
+      if split then row[2]={text=' | ',style=m.reader and 'selected' or 'divider'} end
+    end
+    if split or #row==0 then row[#row+1]=body_rows[n+m.scroll] or {text='',style='text'} end
+    result[#result+1]=row
+  end
+  add(footer(m))
   return result
 end
 return M

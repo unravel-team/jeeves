@@ -117,7 +117,11 @@ local function method(name,args)
     return response
   end}
 end
-local styles = {heading=rex.tui.style{bold=true},quote=rex.tui.style{fg='#88bbff'}}
+local styles = {
+  heading=rex.tui.style{bold=true},quote=rex.tui.style{fg='#88bbff'},
+  divider=rex.tui.style{fg='#74bdb2'},selected=rex.tui.style{fg='#172532',bg='#99dcec',bold=true},
+  footer=rex.tui.style{fg='#a2c4e8'},notice=rex.tui.style{fg='#ffc673',bold=true},
+}
 local keys = {esc='Escape',up='Up',down='Down',enter='Enter',tab='Tab',
   page_up='PageUp',page_down='PageDown',backspace='Backspace'}
 rex.block_type{
@@ -125,7 +129,7 @@ rex.block_type{
   options={session_id='string',host_id='string'},
   create=function(self)
     local m,fx = core.init{host=self.options.host_id,session=self.options.session_id,
-      home=home}
+      width=rex.text.width}
     self.cache.model=m
     apply(self,fx)
     self:after(10,poll)
@@ -134,8 +138,11 @@ rex.block_type{
     local m = self.cache.model
     if not m then return end
     for n,row in ipairs(core.rows(m,frame.width,frame.height)) do
-      local style = styles[row.style]
-      frame:print(1,n,style and style(row.text) or row.text)
+      local col = 1
+      for _,span in ipairs(row) do
+        local style = styles[span.style]
+        col = frame:print(col,n,style and style(span.text) or span.text)
+      end
     end
   end,
   key=function(self,e)

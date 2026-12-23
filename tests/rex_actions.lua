@@ -212,8 +212,12 @@ assert(actions.jeeves_open(ctx))
 assert(window.layout.block.options.command=='projects')
 blocks={board('one')}
 assert((loadstring or load)(wrapper))()
-local paints=0
-local self={id='one',redraw=function() paints=paints+1 end,options=window.layout.block.options,cache={},state={},after=function(_,_,callback) timer=callback end}
+local paints,hold,step=0
+local self={id='one',redraw=function() paints=paints+1 end,options=window.layout.block.options,cache={},state={},after=function(block,delay,callback)
+  if delay>=0.05 then timer=callback
+  elseif hold then assert(not step); step=callback
+  else callback(block) end
+end}
 extra={window_id='shell-tab',layers={{blocks={{block_id='shell',host_id='h',flavor='com.superlogical.terminal.shell'}}}}}
 definition.create(self)
 definition.key(self,{key='q'})
@@ -476,7 +480,21 @@ assert(command[7]=='/tmp/a; echo never' and command[8]=='git' and not command[3]
 responses['local-changes'].repositories={}
 keys('r'); assert(draw():find('No local%-only commits'))
 keys('4','x'); assert(draw():find('close%-tab') and draw():find('tab:1'))
-keys('y'); assert(draw():find('Done: close tab') and draw():find('No cleanup candidates'))
+hold=true
+local function advance()
+  local callback=assert(step)
+  step=nil
+  callback(self)
+end
+local start=#commands
+keys('y','x','g')
+assert(draw():find('Working 1/1: close tab') and #commands==start)
+advance()
+assert(draw():find('Refreshing housekeeping') and #commands==start+1)
+advance()
+hold=false
+assert(not step and #commands==start+2)
+assert(draw():find('Done: close tab') and draw():find('No cleanup candidates'))
 responses.housekeeping.items={
   {id='window:w',kind='tab',summary='Me',status='idle',path='',safe_actions={'close-tab'}},
   {id='s',kind='session',summary='Here',status='empty',path='',safe_actions={'kill-session'}}}

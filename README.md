@@ -99,6 +99,8 @@ Press `q` to go back or close the board. Use `o` to inspect a file or open a she
 In Housekeeping, press `* s` to mark empty sessions, then `x` to review and `y` to end them.
 Use `* t` for idle tabs or `* w` for safe workspaces. Jeeves moves folders to Trash.
 It never forgets the default workspace.
+During cleanup or a batch of report updates, the header shows the current item and total.
+The board ignores keys until it finishes and refreshes the list. Press `g` for a manual refresh.
 
 On lists with actions, `m` marks and advances, `u` unmarks and advances,
 `U` clears marks and `t` inverts them. Press `* a` for all eligible rows.

@@ -548,15 +548,19 @@ do
   end
   key('x'); grid(100,20)
   local fx=key('y')
-  for _,x in ipairs({session,tab,landed,missing,dangling}) do
+  for i,x in ipairs({session,tab,landed,missing,dangling}) do
+    assert(grid(80):find('Working '..i..'/5:',1,true))
+    assert(not key('x') and not key('g') and not key('1'))
     assert(fx.type=='act' and fx.argv[4]==x.safe_actions[1] and fx.argv[6]==x.id)
     fx=result(fx,x~=tab and {} or nil)
   end
-  assert(fx.type=='load')
+  assert(fx.type=='load' and grid(80):find('Refreshing housekeeping',1,true))
   result(fx,data)
   assert(grid(100):find('4 succeeded, 1 failed, 0 skipped') and grid(100):find('1 marked'))
   key('<'); key('n'); key('n')
-  result(key('g'),{housekeeping={landed,session}})
+  fx=key('g')
+  assert(grid(80):find('Refreshing housekeeping',1,true) and not key('x'))
+  result(fx,{housekeeping={landed,session}})
   assert(grid(100):find('1/2') and not grid(100):find('marked'))
 end
 
@@ -565,7 +569,8 @@ do
   key('m'); key('m'); key('x')
   assert(grid(100):find('read projects: 2'))
   local fx=key('y')
-  for _,name in ipairs({'urgent','single'}) do
+  for i,name in ipairs({'urgent','single'}) do
+    assert(grid(80):find('Working '..i..'/2: mark all read: '..name,1,true))
     assert(table.concat(fx.argv,' ')=='read '..name..' --all --json')
     fx=result(fx,{})
   end

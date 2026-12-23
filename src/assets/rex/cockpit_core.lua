@@ -320,10 +320,16 @@ end
 local function issue(m,fx)
   m.seq = m.seq + 1
   fx.seq, m.pending = m.seq, fx.type
+  if m.batch then
+    m.progress=('Working %d/%d: %s'):format(m.batch.index,#m.batch.jobs,fx.progress or fx.label)
+  elseif fx.type=='archive' then
+    m.progress='Working: marking reports read...'
+  end
   return fx
 end
-local function refresh(m,poll)
-  m.poll=poll
+local function refresh(m,reason)
+  m.poll=reason=='poll'
+  if reason=='manual' or m.saved then m.progress='Refreshing '..view_name(m)..'...' end
   return issue(m,{type='load',view=m.view,project=m.project,worker=m.link,
     decisions=m.decisions,needs_you=m.needs_you,catalog=m.view=='projects' or m.view=='decisions' or m.view=='reports'})
 end
@@ -438,7 +444,7 @@ end
 local function complete(m,e)
   if not m.pending or e.seq ~= m.seq then return end
   local op = m.pending
-  m.pending = nil
+  m.pending,m.progress = nil,nil
   if m.batch then
     local b=m.batch
     local job=b.jobs[b.index]
@@ -754,7 +760,7 @@ local function modal(m,k,text)
   if m.mode=='review' then
     if k=='s' and not m.stale then return send(m,'reply') end
     if k=='e' then return input(m) end
-  elseif m.mode=='conflict' and (k=='R' or k=='g') then return refresh(m) end
+  elseif m.mode=='conflict' and (k=='R' or k=='g') then return refresh(m,'manual') end
   m.scroll = math.max(0,move(k,m.scroll,m.page or 1) or m.scroll)
 end
 local review_action={
@@ -856,6 +862,7 @@ local function job_for(m,x)
     job.type='act'
     job.argv={'housekeeping','act','--kind',action,'--target',x.id,'--yes'}
     job.done='Done: '..words(action)..'.'
+    job.progress=words(action)..' '..item_label(x)
     job.category=({['kill-session']='end empty sessions',['close-tab']='close idle tabs',
       ['forget-workspace']='forget missing workspaces'})[action]
     job.question=review_action[action]..': '..item_label(x)..'?'
@@ -905,9 +912,9 @@ end
 function M.reduce(m,e)
   if e.type == 'result' then return complete(m,e) end
   local k = e.key or ''
-  if m.pending=='link' or m.pending=='terminal' or m.pending=='archive' or m.pending == 'write' or m.pending=='act' or m.saved then return end
+  if m.progress or m.pending=='link' or m.pending=='terminal' or m.pending=='archive' or m.pending == 'write' or m.pending=='act' or m.saved then return end
   if e.type=='poll' then
-    if m.view=='tasks' and not m.pending and m.mode=='list' then return refresh(m,true) end
+    if m.view=='tasks' and not m.pending and m.mode=='list' then return refresh(m,'poll') end
     return
   end
   if e.type == 'reconnect' then
@@ -954,7 +961,7 @@ function M.reduce(m,e)
     end
     if k=='o' and x.coordinator_row and not m.stale then return issue(m,{type='terminal',target=x.worker.cwd}) end
   end
-  if k == 'g' or k == 'R' or (k=='r' and (m.stale or not x or not x.kind or x.safe_actions)) then return refresh(m)
+  if k == 'g' or k == 'R' or (k=='r' and (m.stale or not x or not x.kind or x.safe_actions)) then return refresh(m,'manual')
   elseif k=='o' and x and not m.stale and (m.view=='local-changes' or
       (m.view=='housekeeping' and can_shell(x))) then
     return issue(m,{type='terminal',target=x.status=='missing' and x.repository or x.path})
@@ -1060,7 +1067,7 @@ function M.rpc(m,method,args)
      not (method=='show' and (m.mode=='help' or m.mode=='filter'))) then
     return nil,'Finish the current action before switching views.'
   end
-  if method=='refresh' then return {accepted=true},refresh(m) end
+  if method=='refresh' then return {accepted=true},refresh(m,'manual') end
   local fields={client_id='string',session_id='string',host_id='string',view='string',command='string',project='string',
     decisions='boolean',needs_you='boolean',commits='boolean'}
   for key,value in pairs(args) do
@@ -1409,7 +1416,7 @@ function M.rows(m,width,height)
     if #result<height then result[#result+1]={{text=clip(s,width,measure),style=style}} end
   end
   m.page = math.max(1,height-2)
-  add(header(m,width,measure),'heading')
+  if m.progress then add(m.progress,'notice') else add(header(m,width,measure),'heading') end
   if m.mode=='links' then
     add(('Link %d/%d  Up/Down choose  Enter open  Esc cancel'):format(m.choice,#m.links),'footer')
     for _,row in ipairs(lines(m.links[m.choice],width,measure,true)) do add(row[1].text,'link') end

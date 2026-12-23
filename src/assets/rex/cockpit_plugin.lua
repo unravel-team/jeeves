@@ -213,9 +213,21 @@ local function execute(ctx,host,fx)
 end
 
 -- preview.2: self.cache is per-block and transient. Never serialize the model.
-local function apply(self,fx,client_id)
+local function apply(self,fx,client_id,painted)
   local m = self.cache.model
   while fx do
+    -- Return to Rex between jobs. A coroutine yield alone only transfers
+    -- control to the I/O loop below and does not commit a frame.
+    if m.progress and not painted then
+      self:redraw()
+      self:after(0.01,function(block)
+        if block.cache.model~=m or m.seq~=fx.seq then return end
+        apply(block,fx,client_id,true)
+        block:redraw()
+      end)
+      return
+    end
+    painted=false
     local ok,result
     if fx.type=='input' then
       local draft,why = self:input{title='Shared reply: no secrets. Enter to review, Esc to cancel',text=fx.draft}

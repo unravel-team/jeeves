@@ -102,7 +102,7 @@ key('f'); assert(not grid(80):find('Choose project'))
 key('Escape'); assert(not key('s') and grid(80):find('Discard'))
 key('n'); assert(grid(80):find('cancel this'))
 key('Escape'); key('y'); assert(not key('s'))
-key('f'); assert(grid(80):find('Choose project')); key('q')
+result(key('f'),{research={}}); assert(grid(80):find('Files')); result(key('q'),snapshot(question))
 local move = key('m'); assert(move and move.argv[2]=='mark-read' and not key('m'))
 local after = result(move,{}); result(after,snapshot())
 assert(grid(80):find('All caught up') and grid(80):find('Marked read'))
@@ -156,7 +156,7 @@ result(key('u'),newer); result(key('2'),tasks); key('w'); result(key('R'),nil); 
 assert(grid(80):find('Refresh with R'))
 m,load=core.init(opts)
 result(load,realistic)
-for _,k in ipairs({'m','r','o'}) do
+for _,k in ipairs({'m','o'}) do
   assert(not key(k) and grid(80):find((k=='m' or k=='r') and 'report entry' or 'no project'))
 end
 local active = snapshot()
@@ -206,15 +206,13 @@ key('?'); assert(grid(80,8):find('m mark'))
 key('G'); assert(grid(80):find('4 Housekeeping'))
 key('g'); assert(grid(80):find('Jeeves cockpit'))
 key('Escape'); result(key('i'),many)
-assert(grid(80,24):match('> Sample 1 %(demo%)%s+1 unread  2 decisions  3 need you'))
+assert(grid(80,24):match('> Sample 1 %(demo%)%s+3%s+1%s+2'))
 key('j'); assert(grid(80):find('> Sample 2 '))
-key('k'); result(key('Enter'),many)
-result(key('u'),many)
-key('f'); assert(grid(80):find('> Sample 1 '))
-key('PageDown'); assert(grid(80):find('> Sample 9 '))
+key('k')
+key('PageDown'); assert(grid(80):find('> Sample 8 '))
 key('G'); assert(grid(80):find('> Sample 47 '))
 key('g'); key('/'); key('p'); key('4'); key('6'); assert(grid(80):find('> Sample 46 '))
-key('Escape'); key('q'); key('?')
+key('Escape'); key('?')
 local response,fx=core.rpc(m,'show',{view='reports',command='unread',needs_you=true,project='demo'})
 assert(response and fx.project=='demo' and fx.needs_you); result(fx,many)
 key('/'); response,fx=core.rpc(m,'show',{view='reports',command='unread',project=''})
@@ -226,17 +224,20 @@ local reload=result(key('m'),{})
 table.remove(many.reports,3); result(reload,many)
 assert(grid(80):find('3/4') and core.rpc(m,'summary',{}).selected_id=='4')
 many.reports[1].section='log'
-key('f'); key('Down'); result(key('Enter'),many)
-many.research={{document='progress',id='progress',project='demo'}}
-result(key('o'),many)
+result(key('1'),many)
+many.reports[4].needs_you=true
 result(key('Enter'),many)
-assert(grid(80):find('Read  ') and not grid(80):find('Log'))
+local selected=grid(100)
+assert(selected:find('> Needs You') and not selected:find('Read  '))
+response,fx=core.rpc(m,'show',{view='reports',command='projects',project='demo'})
+result(fx,many)
+assert(grid(100)==selected)
+key('v'); assert(grid(80):find('Read  ') and not grid(80):find('Unread  '))
 key('m'); assert(grid(80):find('Already read'))
-key('v'); assert(grid(80):find('progress.md / Unread',1,true) and not grid(80):find('Read  '))
-key('v'); assert(grid(80):find('progress.md / Read',1,true) and not grid(80):find('Unread  '))
+key('v'); assert(grid(80):find('Read  ') and grid(80):find('Unread  '))
 key('?'); assert(grid(80,24):find('Unread / Read') and not grid(80,24):find('Log'))
-key('?'); key('Tab'); key('q'); assert(grid(80):find('progress.md / Read',1,true))
-local browse=key('q')
+key('?'); key('Tab'); key('q')
+local browse=key('f')
 many.research={}
 for _,name in ipairs({'design.md','diagram.pdf'}) do
   table.insert(many.research,{project='demo',id=name,path='architecture/'..name,bytes=2411725,
@@ -254,18 +255,18 @@ key('n'); assert(grid(120):find('> Sample 2 '))
 key('p'); key('/'); key('d'); key('Enter')
 key('Tab'); assert(grid(80):find('Reader')); key('q')
 local entries={note(1),note(2)}
-local files_data={research={{id='progress',project='demo',document='progress'}}}
-result(key('l'),files_data)
-result(key('Right'),{reports=entries})
-key('v'); key('Tab')
+local files_data={research={{id='progress',project='demo',source='report',bytes=12,path='progress.md',revision='rev'}}}
+result(key('l'),{reports=entries})
+result(key('f'),files_data)
+assert(grid(80):find('progress.md'))
+result(key('q'),{reports=entries})
+key('Tab')
 local first_mark=key('m')
 assert(first_mark.argv[5]=='--entry' and first_mark.argv[6]=='1')
 result(result(first_mark,{}),{reports={entries[2]}})
 assert(grid(80):find('Reader') and core.rpc(m,'summary',{}).selected_id=='2')
 result(result(key('m'),{}),{reports={}})
-assert(grid(120):find('All caught up') and grid(120):find('v to see Read'))
-result(key('q'),files_data)
-assert(grid(80):find('progress.md'))
+assert(grid(120):find('All caught up') and grid(120):find('v for Read or f for Files'))
 result(key('q'),many)
 assert(grid(80):find('filter: d') and grid(80):find('> Sample 1 '))
 assert(key('q').type=='close')
@@ -279,13 +280,13 @@ for i,state in ipairs({'dormant','working','needs_review','suspect','failed','tr
     progress_age=180,suspect='',live='running',backend='rex',host_id='local',session_id='s',block_id='b'..i}
 end
 table.insert(work.workers,{name='old',task_id='closed',attention_state='failed',live='gone'})
-table.insert(work.tasks,{id='closed',status='closed',groups={'needs-you'}})
+table.insert(work.tasks,{id='closed',title='Done',status='closed',groups={'needs-you'}})
 result(key('2'),work)
 assert(#m.list==6)
 local board=grid(120,20)
 assert(board:find('Manager running | Deputies 1/2') and board:find('1 needs you | 1 failed | 1 suspect | 1 working'))
 assert(board:find('last progress 3m ago') and board:find('agent6, pi, worker'))
-for i=6,1,-1 do
+for _,i in ipairs({6,3,5,4,2,1}) do
   assert(core.rpc(m,'summary',{}).selected_id=='issue-'..i)
   key('Down')
 end
@@ -423,4 +424,39 @@ end
 result(key('2'),crowded)
 assert(grid(60,12):find('2 need you | 0 failed | 0 suspect | 10 working | 10 review'))
 result(key('1'),catalog); key('a'); key('Tab')
-assert(grid(60,4):find('Enter files') and grid(60,4):match('q back%s*$'))
+assert(grid(60,4):find('Enter reports') and grid(60,4):match('q back%s*$'))
+
+local function inventory(k,data,mode,ids,total)
+  result(key(k),data)
+  for i,id in ipairs(ids) do assert(m.list[i].id==id) end
+  for _,width in ipairs({60,80,100,120}) do
+    assert(grid(width):find(mode..' ('..#ids..' of '..total..') · [a] all',1,true))
+  end
+  key('a')
+  for _,width in ipairs({60,80,100,120}) do
+    assert(grid(width):find('All ('..total..') · [a] '..mode:lower(),1,true))
+  end
+  assert(#m.list==total)
+  key('a'); assert(#m.list==#ids)
+end
+local queue={tasks={},workers={}}
+for i,group in ipairs({'ready','active','needs-review','needs-you','inbox','inventory','inventory'}) do
+  queue.tasks[i]={id='t'..i,project='p'..i,title='Task '..i,groups={group},
+    status=i==6 and 'deferred' or i==7 and 'closed' or 'open'}
+end
+inventory('2',queue,'Active',{'t4','t3','t2','t1'},7)
+inventory('1',{tasks=queue.tasks,projects={{project='p2'},{project='p1'},{project='p4'},{project='p5',unread=1}}},
+  'Active',{'p4','p5','p2'},4)
+inventory('4',{housekeeping={
+  {id='busy',kind='tab',status='busy',path='',safe_actions={}},
+  {id='dirty',kind='workspace',status='dirty',path='/tmp/d',safe_actions={}},
+  {id='keep',kind='workspace',status='landed',reason='Jeeves configuration',path='/tmp/k',safe_actions={}},
+  {id='idle',kind='tab',status='idle',path='',safe_actions={'close-tab'}},
+  {id='empty',kind='session',status='empty',path='',safe_actions={'kill-session'}},
+}},'Actionable',{'idle','empty','dirty'},5)
+local repos={}
+for _,n in ipairs({0,1,5}) do
+  local dir='/tmp/r'..n
+  table.insert(repos,{path=dir,repo=dir,vcs='git',ahead_count=n,commits={},error='',diff='done'})
+end
+inventory('3',{['local-changes']=repos},'Ahead',{'/tmp/r5','/tmp/r1'},3)

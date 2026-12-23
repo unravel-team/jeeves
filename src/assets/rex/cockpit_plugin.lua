@@ -11,53 +11,55 @@ local api = dofile(dir..'/bridge.lua')({
 local function push(list,x) list[#list+1]=x end
 local function load(fx)
   local data,warning = {},nil
-  if fx.catalog then data.projects=api.run({'projects','--json'}).projects end
+  if fx.catalog then
+    local catalog=api.run({'projects','--json'})
+    data.projects=catalog.projects
+    if fx.view=='projects' then
+      local news={}
+      for line in (catalog.index and catalog.index.text or ''):gmatch('[^\r\n]+') do
+        local project,headline=line:match('%]%(([^/]+)/progress%.md%).-|%s*([^|]-)%s*|%s*$')
+        if project then news[project]=headline end
+      end
+      for _,p in ipairs(data.projects) do p.news=news[p.project] end
+    end
+  end
   if fx.view=='projects' or fx.view=='tasks' or (fx.view=='decisions' and fx.decisions) then
     local overview = api.run({'overview','--json'})
     data.tasks,data.workers,data.health=overview.tasks,overview.workers,overview.health
     warning=overview.warnings[1]
-    if fx.view=='projects' then
-      local projects={}
-      for _,p in ipairs(data.projects) do projects[p.project]=p end
-      for _,task in ipairs(data.tasks) do
-        local p=projects[task.project]
-        if p then
-          for _,group in ipairs(task.groups) do
-            if group=='needs-you' then p.attention=true end
-            if group=='active' or group=='needs-review' then p.active=true end
-          end
-        end
-      end
-    end
   end
   if fx.view=='local-changes' then
-    data[fx.view]={}
-    for _,x in ipairs(api.run({'local-changes','--json'}).repositories) do
-      if x.ahead_count>0 or x.error~='' then push(data[fx.view],x) end
+    data[fx.view]=api.run({'local-changes','--json'}).repositories
+    for _,repo in ipairs(data[fx.view]) do
+      if repo.error~='' then warning='Repository check failed. Press a to inspect.'; break end
     end
   elseif fx.view=='housekeeping' then
     local inventory=api.run({'housekeeping','--json'})
     warning=inventory.errors[1]
-    data.housekeeping={}
-    for _,x in ipairs(inventory.items) do
-      if x.kind=='workspace' or (x.status~='busy' and x.status~='protected') then push(data.housekeeping,x) end
-    end
+    data.housekeeping=inventory.items
   elseif fx.view=='research' then
     local argv = {'artifacts',fx.project}
     if fx.worker then push(argv,'--worker'); push(argv,fx.worker) end
     push(argv,'--json')
     data.research={}
-    if not fx.worker then
-      for _,name in ipairs({'progress','decisions'}) do
-        push(data.research,{id=name,document=name,project=fx.project})
+    local files=api.run(argv).items
+    for _,name in ipairs({'progress.md','decisions.md'}) do
+      for _,x in ipairs(files) do
+        if x.source=='report' and x.path:match('[^/]+$')==name then push(data.research,x) end
       end
     end
-    for _,item in ipairs(api.run(argv).items) do push(data.research,item) end
+    for _,x in ipairs(files) do if x.source~='report' then push(data.research,x) end end
   elseif fx.view=='reports' then
-    local file=api.run({'report',fx.project,fx.file,'--json'})
     data.reports={}
-    for _,entry in ipairs(file.unread) do push(data.reports,entry) end
-    for _,entry in ipairs(file.log) do push(data.reports,entry) end
+    for _,p in ipairs(data.projects) do
+      if p.project==fx.project then
+        for _,kind in ipairs(p.documents) do
+          local file=api.run({'report',fx.project,kind,'--json'})
+          for _,entry in ipairs(file.unread) do push(data.reports,entry) end
+          for _,entry in ipairs(file.log) do push(data.reports,entry) end
+        end
+      end
+    end
   elseif fx.view=='decisions' then
     local argv={'unread'}
     if fx.project then push(argv,fx.project) end
@@ -66,7 +68,7 @@ local function load(fx)
     push(argv,'--json')
     data.decisions=api.run(argv).entries
     for _,x in ipairs(data.tasks or {}) do
-      for _,g in ipairs(x.groups) do if g=='needs-you' then push(data.decisions,x) end end
+      for _,g in ipairs(x.groups) do if g=='needs-you' and (not fx.project or x.project==fx.project) then push(data.decisions,x) end end
     end
   end
   return {data=data,at=os.date('%H:%M'),warning=warning}

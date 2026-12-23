@@ -38,7 +38,7 @@ pub fn project(labels: []const Str) ?Str {
     };
     return found;
 }
-const groups = [_]Str{ "needs-you", "needs-review", "active", "ready", "inbox" };
+const groups = [_]Str{ "needs-you", "needs-review", "active", "ready", "inbox", "inventory" };
 fn rank(t: Task) usize {
     for (groups, 0..) |g, n| if (eql(u8, t.groups[0], g)) return n;
     unreachable;
@@ -60,13 +60,17 @@ pub fn run(i: Instance) !Overview {
         &.{ "list", "--status", "in_progress", "--limit", "0" },
         &.{ "ready", "--label", "jeeves:ready", "--unassigned", "--limit", "0" },
         &.{ "list", "--label", "jeeves:inbox", "--status", "open", "--limit", "0" },
+        &.{ "list", "--status", "all", "--deferred", "--limit", "0" },
     };
     for (groups, queries) |group, query| {
         if (i.deputy.len != 0 and eql(u8, group, "inbox")) continue;
         for (try tasks.br(i, query)) |issue| {
             if (issue.id.len == 0 or issue.status.len == 0) return i.r.fail("invalid: missing ledger issue ID or status", .{});
             const owner = tasks.owner(issue.id, owners);
-            if (eql(u8, issue.status, "closed") or (i.deputy.len != 0 and !eql(u8, i.deputy, owner))) continue;
+            if (i.deputy.len != 0 and !eql(u8, i.deputy, owner)) continue;
+            if (eql(u8, group, "inventory")) {
+                if (ids.contains(issue.id)) continue;
+            } else if (eql(u8, issue.status, "closed")) continue;
             const slot = try ids.getOrPut(issue.id);
             if (!slot.found_existing) {
                 slot.value_ptr.* = rows.items.len;

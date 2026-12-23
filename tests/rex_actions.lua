@@ -8,10 +8,12 @@ local rev,later = string.rep('abcdef01',8),string.rep('12345678',8)
 local function exported(revision) return '/private/evidence/'..revision..'/paper.md' end
 local count,window,focus,show,registered = 0,nil,nil,nil,false
 local responses = {
-  projects={index={text='Index'},projects={{project='demo',title='Demo',unread=0,decisions=1,needs_you=0}}},
+  projects={index={text='| Demo | [progress](demo/progress.md) (1) | New note |'},projects={{documents={'progress','decisions'},project='demo',title='Demo',unread=0,decisions=1,needs_you=0}}},
   unread={entries={{project='demo',kind='decisions',section='unread',revision='rev',id='note',text='Read "this"'}}},
   overview={workers={},tasks={{id='t1',title='Example',project='demo',groups={'active'},owner='op',assignee='agent',status='open'}},warnings={},observed_at='now'},
-  artifacts={items={{id='paper',source='research',project='demo',path='research/paper.md',bytes=20,revision=rev}}},
+  artifacts={items={{id='paper',source='research',project='demo',path='research/paper.md',bytes=20,revision=rev},
+    {id='progress',project='demo',source='report',path='progress.md',bytes=12,revision=rev},
+    {id='decisions',project='demo',source='report',path='decisions.md',bytes=12,revision=rev}}},
   artifact={item={id='paper',revision=rev},viewer_path=exported(rev)},
   read={archived=1},
   report={document={},unread={},log={}},
@@ -113,6 +115,7 @@ rex = {
       responses.report.notification=options.stdin and 'pending'
     else assert(not options.stdin) end
     local key=argv[2]
+    if key=='report' and argv[3]=='demo' then responses.report.unread=argv[4]=='decisions' and responses.unread.entries or {} end
     if argv[3]=='diff' then
       assert(argv[4]=='/tmp/demo path'); key='diff'
     elseif argv[3]=='act' then
@@ -158,7 +161,7 @@ local frame={width=100,height=8,print=function(_,x,y,text)
   return x+width(text)
 end}
 definition.draw(self,frame)
-assert(count==before and rows[2]:find('Demo'))
+assert(count==before and rows[3]:find('Demo') and rows[3]:find('New note'))
 function self:input(prompt)
   return prompt.text..'details'
 end
@@ -175,8 +178,14 @@ local function dispatch(view,cmd,project)
 end
 keys('shift+m'); assert(draw():find('Archived 1 entry'))
 keys('c'); assert(draw():find('Archived 1 closed%-task entry'))
-keys('enter'); assert(draw():find('progress.md') and draw():find('decisions.md') and draw():find('paper.md'))
-keys('backspace'); assert(draw():find('Demo'))
+keys('enter')
+local drilled=draw()
+assert(drilled:find('Read "this"'))
+dispatch('reports','projects','demo')
+assert(draw()==drilled)
+keys('f'); assert(draw():find('progress.md') and draw():find('decisions.md') and draw():find('paper.md'))
+keys('backspace'); assert(draw()==drilled)
+keys('q'); assert(draw():find('Demo'))
 assert(dispatch('reports','unread').view=='reports' and paints>1 and draw():find('Read "this"'))
 local input=self.input
 self.input=function() return nil,'no_client' end
@@ -193,7 +202,7 @@ keys('s')
 assert(#writes==2 and definition.methods.summary.run(self,{}).stale)
 blocks={board('one')}
 commands={}
-keys('esc','y','1','enter','down','down')
+keys('esc','y','1','f','down','down')
 assert(commands[1]=='projects' and commands[#commands]=='artifacts')
 assert(definition.methods.summary.run(self,{}).selected_id=='paper')
 local prior=new_windows

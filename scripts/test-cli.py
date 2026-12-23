@@ -51,6 +51,7 @@ elif "jeeves:needs-you" in args: key = "needs"
 elif "jeeves:needs-review" in args: key = "review"
 elif "jeeves:inbox" in args: key = "inbox"
 elif "jeeves:track" in args: sys.exit("unexpected legacy queue query")
+elif "--deferred" in args: key = "inventory"
 elif "--limit" in args: key = "all_active"
 else: key = "active"
 value = data.get(key, data.get("active", []) if key == "all_active" else [])
@@ -2229,6 +2230,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.save_config()
         task = issue("p.1", status="in_progress", labels=["project:alpha"], description="private brief")
         self.seed(epics=[issue("p", labels=["jeeves:deputy:one"])], needs=[task, issue("done", status="closed")],
+                  inventory=[task, issue("done", status="closed"), issue("later", status="deferred")],
                   review=[task], active=[task], ready=[issue("a", status="open")], inbox=[issue("q", status="open")])
         runs = self.state / "workers/runs"
         runs.mkdir(parents=True)
@@ -2236,7 +2238,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
             agent=dict(program="pi"), terminal=dict(backend="rex", server="unix://offline"))))
         view = self.read_json("overview")
         self.assertEqual(dict(manager="unknown", deputies=1, running=0, unknown=1), view["health"])
-        self.assertEqual(["p.1", "a", "q"], [t["id"] for t in view["tasks"]])
+        self.assertEqual(["p.1", "a", "q", "done", "later"], [t["id"] for t in view["tasks"]])
         self.assertEqual(["needs-you", "needs-review", "active"], view["tasks"][0]["groups"])
         self.assertNotIn("private brief", json.dumps(view))
         self.assertEqual("unknown", view["workers"][0]["live"])

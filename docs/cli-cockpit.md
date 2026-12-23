@@ -70,7 +70,7 @@ For a shortcut, add this line after the Jeeves include in `~/.config/rex/init.lu
 Choose an unused key sequence and reload the Rex configuration.
 To switch sessions, the Rex app must allow Remote Control.
 Rex preview.2 uses `client.perform` with the app action `session.select` to switch sessions.
-If Rex identifies the invoking app or board owner, Jeeves switches only that app.
+If Rex identifies the invoking app, Jeeves switches only that app.
 Otherwise, the jump switches all attached apps that support session selection
 and allow Remote Control. If a jump fails, read the footer and press `g` to refresh.
 Within a session, `session.focus_block` also selects the containing window.

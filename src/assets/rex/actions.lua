@@ -15,7 +15,7 @@ local function open(ctx,view,command,decisions,return_to_board)
         for id,window in pairs(api.blocks(current,host,creator,board)) do
           local summary=rex.call('block.method',{session_id=sid,block_id=id,method='summary'})
           if summary and summary.view==view then
-            return api.focus(ctx,snapshot,{session_id=sid,window_id=window,block_id=id,host_id=host},creator,board)
+            return api.focus(ctx,{session_id=sid,window_id=window,block_id=id,host_id=host},creator,board)
           end
         end
       end

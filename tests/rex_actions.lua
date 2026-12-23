@@ -559,6 +559,7 @@ attempts,decline={},{desk='refused'}
 keys('g','shift+j')
 assert(table.concat(attempts,',')=='desk,mobile' and selected_session.window_id=='work' and focus=='agent')
 assert(draw():find('Some apps did not switch') and draw():find('Remote Control'))
+blocks[1].owner='desk'
 clients={{client_id='desk'},{client_id='mobile'}}
 attempts,decline={},{}
 keys('enter')
@@ -566,6 +567,10 @@ assert(table.concat(attempts,',')=='desk,mobile' and not draw():find('Some apps 
 attempts={}
 definition.key(self,{key='enter',client_id='mobile'})
 assert(table.concat(attempts,',')=='mobile')
+attempts={}
+definition.key(self,{key='enter',client_id='gone'})
+assert(#attempts==0 and draw():find('Rex app unavailable'))
+keys('g')
 local previous=new_windows
 board_view='work'
 selected_session,attempts=nil,{}

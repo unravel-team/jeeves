@@ -40,25 +40,17 @@ return function(rex,home,exe,tool_dirs)
     local attached=rex.call('session.attach',{session_id=sid})
     return attached and attached.view
   end
-  local function select_session(ctx,source,target)
-    local id=ctx.client_id
-    if not id or id=='' then
-      id=nil
-      for _,win in ipairs(source.windows or {}) do
-        for _,layer in ipairs(win.layers or {}) do
-          for _,b in ipairs(layer.blocks or {}) do
-            if b.block_id==ctx.block_id then id=b.owner end
-          end
-        end
-      end
-    end
-    local list=rex.call('client.list',{session_id=ctx.session_id,kinds={'app'}})
-    assert(list,'Cannot list Rex apps. Reconnect and press g.')
-    local apps=list.clients or {}
-    -- A key can arrive without a client ID. In that case the first app to
-    -- accept the switch is not necessarily the one displaying this board.
-    for _,app in ipairs(apps) do
-      if app.client_id==id then apps={app}; break end
+  local function select_session(ctx,target)
+    local apps
+    if ctx.client_id and ctx.client_id~='' then
+      -- A disconnected caller must never redirect a jump to another app.
+      apps={{client_id=ctx.client_id}}
+    else
+      -- Neither the block owner nor the first connected app identifies
+      -- the display where an anonymous key event originated.
+      local list=rex.call('client.list',{session_id=ctx.session_id,kinds={'app'}})
+      assert(list,'Cannot list Rex apps. Reconnect and press g.')
+      apps=list.clients or {}
     end
     local switched,failure=false,nil
     for _,app in ipairs(apps) do
@@ -84,7 +76,7 @@ return function(rex,home,exe,tool_dirs)
     if not switched then error(failure or 'No available Rex app. Connect an app to this session.',0) end
     if failure then return 'Some apps did not switch. '..failure end
   end
-  function api.focus(ctx,source,target,creator,flavor)
+  function api.focus(ctx,target,creator,flavor)
     local sid=target.session_id
     local view=api.attach_view(sid)
     assert(view and view.session_id==sid,'Rex session unavailable. Press g to refresh.')
@@ -92,7 +84,7 @@ return function(rex,home,exe,tool_dirs)
       api.blocks(view,target.host_id,creator,flavor)[target.block_id]==target.window_id,
       'Rex window or block moved or closed. Press g to refresh.')
     local notice
-    if sid~=ctx.session_id then notice=select_session(ctx,source,target) end
+    if sid~=ctx.session_id then notice=select_session(ctx,target) end
     local focused=rex.call('session.focus_block',{session_id=sid,block_id=target.block_id})
     assert(focused,'Rex could not focus the pane. Press g to refresh.')
     return focused,notice

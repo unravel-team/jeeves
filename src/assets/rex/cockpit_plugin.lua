@@ -95,7 +95,8 @@ local function jump(ctx,host,w)
   for _,x in ipairs(rows or {}) do
     if x.name==w.name and x.task_id==w.task_id and x.role==w.role and x.backend=='rex' and x.live=='running' and
        x.host_id==host and x.session_id==w.session_id and x.window_id==w.window_id and x.block_id==w.block_id then
-      local _,notice=api.focus(ctx,placement(ctx,host),x,'com.superlogical.terminal','com.superlogical.terminal.shell')
+      placement(ctx,host)
+      local _,notice=api.focus(ctx,x,'com.superlogical.terminal','com.superlogical.terminal.shell')
       return {notice=notice}
     end
   end

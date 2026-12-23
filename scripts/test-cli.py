@@ -522,7 +522,7 @@ class CLI(unittest.TestCase):
         blocks = [dict(block_id="shell")]
         state = dict(sessions=dict(s=dict(label="test", windows=[
             dict(window_id="w", layers=[dict(blocks=blocks)])])))
-        self.env.update(REX_SESSION_ID="s", REX_BLOCK_ID="shell")
+        self.env.update(REX_SESSION_ID="s", REX_BLOCK_ID="shell", REX_CLIENT_ID="client:desk")
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)
@@ -548,6 +548,7 @@ class CLI(unittest.TestCase):
         self.assertEqual("new-board", calls["session.focus_block"]["block_id"])
         self.assertEqual("shell", split["anchor_id"])
         self.assertEqual("work", split["layout"]["block"]["options"]["view"])
+        self.assertEqual("client:desk", split["layout"]["block"]["options"]["client_id"])
         self.assertEqual("Jeeves: Work", split["layout"]["block"]["label"])
         for command, args, name in [("tasks", [], "Work"), ("projects", [], "Reports"), ("projects", ["demo"], "demo"),
                                     ("unread", [], "Unread"), ("status", [], "Work"),
@@ -565,6 +566,7 @@ class CLI(unittest.TestCase):
         state["sessions"]["s"]["windows"][0]["label"] = "My terminal"
         self.assertNotIn("session.set_window_label", invoke())
         self.assertEqual("board", calls["block.method"]["block_id"])
+        self.assertEqual("client:desk", calls["block.method"]["args"]["client_id"])
         self.assertEqual("board", calls["session.focus_block"]["block_id"])
 
     def test_local_changes_inspection_only(self):

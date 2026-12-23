@@ -31,6 +31,8 @@ local has_rex,platform=true,'Darwin'
 local tab_label,block_label='Jeeves: Reports',nil
 local capture,files,active={},{}
 local other,selected_session,board_view,refusal
+local attempts,decline={},{}
+local clients={{client_id='app'}}
 local agent={name='reader',role='worker',task_id='job.1',agent='pi',backend='rex',
   live='running',attention_state='needs_you',phase='attached',pid=42,model='example',
   coordinator='Operator',cwd='/tmp/demo path',host_id='h',session_id='other',window_id='work',block_id='agent'}
@@ -62,17 +64,19 @@ rex = {
     if method=='session.list' then return {sessions={{session_id='s'},{session_id='other'}}} end
     if method=='client.list' then
       assert(args.kinds[1]=='app' and args.session_id=='s')
-      return {clients={{client_id='app'}}}
+      return {clients=clients}
     end
     if method=='client.inspect' then
-      assert(args.client_id=='app')
+      if args.client_id=='gone' then return nil,'client_unavailable' end
+      if args.client_id=='unsupported' then return {actions={}} end
       return {actions={{name='session.select'}}}
     end
     if method=='client.perform' then
-      assert(args.client_id=='app' and args.action=='session.select')
-      if refusal then return nil,refusal end
+      assert(args.action=='session.select')
+      attempts[#attempts+1]=args.client_id
+      if refusal or decline[args.client_id] then return nil,refusal or decline[args.client_id] end
       selected_session=args.args
-      return {performed_by='app'}
+      return {performed_by=args.client_id}
     end
     if method=='block.method' and args.method=='summary' then
       return {view=args.session_id=='s' and 'reports' or board_view}
@@ -548,12 +552,21 @@ refusal='Remote Control disabled'
 keys('g','enter')
 assert(draw():find(refusal) and focus=='one')
 refusal=nil
+clients={{client_id='desk'},{client_id='gone'},{client_id='unsupported'},{client_id='mobile'}}
+attempts,decline={},{desk='refused'}
 keys('g','shift+j')
-assert(selected_session.window_id=='work' and focus=='agent')
+assert(table.concat(attempts,',')=='desk,mobile' and selected_session.window_id=='work' and focus=='agent')
+attempts,decline={},{}
+definition.key(self,{key='enter',client_id='mobile'})
+assert(table.concat(attempts,',')=='mobile')
 local previous=new_windows
 board_view='work'
-selected_session=nil
+selected_session,attempts=nil,{}
 assert(actions.jeeves_tasks_board(ctx))
+assert(table.concat(attempts,',')=='desk,mobile')
+attempts={}
+assert(actions.jeeves_tasks_board({session_id='s',host_id='h',client_id='desk'}))
+assert(table.concat(attempts,',')=='desk')
 assert(selected_session.window_id=='work' and focus=='return' and new_windows==previous)
 responses.housekeeping.schema=2
 keys('4')

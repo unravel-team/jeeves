@@ -64,7 +64,7 @@ fn appendError(i: Instance, row: *V, key: []const u8, err: anyerror, errors: *st
     try errors.append(message);
     try put(i, row, key, message);
 }
-fn unlanded(i: Instance, path: Str, revision: Str) !Str {
+pub fn unlanded(i: Instance, path: Str, revision: Str) !Str {
     // A topic bookmark does not mean the work reached main.
     const revset = try std.fmt.allocPrint(i.r.a, "(::{s} ~ ::(trunk() | bookmarks(exact:\"main\"))) ~ empty()", .{revision});
     return vcs.jjRead(i, path, &.{ "log", "--no-graph", "-r", revset, "-T", "change_id.short() ++ \" \" ++ description.first_line() ++ \"\\n\"" });
@@ -97,6 +97,20 @@ pub fn pointer(i: Instance, path: []const u8) ![]const u8 {
     const text = std.mem.trim(u8, (try i.r.read(marker)) orelse return "", " \t\r\n");
     return @import("instance.zig").canonicalFuture(i.r, try i.r.path(&.{ std.fs.path.dirname(marker).?, text }));
 }
+// jj omits root() for both old registrations and deleted directories.
+// Only the latter has a recorded path in the workspace root diagnostic.
+pub fn missingRoot(i: Instance, repo: Str, name: Str) !Str {
+    if (name.len == 0 or std.mem.eql(u8, name, "default")) return "";
+    const result = try @import("process.zig").captureBounded(i.r, i.root, &.{ i.config.tools.jj, "--ignore-working-copy", "--color=never", "-R", repo, "workspace", "root", "--name", name }, 5, .limited(16384));
+    const prefix = "Error: Cannot resolve absolute workspace path: ";
+    const suffix = "\nCaused by: No such file or directory (os error 2)";
+    const msg = std.mem.trimEnd(u8, result.stderr, "\r\n");
+    if (result.term != .exited or result.term.exited != 1 or !std.mem.startsWith(u8, msg, prefix) or !std.mem.endsWith(u8, msg, suffix)) return "";
+    const path = msg[prefix.len .. msg.len - suffix.len];
+    if (!std.fs.path.isAbsolute(path) or std.mem.indexOfAny(u8, path, "\t\r\n") != null) return "";
+    return i.r.path(&.{path});
+}
+
 pub fn workspaceList(i: Instance, root: []const u8) ![]const u8 {
     return vcs.jjRead(i, root, &.{ "workspace", "list", "-T", "name ++ \"\\t\" ++ self.root() ++ \"\\n\"" });
 }
@@ -168,6 +182,7 @@ fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bo
             };
             name = record[0..at];
             path = record[at + 1 ..];
+            if (path.len == 0) path = try missingRoot(i, root, name);
             if (path.len == 0) {
                 try result.append(try value(i, .{ .repo = root, .name = name, .path = @as(?[]const u8, null), .exists = false, .open_beads = @as([]inventory.Issue, &.{}), .kept_by_jeeves_config = false, .in_use_by_tab = false }));
                 continue;

@@ -32,7 +32,12 @@ fn owned(i: Instance, receipts: []const workers.Receipt, path: Str) !bool {
     return false;
 }
 
-fn sibling(i: Instance, tree: Str, repo: Str, path: Str) !bool {
+fn absent(i: Instance, path: Str) bool {
+    _ = Dir.cwd().statFile(i.r.io, path, .{ .follow_symlinks = false }) catch |err| return err == error.FileNotFound;
+    return false;
+}
+
+fn sibling(i: Instance, tree: Str, repo: Str, path: Str, missing: bool) !bool {
     const parent = std.fs.path.dirname(repo) orelse return false;
     const base = std.fs.path.basename(parent);
     const prefix = try std.mem.concat(i.r.a, u8, &.{ base, "." });
@@ -40,7 +45,7 @@ fn sibling(i: Instance, tree: Str, repo: Str, path: Str) !bool {
     if (!vcs.contained(tree, parent) or eql(u8, tree, parent) or !eql(u8, parent, std.fs.path.dirname(path) orelse "") or
         !std.mem.startsWith(u8, leaf, prefix) or leaf.len <= prefix.len or eql(u8, path, repo) or
         !eql(u8, std.fs.path.basename(repo), try std.mem.concat(i.r.a, u8, &.{ prefix, "root" }))) return false;
-    for ([_]Str{ repo, path, try i.r.path(&.{ repo, ".jj/repo" }) }) |p| {
+    for ([_]Str{ repo, if (missing) parent else path, try i.r.path(&.{ repo, ".jj/repo" }) }) |p| {
         const canonical = (try vcs.canonicalDir(i, tree, p)) orelse return false;
         if (!eql(u8, p, canonical)) return false;
     }
@@ -102,7 +107,7 @@ fn items(i: Instance, data: inventory.Result) ![]Item {
         const empty = if (obj.get("empty_dir")) |v| v.bool else false;
         const count = obj.get("open_beads").?.array.items.len;
         const exists = obj.get("exists").?.bool;
-        const active = exists and try owned(i, receipts, path);
+        const active = path.len > 0 and try owned(i, receipts, path);
         const failed = obj.contains("error") or obj.contains("extras_error") or (!forgotten and (!obj.contains("unlanded_commits") or obj.get("unlanded_commits").? != .array));
         const status: Str = blk: {
             if (!exists) break :blk "missing";
@@ -114,9 +119,10 @@ fn items(i: Instance, data: inventory.Result) ![]Item {
             break :blk if (forgotten) "forgotten" else "landed";
         };
         const reason: Str = blk: {
-            if (!exists) break :blk "folder missing";
+            if (name == .string and eql(u8, name.string, "default")) break :blk "default workspace";
+            if (path.len == 0) break :blk "unknown workspace path";
             if (active) break :blk "active worker receipt";
-            if (failed) break :blk "workspace check failed";
+            if (exists and failed) break :blk "workspace check failed";
             if (eql(u8, status, "dirty")) break :blk "uncommitted edits";
             if (eql(u8, status, "unlanded")) break :blk "unlanded commits";
             if (!clear) break :blk "incomplete Rex inventory";
@@ -124,7 +130,15 @@ fn items(i: Instance, data: inventory.Result) ![]Item {
             if (obj.get("in_use_by_tab").?.bool) break :blk "open Rex tab";
             if (obj.get("kept_by_jeeves_config").?.bool) break :blk "Jeeves configuration";
             if (count > 0) break :blk "open Bead";
-            if (!try sibling(i, tree, repo, path) or (!empty and !eql(u8, try workspaces.pointer(i, path), try i.r.path(&.{ repo, ".jj/repo" })))) break :blk "not a verified sibling workspace";
+            if (!exists) {
+                if (!absent(i, path) or !try sibling(i, tree, repo, path, true)) break :blk "cannot verify missing sibling";
+                if (name.string.len == 0 or std.mem.indexOfNone(u8, name.string, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") != null) break :blk "cannot verify workspace name";
+                const rev = try std.fmt.allocPrint(i.r.a, "\"{s}\"@", .{name.string});
+                const pending = workspaces.unlanded(i, repo, rev) catch break :blk "cannot verify workspace commits";
+                if (pending.len != 0) break :blk "unlanded commits";
+                break :blk "";
+            }
+            if (!try sibling(i, tree, repo, path, false) or (!empty and !eql(u8, try workspaces.pointer(i, path), try i.r.path(&.{ repo, ".jj/repo" })))) break :blk "not a verified sibling workspace";
             break :blk "";
         };
         try rows.append(.{
@@ -137,7 +151,7 @@ fn items(i: Instance, data: inventory.Result) ![]Item {
             .reason = reason,
             .empty_dir = empty,
             .open_beads = count,
-            .safe_actions = if (reason.len == 0) &.{"trash-workspace"} else &.{},
+            .safe_actions = if (reason.len != 0) &.{} else if (exists) &.{"trash-workspace"} else &.{"forget-workspace"},
         });
     }
     std.mem.sort(Item, rows.items, {}, actionableFirst);
@@ -168,7 +182,12 @@ fn act(i: Instance, data: inventory.Result, rows: []Item, id: Str, kind: Str, ex
     const repo = row.repository;
     const forget = eql(u8, row.status, "landed");
     const tree = try vcs.repositoryTree(i);
-    if (!try sibling(i, tree, repo, id)) return i.r.fail("not a canonical sibling workspace", .{});
+    if (eql(u8, kind, "forget-workspace")) {
+        try registration(i, row, true);
+        if (try owned(i, try workers.loadAll(i), id) or !absent(i, id)) return i.r.fail("workspace no longer missing or in use", .{});
+        return forgetRegistered(i, row, forgot);
+    }
+    if (!try sibling(i, tree, repo, id, false)) return i.r.fail("not a canonical sibling workspace", .{});
     const cwd = Dir.cwd();
     const before = try cwd.statFile(i.r.io, id, .{ .follow_symlinks = false });
     const home = try i.r.realPath(i.r.env.get("HOME") orelse return error.MissingHome);
@@ -187,9 +206,7 @@ fn act(i: Instance, data: inventory.Result, rows: []Item, id: Str, kind: Str, ex
     try registration(i, row, forget);
     try verify(i, row, tree, before);
     if (forget) {
-        _ = try i.command(i.config.tools.jj, &.{ "--no-pager", "--ignore-working-copy", "-R", repo, "workspace", "forget", "--", row.summary });
-        forgot.* = true;
-        try registration(i, row, false);
+        try forgetRegistered(i, row, forgot);
         try verify(i, row, tree, before);
     }
     for (0..1000) |n| {
@@ -205,10 +222,17 @@ fn act(i: Instance, data: inventory.Result, rows: []Item, id: Str, kind: Str, ex
     return i.r.fail("no available name in Trash; folder left in place", .{});
 }
 
+fn forgetRegistered(i: Instance, row: Item, forgot: *bool) !void {
+    if (eql(u8, row.summary, "default")) return i.r.fail("default workspace is protected", .{});
+    _ = try i.command(i.config.tools.jj, &.{ "--no-pager", "--ignore-working-copy", "-R", row.repository, "workspace", "forget", "--", row.summary });
+    forgot.* = true;
+    try registration(i, row, false);
+}
+
 fn verify(i: Instance, row: Item, tree: Str, before: std.Io.File.Stat) !void {
     const id = row.path;
     const now = try Dir.cwd().statFile(i.r.io, id, .{ .follow_symlinks = false });
-    if (now.kind != .directory or before.inode != now.inode or !try sibling(i, tree, row.repository, id)) return i.r.fail("workspace path changed", .{});
+    if (now.kind != .directory or before.inode != now.inode or !try sibling(i, tree, row.repository, id, false)) return i.r.fail("workspace path changed", .{});
     if (row.empty_dir) {
         if ((try vcs.directories(i, id)).len != 0) return i.r.fail("folder is no longer empty", .{});
     } else if (!eql(u8, try workspaces.pointer(i, id), try i.r.path(&.{ row.repository, ".jj/repo" }))) return i.r.fail("workspace pointer changed", .{});
@@ -225,7 +249,7 @@ fn registration(i: Instance, row: Item, forget: bool) !void {
     while (lines.next()) |line| {
         const sep = std.mem.indexOfScalar(u8, line, '\t') orelse return error.InvalidWorkspaceList;
         const name = line[0..sep];
-        const path = line[sep + 1 ..];
+        const path = if (line.len == sep + 1) try workspaces.missingRoot(i, repo, name) else line[sep + 1 ..];
         if (!std.fs.path.isAbsolute(path) or std.mem.indexOfScalar(u8, path, '\t') != null) return i.r.fail("cannot verify workspace paths", .{});
         const canonical = try @import("instance.zig").canonicalFuture(i.r, path);
         if (eql(u8, canonical, repo)) root_seen = true;

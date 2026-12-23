@@ -550,7 +550,7 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
             const action_args = a[0 .. a.len - @as(usize, @intFromBool(o.json))];
             if ((action_args.len != 6 and action_args.len != 8) or !eql(u8, a[0], "act") or !eql(u8, a[1], "--kind") or !eql(u8, a[3], "--target") or a[4].len == 0 or !eql(u8, a[5], "--yes")) return r.usage("use act --kind ACTION --target ID --yes [--json]", .{});
             o.kind = a[2];
-            for ([_][]const u8{ "close-tab", "kill-session", "trash-workspace" }) |kind| {
+            for ([_][]const u8{ "close-tab", "kill-session", "trash-workspace", "forget-workspace" }) |kind| {
                 if (eql(u8, kind, o.kind)) break;
             } else return r.usage("unknown housekeeping action", .{});
             if (action_args.len == 8) {

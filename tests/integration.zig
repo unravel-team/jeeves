@@ -330,6 +330,14 @@ fn reports(h: *Harness) !void {
     _ = try h.run(&.{ "note", "alpha", "--decision" }, "- **2001-01-01** Use the small option.\n", 0);
     try contains(try h.read("home/projects/alpha/progress.md"), "NEEDS YOU: choose the small option.");
     try contains(try h.read("home/projects/alpha/decisions.md"), "Use the small option.");
+    try h.write("home/projects/alpha/blogpost/post.md", "# Draft");
+    const files = (try json(h.a, (try h.run(&.{ "artifacts", "alpha", "--json" }, "", 0)).stdout)).object.get("items").?.array.items;
+    if (files.len != 3) return error.ProjectFiles;
+    for (files) |file| {
+        const item = file.object;
+        const copy = try h.run(&.{ "artifact", "alpha", item.get("id").?.string, "--if-revision", item.get("revision").?.string, "--json" }, "", 0);
+        try equal(try h.read(try std.mem.concat(h.a, u8, &.{ "home/", item.get("path").?.string })), (try json(h.a, copy.stdout)).object.get("text").?.string);
+    }
     const projects = (try h.run(&.{ "--color", "always", "projects", "--plain" }, "", 0)).stdout;
     try contains(projects, "\x1b[36malpha\x1b[0m");
     try contains(projects, "\x1b[33m1\x1b[0m");

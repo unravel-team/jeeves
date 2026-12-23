@@ -128,7 +128,7 @@ fn isTableSeparator(line: []const u8) bool {
 const Doc = struct { path: Str, revision: Str, text: Str };
 const Entry = struct { project: Str, kind: Str, section: Str, id: Str, revision: Str, needs_you: bool, text: Str };
 const Report = struct { status: Str = "ok", schema: u8 = 1, document: Doc, unread: []Entry, log: []Entry };
-const Project = struct { project: Str, title: Str, unread: usize, decisions: usize, needs_you: usize };
+const Project = struct { project: Str, title: Str, unread: usize, decisions: usize, needs_you: usize, documents: []const Str };
 fn doc(r: *Runtime, path: Str, bytes: Str) !Doc {
     return .{ .path = path, .text = bytes, .revision = try safe.digest(r, bytes) };
 }
@@ -225,17 +225,26 @@ pub fn projects(i: Instance, json: bool) !Str {
     const r = i.r;
     var items: std.array_list.Managed(Project) = .init(r.a);
     for (try folders(i, "")) |folder| {
-        const progress = try readReport(i, folder, "progress");
+        const progress_file = try safe.document(i, try pathFor(i, folder, "progress"));
+        const decision_file = try safe.document(i, try pathFor(i, folder, "decisions"));
+        const progress = progress_file orelse "";
+        const decisions = (try parse(i, folder, "decisions", decision_file orelse "", false)).unread;
+        const documents: []const Str = if (progress_file != null)
+            (if (decision_file != null) &.{ "progress", "decisions" } else &.{"progress"})
+        else if (decision_file != null) &.{"decisions"} else &.{};
         const unread_ = (try parse(i, folder, "progress", progress, false)).unread;
         var asks: usize = 0;
         for (unread_) |entry| if (entry.needs_you) {
+            asks += 1;
+        };
+        for (decisions) |entry| if (entry.needs_you) {
             asks += 1;
         };
         var title = progress[0 .. std.mem.indexOfScalar(u8, progress, '\n') orelse progress.len];
         if (std.mem.startsWith(u8, title, "#")) title = title[1..];
         title = trimSpace(title);
         if (std.mem.endsWith(u8, title, ": progress")) title = title[0 .. title.len - ": progress".len];
-        try items.append(.{ .project = folder, .title = if (title.len == 0) folder else title, .unread = unread_.len, .decisions = (try parse(i, folder, "decisions", try readReport(i, folder, "decisions"), false)).unread.len, .needs_you = asks });
+        try items.append(.{ .project = folder, .title = if (title.len == 0) folder else title, .unread = unread_.len, .decisions = decisions.len, .needs_you = asks, .documents = documents });
     }
     if (json) {
         const path = "projects/INDEX.md";

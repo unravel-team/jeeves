@@ -150,7 +150,13 @@ fn build(i: Instance, o: Options) !Str {
     const project = try r.path(&.{ "projects", o.project });
     var dir = try safe.directory(r, i.root, project);
     dir.close(r.io);
-    for ([_]Str{ "research", "architecture" }) |source| try c.walk(source, try r.path(&.{ project, source }), 0);
+    if (o.name.len == 0) {
+        for ([_]Str{ "progress.md", "decisions.md" }) |name| {
+            const path = try r.path(&.{ project, name });
+            if (try safe.document(i, path) != null) try c.add(.{ .root = i.root, .source = "report", .path = path });
+        }
+    }
+    for ([_]Str{ "research", "architecture", "blogpost" }) |source| try c.walk(source, try r.path(&.{ project, source }), 0);
     if (o.name.len != 0 or o.command == .artifact) try c.exports(try r.path(&.{ project, "architecture/evidence.json" }));
     std.mem.sort(Source, c.sources.items, {}, before);
     var items: std.array_list.Managed(Item) = .init(r.a);

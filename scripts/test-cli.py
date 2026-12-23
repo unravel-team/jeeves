@@ -2209,7 +2209,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         before = progress.read_bytes(), index.read_bytes()
         view = self.read_json("projects")
         self.assertEqual(index.read_text(), view["index"]["text"])
-        self.assertEqual([dict(project="alpha", title="Alpha 界", unread=2, decisions=1, needs_you=2)], view["projects"])
+        self.assertEqual([dict(project="alpha", title="Alpha 界", documents=["progress", "decisions"], unread=2, decisions=1, needs_you=2)], view["projects"])
         report = self.read_json("report", "alpha", "progress")
         self.assertEqual(hashlib.sha256(before[0]).hexdigest(), report["document"]["revision"])
         self.assertEqual("* **Old** text", report["log"][0]["text"])

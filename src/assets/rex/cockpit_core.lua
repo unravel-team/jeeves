@@ -358,6 +358,14 @@ local function complete(m,e)
   if not m.pending or e.seq ~= m.seq then return end
   local op = m.pending
   m.pending = nil
+  if op=='link' then
+    m.mode,m.confirm='list',nil
+    if e.question then
+      m.mode,m.confirm,m.visible='confirm',e,false
+      e.type,e.external='link',true
+    else m.notice=e.notice or e.reason or '' end
+    return
+  end
   if op=='terminal' then
     m.mode,m.confirm='list',nil
     m.notice=e.ok and 'Terminal opened. Press r to refresh.' or e.reason or 'Cannot open terminal.'
@@ -498,7 +506,95 @@ local function typed(s,k,text)
   if text and not text:find('%c') and #s+#text<=128 then return s..text end
   return s
 end
+-- Keep destinations separate from the cells: wrapping must never split an action.
+local function markdown(s,emit)
+  local links,seen={},{}
+  local fence
+  for raw in (clean(s)..'\n'):gmatch('([^\n]*)\n') do
+    local line=raw:match('^%s*(.-)%s*$')
+    local marker=line:match('^(```)') or line:match('^(~~~)')
+    if marker and (not fence or marker==fence) then
+      fence=not fence and marker or nil
+    elseif fence then
+      if emit then emit({{text=raw,style='code'}},0,false,true) end
+    elseif line:match('^%-%-%-+%s*$') then
+      if emit then emit({{text=line,style='divider'}},0) end
+    else
+      local heading=line:match('^#+%s+(.+)')
+      local style=heading and 'heading' or line:match('^>') and 'quote' or 'text'
+      line=heading or line
+      local bullet=line:match('^[%-%*+]%s') or line:match('^%d+%.%s')
+      local pad=math.max(0,#raw:match('^ *')-(bullet and 0 or 2))
+      local spans={}
+      local function add(value,kind)
+        if value~='' then spans[#spans+1]={text=value,style=kind or style} end
+      end
+      if bullet then add(bullet,'bullet'); line=line:sub(#bullet+1) end
+      local start,pos=1,1
+      while pos<=#line do
+        local a=line:find('[`%[*_hfNB]',pos)
+        if not a then break end
+        local c=line:sub(a,a)
+        local value,kind,last,url
+        if c=='`' then
+          value,last=line:match('^`([^`]+)`()',a)
+          kind='code'
+        elseif c=='[' then
+          local label,target,stop=line:match('^%[([^%]]+)%](%b())()',a)
+          if stop then
+            url=target:sub(2,-2)
+            value,last=label..' '..target,stop
+          end
+        elseif (c=='h' or c=='f') and (a==1 or edge(line:sub(a-1,a-1))) then
+          url=line:match('^https?://[^%s<>"\']+',a) or line:match('^file:///[^%s<>"\']+',a)
+          if url then
+            url=url:gsub('[,.;!%]%}]+$','')
+            if url:sub(-1)==')' and not url:find('%(') then url=url:sub(1,-2) end
+            value,last=url,a+#url
+          end
+        elseif c=='N' or c=='B' then
+          value=line:match('^NEEDS YOU',a) or line:match('^NEEDS REVIEW',a) or line:match('^BLOCKED',a)
+          if value then last,kind=a+#value,c=='B' and 'blocked' or 'attention' end
+        elseif (c=='*' or c=='_') and (a==1 or edge(line:sub(a-1,a-1))) then
+          local double=line:sub(a,a+1)==c..c
+          if double then
+            value,last=line:match(c=='*' and '^%*%*([^*/%s][^*]*)%*%*()' or '^__([^_]+)__()',a)
+            if c=='_' and value and value:match('^[a-z][a-z0-9]*$') then last=nil end
+            kind='bold'
+          elseif c=='*' and line:sub(a-1,a-1)~='*' then
+            value,last=line:match('^%*([^*/%s`][^*`]*)%*()',a)
+            kind='italic'
+          end
+          if last and not edge(line:sub(last,last)) then last=nil end
+        end
+        if last then
+          if url and (url:match('^https?://[^/%s]+%S*$') or url:match('^file:///%S+$')) then
+            kind='link'
+            if not seen[url] then links[#links+1]=url; seen[url]=true end
+          end
+          add(line:sub(start,a-1))
+          add(value,kind)
+          start,pos=last,last
+        else pos=a+1 end
+      end
+      add(line:sub(start))
+      if emit then emit(spans,pad,bullet) end
+    end
+  end
+  return links
+end
+local detail
+local function open_link(m,url)
+  m.mode,m.links='list',nil
+  return issue(m,{type='link',url=url})
+end
 local function modal(m,k,text)
+  if m.mode=='links' then
+    if k=='Enter' then return open_link(m,m.links[m.choice]) end
+    if k=='q' or k=='Escape' or k=='L' then m.mode,m.links='list',nil
+    else m.choice=math.max(1,math.min(#m.links,move(k,m.choice,1) or m.choice)) end
+    return
+  end
   if m.mode=='confirm' then
     if k=='y' and not m.stale and m.visible then return issue(m,m.confirm) end
     m.confirm,m.mode=nil,'list'
@@ -617,7 +713,7 @@ end
 function M.reduce(m,e)
   if e.type == 'result' then return complete(m,e) end
   local k = e.key or ''
-  if m.pending=='terminal' or m.pending=='archive' or m.pending == 'write' or m.pending=='act' or m.saved then return end
+  if m.pending=='link' or m.pending=='terminal' or m.pending=='archive' or m.pending == 'write' or m.pending=='act' or m.saved then return end
   if e.type=='poll' then
     if m.view=='tasks' and not m.pending and m.mode=='list' then return refresh(m,true) end
     return
@@ -646,6 +742,12 @@ function M.reduce(m,e)
   elseif k=='o' and x and not m.stale and (m.view=='local-changes' or
       (m.view=='housekeeping' and can_shell(x))) then
     return issue(m,{type='terminal',target=x.path})
+  elseif k=='L' and x then
+    if m.stale then m.notice='Refresh first.'; return end
+    local links=markdown(detail(m,x))
+    if #links==0 then m.notice='No links in this entry.'
+    elseif #links==1 then return open_link(m,links[1])
+    else m.mode,m.links,m.choice='links',links,1 end
   elseif k=='a' and scopes[m.view] then
     m.show_all=not m.show_all
     rebuild(m,false)
@@ -777,48 +879,63 @@ local function clip(s,width,measure)
   end
   return table.concat(buf),n
 end
-local function lines(s,width,measure)
-  local out = {}
-  for raw in (clean(s)..'\n'):gmatch('([^\n]*)\n') do
-    local line = raw:match('^%s*(.-)%s*$')
-    if not line:match('^\096\096\096') and not line:match('^~~~') then
-      local heading = line:match('^#+%s+(.+)')
-      local style = heading and 'heading' or line:match('^>') and 'quote' or 'text'
-      line = heading or line
-      local bullet = line:match('^[%-%*+]%s')
-      local pad = #raw:match('^ *')
-      if not bullet then pad=math.max(0,pad-2) end
-      local prefix = string.rep(' ',math.min(pad,math.floor(width/2)))
-      local indent = prefix..(bullet and width-#prefix>3 and '  ' or '')
-      local buf,n = prefix,#prefix
-      local function flush()
-        out[#out+1] = {text=buf,style=style}
-        buf,n = indent,#indent
+local function lines(s,width,measure,literal)
+  local out={}
+  local function wrap(spans,pad,bullet,code)
+    pad=math.min(pad,math.floor(width/2))
+    local indent=pad+(bullet and width-pad>3 and 2 or 0)
+    local row,n={},0
+    local function append(text,style,cells)
+      local prev=row[#row]
+      if prev and prev.style==style then prev.text=prev.text..text
+      else row[#row+1]={text=text,style=style} end
+      n=n+cells
+    end
+    local function flush()
+      out[#out+1]=row
+      row,n={},0
+      if indent>0 then append(string.rep(' ',indent),'text',indent) end
+    end
+    if pad>0 then append(string.rep(' ',pad),'text',pad) end
+    local space=false
+    for _,span in ipairs(spans) do
+      local style=span.style
+      if code then
+        for c in span.text:gmatch(scalar) do
+          local cw=measure(c)
+          if n+cw>width then flush() end
+          if cw<=width then append(c,style,cw) end
+        end
+        flush()
+        return
       end
-      for word in line:gmatch('%S+') do
-        local w = measure(word)
-        if n>#prefix and n+1+w>width then flush()
-        elseif n>#prefix then buf,n=buf..' ',n+1 end
-        if w<=width-n then buf,n=buf..word,n+w
+      if span.text:find('^%s') then space=true end
+      for word,gap in span.text:gmatch('(%S+)(%s*)') do
+        local w=measure(word)
+        if space and n+1+w>width then flush()
+        elseif space then append(' ',style,1) end
+        if n+w<=width then append(word,style,w)
         else
           for c in word:gmatch(scalar) do
-            local cw = measure(c)
+            local cw=measure(c)
             if n+cw>width then flush() end
-            if n+cw<=width then buf,n=buf..c,n+cw end
+            if n+cw<=width then append(c,style,cw) end
           end
         end
+        space=gap~=''
       end
-      flush()
     end
+    flush()
   end
+  if literal then wrap({{text=s,style='text'}},0)
+  else markdown(s,wrap) end
   return out
 end
 local function body(x)
-  local date,s = report(x)
-  s = s:gsub('^%s*\096\096\096[^\n]*\n',''):gsub('\n[ \t]*\096\096\096[^\n]*','')
-  return (date~='' and '# '..date..'\n' or '')..prose(s)
+  local date,s=report(x)
+  return (date~='' and '# '..date..'\n' or '')..s
 end
-local function detail(m,x)
+function detail(m,x)
   if not x then return '' end
   if m.view=='projects' then
     return ('# %s\nUnread %d | Decisions %d | Needs you %d\nEnter for reports. f for files.'):format(
@@ -902,6 +1019,7 @@ local function help(m)
   end
   if m.view=='reports' then add('v cycle Unread / Read / All') end
   add('i projects | u unread and decisions | f project files')
+  add('L open link | multiple links: Up/Down, Enter open, Esc cancel')
   add('# Move around')
   add('n/j/Down next | p/k/Up previous | g/G first/last')
   add('Space/PageDown next page | b/PageUp previous page')
@@ -967,6 +1085,7 @@ local function footer(m,width,progress)
     if h and h~='' and #row+#h+2+#tail<=width then row=row..h..'  ' end
   end
   if x then offer('n/p'); offer(m.reader and 'Tab list' or 'Tab detail') end
+  if m.has_links then offer('L links') end
   if progress then offer(progress) end
   if m.view=='projects' then
     if x then offer('Enter reports'); offer('f files'); offer('M read') end
@@ -1026,12 +1145,17 @@ function M.rows(m,width,height)
   end
   m.page = math.max(1,height-2)
   add(header(m,width,measure),'heading')
+  if m.mode=='links' then
+    add(('Link %d/%d  Up/Down choose  Enter open  Esc cancel'):format(m.choice,#m.links),'footer')
+    for _,row in ipairs(lines(m.links[m.choice],width,measure,true)) do add(row[1].text,'link') end
+    return result
+  end
   if m.mode=='confirm' then
     if m.confirm.external then
-      local prompt=lines(m.confirm.question,width,measure)
+      local prompt=lines(m.confirm.question,width,measure,true)
       m.visible=width>=20 and #prompt+2<=height
       if m.visible then
-        for _,part in ipairs(prompt) do add(part.text,'heading') end
+        for _,part in ipairs(prompt) do add(part[1].text,'heading') end
         add('y confirm | any other key cancels','notice')
       else add('Enlarge to confirm','notice') end
       return result
@@ -1115,10 +1239,15 @@ function M.rows(m,width,height)
   end
   m.page=(m.reader or not browsing) and details or list
   local body_rows = details>0 and lines(screen(m),width,measure) or {}
+  m.has_links=false
+  for _,row in ipairs(body_rows) do
+    for _,span in ipairs(row) do if span.style=='link' then m.has_links=true; break end end
+    if m.has_links then break end
+  end
   m.scroll=math.min(m.scroll,math.max(0,#body_rows-details))
   for n=1,details do
     local part=body_rows[n+m.scroll]
-    add(part and part.text or '',part and part.style or 'text')
+    if #result<height-1 then result[#result+1]=part and #part>0 and part or {{text='',style='text'}} end
   end
   local progress
   if (not browsing or m.reader) and #body_rows>m.page then

@@ -98,6 +98,40 @@ assert(not wide:find('# Question'))
 assert(rows[6][1].style=='heading' and rows[7][1].style=='quote' and not wide:find('\27') and not wide:find('hidden'))
 assert(grid(89):find('red'))
 key('Enter'); assert(grid(40):find('red')); key('Escape'); assert(grid(40):find('red'))
+do
+  local article=note(9)
+  article.id,article.kind=question.id,question.kind
+  article.text=[[## Read this
+- **Strong** and *italic* with `literal`
+* NEEDS YOU
+1. NEEDS REVIEW or BLOCKED
+---
+> Operator: review [the report](https://example.org/report)
+```lua
+    **not bold** https://example.org/code
+```
+http://example.org/path. file:///work/a%20b.md https://example.org/report]]
+  result(key('R'),snapshot(article))
+  local rendered,styled=grid(60,40)
+  local styles={}
+  for _,row in ipairs(styled) do
+    for _,span in ipairs(row) do styles[span.style]=(styles[span.style] or '')..span.text end
+  end
+  for style,word in pairs({heading='Read this',bold='Strong',italic='italic',code='literal',
+      bullet='1.',attention='NEEDS REVIEW',blocked='BLOCKED',divider='---',quote='Operator:',link='the report'}) do
+    assert(styles[style] and styles[style]:find(word,1,true),style..'\n'..rendered)
+  end
+  assert(styles.code:find('    **not bold**',1,true) and styles.attention:find('NEEDS YOU'))
+  assert(styles.link:find('file:///work/a%20b.md',1,true) and rendered:find('L links'))
+  key('L'); assert(grid(60):find('Link 1/3') and grid(60):find('https://example.org/report',1,true))
+  key('Down'); assert(grid(60):find('http://example.org/path',1,true))
+  key('Escape'); key('L'); key('G')
+  local fx=key('Enter')
+  assert(fx.type=='link' and fx.url=='file:///work/a%20b.md')
+  result(fx,{})
+  result(key('R'),snapshot(question))
+  key('L'); assert(grid(60):find('No links'))
+end
 local function answer(fx,draft)
   assert(fx.type=='input')
   core.reduce(m,{type='result',seq=fx.seq,ok=true,draft=draft})

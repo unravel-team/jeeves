@@ -158,6 +158,22 @@ local function execute(ctx,host,fx)
     return {}
   end
   if fx.type=='jump' then return jump(ctx,host,fx.worker) end
+  if fx.type=='link' then
+    if fx.url:match('^https?://') then
+      local r=rex.exec({'rex','open','--autostart=false',fx.url},{timeout=30})
+      assert(r and r.ok and r.code==0,'rex open failed. Check the connected client.')
+      return {}
+    end
+    assert(fx.url:match('^file:///'),'Invalid file link')
+    local path,kind=api.inspect(fx.url,core)
+    placement(ctx,host)
+    if kind=='external' then
+      if not fx.external then return {url=fx.url,question=core.question(path:match('[^/]+$'))} end
+      return {notice=api.external(path)}
+    end
+    api.view(ctx,path,kind)
+    return {}
+  end
   if fx.type=='export' then
     local path = api.export(fx.item)
     local view=placement(ctx,host)
@@ -214,7 +230,10 @@ local function method(name,args)
   end}
 end
 local styles = {
-  heading=rex.tui.style{bold=true},quote=rex.tui.style{fg='#88bbff'},
+  heading=rex.tui.style{bold=true,fg='#82e2ed'},quote=rex.tui.style{fg='#88bbff'},
+  code=rex.tui.style{fg='#c5a8ff'},bold=rex.tui.style{bold=true},italic=rex.tui.style{italic=true},
+  bullet=rex.tui.style{fg='#74bdb2',bold=true},link=rex.tui.style{fg='#69e0ef',underline=true},
+  attention=rex.tui.style{fg='#eac46d'},blocked=rex.tui.style{fg='#fa8888'},
   divider=rex.tui.style{fg='#74bdb2'},selected=rex.tui.style{fg='#172532',bg='#99dcec',bold=true},
   footer=rex.tui.style{fg='#a2c4e8'},notice=rex.tui.style{fg='#ffc673',bold=true},
 }

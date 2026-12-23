@@ -393,6 +393,8 @@ Use `n`/`p`, `j`/`k` or arrows to move. Use `g`/`G` for the first or last
 row and Space/`b` to page. Press Tab or Shift+Tab to switch panes and Enter to open
 the selection. Use `/` to filter, `R` to refresh and `?` for help.
 Press `q` to go back one level or close the board at the root.
+The list sits above the Markdown details. Press `L` for an underlined
+link. For multiple links, use Up or Down, then Enter. Esc cancels.
 
 In Files, Enter or `o` opens text in a focused Rex split. If Glow is available,
 Markdown uses `glow -p`. Other text and Markdown without Glow use

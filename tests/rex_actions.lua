@@ -214,6 +214,25 @@ keys('backspace'); assert(draw()==drilled)
 keys('q'); assert(draw():find('Demo'))
 assert(dispatch('reports','unread').view=='reports' and paints>1 and draw():find('Read "this"'))
 assert(block_label=='Jeeves: Unread' and tab_label==block_label)
+do
+  local entry=responses.unread.entries[1]
+  local original=entry.text
+  entry.text='[website](https://example.org/a?q=1&b=2)'
+  keys('R','shift+l')
+  assert(external[1][1]=='rex' and external[1][2]=='open' and external[1][4]=='https://example.org/a?q=1&b=2')
+  files['/sample.png']='image/png'
+  files['/page.html']='text/html'
+  entry.text='file:///sample.png file:///page.html'
+  keys('R','shift+l','enter')
+  assert(focus=='image' and split.layout.block.options.path=='/sample.png')
+  keys('shift+l','down','enter')
+  assert(draw():find('Open with OS default app? [y/N]',1,true))
+  keys('n'); assert(#external==1)
+  keys('shift+l','down','enter'); draw(); keys('y')
+  assert(#external==2 and external[2][4]=='/page.html')
+  entry.text=original
+  keys('R')
+end
 blocks[2]={block_id='shell',host_id='h',flavor='com.superlogical.terminal.shell'}
 keys('2'); assert(block_label=='Jeeves: Work' and tab_label=='Jeeves: Unread')
 blocks[2]=nil

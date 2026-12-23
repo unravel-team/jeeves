@@ -65,6 +65,7 @@ space for details. Below five rows, only the focused pane appears.
 | `n`, `j`, Down / `p`, `k`, Up | Next / previous row or detail line |
 | `g` / `G` | First / last |
 | Space, PageDown / `b`, PageUp | Next / previous page |
+| `L` | Open a link in the selected entry. For multiple links, use Up or Down, then Enter. Esc cancels. |
 | Tab or Shift+Tab | Switch between the list and details. Up and Down move in that pane. |
 | Enter | Open a project, report or file. On other rows, switch panes. |
 | `l`, Right / `h`, Left, Backspace | Enter a project, report or detail / go back |
@@ -87,6 +88,13 @@ In a text field, letters are literal. Esc cancels input. In reply review,
 `n` to keep it.
 
 ## Read reports and open files
+
+The lower pane highlights Markdown headings, emphasis, code, quotes and
+status markers. Underlined links work with `L` from either pane.
+Jeeves uses `rex open` for HTTP and HTTPS. A local `file:///` link opens
+the live server file with the same viewers as Files. Links in code
+examples are not actions. Rex preview.2 does not document a clickable
+link attribute for custom board cells. Use the keyboard to open links.
 
 Press `i` for projects. Projects that need you come first, followed by
 projects with unread reports, then active work. Press `a` to include

@@ -103,9 +103,9 @@ local function index_entry(x)
     x.kind and prose(x.text) or x.source and x.path or x.id..' '..x.title..' '..(x.worker and x.worker.name or '')
   x.search = ((x.project or '')..' '..text):lower()
 end
-local sections = {'Tasks waiting on you','Needs You','Decision notes','Progress'}
+local sections = {'Needs You','Decision notes','Progress'}
 local function section(x)
-  return x.groups and 1 or x.needs_you and 2 or x.kind=='decisions' and 3 or 4
+  return x.needs_you and 1 or x.kind=='decisions' and 2 or 3
 end
 -- Sort project groups by their newest row, retaining source order for date ties.
 -- Only the presentation index contains headings; pos always counts actual items.
@@ -118,7 +118,7 @@ local function arrange(m)
   if m.view~='decisions' then
     for _,x in ipairs(m.list) do add(x) end
   else
-    local buckets = {{},{},{},{}}
+    local buckets = {{},{},{}}
     for i,x in ipairs(m.list) do
       local bucket = buckets[section(x)]
       bucket[#bucket+1] = {item=x,date=x.updated_at or (x.kind and report(x)) or '',order=i}
@@ -148,29 +148,14 @@ local function unread_count(p)
   return (p.unread or 0)+(p.decisions or 0)
 end
 local function project_rank(p)
-  if (p.needs_you or 0)+(p.waiting or 0)>0 then return 1 end
+  if (p.needs_you or 0)>0 then return 1 end
   if unread_count(p)>0 then return 2 end
-  return p.active and 3 or 4
+  return 3
 end
 local function parked(t)
   if find({'closed','deferred','parked','idle','revisit'},t.status) then return true end
   for _,label in ipairs(t.labels or {}) do
     if find({'jeeves:parked','jeeves:deferred','jeeves:revisit'},label) then return true end
-  end
-end
-local function project_activity(data)
-  local running,projects={},{}
-  for _,w in ipairs(data.workers or {}) do if w.live=='running' then running[w.task_id]=true end end
-  for _,p in ipairs(data.projects) do
-    projects[p.project],p.waiting,p.active=p,0,false
-  end
-  for _,t in ipairs(data.tasks or {}) do
-    local p=projects[t.project]
-    if p and not parked(t) then
-      if find(t.groups,'needs-you') then p.waiting=p.waiting+1 end
-      if running[t.id] or find(t.groups,'active') or find(t.groups,'needs-review') then p.active=true end
-      if (p.active or p.waiting>0) and (not p.news or p.news=='') then p.news=t.title end
-    end
   end
 end
 local function actionable(x)
@@ -183,7 +168,7 @@ local function actionable(x)
 end
 local scopes={projects='Active',tasks='Active',['local-changes']='Ahead',housekeeping='Actionable'}
 local function included(view,x)
-  if view=='projects' then return project_rank(x)<4 end
+  if view=='projects' then return unread_count(x)>0 end
   if view=='tasks' then return x.priority<9 end
   if view=='local-changes' then return x.ahead_count>0 end
   if view=='housekeeping' then return actionable(x) end
@@ -551,7 +536,6 @@ local function complete(m,e)
   local worker = m.worker>0 and current(m) and workers(m,current(m))[m.worker]
   for name,entries in pairs(e.data) do m.data[name]=entries end
   if m.view=='tasks' then work_rows(m) end
-  if m.view=='projects' then project_activity(e.data) end
   if m.view=='reports' or m.view=='local-changes' or m.view=='housekeeping' then
     local rows=m.data[m.view]
     for i,x in ipairs(rows) do
@@ -1162,7 +1146,7 @@ function detail(m,x)
   if not x then return '' end
   if m.view=='projects' then
     return ('# %s\nUnread %d | Decisions %d | Needs you %d\nEnter for reports. f for files.'):format(
-      title(m,x),x.unread or 0,x.decisions or 0,(x.needs_you or 0)+(x.waiting or 0))
+      title(m,x),x.unread or 0,x.decisions or 0,x.needs_you or 0)
   end
   if x.repo then
     local count=x.ahead_count..(x.ahead_count==1 and ' local commit' or ' local commits')
@@ -1404,7 +1388,7 @@ local function project_rows(m,width,measure,add)
   for i=m.top+1,m.top+m.page do
     local p=m.list[i]
     if p then
-      local stats=('%9d %6d %9d'):format((p.needs_you or 0)+(p.waiting or 0),p.unread or 0,p.decisions or 0)
+      local stats=('%9d %6d %9d'):format(p.needs_you or 0,p.unread or 0,p.decisions or 0)
       row(gutter(m,p,i==m.pos)..title(m,p),stats,prose(p.news or ''),i==m.pos and (m.reader and 'heading' or 'selected') or 'text')
     else add('','text') end
   end
@@ -1485,7 +1469,7 @@ function M.rows(m,width,height)
         label = m.pending and 'Loading...' or m.stale and 'Data unavailable. Press R to retry.' or
           m.filter~='' and 'No rows match '..m.filter or
           m.view=='local-changes' and 'No local-only commits' or m.view=='housekeeping' and 'No cleanup candidates' or
-          m.view=='projects' and (m.show_all and 'No projects' or 'No unread or active projects. Press a for all.') or m.view=='tasks' and (m.group==1 and 'No work' or 'No work in this group. Press t to switch groups.') or
+          m.view=='projects' and (m.show_all and 'No projects' or 'No unread projects. Press a for all.') or m.view=='tasks' and (m.group==1 and 'No work' or 'No work in this group. Press t to switch groups.') or
           m.view=='decisions' and 'All caught up' or m.view=='research' and 'No files available' or
           m.section=='unread' and 'All caught up — press v for Read or f for Files' or
           m.section=='log' and 'No Read entries. Press v for all entries.' or 'No report entries'

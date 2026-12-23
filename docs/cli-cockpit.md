@@ -163,7 +163,8 @@ examples are not actions. Rex preview.2 does not document a clickable
 link attribute for custom board cells. Use the keyboard to open links.
 
 Press `i` for projects. Projects that need you come first, followed by
-projects with unread reports, then active work. Press `a` to include
+other projects with unread reports. Only unread report entries count.
+Beads tasks appear in Work. Press `a` to include
 quiet projects. Enter opens the same Reports view as `jeeves projects NAME`.
 It starts with unread progress and decisions, with requests for you first.
 Press `v` to cycle through Unread, Read and All. Use `a` for Unread or All.

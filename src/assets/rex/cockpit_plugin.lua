@@ -23,7 +23,7 @@ local function load(fx,ctx,view)
       for _,p in ipairs(data.projects) do p.news=news[p.project] end
     end
   end
-  if fx.view=='projects' or fx.view=='tasks' or (fx.view=='decisions' and fx.decisions) then
+  if fx.view=='tasks' then
     local overview = api.run({'overview','--json'})
     data.tasks,data.workers,data.health=overview.tasks,overview.workers,overview.health
     data.coordinators=overview.coordinators or {}
@@ -75,9 +75,6 @@ local function load(fx,ctx,view)
     if fx.needs_you then push(argv,'--needs-you') end
     push(argv,'--json')
     data.decisions=api.run(argv).entries
-    for _,x in ipairs(data.tasks or {}) do
-      for _,g in ipairs(x.groups) do if g=='needs-you' and (not fx.project or x.project==fx.project) then push(data.decisions,x) end end
-    end
   end
   return {data=data,at=os.date('%H:%M'),warning=warning}
 end

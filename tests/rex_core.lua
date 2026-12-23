@@ -36,28 +36,21 @@ local function note(n,project)
     text='- **2026-12-22** **Shipped X** (details) café '..n..'\n  ### What shipped\n  #2066 merged\n'..
       '  __See__ `notes` [here](url)\n  '..string.rep('alpha bravo ',26)..'\n  > A quote'}
 end
-local task = {id='ledger-17',title='Check delivery',groups={'needs-you'},status='open',
-  owner='team',assignee='lead',labels={'review'},updated_at='2026-12-21T11:30:00Z'}
 local ask = note(1)
 ask.needs_you=true
 local other = note(2,'other')
 other.kind='decisions'
-realistic.decisions={ask,other,task,question}
+realistic.decisions={ask,other,question}
 result(load,realistic)
 for _,width in ipairs({80,120}) do
   local screen = grid(width,40)
-  assert(screen:find('Tasks waiting on you %(1%)') < screen:find('Decision notes %(2%)'))
   assert(screen:find('Needs You %(1%)') < screen:find('Decision notes'))
   assert(screen:find('  other') and screen:find('  demo') and not screen:find('%*%*'))
 end
-assert(grid(120):find('11:30 UTC'))
-key('n')
 for _,width in ipairs({60,80,100,120}) do
   local page=grid(width)
   assert(page:match('q quit%s*$') and page:find('m mark') and page:find('x read'))
 end
-key('p')
-key('j')
 local screen,spans = grid(120,30)
 assert(screen:find('Shipped X %(details%) café') and screen:find('See notes here %(url%)'))
 local function stacked()
@@ -199,11 +192,6 @@ assert(workers:find('Rex: s / w / b',1,true))
 local jump=key('J'); assert(jump.worker.block_id=='b'); result(jump,{})
 result(key('D'),newer); result(key('2'),tasks); key('w'); result(key('R'),nil); key('w'); assert(not key('J'))
 assert(grid(80):find('Refresh with R'))
-m,load=core.init(opts)
-result(load,realistic)
-for _,k in ipairs({'m','o'}) do
-  assert(not key(k) and grid(80):find((k=='m' or k=='r') and 'report entry' or 'no project'))
-end
 local active = snapshot()
 for i=1,100 do
   active.tasks[i]={id='row-'..i,title='Task '..i,groups={'active'},status='open',owner='',assignee=''}
@@ -496,7 +484,10 @@ end
 queue.workers={{task_id='missing',name='helper',live='running',agent='pi',role='worker',attention_state='working'}}
 inventory('2',queue,'Active',{'t4','t3','missing','t2','t1'},8)
 inventory('1',{tasks=queue.tasks,projects={{project='p2'},{project='p1'},{project='p4'},{project='p5',unread=1}}},
-  'Active',{'p4','p5','p2'},4)
+  'Active',{'p5'},4)
+key('a')
+assert(grid(120,40):match('p4%s+0%s+0%s+0'),grid(120,40))
+key('a')
 inventory('4',{housekeeping={
   {id='busy',kind='tab',status='busy',path='',safe_actions={}},
   {id='dirty',kind='workspace',status='dirty',path='/tmp/d',safe_actions={}},
@@ -584,7 +575,7 @@ do
   assert(fx.argv[6]=='2' and fx.argv[8]=='next')
   result(result(fx,nil),{reports={note(2,'urgent'),note(3,'urgent')}})
   assert(grid(100):find('1 succeeded, 1 failed, 1 skipped') and grid(100):find('2 marked'))
-  result(key('D'),{decisions={note(1,'urgent'),task,note(2,'urgent')}})
+  result(key('D'),{decisions={note(1,'urgent'),note(2,'urgent')}})
   key('*'); key('a'); key('x')
   assert(grid(100,18):find('read entries: 2'))
   key('n'); key('U')

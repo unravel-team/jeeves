@@ -231,6 +231,13 @@ definition.create(self)
 definition.key(self,{key='q'})
 assert(focus=='shell' and selected_session.window_id=='window:w' and attempts[#attempts]=='desk')
 assert(#blocks==0 and extra.layers[1].blocks[1].block_id=='shell')
+extra.window_id='moved'
+blocks={board('one')}
+self.cache={}
+definition.create(self)
+focus,selected_session=nil,nil
+definition.key(self,{key='q'})
+assert(#blocks==0 and not focus and not selected_session)
 extra=nil
 blocks={board('one')}
 self.cache={}
@@ -547,8 +554,9 @@ assert(not definition.methods.summary.run(self,{}).stale)
 responses.overview.workers={{task_id='t1',name='alpha',role='worker',agent='pi',attention_state='working',
   host_id='h',session_id='s',window_id='window:w',block_id='live',backend='rex',live='running'}}
 blocks[2]={block_id='live',host_id='h',creator_name='com.superlogical.terminal',flavor='com.superlogical.terminal.shell'}
+selected_session=nil
 keys('g','<','J')
-assert(focus=='live')
+assert(focus=='live' and selected_session.window_id=='window:w')
 focus='one'
 responses.overview.workers={}
 keys('J')

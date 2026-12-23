@@ -89,12 +89,13 @@ return function(rex,home,exe,tool_dirs)
     assert(target.window_id and target.block_id and
       api.blocks(view,target.host_id,creator,flavor)[target.block_id]==target.window_id,
       'Rex window or block moved or closed. Press g to refresh.')
-    local notice
-    if sid~=ctx.session_id then
-      local ok
-      ok,notice=select_session(ctx,target)
-      if not ok then error(notice,0) end
+    if sid==ctx.session_id then
+      local focused,notice=api.focus_tab(ctx,target.window_id,target.block_id)
+      assert(focused,'Rex could not focus the pane. Press g to refresh.')
+      return focused,notice
     end
+    local ok,notice=select_session(ctx,target)
+    if not ok then error(notice,0) end
     local focused=rex.call('session.focus_block',{session_id=sid,block_id=target.block_id})
     assert(focused,'Rex could not focus the pane. Press g to refresh.')
     return focused,notice

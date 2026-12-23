@@ -312,6 +312,8 @@ Jeeves does not migrate receipts.
 
 ### Rex cockpit
 
+Interactive boards require Rex `1.1.0-preview.2` or newer.
+
 Use a private manager account and a local session on the manager host.
 The actions reject routed sessions. Do not load the files on a laptop to
 read another host's files. Use the CLI over SSH instead. Run setup locally
@@ -343,6 +345,8 @@ default. Use `--plain` for terminal output. Press 1–4 to switch views:
    file for its export directory. Use `D` for unread entries and `i` for projects.
 2. Work: run `jeeves tasks`. Select a live worker, manager or deputy.
    Press Enter or `J` to jump to its Rex pane, even in another session.
+   To jump to another Rex session, enable **Remote Control** in the Rex app’s **Settings**
+   on each Mac where you use the boards.
 3. Local Changes: review the commits and recent file statistics.
    Press `x` or `P` to review a push in a terminal split, or `o` to open a shell
    without pushing. Press `r` to refresh the list.
@@ -354,10 +358,12 @@ To return from any tab or session, choose **Jeeves: Tasks board**.
 Rex focuses an open Work board or opens a new `Jeeves: Work` tab.
 For a shortcut, add this line after the Jeeves include in `~/.config/rex/init.lua`:
 
-    rex.bind("ctrl+j>t", "jeeves_tasks_board")
+    rex.bind("cmd+j>t", "jeeves_tasks_board")
 
-Choose an unused key sequence and reload the Rex configuration.
-To switch sessions, the Rex app must allow Remote Control.
+This shortcut avoids conflicts with the `ctrl+j` picker. Save your drafts and run
+`jeeves init` to apply it. If local Rex is running, init reloads its configuration
+and restarts the loaded cockpit plugin. No file changes are necessary.
+
 If Rex cannot identify the invoking app, Jeeves asks each
 attached app that supports session selection to switch. Read the footer for errors.
 

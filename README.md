@@ -56,6 +56,8 @@ Jeeves keeps idle projects in Beads and `projects/` without reminders. To resume
 
 ## Rex cockpit
 
+Interactive boards require Rex `1.1.0-preview.2` or newer.
+
 Rex is a hard dependency of Jeeves. Rich views live in Rex blocks.
 The intentionally minimal `--plain` fallback lasts only while the Rex
 custom-block APIs are in preview. Use `--json` for scripts.
@@ -76,7 +78,18 @@ Jeeves names unnamed windows and keeps custom titles. Use 1 for Reports, 2 for W
 
 Run `jeeves tasks` to see the latest questions, comments and worker status.
 Press Enter or `J` to jump to a live worker, manager or deputy.
-Choose **Jeeves: Tasks board** to return. Press `r` on a task to draft a Beads comment.
+To jump to another Rex session, enable **Remote Control** in the Rex app’s **Settings**
+on each Mac where you use the boards.
+Choose **Jeeves: Tasks board** to return. For an optional shortcut, add this
+line after the Jeeves include in `~/.config/rex/init.lua`:
+
+    rex.bind("cmd+j>t", "jeeves_tasks_board")
+
+This shortcut avoids conflicts with the `ctrl+j` picker. Save your drafts and run
+`jeeves init` to apply it. If local Rex is running, init reloads its configuration
+and restarts the loaded cockpit plugin. No file changes are necessary.
+
+Press `r` on a task to draft a Beads comment.
 Review the comment and press `s` to save it and notify the coordinator.
 See [task replies and the return shortcut](docs/cli-cockpit.md#work-with-tasks).
 

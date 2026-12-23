@@ -1,5 +1,7 @@
 # Daily commands in Rex
 
+Interactive boards require Rex `1.1.0-preview.2` or newer.
+
 Rex is a hard dependency of Jeeves. The rich views live in Rex blocks.
 The minimal `--plain` fallback is temporary while the Rex custom-block
 APIs are in preview. Use `--json` for automation.
@@ -58,17 +60,22 @@ the task description, recent Beads comments, coordinator and worker location.
 For a task that needs you, look for the question near the top.
 Use Tab to scroll through details and `L` to open a link.
 
-Press Enter or `J` to jump to the selected agent. Jeeves checks the live
-agent and its Rex location again. If the pane moved or closed, press `g` and select again.
+Press Enter or `J` to jump to the selected agent.
+To jump to another Rex session, enable **Remote Control** in the Rex app’s **Settings**
+on each Mac where you use the boards.
+Jeeves checks the live agent and its Rex location again.
+If the pane moved or closed, press `g` and select again.
 
 To return from any tab or session, choose **Jeeves: Tasks board**.
 Rex focuses an open Work board or opens a new `Jeeves: Work` tab.
 For a shortcut, add this line after the Jeeves include in `~/.config/rex/init.lua`:
 
-    rex.bind("ctrl+j>t", "jeeves_tasks_board")
+    rex.bind("cmd+j>t", "jeeves_tasks_board")
 
-Choose an unused key sequence and reload the Rex configuration.
-To switch sessions, the Rex app must allow Remote Control.
+This shortcut avoids conflicts with the `ctrl+j` picker. Save your drafts and run
+`jeeves init` to apply it. If local Rex is running, init reloads its configuration
+and restarts the loaded cockpit plugin. No file changes are necessary.
+
 Rex preview.2 uses `client.perform` with the app action `session.select` to switch sessions.
 If Rex identifies the invoking app, Jeeves switches only that app.
 Otherwise, the jump switches all attached apps that support session selection

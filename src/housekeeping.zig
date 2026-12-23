@@ -262,7 +262,8 @@ fn registration(i: Instance, row: Item, forget: bool) !void {
     if (!root_seen or found != forget) return i.r.fail("cannot verify workspace registration", .{});
 }
 pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !void {
-    const data = try inventory.run(i);
+    const scope: inventory.Scope = if (o.id.len == 0) .all else if (eql(u8, o.kind, "kill-session")) .{ .session = o.id } else if (eql(u8, o.kind, "close-tab")) .{ .tab = o.id } else .{ .workspace = o.id };
+    const data = try inventory.run(i, scope);
     const rows = try items(i, data);
     if (o.id.len > 0) {
         var destination: Str = "";

@@ -156,7 +156,7 @@ pub fn checkRegistered(i: Instance, path: Str) !void {
     if (row.object.get("unlanded_commits").?.array.items.len != 0) return i.r.fail("unlanded commits", .{});
 }
 
-fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bool, keep: []const u8, all: []inventory.Issue, cwds: []const []const u8, errors: *std.array_list.Managed([]const u8), result: *std.array_list.Managed(V)) !void {
+fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bool, target: ?Str, keep: []const u8, all: []inventory.Issue, cwds: []const []const u8, errors: *std.array_list.Managed([]const u8), result: *std.array_list.Managed(V)) !void {
     const jj = try vcs.useJJ(i, root);
     if (!jj and !vcs.exists(i, try i.r.path(&.{ root, ".git" }))) return;
     const listing = (if (jj) workspaceList(i, root) else vcs.gitRead(i, root, &.{ "worktree", "list", "--porcelain", "-z" })) catch |err| {
@@ -201,6 +201,8 @@ fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bo
         const original = path;
         path = try @import("instance.zig").canonicalFuture(i.r, path);
         try registered.put(path, {});
+        // Keep every listing for duplicate registrations, but only probe the requested path.
+        if (target) |id| if (!std.mem.eql(u8, path, id)) continue;
         if ((jj and (std.mem.eql(u8, name, "default") or !std.mem.eql(u8, original, path))) or std.mem.eql(u8, path, root)) continue;
         if (!vcs.contained(tree, path)) {
             try errors.append(try std.mem.concat(i.r.a, u8, &.{ if (jj) "workspace outside repositories.root: " else "worktree outside repositories.root: ", path }));
@@ -228,6 +230,7 @@ fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bo
     for (try vcs.directories(i, parent)) |entry| {
         if (!std.mem.startsWith(u8, entry, prefix) or entry.len == prefix.len) continue;
         const candidate = try i.r.path(&.{ parent, entry });
+        if (target) |id| if (!std.mem.eql(u8, candidate, id)) continue;
         const path = (try vcs.canonicalDir(i, tree, candidate)) orelse continue;
         if (!std.mem.eql(u8, path, candidate)) continue;
         if (registered.contains(path)) continue;
@@ -255,20 +258,20 @@ fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bo
         try result.append(row);
     }
 }
-pub fn run(i: Instance, tree: []const u8, all: []inventory.Issue, cwds: []const []const u8, errors: *std.array_list.Managed([]const u8)) ![]V {
+pub fn run(i: Instance, tree: []const u8, all: []inventory.Issue, cwds: []const []const u8, errors: *std.array_list.Managed([]const u8), target: ?Str) ![]V {
     var keep: std.Io.Writer.Allocating = .init(i.r.a);
     for ([_][]const u8{ "jobs", "config", "prompts", "launchagents" }) |dir| try keepWalk(i, try i.r.path(&.{ i.root, dir }), &keep.writer);
     var result: std.array_list.Managed(V) = .init(i.r.a);
     for (try vcs.directories(i, tree)) |org| {
         const op = (try vcs.canonicalDir(i, tree, try i.r.path(&.{ tree, org }))) orelse continue;
         if (try vcs.primaryCheckout(i, op)) {
-            try repository(i, tree, op, false, keep.written(), all, cwds, errors, &result);
+            try repository(i, tree, op, false, target, keep.written(), all, cwds, errors, &result);
         }
         for (try vcs.directories(i, op)) |name| {
             const np = (try vcs.canonicalDir(i, tree, try i.r.path(&.{ op, name }))) orelse continue;
-            if (try vcs.primaryCheckout(i, np)) try repository(i, tree, np, false, keep.written(), all, cwds, errors, &result);
+            if (try vcs.primaryCheckout(i, np)) try repository(i, tree, np, false, target, keep.written(), all, cwds, errors, &result);
             const root = (try vcs.canonicalDir(i, tree, try i.r.path(&.{ np, try std.mem.concat(i.r.a, u8, &.{ name, ".root" }) }))) orelse continue;
-            try repository(i, tree, root, true, keep.written(), all, cwds, errors, &result);
+            try repository(i, tree, root, true, target, keep.written(), all, cwds, errors, &result);
         }
     }
     return result.items;

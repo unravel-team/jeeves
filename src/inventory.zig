@@ -68,7 +68,9 @@ pub const Block = struct { creator_name: []const u8, flavor: []const u8, host_id
 pub const Window = struct { label: []const u8, window_id: []const u8, blocks: []Block, beads: []Issue, protected: bool };
 pub const Session = struct { session: []const u8, session_id: []const u8, windows: []Window, empty: bool };
 pub const Result = struct { incomplete_tabs: bool, tabs: []Session, workspaces: []std.json.Value, errors: [][]const u8 };
-fn tabs(i: Instance, all: []Issue, errors: *std.array_list.Managed([]const u8)) ![]Session {
+pub const Scope = union(enum) { all, session: []const u8, tab: []const u8, workspace: []const u8 };
+
+fn tabs(i: Instance, scope: Scope, all: []Issue, errors: *std.array_list.Managed([]const u8)) ![]Session {
     const terminal = host.read(i) catch |err| {
         try errors.append(vcs.errorText(i, err));
         return &.{};
@@ -86,12 +88,15 @@ fn tabs(i: Instance, all: []Issue, errors: *std.array_list.Managed([]const u8)) 
     const current = terminal.current();
     const worker_receipts = try @import("workers.zig").loadAll(i);
     for (listing) |s| {
+        if (scope == .session and !std.mem.eql(u8, scope.session, s.session_id)) continue;
         const detail = terminal.snapshot(s.session_id) catch |err| {
             try errors.append(vcs.errorText(i, err));
             continue;
         };
+        if (scope == .session and detail.windows.len != 0) continue;
         var windows: std.array_list.Managed(Window) = .init(i.r.a);
         for (detail.windows) |w| {
+            if (scope == .tab and !std.mem.eql(u8, scope.tab, w.window_id)) continue;
             var blocks: std.array_list.Managed(Block) = .init(i.r.a);
             var needles: std.array_list.Managed([]const u8) = .init(i.r.a);
             try needles.append(w.window_id);
@@ -138,6 +143,7 @@ fn tabs(i: Instance, all: []Issue, errors: *std.array_list.Managed([]const u8)) 
             };
             try windows.append(.{ .label = w.label, .window_id = w.window_id, .blocks = blocks.items, .beads = try references(i, all, needles.items, false, true), .protected = protected });
         }
+        if (scope == .tab and windows.items.len == 0) continue;
         try result.append(.{ .session = s.label, .session_id = s.session_id, .windows = windows.items, .empty = detail.windows.len == 0 and ((terminal.listedBlocks(s.session_id) catch |err| {
             try errors.append(vcs.errorText(i, err));
             continue;
@@ -145,16 +151,18 @@ fn tabs(i: Instance, all: []Issue, errors: *std.array_list.Managed([]const u8)) 
     }
     return result.items;
 }
-pub fn run(i: Instance) !Result {
+pub fn run(i: Instance, scope: Scope) !Result {
     const tree = try vcs.repositoryTree(i);
     const all = try issues(i);
     var errors: std.array_list.Managed([]const u8) = .init(i.r.a);
-    const ts = try tabs(i, all, &errors);
+    const ts = try tabs(i, scope, all, &errors);
+    // Terminal safety depends on Rex and Beads, never on workspace status.
+    if (scope == .session or scope == .tab) return .{ .incomplete_tabs = errors.items.len != 0, .tabs = ts, .workspaces = &.{}, .errors = errors.items };
     var cwds: std.array_list.Managed([]const u8) = .init(i.r.a);
     for (ts) |s| for (s.windows) |w| for (w.blocks) |b| {
         if (b.cwd.len > 0) try cwds.append(try @import("instance.zig").canonicalFuture(i.r, b.cwd));
     };
     const incomplete_tabs = errors.items.len != 0;
-    const workspaces = try @import("workspaces.zig").run(i, tree, all, cwds.items, &errors);
+    const workspaces = try @import("workspaces.zig").run(i, tree, all, cwds.items, &errors, if (scope == .workspace) scope.workspace else null);
     return .{ .incomplete_tabs = incomplete_tabs, .tabs = ts, .workspaces = workspaces, .errors = errors.items };
 }

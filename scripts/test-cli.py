@@ -602,6 +602,9 @@ elif sys.argv[-1]=='push': Path('sent').touch()
         path.write_text(json.dumps(state))
         tab_item = next(x for x in self.read_json("housekeeping")["items"] if x["kind"] == "tab")
         self.assertEqual((self.root.name, ""), (tab_item["summary"], tab_item["reason"]))
+        # Terminal actions must not run repository inventory between board refreshes.
+        scanned = self.root / "scanned"
+        self.env["JJ_SCAN_MARKER"] = str(scanned)
         args = ("housekeeping", "act", "--kind")
         self.run_cli(*args, "kill-session", "--target", "s", "--yes", code=1)
         self.run_cli(*args, "close-tab", "--target", "w", "--yes",
@@ -614,13 +617,16 @@ elif sys.argv[-1]=='push': Path('sent').touch()
         self.run_cli(*args, "close-tab", "--target", "w", "--yes")
         state = json.loads(path.read_text())
         self.assertFalse(state["sessions"]["s"]["windows"])
+        self.assertFalse(scanned.exists())
         session_item = next(x for x in self.read_json("housekeeping")["items"] if x["kind"] == "session")
         self.assertEqual((["kill-session"], ""), (session_item["safe_actions"], session_item["reason"]))
+        scanned.unlink()  # The full refresh did inspect repositories.
         path.write_text(json.dumps(dict(state, detached=[dict(block_id="other")])))
         self.run_cli(*args, "kill-session", "--target", "s", "--yes", code=1)
         path.write_text(json.dumps(state))
         self.run_cli(*args, "kill-session", "--target", "s", "--yes")
         self.assertFalse(json.loads(path.read_text())["sessions"])
+        self.assertFalse(scanned.exists())
 
     @unittest.skipUnless(shutil.which("jj") and shutil.which("git"), "requires jj and git")
     def test_housekeeping_trash(self):
@@ -735,7 +741,8 @@ elif sys.argv[-1]=='push': Path('sent').touch()
         workspace.mkdir()
         (workspace / ".jj").mkdir()
         jj = self.root / "tools/jj"
-        jj.write_text(f'#!{sys.executable}\nimport json, sys\na = sys.argv\n'
+        jj.write_text(f'#!{sys.executable}\nimport json, os, sys\na = sys.argv\n'
+                      'if "JJ_SCAN_MARKER" in os.environ: open(os.environ["JJ_SCAN_MARKER"], "w").close()\n'
                       f'if "workspace" in a: print("default\\t{repo}\\nwork\\t{workspace}")\n'
                       'elif "status" in a: print("The working copy has no changes")\n'
                       'elif "log" in a: print("qxukvztullkl ")\n'

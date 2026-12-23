@@ -333,9 +333,10 @@ and restart the loaded cockpit plugin. Neither starts Rex. If Rex is offline,
 the files are ready for its next start. Use `jeeves doctor` to check the files
 and `jeeves init` to repair them after a local build.
 
-In a local Rex terminal, daily commands open or reuse a board in the same
-tab. Jeeves names unnamed windows and keeps custom titles. The block title follows the view. Only a dedicated board window
-with no other blocks follows that title. Each main list starts with
+In a local Rex terminal, each board command opens a new tab with keyboard focus.
+Press `q` at the top level to close the board without closing your shell.
+The tab title follows the view while the board is the only block and you keep the default title.
+Each main list starts with
 work that needs attention. Press `a` to show all rows or restore the
 default. Use `--plain` for terminal output. Press 1–4 to switch views:
 
@@ -355,7 +356,7 @@ default. Use `--plain` for terminal output. Press 1–4 to switch views:
    workspace. Press `r` to refresh.
 
 To return from any tab or session, choose **Jeeves: Tasks board**.
-Rex focuses an open Work board or opens a new `Jeeves: Work` tab.
+Rex focuses an open Work board or opens a new `Jeeves: Tasks` tab.
 For a shortcut, add this line after the Jeeves include in `~/.config/rex/init.lua`:
 
     rex.bind("cmd+j>t", "jeeves_tasks_board")

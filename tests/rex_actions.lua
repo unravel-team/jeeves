@@ -6,7 +6,7 @@ local actions,blocks = {},{}
 local ctx = {session_id='s',host_id='h'}
 local rev,later = string.rep('abcdef01',8),string.rep('12345678',8)
 local function exported(revision) return '/private/evidence/'..revision..'/paper.md' end
-local count,window,focus,show,registered = 0,nil,nil,nil,false
+local count,window,focus,registered = 0,nil,nil,false
 local responses = {
   projects={index={text='| Demo | [progress](demo/progress.md) (1) | New note |'},projects={{documents={'progress','decisions'},project='demo',title='Demo',unread=0,decisions=1,needs_you=0}}},
   unread={entries={{project='demo',kind='decisions',section='unread',revision='rev',id='note',text='Read "this"'}}},
@@ -28,7 +28,7 @@ local failure,commands,timer = nil,{},nil
 local extra,new_windows,split = nil,0,nil
 local external,open_error={},nil
 local has_rex,platform=true,'Darwin'
-local tab_label,block_label='Jeeves: Reports',nil
+local tab_label,block_label='Jeeves: Projects',nil
 local capture,files,active={},{}
 local other,selected_session,board_view,refusal
 local attempts,decline={},{}
@@ -128,7 +128,6 @@ rex = {
       if window.layout.block.flavor=='org.jeeves.cockpit.board' then blocks={board('new')} end
       return {block_ids={'new'}}
     end
-    if method=='block.method' then assert(args.method=='show'); show=args; return true end
     if method=='block.close' then
       for n,b in ipairs(blocks) do
         if b.block_id==args.block_id then table.remove(blocks,n); return {} end
@@ -199,32 +198,29 @@ assert(not ok and err:find('unavailable') and not window)
 assert(not pcall(actions.jeeves_reader,{session_id='s',server='remote'}))
 assert(not pcall(actions.jeeves_reader,{session_id='s',host_id='other'}))
 registered=true
-for action,title in pairs({tasks_board='Work',open='Reports',reader='Reports',decisions='Unread',work='Work',jump='Work',
+for action,title in pairs({tasks_board='Tasks',open='Projects',reader='Projects',decisions='Unread',work='Tasks',jump='Tasks',
     changes='Local Changes',housekeeping='Housekeeping'}) do
-  blocks={}
+  blocks={board('one'),board('two')}
+  local before=new_windows
+  focus=nil
   assert(actions['jeeves_'..action](ctx))
+  assert(new_windows==before+1 and window.focus and focus=='new')
   assert(window.window_label=='Jeeves: '..title and window.layout.block.label==window.window_label)
+  assert(window.layout.block.options.dedicated)
 end
-blocks={}
 assert(actions.jeeves_open(ctx))
-assert(window.window_label=='Jeeves: Reports' and window.layout.block.label==window.window_label)
-assert(window.focus and window.layout.block.options.command=='projects' and focus=='new')
-blocks={board('one')}
-for name,expected in pairs({reader='projects',decisions='unread',jump='tasks',work='tasks',
-    changes='local-changes',housekeeping='housekeeping',open='projects'}) do
-  show=nil
-  assert(actions['jeeves_'..name](ctx))
-  assert(show.block_id=='one' and show.args.command==expected and focus=='one')
-end
-tab_label=''
-assert(actions.jeeves_housekeeping(ctx) and tab_label=='Jeeves: Housekeeping')
-tab_label='Jeeves: Reports'
-blocks={board('one'),board('two')}
-assert(not pcall(actions.jeeves_open,ctx))
+assert(window.layout.block.options.command=='projects')
 blocks={board('one')}
 assert((loadstring or load)(wrapper))()
 local paints=0
 local self={id='one',redraw=function() paints=paints+1 end,options=window.layout.block.options,cache={},state={},after=function(_,_,callback) timer=callback end}
+extra={window_id='shell-tab',layers={{blocks={{block_id='shell',host_id='h',flavor='com.superlogical.terminal.shell'}}}}}
+definition.create(self)
+definition.key(self,{key='q'})
+assert(#blocks==0 and extra.layers[1].blocks[1].block_id=='shell')
+extra=nil
+blocks={board('one')}
+self.cache={}
 definition.create(self)
 local summary=definition.methods.summary.run(self,{})
 assert(not summary.stale and summary.view=='reports' and paints>0)
@@ -287,10 +283,10 @@ do
   keys('R')
 end
 blocks[2]={block_id='shell',host_id='h',flavor='com.superlogical.terminal.shell'}
-keys('2'); assert(block_label=='Jeeves: Work' and tab_label=='Jeeves: Unread')
+keys('2'); assert(block_label=='Jeeves: Tasks' and tab_label=='Jeeves: Unread')
 blocks[2]=nil
 tab_label='My shell'
-keys('1'); assert(block_label=='Jeeves: Reports' and tab_label=='My shell')
+keys('1'); assert(block_label=='Jeeves: Projects' and tab_label=='My shell')
 dispatch('reports','unread')
 assert(tab_label=='My shell')
 local input=self.input

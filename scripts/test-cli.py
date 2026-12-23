@@ -535,39 +535,39 @@ class CLI(unittest.TestCase):
             return {c[-2]: json.loads(c[-1]) for c in json.loads(path.read_text()).get("calls", [])
                     if "api" in c}
 
-        self.assertNotIn("session.new_split", invoke())
+        self.assertNotIn("session.new_window", invoke())
         state["creators"] = [dict(name=creator, host_id="local", flavors=[dict(flavor=creator+".board")])]
         self.assertEqual({}, invoke("--plain"))
         self.assertEqual({}, invoke("--json"))
         self.env.pop("REX_SESSION_ID")
         self.env.pop("REX_BLOCK_ID")
         self.env["REX_BLOCK"] = "shell"
-        calls = invoke()
-        split = calls["session.new_split"]
-        self.assertTrue(split["focus"])
-        self.assertEqual("new-board", calls["session.focus_block"]["block_id"])
-        self.assertEqual("shell", split["anchor_id"])
-        self.assertEqual("work", split["layout"]["block"]["options"]["view"])
-        self.assertEqual("client:desk", split["layout"]["block"]["options"]["client_id"])
-        self.assertEqual("Jeeves: Work", split["layout"]["block"]["label"])
-        for command, args, name in [("tasks", [], "Work"), ("projects", [], "Reports"), ("projects", ["demo"], "demo"),
-                                    ("unread", [], "Unread"), ("status", [], "Work"),
+        for command, args, name in [("tasks", [], "Tasks"), ("projects", [], "Projects"), ("projects", ["demo"], "demo"),
+                                    ("unread", [], "Unread"), ("status", [], "Tasks"),
                                     ("housekeeping", [], "Housekeeping"), ("local-changes", [], "Local Changes")]:
-            calls = invoke(*args, command=command)
-            self.assertEqual("Jeeves: " + name, calls["session.new_split"]["layout"]["block"]["label"])
-            self.assertEqual(dict(session_id="s", window_id="w", label="Jeeves: " + name),
-                             calls["session.set_window_label"])
-        state["sessions"]["s"]["windows"][0]["label"] = "Window w"
-        self.assertEqual("Jeeves: Work", invoke()["session.set_window_label"]["label"])
+            with self.subTest(command=command, args=args):
+                calls = invoke(*args, command=command)
+                window = calls["session.new_window"]
+                self.assertTrue(window["focus"])
+                self.assertEqual("s", window["session_id"])
+                self.assertEqual("Jeeves: " + name, window["window_label"])
+                block = window["layout"]["block"]
+                self.assertEqual(window["window_label"], block["label"])
+                self.assertEqual(creator + ".board", block["flavor"])
+                options = block["options"]
+                self.assertTrue(options["dedicated"])
+                self.assertEqual(command, options["command"])
+                self.assertEqual("client:desk", options["client_id"])
+                if command == "tasks":
+                    self.assertEqual("work", options["view"])
+                self.assertEqual(dict(session_id="s", block_id="new-board"), calls["session.focus_block"])
+                self.assertNotIn("session.set_window_label", calls)
+                self.assertNotIn("session.new_split", calls)
         blocks.append(dict(block_id="board", creator_name=creator, flavor=creator+".board"))
         calls = invoke()
-        self.assertNotIn("session.new_split", calls)
-        self.assertEqual("Jeeves: Work", calls["session.set_window_label"]["label"])
-        state["sessions"]["s"]["windows"][0]["label"] = "My terminal"
-        self.assertNotIn("session.set_window_label", invoke())
-        self.assertEqual("board", calls["block.method"]["block_id"])
-        self.assertEqual("client:desk", calls["block.method"]["args"]["client_id"])
-        self.assertEqual("board", calls["session.focus_block"]["block_id"])
+        self.assertIn("session.new_window", calls)
+        self.assertNotIn("block.method", calls)
+        self.assertEqual("new-board", calls["session.focus_block"]["block_id"])
 
     def test_local_changes_inspection_only(self):
         (self.root/"src").mkdir()

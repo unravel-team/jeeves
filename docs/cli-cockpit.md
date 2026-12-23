@@ -27,19 +27,20 @@ It never starts Rex or guesses a tab
 from another client's focus. Use --plain for text or --json for automation.
 If dispatch fails, the command prints its normal text.
 
-The CLI calls session.new_split horizontally after the caller with focus,
-layout.block.flavor = org.jeeves.cockpit.board and layout.block.options:
+Each CLI board command opens a new tab. It never reuses an open board.
+Jeeves calls `session.new_window` with `focus=true`, a `window_label` such as
+`Jeeves: Projects` and one `org.jeeves.cockpit.board` block. It then calls
+`session.focus_block` with the new block ID for keyboard input.
+At the top level, `q` calls `block.close` on the board. If the board is the
+last block, Rex closes the tab. The original shell stays open.
 
-    {session_id, host_id, command, view, project, decisions, needs_you, commits}
+The block receives these options:
 
-The first five fields are strings. An empty project means all projects.
-The last three fields are booleans. The command determines the view:
-projects/unread → reports, tasks/status → work, local-changes → local-changes,
-housekeeping → housekeeping. If that board already exists in the caller's
-window, the CLI calls block.method with method show and the same object as
-args. For both new and reused boards, the CLI calls session.focus_block.
-The plugin replaces the previous filters.
-It rejects a switch while you review a reply or review an action.
+    {client_id, session_id, host_id, command, view, project, decisions, needs_you, commits, dedicated}
+
+The first six fields are strings. An empty project means all projects.
+The last four fields are booleans. Jeeves sets `dedicated` to true.
+The command determines the view:
 
 | Key | View | Commands |
 | --- | --- | --- |
@@ -48,9 +49,10 @@ It rejects a switch while you review a reply or review an action.
 | 3 | Local Changes | `local-changes` lists local commits and shows recent file statistics. `--commits` puts focus on the details. |
 | 4 | Housekeeping | `housekeeping` shows idle tabs, empty sessions and workspace candidates. |
 
-The palette opens the same views. The block title follows the view, for
-example `Jeeves: Reports` or `Jeeves: demo`. Only a dedicated palette
-window with the board as its sole block follows that title. When the CLI opens a split, it names an unnamed window. It keeps custom titles.
+Palette launchers also open a new tab. Only **Jeeves: Tasks board** can
+return to an open Work board. The block title follows the view, for example
+`Jeeves: Projects` or `Jeeves: demo`. The tab title follows it while the board
+is the only block and you keep the default title.
 If Rex has not drawn a frame, the board requests a 100 by 24 grid. A connected client supplies its own dimensions.
 
 ## Work with tasks
@@ -67,7 +69,7 @@ Jeeves checks the live agent and its Rex location again.
 If the pane moved or closed, press `g` and select again.
 
 To return from any tab or session, choose **Jeeves: Tasks board**.
-Rex focuses an open Work board or opens a new `Jeeves: Work` tab.
+Rex focuses an open Work board or opens a new `Jeeves: Tasks` tab.
 For a shortcut, add this line after the Jeeves include in `~/.config/rex/init.lua`:
 
     rex.bind("cmd+j>t", "jeeves_tasks_board")

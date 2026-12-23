@@ -68,13 +68,12 @@ configuration and reload the running cockpit. Neither starts Rex.
 After a local build, run `jeeves init` again. Use `jeeves init --dry-run`
 to preview changes or `jeeves doctor` to check the files.
 
-In a local Rex terminal, run `jeeves projects` to open the board beside
-the terminal. Enter opens the same unread reports as `jeeves projects NAME`.
+In a local Rex terminal, each board command opens a new tab with keyboard focus.
+Run `jeeves projects`. Enter opens the same unread reports as `jeeves projects NAME`.
 Press `f` for project files or `D` for unread entries across projects.
 Each main list starts with work that needs attention. Press `a` to show
 all rows or restore the default. The block title follows the view.
-Jeeves names unnamed windows and keeps custom titles. Use 1 for Reports, 2 for Work, 3 for Local Changes and
-4 for Housekeeping.
+Use 1 for Reports, 2 for Work, 3 for Local Changes and 4 for Housekeeping.
 
 Run `jeeves tasks` to see the latest questions, comments and worker status.
 Press Enter or `J` to jump to a live worker, manager or deputy.

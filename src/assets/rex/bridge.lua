@@ -141,7 +141,7 @@ return function(rex,home,exe,tool_dirs)
     return text
   end
   function api.title(view,project)
-    local names={projects='Reports',unread='Unread',decisions='Unread',tasks='Work',
+    local names={projects='Projects',unread='Unread',decisions='Unread',tasks='Tasks',
       ['local-changes']='Local Changes',housekeeping='Housekeeping'}
     return api.label('Jeeves: '..(names[view] or project)..(view=='research' and ' / Files' or ''))
   end

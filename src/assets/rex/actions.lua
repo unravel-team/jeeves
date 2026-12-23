@@ -3,10 +3,7 @@
 local api = dofile(dir..'/bridge.lua')(rex,home,exe,tool_dirs)
 local creator,board = 'org.jeeves.cockpit','org.jeeves.cockpit.board'
 local function open(ctx,view,command,decisions,return_to_board)
-  local host,snapshot = api.session(ctx)
-  local options = {client_id=ctx.client_id,session_id=ctx.session_id,host_id=host,view=view,command=command,
-    project='',decisions=decisions or false,needs_you=false,commits=false}
-  local target
+  local host = api.session(ctx)
   if return_to_board then
     for _,session in ipairs(api.call('session.list',{}).sessions or {}) do
       local sid=session.session_id
@@ -21,35 +18,20 @@ local function open(ctx,view,command,decisions,return_to_board)
       end
     end
   end
-  for id,window in pairs(api.blocks(snapshot,host,creator,board)) do
-    if not return_to_board and window==snapshot.active_window_id then
-      assert(not target,'Multiple Jeeves boards in this tab. Select a different tab.')
-      target=id
+  local available = api.call('block_creator.list',{})
+  local found = false
+  for _,c in ipairs(available.creators) do
+    if c.name==creator and c.host_id==host then
+      for _,f in ipairs(c.flavors) do if f.flavor==board then found=true end end
     end
   end
-  if not target then
-    local available = api.call('block_creator.list',{})
-    local found = false
-    for _,c in ipairs(available.creators) do
-      if c.name==creator and c.host_id==host then
-        for _,f in ipairs(c.flavors) do if f.flavor==board then found=true end end
-      end
-    end
-    assert(found,'Jeeves board unavailable. Run jeeves doctor and repair with jeeves init.')
-    options.dedicated=true
-    local label=api.title(command)
-    local win = api.window(ctx.session_id,label,{block={flavor=board,label=label,options=options}})
-    assert(#win.block_ids==1,'Check the new cockpit window')
-    target=win.block_ids[1]
-  else
-    api.call('block.method',{session_id=ctx.session_id,block_id=target,method='show',args=options})
-    for _,win in ipairs(snapshot.windows) do
-      if win.window_id==snapshot.active_window_id and
-          ((win.label or '')=='' or win.label=='Window '..win.window_id) then
-        api.call('session.set_window_label',{session_id=ctx.session_id,window_id=win.window_id,label=api.title(command)})
-      end
-    end
-  end
+  assert(found,'Jeeves board unavailable. Run jeeves doctor and repair with jeeves init.')
+  local options = {client_id=ctx.client_id,session_id=ctx.session_id,host_id=host,view=view,command=command,
+    project='',decisions=decisions or false,needs_you=false,commits=false,dedicated=true}
+  local label=api.title(command)
+  local win = api.window(ctx.session_id,label,{block={flavor=board,label=label,options=options}})
+  assert(#win.block_ids==1,'Check the new cockpit window')
+  local target=win.block_ids[1]
   local now,latest = api.session(ctx)
   assert(now==host and api.blocks(latest,host,creator,board)[target],'Cockpit moved or unavailable')
   return api.call('session.focus_block',{session_id=ctx.session_id,block_id=target})

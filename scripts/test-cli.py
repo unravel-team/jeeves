@@ -1190,11 +1190,24 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.assertFalse(json.loads(self.rex_state.read_text()).get('calls'))
         setup = json.loads(self.run_cli('init', '--json'))
         self.assertEqual('restarted', setup['live']['restart'])
-        calls = json.loads(self.rex_state.read_text())['calls']
-        self.assertEqual([('server.config_reload', {}), ('server.plugin_restart', {'name': plugin})],
-                         [(c[-2], json.loads(c[-1])) for c in calls if c[-2] in
-                          ('server.config_reload', 'server.plugin_restart')])
-        self.assertIn(b'restarted', self.run_cli('init'))
+
+        def refresh_calls():
+            calls = json.loads(self.rex_state.read_text())['calls']
+            return [(c[-2], json.loads(c[-1])) for c in calls if c[-2] in
+                    ('server.config_reload', 'server.plugin_restart')]
+
+        expected = [('server.config_reload', {}), ('server.plugin_restart', {'name': plugin})]
+        self.assertEqual(expected, refresh_calls())
+
+        # A user shortcut needs a reload, but no managed files or includes need edits.
+        init = self.root / '.config/rex/init.lua'
+        edited = init.read_text() + 'rex.bind("cmd+j>t", "jeeves_tasks_board")\n'
+        init.write_text(edited)
+        output = self.run_cli('init')
+        self.assertEqual(expected * 2, refresh_calls())
+        self.assertEqual(edited, init.read_text())
+        self.assertIn(b'Rex config reload: reloaded', output)
+        self.assertIn(b'org.jeeves.cockpit restart: restarted', output)
 
     def test_init_rex_without_cockpit_or_server(self):
         self.runtime_fixture()

@@ -56,17 +56,16 @@ If Rex has not drawn a frame, the board requests a 100 by 24 grid. A connected c
 
 The CLI and palette use the same controls. The header shows the current
 row and scope. Wider headers also show focus and refresh time.
-The project list uses the full width for counts and What's new.
-In other views at 90 columns or more, the list and
-detail pane appear side by side. In narrower blocks, only the focused
-pane appears.
+The list sits above the details. Both use the full width. The divider
+names the pane that responds to movement keys. A short list leaves more
+space for details. Below five rows, only the focused pane appears.
 
 | Key | Action |
 | --- | --- |
 | `n`, `j`, Down / `p`, `k`, Up | Next / previous row or detail line |
 | `g` / `G` | First / last |
 | Space, PageDown / `b`, PageUp | Next / previous page |
-| Tab | Switch list and detail |
+| Tab or Shift+Tab | Switch between the list and details. Up and Down move in that pane. |
 | Enter | Open a project, report or file. On other rows, switch panes. |
 | `l`, Right / `h`, Left, Backspace | Enter a project, report or detail / go back |
 | `/` | Filter the list. Enter applies the filter. Esc restores the previous selection. |

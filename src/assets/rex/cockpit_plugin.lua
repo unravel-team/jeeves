@@ -219,7 +219,7 @@ local styles = {
   footer=rex.tui.style{fg='#a2c4e8'},notice=rex.tui.style{fg='#ffc673',bold=true},
 }
 local keys = {left='Left',right='Right',space=' ',['shift+/']='?',
-  esc='Escape',up='Up',down='Down',enter='Enter',tab='Tab',
+  esc='Escape',up='Up',down='Down',enter='Enter',tab='Tab',['shift+tab']='Shift+Tab',
   pageup='PageUp',pagedown='PageDown',backspace='Backspace'}
 local options = {session_id='string',host_id='string',view='string?',command='string?',project='string?',
   decisions='boolean?',needs_you='boolean?',commits='boolean?',dedicated='boolean?'}

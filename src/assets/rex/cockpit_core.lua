@@ -682,7 +682,7 @@ function M.reduce(m,e)
     if m.stale then m.notice='Stale data. Refresh with R before acting.'; return end
     return open_file(m,x,k=='B')
   elseif k=='Right' or k=='l' then m.reader,m.scroll=x~=nil,0
-  elseif k=='Enter' or k=='Tab' then m.reader,m.scroll=x and not m.reader,0
+  elseif k=='Enter' or k=='Tab' or k=='Shift+Tab' then m.reader,m.scroll=x and not m.reader,0
   elseif move(k,0,1) then
     if m.reader then m.scroll=math.max(0,move(k,m.scroll,m.page or 1))
     else select_row(m,math.max(1,move(k,m.pos,m.page or 1))); return preview(m) end
@@ -896,7 +896,7 @@ local function help(m)
   add('n/j/Down next | p/k/Up previous | g/G first/last')
   add('Space/PageDown next page | b/PageUp previous page')
   add('/ filter | Enter apply | Esc cancel')
-  add('Tab switch panes | l/Right forward | h/Left/Backspace back')
+  add('Tab/Shift+Tab list/details | l/Right forward | h/Left/Backspace back')
   add('R refresh | q back one level or quit at root | Esc back')
   add('# Switch views')
   add('1 Reports | 2 Work | 3 Local Changes | 4 Housekeeping')
@@ -956,7 +956,7 @@ local function footer(m,width,progress)
   local function offer(h)
     if h and h~='' and #row+#h+2+#tail<=width then row=row..h..'  ' end
   end
-  if x then offer('n/p') end
+  if x then offer('n/p'); offer(m.reader and 'Tab list' or 'Tab detail') end
   if progress then offer(progress) end
   if m.view=='projects' then
     if x then offer('Enter reports'); offer('f files'); offer('M read') end
@@ -982,7 +982,6 @@ local function footer(m,width,progress)
   elseif m.view=='reports' then offer('v view'); offer('f files')
   elseif m.view=='decisions' and x then offer('f files') end
   if m.view=='reports' or m.view=='decisions' then offer('M project'); offer('c closed') end
-  if x then offer(m.reader and 'Tab list' or 'Tab detail') end
   offer('/ find')
   if m.view~='local-changes' and m.view~='housekeeping' then offer('R refresh') end
   return row..string.rep(' ',math.max(0,width-#row-#tail))..tail,'footer'
@@ -1005,7 +1004,7 @@ local function project_rows(m,width,measure,add)
     local p=m.list[i]
     if p then
       local stats=('%9d %6d %9d'):format((p.needs_you or 0)+(p.waiting or 0),p.unread or 0,p.decisions or 0)
-      row((i==m.pos and '> ' or '  ')..title(m,p),stats,prose(p.news or ''),i==m.pos and 'selected' or 'text')
+      row((i==m.pos and '> ' or '  ')..title(m,p),stats,prose(p.news or ''),i==m.pos and (m.reader and 'heading' or 'selected') or 'text')
     else add('','text') end
   end
 end
@@ -1047,7 +1046,7 @@ function M.rows(m,width,height)
     else result[height]=nil; add('Enlarge to confirm','notice') end
     return result
   end
-  if height>=5 and m.view=='tasks' and m.counts and m.data.health and m.mode~='help' then
+  if height>=7 and m.view=='tasks' and m.counts and m.data.health and m.mode~='help' then
     local h,c=m.data.health,m.counts
     add(('Manager %s | Deputies %d/%d running'):format(h.manager,h.running,h.deputies)..
       (h.unknown>0 and ' ('..h.unknown..' unknown)' or ''),'divider')
@@ -1058,24 +1057,23 @@ function M.rows(m,width,height)
     m.page=math.max(1,height-4)
   end
   local browsing = m.mode=='list' or m.mode=='filter'
-  if m.view=='projects' and browsing and not m.reader and #m.list>0 and height>=4 then
-    project_rows(m,width,measure,add)
-    add(footer(m,width))
-    return result
-  end
-  local split = width>=90 and browsing and #m.list>0
-  local left = split and math.floor(width*0.4) or width
   local display = m.display or {}
-  local body_rows = {}
-  if split or not browsing or m.reader then
-    body_rows = lines(screen(m),split and width-left-3 or width,measure)
+  local split = browsing and #m.list>0 and m.page>=3
+  local projects = m.view=='projects' and #m.list>0
+  local list = browsing and not m.reader and m.page or 0
+  local details = m.page-list
+  if split then
+    local available=m.page-1
+    list=math.min(#display+(projects and 1 or 0),math.max(1,math.floor(available*0.4+0.5)))
+    details=available-list
   end
-  m.scroll = math.min(m.scroll,math.max(0,#body_rows-m.page))
-  m.top = viewport(m.top or 0,(m.positions or {})[m.pos] or 1,#display,m.page)
-  for n=1,m.page do
-    if #result>=height-1 then break end
-    local row = {}
-    if split or (browsing and not m.reader) then
+  if projects and list>=2 then
+    m.page=list
+    project_rows(m,width,measure,add)
+    list=m.page
+  elseif list>0 then
+    m.top=viewport(m.top or 0,(m.positions or {})[m.pos] or 1,#display,list)
+    for n=1,list do
       local x = display[m.top+n]
       local label,style = '','text'
       if x and x.item then
@@ -1093,16 +1091,24 @@ function M.rows(m,width,height)
           m.section=='unread' and 'All caught up — press v for Read or f for Files' or
           m.section=='log' and 'No Read entries. Press v for all entries.' or 'No report entries'
       end
-      local text,cells = clip(label,left,measure)
-      if left>3 and measure(clean(label))>left then
-        text,cells=clip(label,left-3,measure)
+      local text,cells = clip(label,width,measure)
+      if width>3 and measure(clean(label))>width then
+        text,cells=clip(label,width-3,measure)
         text,cells=text..'...',cells+3
       end
-      row[1]={text=text..string.rep(' ',left-cells),style=style}
-      if split then row[2]={text=' | ',style=m.reader and 'selected' or 'divider'} end
+      add(text..string.rep(' ',width-cells),style)
     end
-    if split or #row==0 then row[#row+1]=body_rows[n+m.scroll] or {text='',style='text'} end
-    result[#result+1]=row
+  end
+  if split then
+    local focus=m.reader and ' Details ' or ' List '
+    add(focus..string.rep('─',math.max(0,width-#focus)),'divider')
+  end
+  m.page=(m.reader or not browsing) and details or list
+  local body_rows = details>0 and lines(screen(m),width,measure) or {}
+  m.scroll=math.min(m.scroll,math.max(0,#body_rows-details))
+  for n=1,details do
+    local part=body_rows[n+m.scroll]
+    add(part and part.text or '',part and part.style or 'text')
   end
   local progress
   if (not browsing or m.reader) and #body_rows>m.page then

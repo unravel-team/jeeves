@@ -161,7 +161,7 @@ local summary=definition.methods.summary.run(self,{})
 assert(not summary.stale and summary.view=='reports' and paints>0)
 local before=count
 local rows={}
-local frame={width=100,height=8,print=function(_,x,y,text)
+local frame={width=100,height=20,print=function(_,x,y,text)
   rows[y]=(x==1 and '' or rows[y])..text
   return x+width(text)
 end}
@@ -363,7 +363,7 @@ keys('y'); assert(draw():find('Moved demo path to Trash') and draw():find('No cl
 dispatch('work','status')
 definition.draw(self,frame)
 local function selected() return definition.methods.summary.run(self,{}).selected_id end
-keys('pagedown'); assert(selected()=='t7')
+keys('pagedown'); assert(selected()=='t8')
 keys('pageup'); assert(selected()=='t1')
 definition.key(self,{key='shift+g',text='G'})
 assert(selected()=='t20')
@@ -377,11 +377,11 @@ assert(#commands==1 and commands[1]=='overview')
 failure={code=2,ok=false}
 timer(self)
 definition.draw(self,frame)
-assert(rows[8]:find('overview failed'))
+assert(rows[frame.height]:find('overview failed'))
 failure={timed_out=true}
 keys('R')
 definition.draw(self,frame)
-assert(rows[8]:find('timed out'))
+assert(rows[frame.height]:find('timed out'))
 failure=nil
 keys('R')
 assert(not definition.methods.summary.run(self,{}).stale)

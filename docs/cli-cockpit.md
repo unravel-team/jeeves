@@ -46,13 +46,18 @@ It rejects a switch while you review a reply or review an action.
 | 3 | Local Changes | `local-changes` lists local commits and shows recent file statistics. `--commits` puts focus on the details. |
 | 4 | Housekeeping | `housekeeping` shows idle tabs, empty sessions and workspace candidates. |
 
-The palette opens these views directly. It does not require a client prompt.
+The palette opens the same views. The block title follows the view, for
+example `Jeeves: Reports` or `Jeeves: demo`. Only a dedicated palette
+window with the board as its sole block follows that title. Jeeves leaves
+shell tabs and windows you rename alone.
 If Rex has not drawn a frame, the board requests a 100 by 24 grid. A connected client supplies its own dimensions.
 
 ## Move around the board
 
 The CLI and palette use the same controls. The header shows the current
-row, scope, focus and refresh time. At 90 columns or more, the list and
+row and scope. Wider headers also show focus and refresh time.
+The project list uses the full width for counts and What's new.
+In other views at 90 columns or more, the list and
 detail pane appear side by side. In narrower blocks, only the focused
 pane appears.
 
@@ -65,9 +70,18 @@ pane appears.
 | Enter | Open a project, report or file. On other rows, switch panes. |
 | `l`, Right / `h`, Left, Backspace | Enter a project, report or detail / go back |
 | `/` | Filter the list. Enter applies the filter. Esc restores the previous selection. |
-| `R` | Refresh |
+| `a` | Show all rows on a main list. Press again to restore the default. |
+| `f` | Open Files for the selected project. |
+| `R` | Refresh. Lowercase `r` also refreshes except on report entries, where it starts a reply. |
 | `?` | Show keys for the current view. Close with `?`, `q` or Esc. |
 | `q` | Back one level. At the root, close only the board. |
+
+The header shows how many rows are visible out of the inventory. Work
+shows requests for you, reviews, ongoing work and ready tasks, in that
+order. Use `a` to include idle, deferred and closed work. Local Changes
+starts with unpushed repositories, most commits first. Housekeeping puts
+safe actions before blocked workspaces. Use `a` to inspect retained
+workspaces, busy tabs or clean repositories in their respective views.
 
 In a text field, letters are literal. Esc cancels input. In reply review,
 `q` or Esc asks whether to discard the draft. Press `y` to discard or
@@ -76,9 +90,12 @@ In a text field, letters are literal. Esc cancels input. In reply review,
 ## Read reports and open files
 
 Press `i` for projects. Projects that need you come first, followed by
-unread or active projects. Press `a` to include quiet projects.
+projects with unread reports, then active work. Press `a` to include
+quiet projects. Enter opens the same Reports view as `jeeves projects NAME`.
+It starts with unread progress and decisions, with requests for you first.
+Press `v` to cycle through Unread, Read and All. Press `q` for the project list.
 Press `M` to mark all unread progress and decisions in the selected
-project Read. For multiple entries, press `y` to confirm.
+project Read. For multiple entries, press `y` to proceed.
 Press `c` to archive closed-task progress across projects.
 
 The CLI equivalent is `jeeves read PROJECT --all`. Omit `--all` for
@@ -90,24 +107,28 @@ must be closed. Use full IDs or unique short IDs. Ambiguous IDs keep
 the entry unread.
 
 Press `u` for unread entries and decisions.
-In that list, press `f` to choose a project. On a report entry, press
+On a report entry, press
 `m` once to mark just that entry Read. Jeeves checks the file revision,
-updates the index and selects the next entry when available. If the
+updates the index and selects the next available entry. If the
 revision changed, press `R` and check the selection before trying again.
 Press `r` to reply, Enter to review, `e` to edit or `s` to send.
 Attached clients can see and submit drafts. Never type secrets.
 
-Press `o` on an entry for project files. Open progress.md or decisions.md
-and press `v` to cycle through All, Unread and Read. In Work, `t` cycles
-task groups. Use `w` to select a linked worker and `o` for worker evidence.
+Press `f` on a project or in Reports to browse Files. Press `q` to return
+to the list you came from. In Work, `t` cycles task groups. Use `w` to
+select a linked worker and `o` for worker evidence.
 
-On an artifact, Enter or `o` opens a revision-checked copy. Markdown opens
-in a focused split with `glow -p`, or `less -R` if Glow is absent. Press
-`q` to exit the pager and return to the board. HTML, images and PDFs use
-`rex open` to open the copy on the connected client's computer. Only if
-Rex is absent or no client is connected does Jeeves try local `open` or
-`xdg-open`. Other files open in a focused Rex viewer. Press `B` on an
-artifact to focus its export directory.
+In Files, Enter or `o` opens a revision-checked copy. If Glow is available,
+Markdown uses `glow -p`. Other text, including code, logs and JSON,
+and Markdown without Glow use `bat --paging=always`. Without Bat,
+Jeeves uses `less -R`. The focused split shows the tool and filename.
+Press `q` to close it. Press `B` on a file to browse its export directory.
+
+Rex's built-in viewer does not promise to render images. For images,
+HTML, PDFs and binary files, the board asks before opening the OS
+default app. Only `y` runs `rex open` to send the copy to the connected
+client. Any other key cancels. If Rex or a client is absent,
+Jeeves tries local `open` or `xdg-open` after you press `y`.
 
 ## Review actions
 

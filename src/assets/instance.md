@@ -363,16 +363,19 @@ Use `state` for the managed files and `rex_config` for the configuration checks.
    Look for
    `org.jeeves.cockpit.board` in `rex block types --json`.
 4. Choose **Jeeves: Open Reports**. Press Enter to open a project.
-   Select a report or evidence file and press Enter again. Use Backspace
+   Press `f` for Files and Enter to open a file. Use Backspace
    to go back. **Browse reports and research** opens the same browser.
 
 In a local Rex terminal, daily commands open or reuse a board in the same
-tab. Use `--plain` for terminal output. Press 1–4 to switch views:
+tab. The block title follows the view. Only a dedicated board window
+with no other blocks follows that title. Each main list starts with
+work that needs attention. Press `a` to show all rows or restore the
+default. Use `--plain` for terminal output. Press 1–4 to switch views:
 
-1. Reports: use `u` for unread entries and decisions, `f` to select a
-   project in that list and `i` for the project browser. Use `o` on a file
-   for a preview or `B` for its export directory. Inside a report,
-   press `v` to cycle All, Unread and Read.
+1. Reports: Enter on a project opens the same unread progress and
+   decisions as `jeeves projects NAME`. Press `v` to cycle Unread, Read
+   and All. Press `f` on a project or in Reports for Files. Press `B` on a
+   file for its export directory. Use `u` for unread entries and `i` for projects.
 2. Work: select a worker and press `J` to focus its verified local pane
    in the same session. **Jump to worker** opens this list.
 3. Local Changes: review the commits and recent file statistics.
@@ -391,10 +394,12 @@ row and Space/`b` to page. Press Tab to switch panes and Enter to open
 the selection. Use `/` to filter, `R` to refresh and `?` for help.
 Press `q` to go back one level or close the board at the root.
 
-Markdown artifacts open in a focused `glow -p` split, or `less -R` without
-Glow. Press `q` to return. HTML, PDFs and images use `rex open` on the
-connected client. If Rex or a client is absent, Jeeves tries the local
-default app. Other artifacts open in a focused Rex viewer.
+In Files, Enter or `o` opens text in a focused Rex split. If Glow is available,
+Markdown uses `glow -p`. Other text and Markdown without Glow use
+`bat --paging=always` or `less -R`. Press `q` to return. For HTML, PDFs,
+images and binary files, press `y` to confirm opening the OS default app
+or any other key to cancel. After confirmation Jeeves uses `rex open` on
+the connected client. If Rex or a client is absent, it tries the local app.
 Other connected clients can confirm actions. Use a trusted session.
 
 **Never type secrets or credentials in a shared Rex session.** Rex displays
@@ -1175,8 +1180,8 @@ jeeves artifacts example --worker w1 --json
 jeeves artifact example ID --if-revision REV --offset 0 --json
 ```
 
-Use the item ID and revision from the listing. Jeeves lists regular files
-under research and architecture. The limits are 500 items and 16 MiB per
+Use the item ID and revision from the listing. Jeeves lists progress.md,
+decisions.md and regular files under research, architecture and blogpost. The limits are 500 items and 16 MiB per
 file. Each text page holds up to 64 KiB. Use `next` as the next byte offset.
 A null offset means the end. Binary files have null text. On the same host,
 `viewer_path` names a private read-only copy. An explicit open removes copies

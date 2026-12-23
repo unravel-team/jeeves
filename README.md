@@ -69,8 +69,11 @@ If Rex is offline, setup still installs the files. When Rex is available,
 run setup again, then choose **Jeeves: Open Reports**.
 
 In a local Rex terminal, run `jeeves projects` to open the board beside
-the terminal. Press Enter to browse a project or `u` to read unread entries
-and decisions. Use 1 for Reports, 2 for Work, 3 for Local Changes and
+the terminal. Enter opens the same unread reports as `jeeves projects NAME`.
+Press `f` for project files or `u` for unread entries across projects.
+Each main list starts with work that needs attention. Press `a` to show
+all rows or restore the default. The block title follows the view.
+A dedicated board window follows it too, without renaming your shell tab. Use 1 for Reports, 2 for Work, 3 for Local Changes and
 4 for Housekeeping. See [daily commands](docs/cli-cockpit.md).
 
 Use `n`/`p` or `j`/`k` to move, Tab to switch panes, `/` to filter,
@@ -82,10 +85,11 @@ focused shell, or `r` to refresh. Press `x` to review the exact target and
 folder to `~/.Trash`. It moves an already forgotten folder without another forget.
 In Reports, press `M` to read a project or `c` to archive closed-task progress.
 
-Press Enter to open a file. Markdown artifacts use a focused `glow -p`
-split or `less -R`. Press `q` to return. HTML, images and PDFs open
-on the connected client with `rex open`.
-In a report file, `v` cycles All, Unread and Read.
+In Reports, press `v` to cycle Unread, Read and All. In Files, Enter or
+`o` opens text in a focused Rex split. If Glow is available,
+Markdown uses `glow -p`. Other text and Markdown without Glow use `bat --paging=always`
+or `less -R`. Press `q` to return. For HTML, images, PDFs or binary files,
+only `y` opens the OS default app. Any other key cancels.
 Press `m` once to mark the selected entry Read. Press `r` to
 reply, Enter to review, then `s` to send. Use `e` to edit or Esc to cancel.
 

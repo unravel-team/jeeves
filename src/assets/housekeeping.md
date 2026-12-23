@@ -74,8 +74,9 @@ Re-read live evidence immediately before any separately approved action.
 Do not perform a deletion, tab close, session kill, or workspace forget without it.
 If cleanup is approved, preserve recoverability and use the operator's approved method.
 For an approved single target, run `{{.Command}} housekeeping act --kind ACTION --target ID --yes [--expect landed|forgotten] [--json] --home {{.Home}}`.
-Use `close-tab` for an idle tab, `kill-session` for an empty session, or `trash-workspace` for a verified workspace.
-Pass `--expect landed` or `--expect forgotten` so Jeeves makes sure that the workspace status still matches.
+Use `close-tab` for an idle tab, `kill-session` for an empty session, `trash-workspace` for a verified folder, or `forget-workspace` for a verified missing sibling.
+Never forget `default`. An unknown path does not prove a folder is missing.
+For `trash-workspace`, pass `--expect landed` or `--expect forgotten` so Jeeves makes sure that the workspace status still matches.
 For a landed workspace, Jeeves forgets the jj workspace first and moves the folder to `~/.Trash`.
 Never use recursive deletion. Notify the owning deputy about any approved workspace action.
 

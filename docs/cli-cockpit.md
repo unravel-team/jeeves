@@ -48,8 +48,7 @@ It rejects a switch while you review a reply or review an action.
 
 The palette opens the same views. The block title follows the view, for
 example `Jeeves: Reports` or `Jeeves: demo`. Only a dedicated palette
-window with the board as its sole block follows that title. Jeeves leaves
-shell tabs and windows you rename alone.
+window with the board as its sole block follows that title. When the CLI opens a split, it names an unnamed window. It keeps custom titles.
 If Rex has not drawn a frame, the board requests a 100 by 24 grid. A connected client supplies its own dimensions.
 
 ## Move around the board
@@ -63,7 +62,7 @@ space for details. Below five rows, only the focused pane appears.
 | Key | Action |
 | --- | --- |
 | `n`, `j`, Down / `p`, `k`, Up | Next / previous row or detail line |
-| `g` / `G` | First / last |
+| `<` / `>` or `G` | First / last |
 | Space, PageDown / `b`, PageUp | Next / previous page |
 | `L` | Open a link in the selected entry. For multiple links, use Up or Down, then Enter. Esc cancels. |
 | Tab or Shift+Tab | Switch between the list and details. Up and Down move in that pane. |
@@ -72,7 +71,7 @@ space for details. Below five rows, only the focused pane appears.
 | `/` | Filter the list. Enter applies the filter. Esc restores the previous selection. |
 | `a` | Show all rows on a main list. Press again to restore the default. |
 | `f` | Open Files for the selected project. |
-| `R` | Refresh. Lowercase `r` also refreshes except on report entries, where it starts a reply. |
+| `g` or `R` | Refresh. If the row still exists, keep it selected. Lowercase `r` also refreshes except on report entries, where it starts a reply. |
 | `?` | Show keys for the current view. Close with `?`, `q` or Esc. |
 | `q` | Back one level. At the root, close only the board. |
 
@@ -87,6 +86,32 @@ In a text field, letters are literal. Esc cancels input. In reply review,
 `q` or Esc asks whether to discard the draft. Press `y` to discard or
 `n` to keep it.
 
+## Mark rows and execute
+
+In Housekeeping, press `* s`, then `x`. Review the empty sessions and press `y` to end them.
+Repeat with `* t` for idle tabs or `* w` for safe workspaces.
+To choose individual rows, press `m` instead. A star appears beside each mark.
+The header shows the total.
+
+| Key | Action |
+| --- | --- |
+| `m` / `u` | Mark / unmark and move down. A protected row stays unmarked and shows the reason. |
+| `U` or `* !` | Clear all marks. |
+| `t` | Invert marks on eligible rows in the filtered list. In Work, cycle task groups instead. |
+| `* a` | Mark all eligible rows in the filtered list. Esc or `q` cancels the prefix. |
+| `x` | Execute on marked rows. With no marks, use the current row. |
+
+Projects with unread reports, unread entries and repositories with unpushed commits support marks.
+Pushes require a remote and a successful inventory. Work and Files have no bulk action.
+Changing the filter or refreshing removes marks on rows that disappear or lose eligibility.
+Opening a child view keeps the parent selection.
+
+For a batch, project, push or cleanup, review the counts and targets.
+Use Down or PageDown to see the rest. At the end, press `y` to confirm.
+Press `n` or Esc to cancel without losing marks.
+Jeeves runs cleanup and report actions one at a time, then refreshes the list.
+It clears successful marks and reports failures and skips.
+
 ## Read reports and open files
 
 The lower pane highlights Markdown headings, emphasis, code, quotes and
@@ -100,7 +125,8 @@ Press `i` for projects. Projects that need you come first, followed by
 projects with unread reports, then active work. Press `a` to include
 quiet projects. Enter opens the same Reports view as `jeeves projects NAME`.
 It starts with unread progress and decisions, with requests for you first.
-Press `v` to cycle through Unread, Read and All. Press `q` for the project list.
+Press `v` to cycle through Unread, Read and All. Use `a` for Unread or All.
+Press `o` for a project shell or `f` for Files. Use `i` for the project list.
 Press `M` to mark all unread progress and decisions in the selected
 project Read. For multiple entries, press `y` to proceed.
 Press `c` to archive closed-task progress across projects.
@@ -113,11 +139,10 @@ An entry must name at least one known task, and all referenced tasks
 must be closed. Use full IDs or unique short IDs. Ambiguous IDs keep
 the entry unread.
 
-Press `u` for unread entries and decisions.
-On a report entry, press
-`m` once to mark just that entry Read. Jeeves checks the file revision,
-updates the index and selects the next available entry. If the
-revision changed, press `R` and check the selection before trying again.
+Press `D` for unread entries and decisions. On Projects, `x` reads all reports for each selected project.
+On Reports and Unread, `x` moves a single unread entry to Log immediately.
+For multiple entries, confirm once. Each move checks the file revision and updates `projects/INDEX.md`.
+If a write fails, Jeeves skips later entries in that file. Press `g` and review before retrying.
 Press `r` to reply, Enter to review, `e` to edit or `s` to send.
 Attached clients can see and submit drafts. Never type secrets.
 
@@ -165,22 +190,25 @@ In Local Changes, `p` moves to the previous row. Press `o` to open a
 focused terminal split in the selected repository without pushing.
 For example, use that shell to push a specific bookmark instead of the tip.
 
-Press `P` to review the repository and command (`jj git push` or `git push`).
-Press `y` to run it in a focused split. Any other key cancels.
+Press `x` or `P` to review each repository and command (`jj git push` or `git push`).
+Press `y` to run them in order in one focused split.
 The command uses the checkout and repository configuration at execution time.
-On success, Rex closes the split. On failure, the split shows the exit
+On success, Rex closes the split. At the first failure, the split stops, shows the exit
 status and opens your login shell there. Exit the shell to close the split.
-Press `r` to refresh Local Changes.
+Opening the split clears the marks. Press `g` after it finishes to see what remains.
 
 Housekeeping lists safe actions first. Select an idle tab, an empty session
 or a workspace. The details show what Jeeves can do or why it will not act.
 Press `o` to open a focused shell in the workspace. This also works for
-workspaces with edits or active workers. Press `r` to refresh.
+workspaces with edits or active workers. For a missing folder, `o` opens the repository.
+Active tabs, the board itself, dirty workspaces and unlanded work stay protected.
 
 Press `x` to review the action and full target. Press `y` to proceed or
-any other key to cancel. For a landed workspace, Jeeves runs
+`n` to cancel. For a landed workspace, Jeeves runs
 `jj workspace forget` before moving the folder to `~/.Trash`. For a forgotten
-folder, it only moves the folder. The CLI checks the registration again.
+folder (shown as dangling), it only moves the folder.
+For a verified missing sibling, it only forgets the registration.
+It never forgets `default` or treats an unknown path as proof of absence. The CLI checks the registration again.
 If the status changed, refresh and review the new action. After cleanup the
 board reloads. To recover files, look in Trash. Restoring the folder does
 not restore its jj registration.

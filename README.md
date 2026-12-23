@@ -70,19 +70,25 @@ run setup again, then choose **Jeeves: Open Reports**.
 
 In a local Rex terminal, run `jeeves projects` to open the board beside
 the terminal. Enter opens the same unread reports as `jeeves projects NAME`.
-Press `f` for project files or `u` for unread entries across projects.
+Press `f` for project files or `D` for unread entries across projects.
 Each main list starts with work that needs attention. Press `a` to show
 all rows or restore the default. The block title follows the view.
-A dedicated board window follows it too, without renaming your shell tab. Use 1 for Reports, 2 for Work, 3 for Local Changes and
+Jeeves names unnamed windows and keeps custom titles. Use 1 for Reports, 2 for Work, 3 for Local Changes and
 4 for Housekeeping. See [daily commands](docs/cli-cockpit.md).
 
-Use `n`/`p` or `j`/`k` to move, Tab to switch panes, `/` to filter,
-`R` to refresh and `?` for keys. Press `q` to go back or close the board.
-In Local Changes, press `o` for a shell or `P` to review a push in a split.
-Housekeeping lists safe actions first. Press `o` to inspect a workspace in a
-focused shell, or `r` to refresh. Press `x` to review the exact target and
-`y` to proceed. Jeeves forgets a landed jj workspace before moving its
-folder to `~/.Trash`. It moves an already forgotten folder without another forget.
+Use `n`/`p` or arrows to move, Tab or Shift+Tab to switch panes and `/` to filter.
+Press `g` to refresh, `L` to open a link and `?` for keys.
+Press `q` to go back or close the board. Use `o` to inspect a file or open a shell.
+
+In Housekeeping, press `* s` to mark empty sessions, then `x` to review and `y` to end them.
+Use `* t` for idle tabs or `* w` for safe workspaces. Jeeves moves folders to Trash.
+It never forgets the default workspace.
+
+On lists with actions, `m` marks and advances, `u` unmarks and advances,
+`U` clears marks and `t` inverts them. Press `* a` for all eligible rows.
+Use `x` on the marks or, without marks, the current row.
+Projects and unread entries become read. In Local Changes, press `y` to open one push split.
+Here `P` also reviews pushes. Lowercase `p` always moves up.
 In Reports, press `M` to read a project or `c` to archive closed-task progress.
 
 In Reports, press `v` to cycle Unread, Read and All. In Files, Enter or
@@ -91,7 +97,7 @@ Markdown uses `glow -p`. Other text and Markdown without Glow use `bat --paging=
 or `less -R`. Press `q` to return. PNG, JPEG, WebP and GIF open in the Rex
 file viewer. For HTML, SVG, PDFs or other unsupported files,
 only `y` opens the OS default app. Any other key cancels.
-Press `m` once to mark the selected entry Read. Press `r` to
+With no marks, press `x` to read the current entry. Press `r` to
 reply, Enter to review, then `s` to send. Use `e` to edit or Esc to cancel.
 
 **Never type secrets or credentials in a shared Rex session.** Rex displays

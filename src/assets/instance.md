@@ -367,7 +367,7 @@ Use `state` for the managed files and `rex_config` for the configuration checks.
    to go back. **Browse reports and research** opens the same browser.
 
 In a local Rex terminal, daily commands open or reuse a board in the same
-tab. The block title follows the view. Only a dedicated board window
+tab. Jeeves names unnamed windows and keeps custom titles. The block title follows the view. Only a dedicated board window
 with no other blocks follows that title. Each main list starts with
 work that needs attention. Press `a` to show all rows or restore the
 default. Use `--plain` for terminal output. Press 1–4 to switch views:
@@ -375,23 +375,30 @@ default. Use `--plain` for terminal output. Press 1–4 to switch views:
 1. Reports: Enter on a project opens the same unread progress and
    decisions as `jeeves projects NAME`. Press `v` to cycle Unread, Read
    and All. Press `f` on a project or in Reports for Files. Press `B` on a
-   file for its export directory. Use `u` for unread entries and `i` for projects.
+   file for its export directory. Use `D` for unread entries and `i` for projects.
 2. Work: select a worker and press `J` to focus its verified local pane
    in the same session. **Jump to worker** opens this list.
 3. Local Changes: review the commits and recent file statistics.
-   Press `P` to review a push in a terminal split, or `o` to open a shell
+   Press `x` or `P` to review a push in a terminal split, or `o` to open a shell
    without pushing. Press `r` to refresh the list.
 4. Housekeeping: safe actions appear first. Press `x` to review the action
    or see what blocks it. Press `o` to open a focused shell in the selected
    workspace. Press `r` to refresh.
 
-For push and cleanup, check the full command and target. Press `y` to
-proceed. Any other key cancels. Check the refreshed list after the command.
-A successful push command can leave local commits.
+On Projects, Reports, Unread, Local Changes and Housekeeping, press `m` to mark a row and advance.
+Press `u` to unmark and advance, `U` to clear marks or `t` to invert them.
+Press `* a` to mark all eligible rows in the filtered list. Use `* !` to clear marks.
+In Housekeeping, use `* s` for empty sessions, `* t` for idle tabs and `* w` for safe workspaces.
+Press Esc or `q` to cancel the prefix.
 
-Use `n`/`p`, `j`/`k` or arrows to move. Use `g`/`G` for the first or last
+Press `x` to act on marked rows or, with no marks, the current row.
+For cleanup, pushes, projects and multiple entries, review the targets. PageDown shows more.
+Press `y` to proceed or `n` to cancel. The list refreshes after cleanup and report changes.
+For pushes, press `g` after the split finishes. A successful push can leave local commits.
+
+Use `n`/`p`, `j`/`k` or arrows to move. Use `<`/`>` for the first or last
 row and Space/`b` to page. Press Tab or Shift+Tab to switch panes and Enter to open
-the selection. Use `/` to filter, `R` to refresh and `?` for help.
+the selection. Use `/` to filter, `g` to refresh and `?` for help.
 Press `q` to go back one level or close the board at the root.
 The list sits above the Markdown details. Press `L` for an underlined
 link. For multiple links, use Up or Down, then Enter. Esc cancels.
@@ -420,8 +427,8 @@ If the sequence is free, add this after the Jeeves include in `init.lua`:
 `self:input` on the block grid. Attached clients can read and submit a draft.
 Use a session you trust. Key presses do not prove who sent a reply.
 
-- Check the project and entry first. Press `m` once to mark the selected
-  Unread entry Read and update the index. There is no confirmation.
+- On a single unread entry, `x` moves it to Log and updates the index immediately.
+  On Projects, `x` reads all unread entries for the selected projects.
 - To reply to a report or decision, press r. Type one line and press Enter
   to review it. Press e to edit, s to send once or Escape to cancel.
 - If the report changed, the board keeps your draft. Press R to reload.
@@ -1295,7 +1302,10 @@ not block unrelated repositories.
 With separate approval for one target, run
 `jeeves housekeeping act --kind ACTION --target ID --yes [--json]`.
 Use `close-tab` for an idle unprotected tab or `kill-session` for an empty
-session. For a workspace, use `trash-workspace` with the full path. Add
+session. The active tab and the board itself stay protected.
+Use `forget-workspace` only for a missing sibling with a known path and no unlanded work.
+Jeeves never forgets `default`. Press `o` to inspect the repository instead.
+For an existing folder, use `trash-workspace` with the full path. Add
 `--expect landed` or `--expect forgotten` before `--json` to require the
 status you reviewed. The Rex block always sends this check.
 
@@ -1320,7 +1330,8 @@ Local remote-tracking refs can be stale. Inventory never fetches, adds remotes o
 Use `jeeves local-changes diff PATH --json` to inspect up to eight recent commits.
 Only after explicit approval, press `P` and check the command and repository.
 Press `y` to run `jj git push` or `git push` in a focused terminal split.
-The split closes on success. On failure, it opens your login shell there.
+One split runs the pushes in order and closes on success.
+At the first failure, it stops and opens your login shell there.
 Local-changes does not snapshot jj workspaces, merge concurrent jj operations, or include uncommitted Git edits.
 The JSON rows retain errors for each failed repository. The table includes these errors too.
 The count summary includes repositories with errors or no remote as pending, even with zero known commits.
@@ -1328,7 +1339,7 @@ Zero reported commits is not proof of a complete backup.
 
 L5 tests run the installed CLI with temporary Jeeves homes, real temporary Git/jj repositories, and fake Rex.
 They seed remote configuration and tracking refs directly without remote-add or push operations.
-They synthesize forgotten pointers and rename missing workspace fixtures without cleanup actions.
+They exercise Trash and missing registrations only in temporary repositories.
 They cover an unsnapshotted edit, protected tabs, intake-origin exclusion, retention references,
 extra files, sibling discovery, containment, per-repository errors, and JSON/table agreement.
 No live cleanup, existing-home write, HOME scan, or model call runs in these tests.

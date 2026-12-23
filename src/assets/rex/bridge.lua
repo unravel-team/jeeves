@@ -116,7 +116,8 @@ return function(rex,home,exe,tool_dirs)
     local result = rex.exec(cmd,{timeout=timeout,stdin=stdin,env=env})
     local command = 'Jeeves '..argv[1]
     if result and result.timed_out then error(command..' timed out after '..timeout..'s',0) end
-    if result and result.code==1 and argv[1]=='housekeeping' and argv[2]=='act' then
+    if result and result.code==1 and ((argv[1]=='housekeeping' and argv[2]=='act') or
+       (argv[1]=='tasks' and argv[2]=='close')) then
       local ok,failure=pcall(rex.json.decode,result.stdout)
       if ok and failure and failure.status=='runtime_error' and type(failure.message)=='string' then
         error(failure.message,0)

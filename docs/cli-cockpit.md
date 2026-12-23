@@ -43,7 +43,7 @@ The block receives these options:
     {client_id, session_id, host_id, command, view, project, decisions, needs_you, commits, dedicated, source_session_id, source_window_id, source_block_id}
 
 The first six fields are strings. An empty project means all projects.
-The last four fields are booleans. Jeeves sets `dedicated` to true.
+The four fields after `project` are booleans. The optional source IDs are strings. Jeeves sets `dedicated` to true.
 The command determines the view:
 
 | Key | View | Commands |
@@ -62,9 +62,19 @@ If Rex has not drawn a frame, the board requests a 100 by 24 grid. A connected c
 ## Work with tasks
 
 Run `jeeves tasks`. Use `n` and `p` to select a row. The lower pane shows
-the task description, recent Beads comments, coordinator and worker location.
-For a task that needs you, look for the question near the top.
+the next action, latest update and description. Press `i` for launch records,
+worker locations and comment history. Press `v` to cycle through All Active,
+Needs You, Running and In Review.
 Use Tab to scroll through details and `L` to open a link.
+
+To resolve the current task, press `x`. For several tasks, mark them first with `m`.
+Review the list and press `y` once. Jeeves skips live or unconfirmed workers.
+The local operator can close tasks for the manager or a deputy.
+The board runs `jeeves tasks close ID --if-revision HASH --json` for each task.
+It checks the task and owner against `jeeves tasks detail ID --json` before closing.
+Beads enforces its close policy. After closure, Jeeves removes `jeeves:needs-you`
+and `jeeves:needs-review`. Other labels stay in place.
+If a task changes, press `g` and review it again before retrying.
 
 Press Enter or `J` to jump to the selected agent.
 To jump to another Rex session, enable **Remote Control** in the Rex app’s **Settings**
@@ -142,12 +152,12 @@ The header shows the total.
 | --- | --- |
 | `m` / `u` | Mark / unmark and move down. A protected row stays unmarked and shows the reason. |
 | `U` or `* !` | Clear all marks. |
-| `t` | Invert marks on eligible rows in the filtered list. In Work, cycle task groups instead. |
+| `t` | Invert marks on eligible rows in the filtered list. |
 | `* a` | Mark all eligible rows in the filtered list. Esc or `q` cancels the prefix. |
 | `x` | Execute on marked rows. With no marks, use the current row. |
 
 Projects with unread reports, unread entries and repositories with unpushed commits support marks.
-Pushes require a remote and a successful inventory. Work and Files have no bulk action.
+Pushes require a remote and a successful inventory. Files has no bulk action.
 Changing the filter or refreshing removes marks on rows that disappear or lose eligibility.
 Opening a child view keeps the parent selection.
 
@@ -166,7 +176,7 @@ the live server file with the same viewers as Files. Links in code
 examples are not actions. Rex preview.2 does not document a clickable
 link attribute for custom board cells. Use the keyboard to open links.
 
-Press `i` for projects. Projects that need you come first, followed by
+Press `1` for projects. Projects that need you come first, followed by
 other projects with unread reports. Only unread report entries count.
 Beads tasks appear in Work. Press `a` to include
 quiet projects. Enter opens the same Reports view as `jeeves projects NAME`.
@@ -193,7 +203,7 @@ Press `r` to reply, Enter to review, `e` to edit or `s` to send.
 Attached clients can see and submit drafts. Never type secrets.
 
 Press `f` on a project or in Reports to browse Files. Press `q` to return
-to the list you came from. In Work, `t` cycles task groups. Use `w` to
+to the list you came from. In Work, `v` cycles task groups. Use `w` to
 select a linked worker and `o` for worker evidence.
 
 In Files, Enter or `o` opens a revision-checked copy. The viewer looks for tools

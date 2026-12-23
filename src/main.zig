@@ -119,6 +119,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
         .activity => try writeJSON(out, try @import("home_activity.zig").project(i)),
         .tasks => {
             const task = @import("task_replies.zig");
+            if (options.task_close) return writeJSON(out, try task.close(i, options.id, options.revision));
             if (options.revision.len != 0) return writeJSON(out, try task.reply(i, options.id, options.revision));
             if (options.id.len != 0) return writeJSON(out, try task.detail(i, options.id));
             if (options.json) {

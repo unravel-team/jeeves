@@ -149,6 +149,11 @@ local function execute(ctx,host,fx)
     assert(view.task.id==fx.id and view.revision,'Task changed. Refresh with g.')
     return view
   end
+  if fx.type=='resolve' then
+    local r=api.run({'tasks','close',fx.target,'--if-revision',fx.revision,'--json'})
+    assert(r.id==fx.target and (r.result=='closed' or (r.result=='skipped' and r.reason)),'Unexpected close receipt')
+    return r
+  end
   if fx.type=='diff' then
     local diff=api.run({'local-changes','diff',fx.path,'--json'})
     assert(diff.path==fx.path,'Repository changed. Refresh with R.')

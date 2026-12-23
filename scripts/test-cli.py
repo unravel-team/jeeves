@@ -50,6 +50,19 @@ if args[:2] == ["comments", "add"]:
     assert "reply body" not in str(args)
     (home / "comment.json").write_text(json.dumps([args[2], text]))
     print(json.dumps({"id": 1})); sys.exit()
+if args[0] in ("close", "update"):
+    task = data["details"][args[1]]
+    assert args[args.index("--actor")+1] == "Morgan"
+    if args[0] == "close":
+        assert args[args.index("--reason")+1] == "Closed from jeeves tasks"
+        if data.get("blocked"): sys.exit("blocked")
+        task["status"] = "closed"
+    else:
+        assert task["status"] == "closed"
+        for n, arg in enumerate(args):
+            if arg == "--remove-label": task["labels"].remove(args[n+1])
+    (home / "fixture.json").write_text(json.dumps(data))
+    print(json.dumps([task])); sys.exit()
 if args[0] == "show":
     print(json.dumps([data.get("details", {}).get(args[1], {"id": args[1]})])); sys.exit()
 if args[0] == "ready": key = "ready"
@@ -2730,6 +2743,35 @@ sys.stdin.readline()
         self.assertEqual(("manager", "running", "block:1"), (manager["role"], manager["live"], manager["block_id"]))
         self.assertEqual(("Synthetic Manager-alpha", "alpha"), (deputy["name"], deputy["block_id"]))
         self.assertEqual(deputy["name"], overview["tasks"][0]["coordinator"])
+
+        self.seed(details={"review.1": issue("review.1", status="in_progress")})
+        rev = self.read_json("tasks", "detail", "review.1")["revision"]
+        result = self.read_json("tasks", "close", "review.1", "--if-revision", rev)
+        self.assertEqual("skipped", result["result"])
+        self.assertIn("live worker", result["reason"])
+
+    def test_task_close_requires_operator_and_current_revision(self):
+        self.runtime_fixture()
+        task = issue("case.1", status="open", labels=["project:sample", "jeeves:needs-you", "jeeves:needs-review"])
+        data = dict(details={"case.1": task})
+        self.seed(**data)
+        def close_args():
+            rev = self.read_json("tasks", "detail", "case.1")["revision"]
+            return ("tasks", "close", "case.1", "--if-revision", rev)
+        args = close_args()
+        for key in ("JEEVES_DEPUTY", "JEEVES_WORKER_NAME", "JEEVES_FORWARDED"):
+            self.run_cli(*args, "--json", env=dict(self.env, **{key:"alpha"}), code=1)
+        data["epics"] = [issue("case", labels=["jeeves:deputy:alpha"])]
+        self.seed(**data)
+        self.assertIn("stale", self.read_json(*args, code=1)["message"])
+        args = close_args()
+        self.seed(**data, blocked=True)
+        self.read_json(*args, code=1)
+        self.assertEqual(task, json.loads((self.home / "fixture.json").read_text())["details"]["case.1"])
+        self.seed(**data)
+        self.assertEqual("closed", self.read_json(*args)["result"])
+        saved = json.loads((self.home / "fixture.json").read_text())["details"]["case.1"]
+        self.assertEqual(("closed", ["project:sample"]), (saved["status"], saved["labels"]))
 
     def test_task_comment_requires_current_question_and_owner(self):
         self.runtime_fixture()

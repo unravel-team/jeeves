@@ -89,6 +89,7 @@ pub const Receipt = struct {
 };
 
 pub const Listed = struct {
+    agent_session_id: []const u8,
     generation: u64,
     pid: ?i32,
     attached: bool,
@@ -145,6 +146,10 @@ pub fn receiptPath(i: Instance, name: []const u8) ![]const u8 {
 }
 
 pub fn loadAll(i: Instance) ![]Receipt {
+    return loadRecords(i, false);
+}
+
+fn loadRecords(i: Instance, strict: bool) ![]Receipt {
     const r = i.r;
     const dir_path = try runsDir(i);
     var dir = std.Io.Dir.cwd().openDir(r.io, dir_path, .{ .iterate = true }) catch |err| switch (err) {
@@ -163,11 +168,28 @@ pub fn loadAll(i: Instance) ![]Receipt {
     var result: std.array_list.Managed(Receipt) = .init(r.a);
     for (names.items) |name| {
         const bytes = (try r.read(try r.path(&.{ dir_path, name }))) orelse continue;
-        const rec = r.json(Receipt, bytes) catch continue;
+        const rec = r.json(Receipt, bytes) catch |err| {
+            if (strict) return err;
+            continue;
+        };
         try host.validateReceipt(i, rec.terminal, name);
         if (rec.name.len > 0) try result.append(rec);
     }
     return result.items;
+}
+
+// Caller holds workers.lock through the ledger change. A missing app or
+// uncertain pane is not proof that a launch stopped.
+pub fn taskBusy(i: Instance, id: []const u8) !bool {
+    for (try loadRecords(i, true)) |rec| {
+        if (!eql(u8, rec.task_id, id)) continue;
+        if (eql(u8, rec.phase, "launching") or eql(u8, rec.phase, "resuming")) return true;
+        if (rec.claim) |owner| if (try owner.alive(i)) return true;
+        if (eql(u8, rec.phase, "dormant")) continue;
+        var observation = try Observation.init(try host.read(i));
+        if (try observation.membership(rec) != .absent) return true;
+    }
+    return false;
 }
 
 pub const LaunchIdentity = struct { name: []const u8, task: []const u8, coordinator: []const u8, cwd: []const u8 };
@@ -769,6 +791,7 @@ pub fn observeRecords(i: Instance, records: []const Receipt, check_owner: bool) 
             .backend = rec.terminal.backend,
             .host_id = if (observation != null and observation.?.terminal.host_id.len > 0 and !eql(u8, live, "unknown") and rec.terminal.same(observation.?.terminal.owned)) observation.?.terminal.host_id else null,
             .title = rec.title,
+            .agent_session_id = rec.agent_session_id,
             .name = rec.name,
             .task_id = rec.task_id,
             .coordinator = rec.coordinator,

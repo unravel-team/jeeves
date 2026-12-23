@@ -7,7 +7,7 @@ const eql = std.mem.eql;
 const tasks = @import("tasks.zig");
 const Task = struct { id: Str, coordinator: Str, title: Str, status: Str, assignee: Str, owner: Str, project: ?Str, labels: []const Str, groups: []const Str, updated_at: ?Str };
 const progress = @import("progress.zig");
-const Worker = struct { cwd: Str, pid: ?i32, model: Str, attached: bool, generation: u64, resumable: bool, progress_age: f64, suspect: Str, attention_state: Str, name: Str, task_id: Str, role: @import("workers.zig").Role, agent: Str, coordinator: Str, read_only: bool, phase: Str, live: Str, backend: Str, host_id: ?Str, session_id: Str, window_id: Str, block_id: Str };
+const Worker = struct { agent_session_id: Str, cwd: Str, pid: ?i32, model: Str, attached: bool, generation: u64, resumable: bool, progress_age: f64, suspect: Str, attention_state: Str, name: Str, task_id: Str, role: @import("workers.zig").Role, agent: Str, coordinator: Str, read_only: bool, phase: Str, live: Str, backend: Str, host_id: ?Str, session_id: Str, window_id: Str, block_id: Str };
 const Health = struct { manager: Str, deputies: usize = 0, running: usize = 0, unknown: usize = 0 };
 const Coordinator = struct { name: Str, role: Str, agent: Str, model: Str, pid: i32, cwd: Str, phase: Str, live: Str = "running", backend: Str = "rex", host_id: Str, session_id: Str, window_id: Str, block_id: Str };
 const Coordinators = std.array_list.Managed(Coordinator);
@@ -124,7 +124,7 @@ fn workerRows(i: Instance, rows: anytype, owners: ?tasks.Owners, warnings: *std.
         const failed = active and (eql(u8, suspect, "gone") or eql(u8, w.live, "owner-gone") or (eql(u8, w.live, "pane-gone") and !w.resumable));
         const attention: Str = if (needs) "needs_you" else if (failed) "failed" else if (suspect.len != 0) "suspect" else if (review) "needs_review" else if (w.attached) "working" else "dormant";
         if (eql(u8, w.live, "unknown") or w.host_id == null) try warnings.append(try std.fmt.allocPrint(a, "unavailable: cannot verify terminal for {s}", .{w.name}));
-        try workers.append(.{ .cwd = w.cwd, .pid = w.pid, .model = @import("agents.zig").model(w.agent), .attached = w.attached, .generation = w.generation, .resumable = w.resumable, .progress_age = if (fact) |f| f.age(i.r.now()) else @max(0, i.r.now() - w.started_at), .suspect = suspect, .attention_state = attention, .name = w.name, .task_id = w.task_id, .role = w.role, .agent = w.agent.program, .coordinator = w.coordinator, .read_only = w.read_only, .phase = w.phase, .live = w.live, .backend = w.backend, .host_id = w.host_id, .session_id = w.session_id, .window_id = w.window_id, .block_id = w.block_id });
+        try workers.append(.{ .agent_session_id = w.agent_session_id, .cwd = w.cwd, .pid = w.pid, .model = @import("agents.zig").model(w.agent), .attached = w.attached, .generation = w.generation, .resumable = w.resumable, .progress_age = if (fact) |f| f.age(i.r.now()) else @max(0, i.r.now() - w.started_at), .suspect = suspect, .attention_state = attention, .name = w.name, .task_id = w.task_id, .role = w.role, .agent = w.agent.program, .coordinator = w.coordinator, .read_only = w.read_only, .phase = w.phase, .live = w.live, .backend = w.backend, .host_id = w.host_id, .session_id = w.session_id, .window_id = w.window_id, .block_id = w.block_id });
     }
     std.mem.sort(Worker, workers.items, {}, workerBefore);
     return workers.items;

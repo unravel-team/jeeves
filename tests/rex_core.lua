@@ -186,15 +186,17 @@ result(key('R'),tasks); key('J'); assert(grid(80):find('not running'))
 tasks.workers[1].live='running'
 result(key('R'),tasks); key('w'); key('o')
 core.reduce(m,{type='result',ok=true,seq=core.reduce(m,{type='poll'}).seq,data=tasks,at='12:01'})
+assert(grid(120,40):find('Live tab ready') and not grid(120,40):find('Rex:'))
+key('i')
 local workers = grid(120,40)
-assert(workers:find('no project') and workers:find('alice %(agent%)  work') and workers:find('alice, agent, worker, running, this session'))
+assert(workers:find('No project') and workers:find('%[running%]') and workers:find('alice, agent, worker, running, this session'))
 assert(workers:find('Rex: s / w / b',1,true))
 local jump=key('J'); assert(jump.worker.block_id=='b'); result(jump,{})
 result(key('D'),newer); result(key('2'),tasks); key('w'); result(key('R'),nil); key('w'); assert(not key('J'))
 assert(grid(80):find('Refresh with R'))
 local active = snapshot()
 for i=1,100 do
-  active.tasks[i]={id='row-'..i,title='Task '..i,groups={'active'},status='open',owner='',assignee=''}
+  active.tasks[i]={id='row-'..i,title='Task '..i,groups={'active'},status='open',owner='',assignee='helper'}
 end
 result(key('2'),active)
 local function first_row()
@@ -320,7 +322,14 @@ result(key('2'),work)
 assert(#m.list==6)
 local board=grid(120,20)
 assert(board:find('Manager running | Deputies 1/2') and board:find('1 needs you | 1 failed | 1 suspect | 1 working'))
-assert(board:find('last progress 3m ago') and board:find('agent6, pi, worker'))
+assert(board:find('%[needs you%] %[running%] demo') and not board:find('last progress'))
+key('i')
+assert(grid(120,40):find('last progress 3m ago') and grid(120,40):find('agent6, pi, worker'))
+key('i')
+key('v'); assert(#m.list==1 and m.list[1].id=='issue-6')
+key('v'); assert(#m.list==6)
+key('v'); assert(#m.list==1 and m.list[1].id=='issue-3')
+key('v')
 for _,i in ipairs({6,3,5,4,2,1}) do
   assert(core.rpc(m,'summary',{}).selected_id=='issue-'..i)
   key('Down')
@@ -384,7 +393,8 @@ for _,v in ipairs({'2','3','4'}) do
   key('n'); assert(grid(80):find(' 2/'))
   key('p'); assert(grid(80):find(' 1/'))
   key('Right')
-  local height=v=='2' and 6 or 4
+  if v=='2' then key('i') end
+  local height=4
   local top=grid(80,height)
   key('n'); assert(grid(80,height)~=top,v)
   key('p'); assert(grid(80,height)==top)
@@ -449,6 +459,36 @@ result(key('1'),catalog); result(key('f'),{research={{project='urgent',id='doc',
 result(key('R'),nil)
 assert(not key('Enter') and not m.reader and grid(80):find('Stale data%. Refresh with R'))
 
+do
+  local todo={tasks={},workers={}}
+  for n,group in ipairs({'needs-you','needs-review'}) do
+    todo.tasks[n]={id='case'..n,title='Fix '..n,coordinator='Lead',project='demo',groups={group},status='open'}
+  end
+  local function checked(fx,n)
+    assert(fx.type=='task' and fx.id=='case'..n)
+    return core.reduce(m,{type='result',seq=fx.seq,ok=true,coordinator='Lead',revision='rev'..n,
+      task={id=fx.id,title='Fix '..n,description='Check the change',comments={{text='Launch intent: wait'}}}})
+  end
+  checked(result(key('2'),todo),1)
+  local task=grid(100,24)
+  assert(task:find('Waiting on you') and task:find('Check the change') and not task:find('Launch intent'))
+  key('*'); key('a'); assert(grid(100):find('2 marked'))
+  key('t'); assert(not grid(100):find('marked'))
+  key('t'); checked(key('x'),2)
+  assert(grid(100,15):find('close tasks: 2'))
+  key('n'); key('U')
+  checked(key('m'),2)
+  assert(grid(100,24):find('Ready for review'))
+  key('u'); key('m'); key('x')
+  assert(grid(100,15):find('close tasks: 2'))
+  local first=key('y')
+  assert(first.target=='case1' and first.revision=='rev1')
+  local second=result(first,{})
+  assert(second.target=='case2' and second.revision=='rev2')
+  local reload=core.reduce(m,{type='result',seq=second.seq,ok=false,reason='stale'})
+  checked(result(reload,{tasks={todo.tasks[2]},workers={}}),2)
+  assert(grid(120,24):find('1 succeeded, 1 failed') and grid(120,24):find('1 marked'))
+end
 local crowded={tasks={},workers={},health={manager='running',deputies=1,running=1,unknown=0}}
 for n=1,12 do
   local id='t-'..n

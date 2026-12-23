@@ -76,7 +76,10 @@ Each main list starts with work that needs attention. Press `a` to show
 all rows or restore the default. The block title follows the view.
 Use 1 for Reports, 2 for Work, 3 for Local Changes and 4 for Housekeeping.
 
-Run `jeeves tasks` to see the latest questions, comments and worker status.
+Run `jeeves tasks` to see the latest question or result above the task description.
+Press `i` for technical details or `v` to cycle through task groups.
+To close one task, press `x`. To close several, mark them with `m` first.
+Review the list and press `y`. Jeeves skips tasks with live workers.
 Press Enter or `J` to jump to a live worker, manager or deputy.
 To jump to another Rex session, enable **Remote Control** in the Rex app’s **Settings**
 on each Mac where you use the boards.

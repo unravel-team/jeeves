@@ -340,7 +340,7 @@ Each main list starts with
 work that needs attention. Press `a` to show all rows or restore the
 default. Use `--plain` for terminal output. Press 1–4 to switch views:
 
-1. Reports: Enter on a project opens the same unread progress and
+1. Reports: Only unread report entries count. Enter on a project opens the same unread progress and
    decisions as `jeeves projects NAME`. Press `v` to cycle Unread, Read
    and All. Press `f` on a project or in Reports for Files. Press `B` on a
    file for its export directory. Use `D` for unread entries and `i` for projects.
@@ -368,13 +368,16 @@ and restarts the loaded cockpit plugin. No file changes are necessary.
 If Rex cannot identify the invoking app, Jeeves asks each
 attached app that supports session selection to switch. Read the footer for errors.
 
-On a task, read the question, recent comments and description in the lower pane.
+On a task, read the next action, latest update and description in the lower pane.
+Press `i` for technical details and launch comments. Press `v` to cycle task groups.
+Press `x` to review the selected tasks and `y` to close them and clear their attention labels.
+Jeeves skips tasks with running or unconfirmed workers.
 Press `r` to reply and Enter to review. Press `e` to edit or `s` to save a Beads comment.
 Jeeves notifies the owning coordinator. The coordinator reviews the comment before relaying it to a worker.
 A reply grants no new authority. It does not change the task labels or status.
 If notification fails after the save, contact the coordinator. Do not post the comment again.
 
-On Projects, Reports, Unread, Local Changes and Housekeeping, press `m` to mark a row and advance.
+On Projects, Reports, Unread, Work, Local Changes and Housekeeping, press `m` to mark a row and advance.
 Press `u` to unmark and advance, `U` to clear marks or `t` to invert them.
 Press `* a` to mark all eligible rows in the filtered list. Use `* !` to clear marks.
 In Housekeeping, use `* s` for empty sessions, `* t` for idle tabs and `* w` for safe workspaces.
@@ -576,7 +579,7 @@ Never sleep inside a tool call to wait for a process. Inspect it on a later even
 
 ## Task checks and events
 
-`tasks` reads Beads without changing tasks or creating runtime state.
+`tasks --plain` reads Beads without changing tasks or creating runtime state.
 The default view has Ready, Active and Inbox sections, with task IDs, titles, owners, projects and labels.
 Each nonempty section has a bordered table. IDs, owners and projects stay on one line.
 The ID, Owner, Project and Labels columns fit their longest values. The Title column gets at least 24 columns.

@@ -162,6 +162,11 @@ rex = {
     if failure then return failure end
     if argv[2]=='tasks' then
       assert(argv[4]=='job.1')
+      if argv[3]=='close' then
+        assert(argv[5]=='--if-revision' and argv[6]==rev and argv[7]=='--json' and not options.stdin)
+        writes[#writes+1]=argv[4]
+        return {ok=true,code=0,stdout='skipped'}
+      end
       if argv[3]=='reply' then
         assert(argv[5]=='--if-revision' and argv[6]==rev and argv[7]=='--stdin' and options.stdin=='details')
         writes[#writes+1]=options.stdin
@@ -554,23 +559,42 @@ responses.overview.coordinators={{role='manager',name='Operator',agent='pi',mode
   phase='running',pid=123,cwd='/tmp',host_id='h',backend='rex',session_id='s',window_id='window:w',block_id='live'}}
 responses.detail={task={id='job.1',title='Review',description='Read the [notes](file:///project/brief.md)',
   comments={{author='Lead',created_at='today',text='NEEDS YOU: which version?'},
-    {author='Reviewer',created_at='now',text='Tests passed'}}},revision=rev,coordinator='Operator'}
+    {author='Reviewer',created_at='now',text='Result: **Tests passed**'},
+    {text='Launch intent: run'}, {text='Launched read-only worker session:uuid'},
+    {text='Launch receipt: block:uuid'}, {text='Attempt-2 launch receipt: pid'}}},revision=rev,coordinator='Operator'}
 responses.saved={coordinator='Operator',result='saved',notification='queued'}
 dispatch('work','tasks')
 frame.height=32
 local task=draw()
-assert(task:find('which version?') and task:find('Tests passed') and task:find('Read the') and
-  task:find('Coordinator: Operator') and task:find('Rex: other / work / agent') and task:find('/tmp/demo path'))
+assert(task:find('Live tab ready') and task:find('Tests passed') < task:find('Read the'))
+assert(not task:find('Launch') and not task:find('uuid') and not task:find('Rex:') and not task:find('Directory:'))
+keys('i')
+task=draw()
+assert(task:find('which version?') and task:find('Launch intent') and task:find('Rex: other / work / agent') and task:find('/tmp/demo path'))
+keys('i')
 files['/project/brief.md']='text/plain'
 keys('shift+l')
 viewer(split.layout.block,'glow','/project/brief.md')
+responses.skipped={id='job.1',result='skipped',reason='live worker running; jump with Enter or stop worker first'}
 local sent=#writes
+keys('m','x')
+assert(draw():find('Close job.1') and draw():find('[y/N]',1,true))
+keys('n'); assert(#writes==sent)
+keys('x'); draw()
+hold=true
+keys('y'); assert(draw():find('Working 1/1') and #writes==sent)
+hold=false
+local resume=step; step=nil; resume(self)
+assert(draw():find('Skipped job.1: live worker') and #writes==sent+1)
+keys('shift+u','p')
+sent=#writes
 keys('r')
 assert(draw():find('Your reply') and #writes==sent)
 keys('s')
-assert(#writes==sent+1 and draw():find('Queued for Operator'))
+assert(#writes==sent+1 and draw():find('Wake queued for Operator'))
 keys('n','enter')
-assert(focus=='live' and draw():find('PID 123'))
+assert(focus=='live' and not draw():find('PID 123'))
+keys('i'); assert(draw():find('PID 123')); keys('i')
 keys('p')
 focus='one'
 keys('enter')

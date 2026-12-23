@@ -64,6 +64,7 @@ pub const Options = struct {
     kind: []const u8 = "",
     id: []const u8 = "",
     revision: []const u8 = "",
+    task_close: bool = false,
     offset: usize = 0,
     width: usize = 0,
     follow: bool = false,
@@ -494,16 +495,17 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
     if (o.command == .help or o.command == .version) return r.usage("unexpected arguments; use --help", .{});
 
     const cmd_args = args[1..];
-    if (o.command == .tasks and cmd_args.len > 0 and (eql(u8, cmd_args[0], "detail") or eql(u8, cmd_args[0], "reply"))) {
+    if (o.command == .tasks and cmd_args.len > 0 and (eql(u8, cmd_args[0], "detail") or eql(u8, cmd_args[0], "reply") or eql(u8, cmd_args[0], "close"))) {
+        o.task_close = eql(u8, cmd_args[0], "close");
         const reply = eql(u8, cmd_args[0], "reply");
-        if (cmd_args.len != @as(usize, if (reply) 6 else 3) or !eql(u8, cmd_args[cmd_args.len - 1], "--json"))
-            return r.usage("expected tasks detail ID --json or tasks reply ID --if-revision HASH --stdin --json", .{});
+        if (cmd_args.len != @as(usize, if (reply) 6 else if (o.task_close) 5 else 3) or !eql(u8, cmd_args[cmd_args.len - 1], "--json"))
+            return r.usage("expected tasks detail ID --json, tasks close ID --if-revision HASH --json or tasks reply ID --if-revision HASH --stdin --json", .{});
         o.id = cmd_args[1];
         if (o.id.len == 0 or !std.ascii.isAlphanumeric(o.id[0])) return r.usage("invalid task ID", .{});
         for (o.id) |c| if (!std.ascii.isAlphanumeric(c) and c != '.' and c != '-' and c != '_') return r.usage("invalid task ID", .{});
-        if (reply) {
-            if (!eql(u8, cmd_args[2], "--if-revision") or !@import("report_store.zig").hex(cmd_args[3]) or !eql(u8, cmd_args[4], "--stdin"))
-                return r.usage("expected --if-revision HASH --stdin", .{});
+        if (reply or o.task_close) {
+            if (!eql(u8, cmd_args[2], "--if-revision") or !@import("report_store.zig").hex(cmd_args[3]) or (reply and !eql(u8, cmd_args[4], "--stdin")))
+                return r.usage("expected --if-revision HASH and --stdin only for replies", .{});
             o.revision = cmd_args[3];
         }
         o.json = true;

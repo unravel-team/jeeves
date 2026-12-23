@@ -5,7 +5,7 @@ local M = {}
 local views = {'projects','tasks','local-changes','housekeeping'}
 local public = {projects='reports',decisions='reports',reports='reports',research='reports',tasks='work'}
 local function view_name(m) return public[m.view] or m.view end
-local groups = {'all','needs-you','needs-review','active','ready','inbox'}
+local groups = {'All Active','Needs You','Running','In Review'}
 local function find(list, value, field)
   for n,x in ipairs(list) do if (field and x[field] or x) == value then return n end end
 end
@@ -70,6 +70,14 @@ local function item_label(x)
   if x.session and x.session~='' then return x.session end
   return x.id or x.kind
 end
+local function badges(x)
+  local tag=x.rank==4 and 'in review' or words(x.attention)
+  if x.worker and x.worker.live=='running' then
+    if tag=='working' or tag=='active' then return '[running]' end
+    return '['..tag..'] [running]'
+  end
+  return '['..tag..']'
+end
 local function title(m,x)
   if m and m.view=='projects' then
     local label=x.title or x.project
@@ -82,8 +90,7 @@ local function title(m,x)
   end
   if x.coordinator_row then return x.worker.role..'  '..x.worker.name..'  '..x.worker.agent end
   if x.attention then
-    local agent=x.worker and x.worker.name..' ('..x.worker.agent..')  ' or ''
-    return x.attention:gsub('_',' ')..'  '..agent..x.title
+    return badges(x)..' '..(x.project or '—')..'  '..x.title..(x.worker and ' · '..x.worker.name or '')
   end
   if x.kind then
     local date,body = report(x)
@@ -174,6 +181,12 @@ local function included(view,x)
   if view=='housekeeping' then return actionable(x) end
   return true
 end
+local function in_group(x,group)
+  if group==2 then return x.rank==1 end
+  if group==3 then return x.worker and x.worker.live=='running' end
+  if group==4 then return x.rank==4 or find(x.groups,'needs-review') end
+  return true
+end
 local function items(m,view,project,filter,group)
   local result = {}
   local query = (filter or ''):lower()
@@ -181,7 +194,7 @@ local function items(m,view,project,filter,group)
     if (not project or x.project == project) and
        (m.show_all or included(view,x)) and
        (view~='reports' or not m.section or x.section==m.section) and
-       (not group or group == 1 or view ~= 'tasks' or find(x.groups,groups[group])) and
+       (view ~= 'tasks' or in_group(x,group)) and
        (query=='' or x.search:find(query,1,true)) then
       result[#result+1] = x
     end
@@ -203,7 +216,7 @@ local function work_rows(m)
     x.attention=state or (find(t.groups,'needs-review') and 'needs_review' or 'dormant')
     if find(t.groups,'needs-review') and (x.attention=='working' or x.attention=='dormant') then x.attention='needs_review' end
     x.rank=find(ranks,x.attention) or 6
-    x.priority=parked(t) and 9 or x.rank==1 and 1 or
+    x.priority=parked(t) and 9 or x.rank==1 and (w and w.live=='running' and 0 or 1) or
       (x.rank==4 or find(t.groups,'needs-review')) and 2 or
       (x.rank==2 or x.rank==3) and x.rank+1 or x.rank==5 and 5 or
       (find(t.groups,'active') or (w and w.live=='running')) and 6 or find(t.groups,'ready') and 7 or 9
@@ -242,7 +255,7 @@ local function workers(m,x)
   end
   return list
 end
-local markable={projects=true,reports=true,decisions=true,housekeeping=true,['local-changes']=true}
+local markable={tasks=true,projects=true,reports=true,decisions=true,housekeeping=true,['local-changes']=true}
 local function can_push(x)
   return x and x.repo and x.ahead_count>0 and x.remote and x.error=='' and (x.vcs=='jj' or x.vcs=='git')
 end
@@ -261,6 +274,7 @@ local function eligible(m,x)
     if x.kind=='session' and x.id==m.opts.session then return end
     return cleanup(x)
   end
+  if m.view=='tasks' then return x.coordinator and x.status~='closed' and 'resolve' or nil end
   if m.view=='projects' then return unread_count(x)>0 and 'read' end
   if x.repo then return can_push(x) and x.vcs end
   if x.section=='unread' and x.kind then return 'mark-read' end
@@ -321,7 +335,7 @@ end
 local function change(m,view)
   m.view,m.mode,m.reader,m.link,m.section = view,'list',false,nil,view=='reports' and 'unread' or nil
   m.marks,m.prefix={},nil
-  m.show_all=false
+  m.show_all,m.technical=false,false
   m.filter,m.group,m.notice,m.reset,m.counts = '',1,'',true,nil
   m.list,m.display,m.positions,m.pos,m.scroll,m.top,m.worker = {},{},{},0,0,0,0
   return refresh(m)
@@ -416,10 +430,25 @@ local function run_next(m,b)
   end
   m.batch=nil
   local notice=('%d succeeded, %d failed, %d skipped'):format(b.ok,b.failed,b.skipped)
-  if b.reason then notice=notice..': '..b.reason
+  if b.reason then notice=#b.jobs==1 and b.jobs[1].type=='resolve' and b.reason or notice..': '..b.reason
   elseif #b.jobs==1 then notice=b.jobs[1].done end
   m.saved={notice=notice,pos=m.pos,reader=m.reader,id=current(m) and current(m).id}
   return refresh(m)
+end
+-- Bulk marking may include tasks that have never been previewed. Freeze
+-- their revisions before showing the confirmation, never after the vote.
+local function prepare(m,fx)
+  while fx.index<#fx.jobs do
+    fx.index=fx.index+1
+    local job=fx.jobs[fx.index]
+    if not job.revision then
+      m.preparing=fx
+      m.progress=('Checking task %d/%d: %s'):format(fx.index,#fx.jobs,job.target)
+      return issue(m,{type='task',id=job.target})
+    end
+  end
+  fx.index=0
+  m.mode,m.confirm,m.visible,m.offset='confirm',fx,false,0
 end
 local function execute(m,fx)
   m.mode,m.confirm='list',nil
@@ -430,15 +459,31 @@ local function complete(m,e)
   if not m.pending or e.seq ~= m.seq then return end
   local op = m.pending
   m.pending,m.progress = nil,nil
+  if m.preparing then
+    local fx=m.preparing
+    m.preparing=nil
+    local job=fx.jobs[fx.index]
+    if not e.ok or e.task.id~=job.target or e.coordinator~=job.coordinator or
+       e.task.title~=job.title or (job.updated_at and e.task.updated_at~=job.updated_at) then
+      m.notice=e.reason or 'Task changed. Refresh with g before closing.'
+      return
+    end
+    job.revision=e.revision
+    return prepare(m,fx)
+  end
   if m.batch then
     local b=m.batch
     local job=b.jobs[b.index]
-    if e.ok then
+    if e.ok and e.result=='skipped' then
+      b.skipped=b.skipped+1
+      b.reason=b.reason or 'Skipped '..job.target..': '..e.reason
+    elseif e.ok then
       m.marks[job.mark]=nil
       b.ok=b.ok+1
     else
       b.failed=b.failed+1
-      b.reason=b.reason or e.reason or 'Check outcome before retrying.'
+      local reason=e.reason or 'Check outcome before retrying.'
+      b.reason=b.reason or (job.type=='resolve' and job.target..': '..reason or reason)
     end
     if job.file then b.revisions[job.file]=e.ok and e.revision or false end
     return run_next(m,b)
@@ -524,7 +569,7 @@ local function complete(m,e)
     cancel(m)
     local notice='Saved for manager review (pending)'
     if e.coordinator then
-      notice=e.notification=='queued' and 'Saved in Beads. Queued for '..e.coordinator or
+      notice=e.notification=='queued' and 'Reply saved. Wake queued for '..e.coordinator or
         'Saved in Beads. Wake failed. Contact '..e.coordinator..' without reposting.'
     end
     m.saved = {notice=notice,id=e.entry_id,reader=m.reader,pos=m.pos}
@@ -802,7 +847,7 @@ local function blocked_mark(m,x)
     return 'Protected: '..reason..(can_shell(x) and ' — press o to inspect' or '')
   end
   if x.repo then return 'Select an ahead repository with a remote and no errors.' end
-  if x.groups then return 'Select an unread report entry, not a task.' end
+  if x.groups then return 'Select an open Beads task.' end
   return m.view=='projects' and 'No unread reports.' or 'Already read.'
 end
 local kinds={s='session',t='tab',w='workspace'}
@@ -817,9 +862,11 @@ local function mark(m,k)
     select_row(m,m.pos+1)
     return preview(m)
   end
+  local seen={}
   for _,x in ipairs(m.list) do
     local id=mark_key(m,x)
-    if id and (k=='a' or k=='toggle' or (m.view=='housekeeping' and x.kind==kinds[k])) then
+    if id and not seen[id] and (k=='a' or k=='toggle' or (m.view=='housekeeping' and x.kind==kinds[k])) then
+      seen[id]=true
       if k=='toggle' and m.marks[id] then m.marks[id]=nil else m.marks[id]=true end
     end
   end
@@ -827,7 +874,14 @@ end
 local function job_for(m,x)
   local action=eligible(m,x)
   local job={mark=mark_key(m,x),action=action,target=x.id}
-  if action=='mark-read' then
+  if action=='resolve' then
+    job.type,job.category='resolve','close tasks'
+    job.title,job.updated_at,job.coordinator,job.revision=x.title,x.updated_at,x.coordinator,x.revision
+    job.label=x.id..' · '..(x.project or 'No project')..' · '..x.title
+    job.question='Close '..x.id..' and clear attention labels?'
+    job.progress='Closing '..x.id
+    job.done='Closed '..x.id
+  elseif action=='mark-read' then
     job.type,job.argv,job.host='write',command(x,action),m.opts.host
     job.file=x.project..'/'..x.kind
     job.done='Marked read'
@@ -867,9 +921,11 @@ end
 local function confirm(m,x)
   if m.stale then m.notice='Refresh with g first.'; return end
   local jobs,counts,categories,labels={},{},{},{}
-  local n=marked(m)
+  local n,seen=marked(m),{}
   for _,row in ipairs(m.list) do
-    if (n==0 and row==x and eligible(m,row)) or m.marks[mark_key(m,row)] then
+    local id=mark_key(m,row)
+    if id and not seen[id] and ((n==0 and row==x) or m.marks[id]) then
+      seen[id]=true
       local job=job_for(m,row)
       table.insert(jobs,job)
       table.insert(labels,job.label)
@@ -891,6 +947,7 @@ local function confirm(m,x)
     fx.question='Execute on '..n..' marked items: '..table.concat(categories,', ')..'?'
   end
   fx.review=table.concat(labels,'\n')
+  if first.type=='resolve' then return prepare(m,fx) end
   m.mode,m.confirm,m.visible,m.offset='confirm',fx,false,0
 end
 function M.reduce(m,e)
@@ -938,6 +995,8 @@ function M.reduce(m,e)
   end
   if m.view=='tasks' and k=='Enter' then k='J' end
   if m.view=='tasks' and x then
+    if k=='i' then m.technical,m.scroll=not m.technical,0; return end
+    if k=='o' and not x.worker and x.project and x.rank==4 and not m.stale then return drill(m,'research',x.project) end
     if k=='r' then
       if m.stale or not x.task then m.notice='Select a task with current details. Press g to refresh.'; return end
       m.target,m.target_host,m.draft=x,m.opts.host,''
@@ -975,7 +1034,7 @@ function M.reduce(m,e)
   elseif k=='/' then
     m.original_pos,m.original_reader,m.original_scroll=m.pos,m.reader,m.scroll
     m.mode,m.original,m.reader='filter',m.filter,false
-  elseif k=='i' then return launch(m,{view='reports'})
+  elseif k=='i' and m.view~='tasks' then return launch(m,{view='reports'})
   elseif k=='o' and x and x.project and not m.stale and (m.view=='projects' or x.kind or (x.groups and not x.worker and m.worker==0)) then
     return issue(m,{type='terminal',project=x.project})
   elseif k=='f' and m.view~='research' then
@@ -997,8 +1056,8 @@ function M.reduce(m,e)
   elseif m.view=='projects' and x and (k=='Enter' or k=='l' or k=='Right') then
     m.previous_project=x.project
     return drill(m,'reports',x.project)
-  elseif k == 't' and m.view == 'tasks' then
-    m.group = m.group % #groups + 1; rebuild(m,false); return preview(m)
+  elseif k == 'v' and m.view == 'tasks' then
+    m.group = m.group % #groups + 1; rebuild(m,false); prune(m); return preview(m)
   elseif (k=='Enter' or k=='o' or k=='B') and x and x.source then
     if m.stale then m.notice='Stale data. Refresh with R before acting.'; return end
     return open_file(m,x,k=='B')
@@ -1142,6 +1201,17 @@ local function body(x)
   local date,s=report(x)
   return (date~='' and '# '..date..'\n' or '')..s
 end
+local function latest_update(comments)
+  for n=#comments,1,-1 do
+    local text=comments[n].text
+    local s=text:lower():gsub('^%s*[%*#%-]*%s*','')
+    if s~='' and not (s:match('^launch intent:') or s:match('^launched%s') or
+       s:match('^launch receipt:') or s:match('^attempt[%s%-]+%d+.-launch') or
+       s:match('^attempt%-%d+%.md') or s:match('^rex:') or s:match('^worker receipt:')) then
+      return text
+    end
+  end
+end
 function detail(m,x)
   if not x then return '' end
   if m.view=='projects' then
@@ -1178,29 +1248,36 @@ function detail(m,x)
   end
   if x.coordinator_row then
     local w=x.worker
+    if not m.technical then return '# '..w.name..' · '..w.role..' [running]\nLive tab ready: Enter to jump · o for shell · i for technical details' end
     return table.concat({'# '..w.name..' / '..w.role,w.live..' | '..w.phase..' | PID '..w.pid,
       w.agent..' '..w.model,'Directory: '..w.cwd,'Session: '..w.session_id,
       'Window: '..w.window_id,'Block: '..w.block_id},'\n')
   end
-  local rows = {'# '..(x.task and x.task.title or x.title),x.id..' / '..(x.project or 'No project'),
-    words(x.status)..' / '..words(table.concat(x.groups,', '))}
-  if x.updated_at and x.updated_at~='' then
-    local zone = x.updated_at:match('Z$') and ' UTC' or x.updated_at:match('[+-]%d%d:%d%d$') or ''
-    rows[3]=rows[3]..' / updated '..x.updated_at:sub(1,16):gsub('T',' ')..zone
-  end
-  if x.coordinator then rows[#rows+1]='Coordinator: '..x.coordinator end
+  local rows={'# '..(x.task and x.task.title or x.title)..' · '..x.id..' · '..(x.project or 'No project')..' '..badges(x)}
   local comments=x.task and x.task.comments or {}
-  local question
-  local needs=find(x.groups,'needs-you') or x.attention=='needs_you'
-  if needs then
-    for n=#comments,1,-1 do
-      if comments[n].text:lower():find('needs[%s_%-]+you') then question=n; break end
+  if not m.technical then
+    local prompt
+    if x.worker and x.worker.live=='running' then
+      prompt='Live tab ready: Enter to jump · r to reply · stop worker before x'
+    elseif x.status=='closed' then prompt='Closed: r to comment'
+    elseif x.rank==1 then prompt='Waiting on you: r to answer and wake coordinator · x to resolve'
+    elseif x.rank==4 then prompt='Ready for review: '..(x.project and 'o for evidence · ' or '')..'r to comment · x to accept and close'
+    else prompt='r to reply · x to close task' end
+    rows[2]=prompt..' · i for technical details'
+    local update=latest_update(comments)
+    if update then
+      rows[#rows+1]=x.rank==1 and '# What is needed' or '# Latest update'
+      rows[#rows+1]=update
     end
-    question=question or (#comments>0 and #comments or nil)
-    local c=comments[question]
-    rows[#rows+1]='# Needs you'..(c and ' / '..c.author..' / '..c.created_at or '')
-    rows[#rows+1]=c and c.text or x.task and x.task.description or ''
+    if x.task and (x.task.description or '')~='' then
+      rows[#rows+1]='# Description'
+      rows[#rows+1]=x.task.description
+    end
+    return table.concat(rows,'\n')
   end
+  rows[2]='Technical details · i to return'
+  if x.coordinator then rows[#rows+1]='Coordinator: '..x.coordinator end
+  if x.updated_at then rows[#rows+1]='Updated: '..x.updated_at end
   if x.labels and #x.labels>0 then rows[#rows+1]='Labels: '..table.concat(x.labels,', ') end
   if x.owner and x.owner~='' then rows[#rows+1]='Owner: '..x.owner end
   if x.assignee and x.assignee~='' then rows[#rows+1]='Assigned: '..x.assignee end
@@ -1216,20 +1293,13 @@ function detail(m,x)
     if w.coordinator then rows[#rows+1]='Worker coordinator: '..w.coordinator end
     if w.cwd then rows[#rows+1]='Directory: '..w.cwd end
     if w.session_id then rows[#rows+1]='Rex: '..w.session_id..' / '..(w.window_id or '')..' / '..(w.block_id or '') end
+    if w.agent_session_id then rows[#rows+1]='Agent session: '..w.agent_session_id end
     if w.phase then rows[#rows+1]=w.phase..(w.pid and ' | PID '..w.pid or '')..' '..(w.model or '') end
   end
-  if x.task then
-    for n=#comments,math.max(1,#comments-2),-1 do
-      local c=comments[n]
-      if n~=question then
-        rows[#rows+1]='# '..c.author..' / '..c.created_at
-        rows[#rows+1]=c.text
-      end
-    end
-    if x.task.description~='' and (question or not needs) then
-      rows[#rows+1]='# Description'
-      rows[#rows+1]=x.task.description
-    end
+  for n=#comments,1,-1 do
+    local c=comments[n]
+    rows[#rows+1]='# '..(c.author or '')..' / '..(c.created_at or '')
+    rows[#rows+1]=c.text
   end
   return table.concat(rows,'\n')
 end
@@ -1242,7 +1312,7 @@ local function help(m)
     add('m mark + advance | u unmark + advance | U clear all | t invert')
     add('* a mark eligible | * ! clear | Esc cancel prefix')
     if m.view=='housekeeping' then add('* s empty sessions | * t idle tabs | * w safe workspaces') end
-    add('x '..(m.view=='housekeeping' and 'clean up' or m.view=='local-changes' and 'push' or 'mark read')..': marked rows or current row')
+    add('x '..(m.view=='tasks' and 'close' or m.view=='housekeeping' and 'clean up' or m.view=='local-changes' and 'push' or 'mark read')..': marked rows or current row')
   end
   if x then
     if m.view=='projects' then add('Enter project reports | f files | o project shell')
@@ -1262,16 +1332,17 @@ local function help(m)
     end
   end
   if m.view=='tasks' then
-    add('t cycle task group | o worker evidence or shell')
+    add('v cycle All Active / Needs You / Running / In Review | i technical details')
+    add('x close and clear attention labels | live workers are skipped')
     add('r reply in Beads | e edit | s save and notify coordinator')
     add('Others can see and submit drafts. Never type secrets.')
   end
-  if scopes[m.view] then add('a toggle all / '..scopes[m.view]:lower()..' | r refresh') end
+  if scopes[m.view] then add('a toggle all / '..scopes[m.view]:lower()..' | g refresh') end
   if m.view=='projects' or m.view=='reports' or m.view=='decisions' then
     add('M read whole project | c archive closed-task progress')
   end
   if m.view=='reports' then add('v cycle Unread / Read / All | a unread or all') end
-  add('i projects | D unread and decisions | f project files')
+  add('1 projects | D unread and decisions | f project files')
   add('L open link | multiple links: Up/Down, Enter open, Esc cancel')
   add('# Move around')
   add('n/j/Down next | p/k/Up previous | </> first/last')
@@ -1342,7 +1413,7 @@ local function footer(m,width,progress)
   end
   if x then offer('n/p'); offer(m.reader and 'Tab list' or 'Tab detail') end
   if m.view=='projects' and x then offer('Enter reports') end
-  if markable[m.view] then offer('m mark'); offer('x '..(m.view=='housekeeping' and 'cleanup' or m.view=='local-changes' and 'push' or 'read')) end
+  if markable[m.view] then offer('m mark'); offer('x '..(m.view=='tasks' and 'close' or m.view=='housekeeping' and 'cleanup' or m.view=='local-changes' and 'push' or 'read')) end
   if m.has_links then offer('L links') end
   if progress then offer(progress) end
   if m.view=='projects' then
@@ -1352,7 +1423,7 @@ local function footer(m,width,progress)
     if x and x.worker then offer('Enter/J jump') end
     if x and x.task then offer('r reply') end
     if x and x.worker then offer(x.coordinator_row and 'o shell' or 'o evidence') end
-    offer('t group')
+    offer('v group'); offer('i details')
   elseif m.view=='local-changes' then
     if can_push(x) then offer('P push') end
     if x then offer('o shell') end
@@ -1469,7 +1540,7 @@ function M.rows(m,width,height)
         label = m.pending and 'Loading...' or m.stale and 'Data unavailable. Press R to retry.' or
           m.filter~='' and 'No rows match '..m.filter or
           m.view=='local-changes' and 'No local-only commits' or m.view=='housekeeping' and 'No cleanup candidates' or
-          m.view=='projects' and (m.show_all and 'No projects' or 'No unread projects. Press a for all.') or m.view=='tasks' and (m.group==1 and 'No work' or 'No work in this group. Press t to switch groups.') or
+          m.view=='projects' and (m.show_all and 'No projects' or 'No unread projects. Press a for all.') or m.view=='tasks' and (m.group==1 and 'No work' or 'No work in this group. Press v to switch groups.') or
           m.view=='decisions' and 'All caught up' or m.view=='research' and 'No files available' or
           m.section=='unread' and 'All caught up — press v for Read or f for Files' or
           m.section=='log' and 'No Read entries. Press v for all entries.' or 'No report entries'

@@ -31,12 +31,37 @@ pub fn detail(i: Instance, id: Str) !View {
 
 const Receipt = struct { schema: u8 = 1, status: Str = "ok", result: Str = "saved", coordinator: Str, notification: Str };
 
-pub fn reply(i: Instance, id: Str, revision: Str) !Receipt {
+fn operator(i: Instance) !void {
     const r = i.r;
     try @import("deputies.zig").mainOnly(i);
     for (@import("worker_intercom.zig").keys ++ [_]Str{ "JEEVES_FORWARDED", "JEEVES_HOST" }) |key| {
-        if (r.env.get(key)) |value| if (value.len != 0) return r.fail("task replies require a local operator session", .{});
+        if (r.env.get(key)) |value| if (value.len != 0) return r.fail("task changes require a local operator session", .{});
     }
+}
+const CloseReceipt = struct { schema: u8 = 1, status: Str = "ok", id: Str, result: Str = "closed", reason: Str = "" };
+
+pub fn close(i: Instance, id: Str, revision: Str) !CloseReceipt {
+    try operator(i);
+    const r = i.r;
+    const held = try state.lock(r, try i.state("ownership.lock"), true);
+    defer held.close(r.io);
+    const workers = try state.lock(r, try r.path(&.{ i.base_state, "workers.lock" }), true);
+    defer workers.close(r.io);
+    if (try @import("workers.zig").taskBusy(i, id)) return .{ .id = id, .result = "skipped", .reason = "live worker running or unconfirmed; jump with Enter or stop worker first" };
+    const view = try detail(i, id);
+    if (!eql(u8, view.revision, revision)) return r.fail("stale: task or coordinator changed", .{});
+    if (eql(u8, view.task.status, "closed") or view.task.status.len == 0) return r.fail("task already closed or status unknown", .{});
+    const actor = i.config.operator.name;
+    const raw = try i.command(i.config.tools.br, &.{ "close", id, "--reason", "Closed from jeeves tasks", "--actor", actor, "--json" });
+    const rows = try r.json([]struct { id: Str, status: Str }, raw);
+    if (rows.len != 1 or !eql(u8, rows[0].id, id) or !eql(u8, rows[0].status, "closed")) return r.fail("close not confirmed; inspect Beads", .{});
+    _ = i.command(i.config.tools.br, &.{ "update", id, "--remove-label", "jeeves:needs-you", "--remove-label", "jeeves:needs-review", "--actor", actor, "--json" }) catch return r.fail("task closed but label removal failed; inspect Beads", .{});
+    return .{ .id = id };
+}
+
+pub fn reply(i: Instance, id: Str, revision: Str) !Receipt {
+    try operator(i);
+    const r = i.r;
     const body = try replies.quote(i, try replies.input(r));
     const held = try state.lock(r, try i.state("ownership.lock"), true);
     defer held.close(r.io);

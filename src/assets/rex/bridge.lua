@@ -271,18 +271,31 @@ return function(rex,home,exe)
     if kind=='external' then api.external(file)
     else api.view(ctx,file,kind,true) end
   end
-  function api.terminal(ctx,path,argv)
+  function api.terminal(ctx,path,pushes)
     assert(path:sub(1,1)=='/' and not path:find('%c'),'Invalid terminal directory')
     local options={cwd=path}
-    if argv then
+    if pushes then
+      -- Only positional arguments carry data. Never evaluate a repository name.
+      options.shell='none'
       options.command={'/bin/sh','-c',[[
-"$@" && exit 0
-printf 'Push failed (exit %s). Opening a shell.\n' "$?" >&2
-exec "${SHELL:-/bin/zsh}" -l
+while [ "$#" -gt 0 ]; do
+  printf '\n=== %s ===\n' "$1"
+  cd "$1" && {
+    if [ "$2" = jj ]; then jj git push; else git push; fi
+  } || {
+    printf 'Push failed (exit %s). Stopping here. Opening a shell.\n' "$?" >&2
+    exec "${SHELL:-/bin/zsh}" -l
+  }
+  shift 2
+done
 ]],'jeeves-push'}
-      for _,arg in ipairs(argv) do table.insert(options.command,arg) end
+      for _,job in ipairs(pushes) do
+        assert(job.target:sub(1,1)=='/' and not job.target:find('%c') and (job.action=='jj' or job.action=='git'))
+        table.insert(options.command,job.target)
+        table.insert(options.command,job.action)
+      end
     end
-    shell(ctx,(argv and 'push: ' or 'shell: ')..(path:match('[^/]+$') or '/'),options)
+    shell(ctx,(pushes and 'push: ' or 'shell: ')..(path:match('[^/]+$') or '/'),options)
   end
   function api.browse(ctx,host,view,path)
     local function focus(id)

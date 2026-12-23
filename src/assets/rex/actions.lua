@@ -29,6 +29,12 @@ local function open(ctx,view,command,decisions)
     target=win.block_ids[1]
   else
     api.call('block.method',{session_id=ctx.session_id,block_id=target,method='show',args=options})
+    for _,win in ipairs(snapshot.windows) do
+      if win.window_id==snapshot.active_window_id and
+          ((win.label or '')=='' or win.label=='Window '..win.window_id) then
+        api.call('session.set_window_label',{session_id=ctx.session_id,window_id=win.window_id,label=api.title(command)})
+      end
+    end
   end
   local now,latest = api.session(ctx)
   assert(now==host and api.blocks(latest,host,creator,board)[target],'Cockpit moved or unavailable')

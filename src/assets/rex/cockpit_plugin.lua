@@ -9,7 +9,7 @@ local api = dofile(dir..'/bridge.lua')({
   exec=function(...) return coroutine.yield(rex.exec,...) end,
 },home,exe)
 local function push(list,x) list[#list+1]=x end
-local function load(fx)
+local function load(fx,ctx,view)
   local data,warning = {},nil
   if fx.catalog then
     local catalog=api.run({'projects','--json'})
@@ -37,6 +37,12 @@ local function load(fx)
     local inventory=api.run({'housekeeping','--json'})
     warning=inventory.errors[1]
     data.housekeeping=inventory.items
+    local window=view.windows and api.blocks(view,ctx.host_id,'org.jeeves.cockpit','org.jeeves.cockpit.board')[ctx.block_id]
+    for _,x in ipairs(data.housekeeping) do
+      if x.kind=='tab' and (not window or x.id==window) then x.protected='current or unknown board window'
+      elseif x.kind=='session' and x.id==ctx.session_id then x.protected='current session' end
+      if x.protected then x.safe_actions={} end
+    end
   elseif fx.view=='research' then
     local argv = {'artifacts',fx.project}
     if fx.worker then push(argv,'--worker'); push(argv,fx.worker) end
@@ -127,9 +133,9 @@ local function execute(ctx,host,fx)
     local now,view=api.session(ctx)
     assert(now==host,'Wrong host')
     relabel(ctx,view,fx)
-    return load(fx)
+    return load(fx,ctx,view)
   end
-  placement(ctx,host)
+  local view=placement(ctx,host)
   if fx.type=='close' then
     api.call('block.close',{session_id=ctx.session_id,block_id=ctx.block_id})
     return {}
@@ -140,7 +146,12 @@ local function execute(ctx,host,fx)
     return {summary=diff.summary}
   end
   if fx.type=='terminal' then
-    api.terminal(ctx,fx.target,fx.argv)
+    local path=fx.target
+    if fx.project then
+      assert(fx.project:match('^[%w_.-]+$') and fx.project~='..' and fx.project~='.', 'Invalid project')
+      path=home..'/projects/'..fx.project
+    end
+    api.terminal(ctx,path,fx.pushes)
     return {}
   end
   if fx.type=='archive' then
@@ -149,9 +160,13 @@ local function execute(ctx,host,fx)
     return {archived=result.archived,closed=fx.closed}
   end
   if fx.type=='act' then
+    local window=api.blocks(view,host,'org.jeeves.cockpit','org.jeeves.cockpit.board')[ctx.block_id]
+    assert(fx.target~=window and fx.target~=ctx.session_id,'Cannot close this board')
     local r=api.run(fx.argv)
     assert(r.action==fx.action and r.target==fx.target,'Unexpected action receipt')
-    if fx.action=='trash-workspace' then
+    if fx.action=='forget-workspace' then
+      assert(r.forgot==true and r.destination=='','Unexpected forget receipt')
+    elseif fx.action=='trash-workspace' then
       assert(type(r.destination)=='string' and r.destination:sub(1,1)=='/' and
         r.forgot==fx.forget,'Unexpected Trash receipt')
     end
@@ -238,7 +253,7 @@ local styles = {
   footer=rex.tui.style{fg='#a2c4e8'},notice=rex.tui.style{fg='#ffc673',bold=true},
 }
 local keys = {left='Left',right='Right',space=' ',['shift+/']='?',
-  esc='Escape',up='Up',down='Down',enter='Enter',tab='Tab',['shift+tab']='Shift+Tab',
+  ['shift+8']='*',['shift+1']='!',['shift+,']='<',['shift+.']='>',esc='Escape',up='Up',down='Down',enter='Enter',tab='Tab',['shift+tab']='Shift+Tab',
   pageup='PageUp',pagedown='PageDown',backspace='Backspace'}
 local options = {session_id='string',host_id='string',view='string?',command='string?',project='string?',
   decisions='boolean?',needs_you='boolean?',commits='boolean?',dedicated='boolean?'}

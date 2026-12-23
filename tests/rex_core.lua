@@ -54,7 +54,7 @@ assert(grid(120):find('11:30 UTC'))
 key('n')
 for _,width in ipairs({60,80,100,120}) do
   local page=grid(width)
-  assert(page:match('q back%s*$') and page:find('m mark read'))
+  assert(page:match('q quit%s*$') and page:find('m mark') and page:find('x read'))
 end
 key('p')
 key('j')
@@ -84,7 +84,7 @@ fresh.text='- **2026-12-23 Operator decision** **Shipped X**\n  __init__ src/**/
   '  foo__bar and baz__qux, x**2 + y**2 (**done**) __Next:__`go`\n    - nested\n      code'
 key('Tab')
 result(key('R'),{decisions={other,fresh}})
-key('g')
+key('<')
 local rendered,parts=grid(120,24)
 assert(rendered:find('2026-12-23\nOperator decision Shipped X',1,true))
 assert(rendered:find('__init__ src/**/*.lua **literal**',1,true))
@@ -143,13 +143,13 @@ key('Escape'); assert(not key('s') and grid(80):find('Discard'))
 key('n'); assert(grid(80):find('cancel this'))
 key('Escape'); key('y'); assert(not key('s'))
 result(key('f'),{research={}}); assert(grid(80):find('Files')); result(key('q'),snapshot(question))
-local move = key('m'); assert(move and move.argv[2]=='mark-read' and not key('m'))
+local move = key('x'); assert(move and move.argv[2]=='mark-read' and not key('m'))
 local after = result(move,{}); result(after,snapshot())
 assert(grid(80):find('All caught up') and grid(80):find('Marked read'))
 assert(not core.rpc(m,'summary',{}).selected_id and not key('m'))
 local a,b = key('2'),key('1')
 result(b,snapshot()); result(a,snapshot())
-result(key('u'),snapshot(question))
+result(key('D'),snapshot(question))
 assert(core.rpc(m,'summary',{}).selected_id=='a')
 for _,args in ipairs({{view='bogus'},{view='reports',id='a'},{view='tasks',project='other'},
   {view='decisions',send=true},{view='tasks',id=string.rep('a',257)}}) do assert(not core.rpc(m,'show',args)) end
@@ -192,7 +192,7 @@ local workers = grid(120,40)
 assert(workers:find('no project') and workers:find('alice %(agent%)  work') and workers:find('alice, agent, worker, running, this session'))
 assert(not workers:find('session:') and not workers:find('window:') and not workers:find('block:'))
 local jump=key('J'); assert(jump.worker.block_id=='b'); result(jump,{})
-result(key('u'),newer); result(key('2'),tasks); key('w'); result(key('R'),nil); key('w'); assert(not key('J'))
+result(key('D'),newer); result(key('2'),tasks); key('w'); result(key('R'),nil); key('w'); assert(not key('J'))
 assert(grid(80):find('Refresh with R'))
 m,load=core.init(opts)
 result(load,realistic)
@@ -225,17 +225,17 @@ for i=1,47 do
   many.projects[i]={project=i==1 and 'demo' or 'p'..i,title='Sample '..i,unread=i,decisions=2,needs_you=3}
 end
 many.decisions=many.reports
-result(key('u'),many)
+result(key('D'),many)
 grid(80,24)
 key('G'); assert(grid(80,24):find('100/100'))
-key('g'); assert(grid(80,24):find('1/100'))
+key('<'); assert(grid(80,24):find('1/100'))
 key('PageDown'); assert(grid(80,24):find('9/100'))
 key('PageUp'); key('Enter'); key('G'); assert(grid(80,8):find('A quote'))
-key('g'); assert(grid(80,8):find('2026-12-22',1,true))
+key('<'); assert(grid(80,8):find('2026-12-22',1,true))
 key('Tab')
 answer(key('r'),'review this')
 key('G'); assert(grid(80,8):find('A quote'))
-key('g'); assert(grid(80,8):find('Your reply'))
+key('<'); assert(grid(80,8):find('Your reply'))
 key('Down'); assert(not grid(80,8):find('s sends once'))
 key('Up'); assert(grid(80,8):find('s sends once'))
 key('Escape'); key('y')
@@ -244,7 +244,7 @@ assert(grid(80):find('No rows match ab') and grid(80):match('^[^\n]+filter: ab')
 key('Backspace'); key('Escape')
 key('?'); assert(grid(80,8):find('m mark'))
 key('G'); assert(grid(80):find('4 Housekeeping'))
-key('g'); assert(grid(80):find('Jeeves cockpit'))
+key('<'); assert(grid(80):find('Jeeves cockpit'))
 key('Escape'); result(key('i'),many)
 stacked()
 assert(grid(80,24):match('> Sample 1 %(demo%)%s+3%s+1%s+2'))
@@ -252,7 +252,7 @@ key('j'); assert(grid(80):find('> Sample 2 '))
 key('k')
 key('PageDown'); assert(grid(80):find('> Sample 3 '))
 key('G'); assert(grid(80):find('> Sample 47 '))
-key('g'); key('/'); key('p'); key('4'); key('6'); assert(grid(80):find('> Sample 46 '))
+key('<'); key('/'); key('p'); key('4'); key('6'); assert(grid(80):find('> Sample 46 '))
 key('Escape'); key('?')
 local response,fx=core.rpc(m,'show',{view='reports',command='unread',needs_you=true,project='demo'})
 assert(response and fx.project=='demo' and fx.needs_you); result(fx,many)
@@ -261,7 +261,7 @@ assert(response and not fx.project and not fx.needs_you)
 for i=100,6,-1 do many.reports[i]=nil end
 result(fx,many)
 key('n'); key('n'); key('p'); key('n')
-local reload=result(key('m'),{})
+local reload=result(key('x'),{})
 table.remove(many.reports,3); result(reload,many)
 assert(grid(80):find('3/4') and core.rpc(m,'summary',{}).selected_id=='4')
 many.reports[1].section='log'
@@ -272,7 +272,7 @@ local selected=grid(100)
 assert(selected:find('> Needs You') and not selected:find('Read  '))
 response,fx=core.rpc(m,'show',{view='reports',command='projects',project='demo'})
 result(fx,many)
-assert(grid(100)==selected)
+assert(grid(100)==selected:gsub('q back','q quit'))
 key('v'); assert(grid(80):find('Read  ') and not grid(80):find('Unread  '))
 key('m'); assert(grid(80):find('Already read'))
 key('v'); assert(grid(80,24):find('Read  ') and grid(80,24):find('Unread  '))
@@ -303,11 +303,11 @@ result(key('f'),files_data)
 assert(grid(80):find('progress.md'))
 result(key('q'),{reports=entries})
 key('Tab')
-local first_mark=key('m')
+local first_mark=key('x')
 assert(first_mark.argv[5]=='--entry' and first_mark.argv[6]=='1')
 result(result(first_mark,{}),{reports={entries[2]}})
 assert(grid(80):find('Reader') and core.rpc(m,'summary',{}).selected_id=='2')
-result(result(key('m'),{}),{reports={}})
+result(result(key('x'),{}),{reports={}})
 assert(grid(120):find('All caught up') and grid(120):find('v for Read or f for Files'))
 result(key('q'),many)
 assert(grid(80):find('filter: d') and grid(80):find('> Sample 1 '))
@@ -332,19 +332,19 @@ for _,i in ipairs({6,3,5,4,2,1}) do
   assert(core.rpc(m,'summary',{}).selected_id=='issue-'..i)
   key('Down')
 end
-key('g')
+key('<')
 local focus=key('J'); assert(focus.worker.block_id=='b6'); result(focus,{})
 
 local catalog={projects={{project='empty',unread=0},{project='single',unread=1},{project='urgent',decisions=2,needs_you=1}}}
 result(key('1'),catalog)
 assert(m.list[1].project=='urgent' and #m.list==2)
-local open_files=key('o'); assert(open_files and open_files.view=='research' and open_files.project=='urgent')
+local open_files=key('f'); assert(open_files and open_files.view=='research' and open_files.project=='urgent')
 result(open_files,{research={}}); result(key('q'),catalog)
 key('a'); assert(#m.list==3)
 key('G'); local zero=key('M'); assert(zero and zero.type=='archive' and zero.argv[2]=='empty')
 result(core.reduce(m,{type='result',ok=true,seq=zero.seq,archived=0}),catalog)
 assert(grid(100):find('No unread entries'))
-key('a'); key('g')
+key('a'); key('<')
 key('M'); assert(grid(100):find('Mark all urgent reports read%? %[y/N%]') and grid(100):find('read urgent %-%-all'))
 key('n'); assert(not key('y'))
 key('M'); grid(100)
@@ -375,7 +375,7 @@ assert(not key('4') and not key('y'))
 key('P'); grid(160)
 local push=key('y')
 assert(push.type=='terminal' and push.target==path and not key('y'))
-result(push,{})
+result(result(push,{}),{['local-changes']={repo}})
 repo.vcs='git'
 key('P'); assert(grid(160):find('git push') and not grid(160):find('jj git push'))
 key('n')
@@ -408,7 +408,7 @@ local row={kind='workspace',status='dirty',path=path,id=path,summary='one',repos
 result(key('4'),{housekeeping={row}})
 local details=grid(160)
 assert(details:find('[workspace · dirty]',1,true) and details:find('Open Beads: 2') and details:find('/tmp/demo.root',1,true))
-key('x'); assert(grid(100):find('Cannot trash: uncommitted edits — press o',1,true) and not key('y'))
+key('x'); assert(grid(100):find('Protected: uncommitted edits — press o',1,true) and not key('y'))
 local shell=key('o'); assert(shell.type=='terminal' and shell.target==path and not shell.argv)
 result(shell,{})
 for _,status in ipairs({'landed','forgotten'}) do
@@ -425,6 +425,7 @@ for _,status in ipairs({'landed','forgotten'}) do
 end
 for _,action in ipairs({'close-tab','kill-session'}) do
   row.kind=action=='close-tab' and 'tab' or 'session'
+  row.status=action=='close-tab' and 'idle' or 'empty'
   row.safe_actions={action}
   result(key('R'),{housekeeping={row}})
   key('x'); assert(grid(160):find(action,1,true)); key('q'); assert(not key('y'))
@@ -435,7 +436,7 @@ for _,action in ipairs({'close-tab','kill-session'}) do
   assert(grid(100):find('Done: '..action:gsub('-',' '),1,true) and grid(100):find('No cleanup candidates'))
 end
 
--- Missing workspaces never advertise a shell; untitled tabs fall back to cwd/session/id;
+-- Missing workspaces open the parent repository; untitled tabs fall back to cwd/session/id;
 -- stale artifacts warn on Enter; and 60-col banners and footers never clip mid-word.
 local missing_ws={kind='workspace',status='missing',path='/tmp/gone.work',id='/tmp/gone.work',summary='work',
   repository='/tmp/demo.root',open_beads=0,reason='folder missing',safe_actions={}}
@@ -446,12 +447,12 @@ assert(grid(120):find('%[tab · idle%] my%-shell') and grid(120):find('Session: 
 assert(not key('o') and grid(80):find('Select an existing workspace to open a shell'))
 key('x'); assert(grid(100):find('Close this tab: my%-shell%? %[y/N%]')); key('q')
 key('n')
-assert(not grid(120):find('press o to open shell'))
-key('?'); assert(not grid(80,20):find('open shell in workspace')); key('q')
-key('x'); assert(grid(100):find('Cannot trash: folder missing') and not grid(100):find('press o'))
-assert(not key('o') and grid(80):find('Workspace folder is missing'))
+assert(grid(120,20):find('press o to open shell'))
+key('?'); assert(grid(80,20):find('open shell in workspace')); key('q')
+key('x'); assert(grid(100):find('Protected: folder missing'))
+local inspect=key('o'); assert(inspect.target==missing_ws.repository); result(inspect,{})
 
-result(key('1'),catalog); result(key('o'),{research={{project='urgent',id='doc',path='docs/a.md',bytes=12,revision=string.rep('c',64),source='docs'}}})
+result(key('1'),catalog); result(key('f'),{research={{project='urgent',id='doc',path='docs/a.md',bytes=12,revision=string.rep('c',64),source='docs'}}})
 result(key('R'),nil)
 assert(not key('Enter') and not m.reader and grid(80):find('Stale data%. Refresh with R'))
 
@@ -504,3 +505,86 @@ for _,n in ipairs({0,1,5}) do
   table.insert(repos,{path=dir,repo=dir,vcs='git',ahead_count=n,commits={},error='',diff='done'})
 end
 inventory('3',{['local-changes']=repos},'Ahead',{'/tmp/r5','/tmp/r1'},3)
+
+do
+  local function item(kind,status,id,action)
+    return {kind=kind,status=status,id=id,path=id,summary=id,safe_actions={action}}
+  end
+  local session=item('session','empty','old','kill-session')
+  local tab=item('tab','idle','idle','close-tab')
+  local landed=item('workspace','landed','/demo/work','trash-workspace')
+  local missing=item('workspace','missing','/demo/lost','forget-workspace')
+  local dangling=item('workspace','forgotten','/demo/old','trash-workspace')
+  local default=item('workspace','missing','/demo/root','forget-workspace')
+  default.summary='default'
+  local dirty=item('workspace','dirty','/demo/dirty','trash-workspace')
+  local pending=item('workspace','unlanded','/demo/pending','trash-workspace')
+  local data={housekeeping={session,tab,landed,missing,dangling,default,dirty,pending}}
+  result(key('4'),data)
+  key('m'); assert(grid(100):find('2/8 | 1 marked') and grid(100):find('%*%[session'))
+  key('p'); key('u'); assert(grid(100):find('2/8') and not grid(100):find('marked'))
+  key('t'); assert(grid(100):find('5 marked'))
+  key('U'); key('*'); key('Escape'); key('*'); key('q'); assert(not grid(100):find('marked'))
+  for i,k in ipairs({'s','t','w'}) do
+    key('*'); key(k); assert(grid(100):find((i==3 and 5 or i)..' marked'))
+  end
+  key('*'); key('!'); assert(not grid(100):find('marked'))
+  key('>'); key('p'); key('p')
+  for _,reason in ipairs({'default','dirty','unlanded'}) do
+    key('m'); assert(grid(100):find('Protected: '..reason) and not grid(100):find('marked'))
+    key('n')
+  end
+  key('*'); key('a')
+  for _,cancel in ipairs({'n','Escape'}) do
+    key('x'); local review=grid(100,20)
+    assert(review:find('5 marked items') and review:find('end empty sessions: 1') and review:find('close idle tabs: 1'))
+    assert(review:find('forget missing workspaces: 1') and review:find('trash dangling folders: 1') and review:find('[y/N]',1,true))
+    key(cancel); assert(not key('y') and grid(100):find('5 marked'))
+  end
+  key('x'); grid(100,20)
+  local fx=key('y')
+  for _,x in ipairs({session,tab,landed,missing,dangling}) do
+    assert(fx.type=='act' and fx.argv[4]==x.safe_actions[1] and fx.argv[6]==x.id)
+    fx=result(fx,x~=tab and {} or nil)
+  end
+  assert(fx.type=='load')
+  result(fx,data)
+  assert(grid(100):find('4 succeeded, 1 failed, 0 skipped') and grid(100):find('1 marked'))
+  key('<'); key('n'); key('n')
+  result(key('g'),{housekeeping={landed,session}})
+  assert(grid(100):find('1/2') and not grid(100):find('marked'))
+end
+
+do
+  result(key('1'),catalog)
+  key('m'); key('m'); key('x')
+  assert(grid(100):find('read projects: 2'))
+  local fx=key('y')
+  for _,name in ipairs({'urgent','single'}) do
+    assert(table.concat(fx.argv,' ')=='read '..name..' --all --json')
+    fx=result(fx,{})
+  end
+  result(fx,catalog)
+  key('<'); result(key('Enter'),{reports={note(1,'urgent'),note(2,'urgent'),note(3,'urgent')}})
+  key('*'); key('a'); key('x')
+  assert(grid(100,18):find('read entries: 3'))
+  fx=key('y')
+  assert(fx.argv[6]=='1' and fx.argv[8]=='rev')
+  fx=core.reduce(m,{type='result',seq=fx.seq,ok=true,revision='next'})
+  assert(fx.argv[6]=='2' and fx.argv[8]=='next')
+  result(result(fx,nil),{reports={note(2,'urgent'),note(3,'urgent')}})
+  assert(grid(100):find('1 succeeded, 1 failed, 1 skipped') and grid(100):find('2 marked'))
+  result(key('D'),{decisions={note(1,'urgent'),task,note(2,'urgent')}})
+  key('*'); key('a'); key('x')
+  assert(grid(100,18):find('read entries: 2'))
+  key('n'); key('U')
+  for _,r in ipairs(repos) do r.remote=true end
+  result(key('3'),{['local-changes']=repos})
+  key('m'); key('m'); key('x')
+  local review=grid(100)
+  assert(review:find('/tmp/r5') and review:find('/tmp/r1') and not review:find('/tmp/r0'))
+  fx=key('y')
+  assert(fx.type=='terminal' and #fx.pushes==2)
+  result(result(fx,{}),{['local-changes']={}})
+  assert(grid(100):find('No local%-only commits'))
+end

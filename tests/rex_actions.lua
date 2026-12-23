@@ -157,6 +157,13 @@ assert(not ok and err:find('unavailable') and not window)
 assert(not pcall(actions.jeeves_reader,{session_id='s',server='remote'}))
 assert(not pcall(actions.jeeves_reader,{session_id='s',host_id='other'}))
 registered=true
+for action,title in pairs({open='Reports',reader='Reports',decisions='Unread',work='Work',jump='Work',
+    changes='Local Changes',housekeeping='Housekeeping'}) do
+  blocks={}
+  assert(actions['jeeves_'..action](ctx))
+  assert(window.window_label=='Jeeves: '..title and window.layout.block.label==window.window_label)
+end
+blocks={}
 assert(actions.jeeves_open(ctx))
 assert(window.window_label=='Jeeves: Reports' and window.layout.block.label==window.window_label)
 assert(window.focus and window.layout.block.options.command=='projects' and focus=='new')
@@ -167,6 +174,9 @@ for name,expected in pairs({reader='projects',decisions='unread',jump='tasks',wo
   assert(actions['jeeves_'..name](ctx))
   assert(show.block_id=='one' and show.args.command==expected and focus=='one')
 end
+tab_label=''
+assert(actions.jeeves_housekeeping(ctx) and tab_label=='Jeeves: Housekeeping')
+tab_label='Jeeves: Reports'
 blocks={board('one'),board('two')}
 assert(not pcall(actions.jeeves_open,ctx))
 blocks={board('one')}
@@ -200,18 +210,19 @@ local function dispatch(view,cmd,project)
 end
 dispatch('reports','projects','missing')
 assert(draw():find('Project not found') and not draw():find('All caught up'))
-keys('q','shift+m'); assert(draw():find('Archived 1 entry'))
+keys('backspace','shift+m'); assert(draw():find('Archived 1 entry'))
 keys('c'); assert(draw():find('Archived 1 closed%-task entry'))
 keys('enter')
 assert(tab_label=='Jeeves: demo' and block_label==tab_label)
 local drilled=draw()
 assert(drilled:find('Read "this"'))
 dispatch('reports','projects','demo')
+drilled=drilled:gsub('q back','q quit')
 assert(draw()==drilled)
 keys('f'); assert(tab_label=='Jeeves: demo / Files' and block_label==tab_label)
 assert(draw():find('progress.md') and draw():find('decisions.md') and draw():find('paper.md'))
 keys('backspace'); assert(draw()==drilled)
-keys('q'); assert(draw():find('Demo'))
+keys('backspace'); assert(draw():find('Demo'))
 assert(dispatch('reports','unread').view=='reports' and paints>1 and draw():find('Read "this"'))
 assert(block_label=='Jeeves: Unread' and tab_label==block_label)
 do
@@ -244,7 +255,7 @@ local input=self.input
 self.input=function() return nil,'no_client' end
 keys('r'); assert(draw():find('Connect a Rex client'))
 self.input=input
-keys('r','e','s','s','m')
+keys('r','e','s','s','m','x')
 assert(#writes==2 and not next(self.state))
 assert(writes[1].cmd=='report reply demo decisions --entry note --if-revision rev --stdin --json')
 assert(writes[1].stdin=='detailsdetails')
@@ -381,26 +392,35 @@ keys('o'); assert(not terminal())
 focus,split='one',nil
 keys('shift+p'); draw(); keys('y')
 local command=terminal()
-assert(command[1]=='/bin/sh' and command[2]=='-c' and table.concat(command,' ',5)=='jj git push')
+assert(command[1]=='/bin/sh' and command[2]=='-c' and command[5]=='/tmp/demo path' and command[6]=='jj')
 assert(not command[3]:find('/tmp/demo path',1,true))
--- Exercise the actual wrapper with harmless stand-ins, never the push argv.
-local function run(program)
-  local script="'"..command[3]:gsub("'","'\\''").."'"
-  local pipe=assert(io.popen('SHELL=/bin/echo /bin/sh -c '..script..' test '..program..' 2>&1'))
-  local output=pipe:read('*a')
-  assert(pipe:close())
-  return output
-end
-assert(run('true')=='')
-assert(run('false'):find('Push failed %(exit 1%).-\n%-l\n'))
+-- Run only with shell functions standing in for both VCS programs.
+local script="'"..("jj() { echo jj-test; }; git() { return 7; }; "..command[3]):gsub("'","'\\''").."'"
+local pipe=assert(io.popen('SHELL=/bin/echo /bin/sh -c '..script..' test /tmp jj /tmp git /tmp jj 2>&1'))
+local output=pipe:read('*a')
+assert(pipe:close() and output:find('jj%-test.-Push failed %(exit 7%).-\n%-l\n'))
+assert(not output:find('jj%-test.-jj%-test'))
+responses['local-changes'].repositories[2]={repo='other',path='/tmp/a; echo never',vcs='git',
+  ahead_count=1,commits={},error='',remote=true}
+keys('g','shift+8','a','x')
+assert(draw():find('git push in /tmp/a; echo never',1,true))
+keys('y')
+command=terminal()
+assert(command[7]=='/tmp/a; echo never' and command[8]=='git' and not command[3]:find('never'))
 responses['local-changes'].repositories={}
 keys('r'); assert(draw():find('No local%-only commits'))
 keys('4','x'); assert(draw():find('close%-tab') and draw():find('tab:1'))
 keys('y'); assert(draw():find('Done: close tab') and draw():find('No cleanup candidates'))
+responses.housekeeping.items={
+  {id='window:w',kind='tab',summary='Me',status='idle',path='',safe_actions={'close-tab'}},
+  {id='s',kind='session',summary='Here',status='empty',path='',safe_actions={'kill-session'}}}
+keys('g','m'); assert(draw():find('Protected: current or unknown board window'))
+keys('n','m'); assert(draw():find('Protected: current session'))
+keys('shift+8','a','x'); assert(not draw():find('marked') and not draw():find('y confirm'))
 local workspace={id='/tmp/demo path',path='/tmp/demo path',kind='workspace',summary='demo',
   status='dirty',safe_actions={},reason='uncommitted edits'}
 responses.housekeeping.items={workspace}
-keys('r','x'); assert(draw():find('Cannot trash: uncommitted edits'))
+keys('r','x'); assert(draw():find('Protected: uncommitted edits'))
 focus,split='one',nil
 keys('o'); assert(not terminal())
 workspace.status,workspace.safe_actions,workspace.reason='landed',{'trash-workspace'},''
@@ -413,7 +433,7 @@ keys('pagedown'); assert(selected()=='t8')
 keys('pageup'); assert(selected()=='t1')
 definition.key(self,{key='shift+g',text='G'})
 assert(selected()=='t20')
-keys('g','tab','down'); assert(selected()=='t1')
+keys('shift+,','tab','down'); assert(selected()=='t1')
 keys('tab','down'); assert(selected()=='t2')
 keys('/','z'); assert(not selected())
 keys('backspace','enter'); assert(selected()=='t1')
@@ -434,7 +454,7 @@ assert(not definition.methods.summary.run(self,{}).stale)
 responses.overview.workers={{task_id='t1',name='alpha',role='worker',agent='pi',attention_state='working',
   host_id='h',session_id='s',window_id='window:w',block_id='live',backend='rex',live='running'}}
 blocks[2]={block_id='live',host_id='h',creator_name='com.superlogical.terminal',flavor='com.superlogical.terminal.shell'}
-keys('R','g','J')
+keys('g','<','J')
 assert(focus=='live')
 focus='one'
 responses.overview.workers={}

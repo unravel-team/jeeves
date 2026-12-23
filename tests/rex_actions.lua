@@ -29,9 +29,9 @@ local extra,new_windows,split,bat = nil,0,nil,true
 local glow,external,open_error=true,{},nil
 local has_rex,platform=true,'Darwin'
 local tab_label,block_label='Jeeves: Reports',nil
-local capture,files={},{}
+local capture,files,active={},{}
 local function snapshot()
-  return {session_id='s',active_window_id='window:w',windows={{window_id='window:w',label=tab_label,layers={{blocks=blocks}}},extra}}
+  return {session_id='s',active_window_id='window:w',windows={{window_id='window:w',focused_block_id=active,label=tab_label,layers={{blocks=blocks}}},extra}}
 end
 local function browser(block)
   return {block_id='browser:'..block.label,host_id='h',flavor=block.flavor,label=block.label}
@@ -448,6 +448,10 @@ assert(#blocks==1 and blocks[1].block_id=='live')
 
 local pane={session_id='s',block_id='live'}
 local view=actions.jeeves_view_file
+active='another'
+local valid,reason=pcall(view,pane)
+assert(not valid and reason:find('focused local terminal'))
+active='live'
 assert(not pcall(view,ctx))
 assert(not pcall(view,{session_id='s',block_id='other'}))
 files={['/project/notes a.md']='text/plain',['/project/src/main.lua']='text/plain',
@@ -471,6 +475,10 @@ choice,bat='3',true
 view(pane)
 assert(table.concat(window.layout.block.options.command,'|')=='bat|--paging=always|/project/src/main.lua')
 local before_windows=new_windows
+rex.ui.pick=function() active='another'; return '1' end
+valid,reason=pcall(view,pane)
+assert(not valid and reason:find('focused local terminal') and new_windows==before_windows)
+active='live'
 rex.ui.pick=function() return nil,'no_client' end
 local success,why=pcall(view,pane)
 assert(not success and why:find('Connect a Rex client'))

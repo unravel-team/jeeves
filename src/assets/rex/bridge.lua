@@ -209,8 +209,12 @@ return function(rex,home,exe)
   local function source(ctx)
     local host,view=api.session(ctx)
     local window=api.blocks(view,host,'com.superlogical.terminal','com.superlogical.terminal.shell')[ctx.block_id]
-    assert(window and window==view.active_window_id,'Select a local terminal pane')
-    return host
+    for _,win in ipairs(view.windows) do
+      if window and window==view.active_window_id and win.window_id==window and win.focused_block_id==ctx.block_id then
+        return host
+      end
+    end
+    error('Select a focused local terminal pane',0)
   end
   local function candidates(content,base)
     -- Discard OSC payloads, including hidden targets. Never replay captured VT.

@@ -73,13 +73,18 @@ return function(rex,home,exe)
       obj.viewer_path:sub(1,1)=='/' and obj.viewer_path:sub(-#suffix)==suffix,'Export unavailable')
     return obj.viewer_path
   end
+  function api.label(text)
+    local n=0
+    for start in text:gmatch('()[^\128-\191]') do
+      n=n+1
+      if n>128 then return text:sub(1,start-1) end
+    end
+    return text
+  end
   function api.window(session,label,layout)
     return api.call('session.new_window',{session_id=session,window_label=label,focus=true,layout=layout})
   end
-  local viewer,browser = 'com.superlogical.viewer.file','com.superlogical.fs.browser'
-  local function file(path)
-    return {block={flavor=viewer,label='Jeeves preview',options={path=path}}}
-  end
+  local browser = 'com.superlogical.fs.browser'
   local function folder(path,label)
     return {block={flavor=browser,label=label,options={working_dir=path}}}
   end
@@ -87,32 +92,27 @@ return function(rex,home,exe)
   -- Inspect every layer. A renamed terminal window is not a reader, and a
   -- cockpit that moved next to a managed shell must not acquire new panes.
   local function destination(win,host,board,folder_label)
-    local anchor,preview,pane,packet
+    local anchor,pane,packet
     for _,layer in ipairs(win.layers) do
       for _,b in ipairs(layer.blocks) do
         if b.host_id~=host or (b.host and b.host~='') or b.availability then return end
         if board and b.block_id==board then anchor=board
-        elseif b.flavor==viewer or b.flavor==browser then
+        elseif b.flavor==browser then
           if not board then anchor=anchor or b.block_id end
-          if b.flavor==viewer and b.label=='Jeeves preview' then preview=b.block_id end
-          if b.flavor==browser then
-            if b.label==folder_label then pane=b.block_id
-            elseif (b.label or ''):find('^Jeeves evidence/') then packet=b.block_id end
-          end
+          if b.label==folder_label then pane=b.block_id
+          elseif (b.label or ''):find('^Jeeves evidence/') then packet=b.block_id end
         else return end
       end
     end
-    return anchor,preview,pane,packet
+    return anchor,pane,packet
   end
-  local native={html=true,htm=true,png=true,svg=true,pdf=true,jpg=true,jpeg=true,
-    webp=true,gif=true,bmp=true,tif=true,tiff=true,avif=true,heic=true}
   local function installed(tool)
     -- Only constant tool names enter the probe. Paths always travel as argv.
     local result=rex.exec({'/bin/sh','-c','command -v '..tool},{timeout=3})
     assert(result and not result.timed_out,'Cannot check for '..tool)
     return result.ok and result.code==0
   end
-  local function open_native(path,ext)
+  function api.external(path)
     local done=false
     if installed('rex') then
       local r=rex.exec({'rex','open','--autostart=false',path},{timeout=30})
@@ -134,11 +134,27 @@ return function(rex,home,exe)
       local r=rex.exec({tool,path},{timeout=10})
       assert(r and r.ok and r.code==0,tool..' failed')
     end
-    return 'Opened '..path:match('[^/]+$')..((ext=='html' or ext=='htm') and ' in browser' or ' in default app')
+    return 'Opened '..path:match('[^/]+$')..' with OS default app'
+  end
+  local function shell(ctx,label,options)
+    options.exit={on_completion=true,quick_exit_threshold_ms=0}
+    local made=api.call('session.new_split',{session_id=ctx.session_id,anchor_id=ctx.block_id,
+      direction='horizontal',side='after',focus=true,layout={block={
+        flavor='com.superlogical.terminal.shell',label=api.label(label),options=options}}})
+    local id=made.block_ids[1]
+    assert(id and id~='','Missing terminal block')
+    api.call('session.focus_block',{session_id=ctx.session_id,block_id=id})
+  end
+  function api.pager(ctx,path)
+    local ext=(path:match('%.([^./]+)$') or ''):lower()
+    local markdown=ext=='md' or ext=='markdown'
+    local command=markdown and installed('glow') and {'glow','-p',path}
+      or installed('bat') and {'bat','--paging=always',path} or {'less','-R',path}
+    shell(ctx,command[1]..': '..path:match('[^/]+$'),{command=command})
   end
   function api.terminal(ctx,path,argv)
     assert(path:sub(1,1)=='/' and not path:find('%c'),'Invalid terminal directory')
-    local options={cwd=path,exit={on_completion=true,quick_exit_threshold_ms=0}}
+    local options={cwd=path}
     if argv then
       options.command={'/bin/sh','-c',[[
 "$@" && exit 0
@@ -147,28 +163,12 @@ exec "${SHELL:-/bin/zsh}" -l
 ]],'jeeves-push'}
       for _,arg in ipairs(argv) do table.insert(options.command,arg) end
     end
-    local made=api.call('session.new_split',{session_id=ctx.session_id,anchor_id=ctx.block_id,
-      direction='horizontal',side='after',focus=true,layout={block={
-        flavor='com.superlogical.terminal.shell',options=options}}})
-    local id=made.block_ids[1]
-    assert(id and id~='','Missing terminal block')
-    api.call('session.focus_block',{session_id=ctx.session_id,block_id=id})
+    shell(ctx,(argv and 'push: ' or 'shell: ')..(path:match('[^/]+$') or '/'),options)
   end
-  function api.preview(ctx,host,view,path,browse)
+  function api.browse(ctx,host,view,path)
     local function focus(id)
-      assert(id and id~='','Missing viewer block')
+      assert(id and id~='','Missing browser block')
       api.call('session.focus_block',{session_id=ctx.session_id,block_id=id})
-    end
-    local ext=(path:match('%.([^./]+)$') or ''):lower()
-    if not browse and native[ext] then return open_native(path,ext) end
-    if not browse and (ext=='md' or ext=='markdown') then
-      local command=installed('glow') and {'glow','-p',path} or {'less','-R',path}
-      local made=api.call('session.new_split',{session_id=ctx.session_id,anchor_id=ctx.block_id,
-        direction='horizontal',side='after',focus=true,layout={block={
-          flavor='com.superlogical.terminal.shell',label='Jeeves Markdown',
-          options={command=command,exit={on_completion=true,quick_exit_threshold_ms=0}}}}})
-      focus(made.block_ids[1])
-      return
     end
     local label = 'Jeeves evidence'
     local directory = path:match('^(.+)/[^/]+$')
@@ -176,30 +176,22 @@ exec "${SHELL:-/bin/zsh}" -l
     -- Twelve characters of the 64-character revision identify a packet in a pane title.
     if parent=='evidence' then leaf=leaf:sub(1,12) end
     local folder_label = 'Jeeves '..parent..'/'..leaf
-    local anchor,preview,pane,packet
+    local anchor,pane,packet
     for _,win in ipairs(view.windows) do
-      local board,beside,existing,old=destination(win,host,ctx.block_id,folder_label)
-      if board then anchor,preview,pane,packet=board,beside,existing,old; break end
+      local board,existing,old=destination(win,host,ctx.block_id,folder_label)
+      if board then anchor,pane,packet=board,existing,old; break end
       if win.label==label then
-        local target,file_id,existing,old=destination(win,host,nil,folder_label)
-        if target then anchor,preview,pane,packet=target,file_id,existing,old end
+        local target,folder_id,previous=destination(win,host,nil,folder_label)
+        if target then anchor,pane,packet=target,folder_id,previous end
       end
     end
-    if browse and pane then focus(pane); return end
-    if preview and not browse then
-      local item={kind='file',path=path,name=path:match('[^/]+$')}
-      local opened=api.call('com.superlogical.viewer.open',{session_id=ctx.session_id,
-        block_id=preview,args={items={item},index=0}})
-      assert(not opened.declined,'Viewer declined this file')
-      focus(preview)
-      return
-    end
-    local layout = browse and folder(directory,folder_label) or file(path)
+    if pane then focus(pane); return end
+    local layout=folder(directory,folder_label)
     if anchor then
       local made = api.call('session.new_split',{session_id=ctx.session_id,anchor_id=anchor,
         direction='horizontal',side='after',focus=true,layout=layout})
       -- One packet browser serves a window. Close the earlier one last: it can be the anchor.
-      if browse and packet then api.call('block.close',{session_id=ctx.session_id,block_id=packet}) end
+      if packet then api.call('block.close',{session_id=ctx.session_id,block_id=packet}) end
       focus(made.block_ids[1])
       return
     end

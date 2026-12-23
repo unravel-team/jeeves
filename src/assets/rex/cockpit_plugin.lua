@@ -130,7 +130,11 @@ local function execute(ctx,host,fx)
   if fx.type=='jump' then return jump(ctx,host,fx.worker) end
   if fx.type=='export' then
     local path = api.export(fx.item)
-    return {notice=api.preview(ctx,host,placement(ctx,host),path,fx.browser)}
+    local view=placement(ctx,host)
+    if fx.browser then api.browse(ctx,host,view,path)
+    elseif fx.external then return {notice=api.external(path)}
+    else api.pager(ctx,path) end
+    return {}
   end
   assert(fx.type=='write' and fx.host==host)
   local result = api.run(fx.argv,fx.stdin)

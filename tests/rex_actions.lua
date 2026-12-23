@@ -25,14 +25,11 @@ local responses = {
 }
 local definition,writes = nil,{}
 local failure,commands,timer = nil,{},nil
-local extra,new_windows,split,opened = nil,0,nil,nil
+local extra,new_windows,split,bat = nil,0,nil,true
 local glow,external,open_error=true,{},nil
 local has_rex,platform=true,'Darwin'
 local function snapshot()
   return {session_id='s',active_window_id='window:w',windows={{window_id='window:w',label='Cockpit',layers={{blocks=blocks}}},extra}}
-end
-local function preview()
-  return {block_id='preview',host_id='h',flavor='com.superlogical.viewer.file',label='Jeeves preview'}
 end
 local function browser(block)
   return {block_id='browser:'..block.label,host_id='h',flavor=block.flavor,label=block.label}
@@ -59,25 +56,20 @@ rex = {
     assert(args.session_id=='s')
     if method=='session.attach' then return {view=snapshot()} end
     if method=='session.view' then return snapshot() end
-    if method=='com.superlogical.viewer.open' then
-      assert(args.block_id=='preview')
-      opened=args.args.items[1].path
-      return {}
-    end
     if method=='session.new_split' then
       split=args
       local block=args.layout.block
+      assert(block.label and block.label~='')
       if block.options.cwd then return {block_ids={'terminal'}} end
       if block.options.command then return {block_ids={'pager'}} end
-      blocks[#blocks+1]=block.options.working_dir and browser(block) or preview()
+      blocks[#blocks+1]=browser(block)
       return {block_ids={blocks[#blocks].block_id}}
     end
     if method=='session.new_window' then
       window=args
       new_windows=new_windows+1
       if window.window_label~='Jeeves Cockpit' then
-        local panes={preview()}
-        if window.layout.split then panes[2]=browser(window.layout.split.before.block) end
+        local panes={browser(window.layout.block)}
         extra={window_id='reader',label=window.window_label,layers={{blocks=panes}}}
       end
       if window.window_label=='Jeeves Cockpit' then blocks={board('new')} end
@@ -95,8 +87,8 @@ rex = {
   exec=function(argv,options)
     if argv[1]=='uname' then return {ok=true,code=0,stdout=platform..'\n'} end
     if argv[1]=='/bin/sh' then
-      assert(argv[2]=='-c' and (argv[3]=='command -v glow' or argv[3]=='command -v rex') and not argv[4])
-      local present=(argv[3]=='command -v glow' and glow) or (argv[3]=='command -v rex' and has_rex)
+      assert(argv[2]=='-c' and (argv[3]=='command -v glow' or argv[3]=='command -v bat' or argv[3]=='command -v rex') and not argv[4])
+      local present=(argv[3]=='command -v glow' and glow) or (argv[3]=='command -v bat' and bat) or (argv[3]=='command -v rex' and has_rex)
       return {ok=present,code=present and 0 or 1}
     end
     if argv[1]=='rex' or argv[1]=='open' or argv[1]=='xdg-open' then
@@ -206,7 +198,8 @@ keys('esc','y','1','f','down','down')
 assert(commands[1]=='projects' and commands[#commands]=='artifacts')
 assert(definition.methods.summary.run(self,{}).selected_id=='paper')
 local prior=new_windows
-local function file(name,revision)
+local function file(name,revision,media)
+  responses.artifacts.items[1].media=media or 'text/plain'
   responses.artifacts.items[1].path='research/'..name
   responses.artifacts.items[1].revision=revision
   local path='/private/evidence/'..revision..'/'..name
@@ -216,8 +209,8 @@ local function file(name,revision)
 end
 for _,name in ipairs({'one $(false); "x".md','draft.MARKDOWN'}) do
   local path=file(name,rev)
-  for _,present in ipairs({true,false}) do
-    glow=present
+  for _,tool in ipairs({'glow','bat','less'}) do
+    glow,bat=tool=='glow',tool=='bat'
     focus=nil
     keys('enter')
     assert(split and split.anchor_id=='one' and split.focus and focus=='pager')
@@ -225,55 +218,71 @@ for _,name in ipairs({'one $(false); "x".md','draft.MARKDOWN'}) do
     assert(b.flavor=='com.superlogical.terminal.shell' and b.options.exit.on_completion)
     local argv=b.options.command
     assert(#argv==3 and argv[3]==path)
-    assert(argv[1]==(present and 'glow' or 'less') and argv[2]==(present and '-p' or '-R'))
+    assert(b.label==tool..': '..name and argv[1]==tool and argv[2]==({glow='-p',bat='--paging=always',less='-R'})[tool])
   end
 end
+local function accept(key)
+  keys(key)
+  assert(draw():find('Open with OS default app? [y/N]',1,true))
+  keys('y')
+end
 split=nil
-for _,ext in ipairs({'html','HTM','png','svg','pdf','jpg','webp'}) do
+for _,ext in ipairs({'html','HTM','png','svg','pdf','jpg','webp','docx','bin'}) do
   local name='draft $x.'..ext
-  local path=file(name,rev)
+  local path=file(name,rev,ext=='bin' and 'application/octet-stream' or nil)
+  local n=#external
   keys('o')
+  assert(draw():find('No native Rex viewer for '..name,1,true))
+  keys('enter','y')
+  assert(#external==n and not split)
+  accept('enter')
   local argv=external[#external]
   assert(argv[1]=='rex' and argv[2]=='open' and argv[3]=='--autostart=false' and argv[4]==path and #argv==4)
-  assert(draw():find('Opened '..name,1,true) and not split and new_windows==prior)
+  assert(draw():find('Opened '..name..' with OS default app',1,true) and not split and new_windows==prior)
 end
 for _,why in ipairs({'no connected client','NO_CLIENT','No clients connected','No App','client NOT CONNECTED'}) do
   open_error=why
   local count_before=#external
-  keys('o')
+  accept('o')
   assert(#external==count_before+2 and external[#external][1]=='open',why)
 end
 has_rex,platform=false,'Linux'
-keys('o')
+accept('o')
 assert(external[#external][1]=='xdg-open')
 has_rex=true
 for _,why in ipairs({'permission denied','no application for this file','invalid path: /private/no client.html'}) do
   open_error=why
-  keys('R','o')
+  keys('R'); accept('o')
   assert(external[#external][1]=='rex' and draw():find('rex open failed'),why)
   if why=='permission denied' then assert(draw():find(why)) end
 end
 open_error=nil
-local plain=file('notes.txt',rev)
-keys('o')
-assert(split.anchor_id=='one' and split.focus and focus=='preview' and new_windows==prior)
-focus=nil
-keys('o')
-assert(opened==plain and focus=='preview')
+for _,ext in ipairs({'zig','txt','json','yaml','lua','excalidraw','diff'}) do
+  local path=file('example.'..ext,rev)
+  for _,available in ipairs({true,false}) do
+    bat=available
+    keys('o')
+    assert(split.anchor_id=='one' and split.focus and focus=='pager' and new_windows==prior)
+    local b=split.layout.block
+    local cmd=b.options.command
+    assert(cmd[1]==(available and 'bat' or 'less') and cmd[2]==(available and '--paging=always' or '-R'))
+    assert(b.options.exit.on_completion and cmd[3]==path and b.label==cmd[1]..': example.'..ext)
+  end
+end
 keys('shift+b')
 focus=nil
 keys('shift+b')
-assert(#blocks==3 and blocks[3].label=='Jeeves evidence/abcdef01abcd' and split.focus)
-assert(focus==blocks[3].block_id and new_windows==prior)
-plain=file('notes.txt',later)
+assert(#blocks==2 and blocks[2].label=='Jeeves evidence/abcdef01abcd' and split.focus)
+assert(focus==blocks[2].block_id and new_windows==prior)
+file('notes.txt',later)
 keys('shift+b')
-assert(#blocks==3 and blocks[3].label=='Jeeves evidence/123456781234' and split.focus)
-assert(focus==blocks[3].block_id and new_windows==prior)
+assert(#blocks==2 and blocks[2].label=='Jeeves evidence/123456781234' and split.focus)
+assert(focus==blocks[2].block_id and new_windows==prior)
 blocks={board('one'),{block_id='shell',host_id='h',flavor='com.superlogical.terminal.shell'}}
-opened,split=nil,nil
-keys('o','o')
+split=nil
+keys('shift+b','shift+b')
 assert(not split and new_windows==prior+1 and window.window_label=='Jeeves evidence')
-assert(window.focus and opened==plain and focus=='preview')
+assert(window.focus and focus=='browser:Jeeves evidence/123456781234')
 blocks={}
 local previous=window
 definition.key(self,{key='o'})
@@ -294,6 +303,7 @@ local function terminal()
   local b=split.layout.block
   assert(b.flavor=='com.superlogical.terminal.shell' and b.options.cwd=='/tmp/demo path')
   assert(b.options.exit.on_completion and b.options.exit.quick_exit_threshold_ms==0)
+  assert(b.label==(b.options.command and 'push: demo path' or 'shell: demo path'))
   return b.options.command
 end
 keys('o'); assert(not terminal())

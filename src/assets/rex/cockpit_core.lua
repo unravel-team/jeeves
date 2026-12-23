@@ -362,6 +362,7 @@ local function complete(m,e)
     return
   end
   if op=='export' or op=='close' then
+    m.mode,m.confirm='list',nil
     m.notice=e.notice or e.reason or ''
     if not e.ok then m.stale=true end
     return
@@ -559,6 +560,23 @@ local function blocked(x)
   if x.kind=='workspace' then return 'Cannot trash: '..x.reason..(can_shell(x) and ' — press o to open shell' or '') end
   return 'Cannot close: '..x.reason
 end
+-- The artifact catalog checks the bytes for UTF-8 and NUL. Some text
+-- formats still need a renderer, not a source pager.
+local rendered={html=true,htm=true,pdf=true,svg=true,docx=true,doc=true,png=true,jpeg=true,
+  jpg=true,gif=true,webp=true,bmp=true,tif=true,tiff=true,avif=true,heic=true}
+local function open_file(m,x,browser)
+  local name=basename(x)
+  if not name or name:find('%c') or clean(name)~=name then m.notice='Cannot display filename safely.'; return end
+  local fx={type='export',item=x,browser=browser}
+  local ext=(name:match('%.([^.]+)$') or ''):lower()
+  if not browser and (x.media~='text/plain' or rendered[ext]) then
+    fx.external=true
+    fx.question='No native Rex viewer for '..name..'. Open with OS default app? [y/N]'
+    m.mode,m.confirm,m.visible='confirm',fx,false
+    return
+  end
+  return issue(m,fx)
+end
 local function confirm(m,x)
   if m.stale or not x then m.notice='Refresh and select a row first.'; return end
   local fx={type='act'}
@@ -660,7 +678,7 @@ function M.reduce(m,e)
     m.group = m.group % #groups + 1; rebuild(m,false)
   elseif (k=='Enter' or k=='o' or k=='B') and x and x.source then
     if m.stale then m.notice='Stale data. Refresh with R before acting.'; return end
-    return issue(m,{type='export',item=x,browser=k=='B'})
+    return open_file(m,x,k=='B')
   elseif k=='Right' or k=='l' then m.reader,m.scroll=x~=nil,0
   elseif k=='Enter' or k=='Tab' then m.reader,m.scroll=x and not m.reader,0
   elseif move(k,0,1) then
@@ -998,6 +1016,15 @@ function M.rows(m,width,height)
   m.page = math.max(1,height-2)
   add(header(m,width,measure),'heading')
   if m.mode=='confirm' then
+    if m.confirm.external then
+      local prompt=lines(m.confirm.question,width,measure)
+      m.visible=width>=20 and #prompt+2<=height
+      if m.visible then
+        for _,part in ipairs(prompt) do add(part.text,'heading') end
+        add('y confirm | any other key cancels','notice')
+      else add('Enlarge to confirm','notice') end
+      return result
+    end
     local terminal=m.confirm.type=='terminal'
     add(terminal and 'Push in terminal split? [y/N]' or m.confirm.question and m.confirm.question..' [y/N]' or review_action[m.confirm.action]..'?','heading')
     local argv={}

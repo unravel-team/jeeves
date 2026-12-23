@@ -1,16 +1,16 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Copyright (C) 2026 Unravel.tech, Vedang Manerikar
-local api = dofile(dir..'/bridge.lua')(rex,home,exe)
+local api = dofile(dir..'/bridge.lua')(rex,home,exe,tool_dirs)
 local creator,board = 'org.jeeves.cockpit','org.jeeves.cockpit.board'
 local function open(ctx,view,command,decisions,return_to_board)
   local host,snapshot = api.session(ctx)
-  local options = {session_id=ctx.session_id,host_id=host,view=view,command=command,
+  local options = {client_id=ctx.client_id,session_id=ctx.session_id,host_id=host,view=view,command=command,
     project='',decisions=decisions or false,needs_you=false,commits=false}
   local target
   if return_to_board then
     for _,session in ipairs(api.call('session.list',{}).sessions or {}) do
       local sid=session.session_id
-      local current=rex.call('session.view',{session_id=sid})
+      local current=api.attach_view(sid)
       if current and current.session_id==sid then
         for id,window in pairs(api.blocks(current,host,creator,board)) do
           local summary=rex.call('block.method',{session_id=sid,block_id=id,method='summary'})

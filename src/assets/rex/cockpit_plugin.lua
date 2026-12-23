@@ -7,7 +7,7 @@ local api = dofile(dir..'/bridge.lua')({
   json=rex.json,
   call=function(...) return coroutine.yield(rex.call,...) end,
   exec=function(...) return coroutine.yield(rex.exec,...) end,
-},home,exe)
+},home,exe,tool_dirs)
 local function push(list,x) list[#list+1]=x end
 local function load(fx,ctx,view)
   local data,warning = {},nil
@@ -95,8 +95,8 @@ local function jump(ctx,host,w)
   for _,x in ipairs(rows or {}) do
     if x.name==w.name and x.task_id==w.task_id and x.role==w.role and x.backend=='rex' and x.live=='running' and
        x.host_id==host and x.session_id==w.session_id and x.window_id==w.window_id and x.block_id==w.block_id then
-      api.focus(ctx,placement(ctx,host),x,'com.superlogical.terminal','com.superlogical.terminal.shell')
-      return {}
+      local _,notice=api.focus(ctx,placement(ctx,host),x,'com.superlogical.terminal','com.superlogical.terminal.shell')
+      return {notice=notice}
     end
   end
   error('Agent moved or stopped. Press g to refresh.',0)
@@ -212,7 +212,7 @@ local function execute(ctx,host,fx)
 end
 
 -- preview.2: self.cache is per-block and transient. Never serialize the model.
-local function apply(self,fx)
+local function apply(self,fx,client_id)
   local m = self.cache.model
   while fx do
     local ok,result
@@ -221,7 +221,7 @@ local function apply(self,fx)
       ok,result = not why,{draft=draft,reason=why}
     else
       local co = coroutine.create(execute)
-      local ctx = {session_id=m.opts.session,host_id=m.opts.host,block_id=self.id,cache=self.cache}
+      local ctx = {session_id=m.opts.session,host_id=m.opts.host,block_id=self.id,cache=self.cache,client_id=client_id or self.cache.client_id}
       local a,b
       ok,result,a,b = coroutine.resume(co,ctx,m.opts.host,fx)
       while ok and coroutine.status(co)=='suspended' do
@@ -246,6 +246,7 @@ local function method(name,args)
   return {description='Jeeves '..name,args=args,run=function(self,values)
     local response,fx = core.rpc(self.cache.model,name,values)
     if not response then error(fx) end
+    if name=='show' then self.cache.client_id=values.client_id end
     apply(self,fx)
     if fx then self:redraw() end
     return response
@@ -262,7 +263,7 @@ local styles = {
 local keys = {left='Left',right='Right',space=' ',['shift+/']='?',
   ['shift+8']='*',['shift+1']='!',['shift+,']='<',['shift+.']='>',esc='Escape',up='Up',down='Down',enter='Enter',tab='Tab',['shift+tab']='Shift+Tab',
   pageup='PageUp',pagedown='PageDown',backspace='Backspace'}
-local options = {session_id='string',host_id='string',view='string?',command='string?',project='string?',
+local options = {client_id='string?',session_id='string',host_id='string',view='string?',command='string?',project='string?',
   decisions='boolean?',needs_you='boolean?',commits='boolean?',dedicated='boolean?'}
 rex.block_type{
   name='org.jeeves.cockpit.board',title='Jeeves Cockpit',
@@ -271,6 +272,7 @@ rex.block_type{
     local m,fx = core.init{host=self.options.host_id,session=self.options.session_id,
       width=rex.text.width,launch=self.options}
     self.cache.model=m
+    self.cache.client_id=self.options.client_id
     self.cache.label=api.title(fx.view,fx.project)
     if self.options.dedicated then self.cache.window_label=self.cache.label end
     apply(self,fx)
@@ -299,9 +301,10 @@ rex.block_type{
     local shifted=e.key:match('^shift%+([a-z])$')
     local text=e.text and e.text~='' and e.text or nil
     local k=keys[e.key] or text or (shifted and shifted:upper()) or e.key
-    apply(self,core.reduce(self.cache.model,{key=k,text=text}))
+    apply(self,core.reduce(self.cache.model,{key=k,text=text}),e.client_id)
+    self:redraw()
   end,
   methods={summary=method('summary',{}),refresh=method('refresh',{}),
-    show=method('show',{view='string',command='string?',session_id='string?',host_id='string?',
+    show=method('show',{client_id='string?',view='string',command='string?',session_id='string?',host_id='string?',
       project='string?',decisions='boolean?',needs_you='boolean?',commits='boolean?'})},
 }

@@ -176,6 +176,10 @@ assert(grid(80):find('Entry missing') and grid(80):find('retain') and not key('s
 key('Escape'); key('y')
 local tasks = snapshot()
 tasks.tasks={{id='issue',title='work',groups={'active'},owner='operator',assignee='worker',status='open'}}
+result(key('2'),tasks)
+for _,k in ipairs({'Enter','J'}) do
+  assert(not key(k) and grid(80):find('No running worker'))
+end
 tasks.workers={{task_id='issue',name='alice',agent='agent',role='worker',live='running',backend='rex',host_id='wrong',session_id='s',window_id='w',block_id='b'}}
 result(key('2'),tasks); key('w'); assert(not key('J'))
 assert(grid(80):find('not on this Rex host'))

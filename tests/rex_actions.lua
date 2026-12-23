@@ -82,7 +82,7 @@ rex = {
       return {view=args.session_id=='s' and 'reports' or board_view}
     end
     if args.session_id=='other' then
-      if method=='session.view' then return other,'session_not_found' end
+      if method=='session.attach' then return other and {view=other},'session_not_found' end
       assert(method=='session.focus_block' and selected_session.session_id=='other')
       focus=args.block_id
       return true
@@ -551,12 +551,19 @@ panes[2]={block_id='agent',host_id='h',creator_name='com.superlogical.terminal',
 refusal='Remote Control disabled'
 keys('g','enter')
 assert(draw():find(refusal) and focus=='one')
+keys('shift+j')
+assert(draw():find(refusal) and focus=='one')
 refusal=nil
 clients={{client_id='desk'},{client_id='gone'},{client_id='unsupported'},{client_id='mobile'}}
 attempts,decline={},{desk='refused'}
 keys('g','shift+j')
 assert(table.concat(attempts,',')=='desk,mobile' and selected_session.window_id=='work' and focus=='agent')
+assert(draw():find('Some apps did not switch') and draw():find('Remote Control'))
+clients={{client_id='desk'},{client_id='mobile'}}
 attempts,decline={},{}
+keys('enter')
+assert(table.concat(attempts,',')=='desk,mobile' and not draw():find('Some apps did not switch'))
+attempts={}
 definition.key(self,{key='enter',client_id='mobile'})
 assert(table.concat(attempts,',')=='mobile')
 local previous=new_windows

@@ -358,6 +358,8 @@ For a shortcut, add this line after the Jeeves include in `~/.config/rex/init.lu
 
 Choose an unused key sequence and reload the Rex configuration.
 To switch sessions, the Rex app must allow Remote Control.
+If Rex cannot identify the invoking app or board owner, Jeeves asks each
+attached app that supports session selection to switch. Read the footer for errors.
 
 On a task, read the question, recent comments and description in the lower pane.
 Press `r` to reply and Enter to review. Press `e` to edit or `s` to save a Beads comment.

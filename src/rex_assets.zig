@@ -120,7 +120,8 @@ fn refresh(i: Instance, dry_run: bool, blocked: bool) !Live {
 
 fn includePath(r: *Runtime, path: Str) !config.Include {
     const absolute = try quote(r, path);
-    const home = std.mem.trimEnd(u8, r.env.get("HOME") orelse "", "/");
+    const raw_home = r.env.get("HOME") orelse "";
+    const home = if (std.fs.path.isAbsolute(raw_home)) try @import("instance.zig").canonicalFuture(r, raw_home) else "";
     const portable = home.len > 0 and std.mem.startsWith(u8, path, home) and path.len > home.len and path[home.len] == '/';
     const suffix = if (portable) try quote(r, path[home.len..]) else null;
     return .{
@@ -149,7 +150,13 @@ fn prepare(i: Instance, write: bool) !Report {
     const actions = try includePath(r, try r.path(&.{ path, "actions.lua" }));
     const wrapper = try includePath(r, try r.path(&.{ path, "cockpit_plugin.lua" }));
     var checks = try config.inspect(r, actions, wrapper);
-    const header = try std.fmt.allocPrint(r.a, "local dir,home,exe = {s},{s},{s}\n", .{ try quote(r, path), try quote(r, i.root), try quote(r, try std.process.executablePathAlloc(r.io, r.a)) });
+    // The server may have started under launchd, without the operator's tool directories.
+    var dirs: std.array_list.Managed(Str) = .init(r.a);
+    for ([_]Str{ i.config.tools.rex, i.config.tools.br }) |tool| {
+        const dir = std.fs.path.dirname(tool) orelse continue;
+        if (std.fs.path.isAbsolute(dir) and std.mem.indexOfScalar(u8, dir, ':') == null) try dirs.append(dir);
+    }
+    const header = try std.fmt.allocPrint(r.a, "local dir,home,exe,tool_dirs = {s},{s},{s},{s}\n", .{ try quote(r, path), try quote(r, i.root), try quote(r, try std.process.executablePathAlloc(r.io, r.a)), try quote(r, try std.mem.join(r.a, ":", dirs.items)) });
     var b: Bundle = .{ .assets = undefined, .contents = undefined, .receipt = undefined };
     inline for (names, 0..) |name, n| {
         const source = @embedFile("assets/rex/" ++ name);

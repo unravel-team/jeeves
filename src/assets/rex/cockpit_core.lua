@@ -539,6 +539,7 @@ local function complete(m,e)
     m.saved = {notice=notice,id=e.entry_id,reader=m.reader,pos=m.pos}
     return refresh(m)
   end
+  if op=='jump' then m.notice=e.notice or ''; return end
   if op ~= 'load' then return end
   local first = not m.at
   local worker = m.worker>0 and current(m) and workers(m,current(m))[m.worker]
@@ -933,6 +934,7 @@ function M.reduce(m,e)
     return
   end
   if k == 's' or k == 'y' then return end
+  if m.view=='tasks' and (k=='Enter' or k=='J') and m.stale and m.notice~='' then return end
   m.notice = ''
   if markable[m.view] then
     if k=='*' then
@@ -943,8 +945,8 @@ function M.reduce(m,e)
     if k=='m' or k=='u' or k=='U' or k=='t' then return mark(m,k=='t' and 'toggle' or k) end
     if k=='x' or (k=='P' and m.view=='local-changes') then return confirm(m,x) end
   end
+  if m.view=='tasks' and k=='Enter' then k='J' end
   if m.view=='tasks' and x then
-    if k=='Enter' and x.worker then k='J' end
     if k=='r' then
       if m.stale or not x.task then m.notice='Select a task with current details. Press g to refresh.'; return end
       m.target,m.target_host,m.draft=x,m.opts.host,''
@@ -1021,9 +1023,10 @@ function M.reduce(m,e)
     local ws = workers(m,x)
     local w = ws[m.worker] or x.worker
     if not x.groups then m.notice='Select a task to use workers.'
-    elseif #ws==0 then m.notice='No linked worker.'
+    elseif #ws==0 then m.notice='No running worker for this task.'
     elseif k=='w' then m.worker,m.reader,m.scroll=m.worker%#ws+1,true,0
     elseif not w then m.notice='Choose a linked worker with w first.'
+    elseif w.live=='unknown' then m.notice='Cannot verify worker. Check Rex with jeeves doctor.'
     elseif w.live~='running' then m.notice='Worker is not running.'
     elseif w.backend~='rex' or w.host_id~=m.opts.host then m.notice='Worker is not on this Rex host.'
     else return issue(m,{type='jump',worker=w}) end
@@ -1058,7 +1061,7 @@ function M.rpc(m,method,args)
     return nil,'Finish the current action before switching views.'
   end
   if method=='refresh' then return {accepted=true},refresh(m) end
-  local fields={session_id='string',host_id='string',view='string',command='string',project='string',
+  local fields={client_id='string',session_id='string',host_id='string',view='string',command='string',project='string',
     decisions='boolean',needs_you='boolean',commits='boolean'}
   for key,value in pairs(args) do
     if fields[key]~=type(value) then return nil,'invalid argument' end

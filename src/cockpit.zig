@@ -28,7 +28,7 @@ fn dispatch(i: Instance, o: Options, view: Str) !bool {
         for (c.flavors) |f| if (eql(u8, f.flavor, board)) break :outer true;
     } else false;
     if (!connected) return false;
-    const args = .{ .session_id = here.group, .host_id = h.host_id, .view = view, .command = @tagName(o.command), .project = o.project, .decisions = o.decisions, .needs_you = o.needs_you, .commits = o.commits };
+    const args = .{ .client_id = i.r.env.get("REX_CLIENT_ID") orelse "", .session_id = here.group, .host_id = h.host_id, .view = view, .command = @tagName(o.command), .project = o.project, .decisions = o.decisions, .needs_you = o.needs_you, .commits = o.commits };
     for ((try h.snapshot(here.group)).windows) |win| {
         const anchor_here = outer: for (win.layers) |layer| {
             for (layer.blocks) |b| if (eql(u8, b.block_id, here.pane) and b.classify(h) == .terminal) break :outer true;

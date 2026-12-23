@@ -339,7 +339,7 @@ exec less -R "$1"
     local options={cwd=path}
     if pushes then
       -- Only positional arguments carry data. Never evaluate a repository name.
-      options.shell='none'
+      -- Keep Rex's login shell enabled so /bin/sh inherits the user's PATH.
       options.command={'/bin/sh','-c',[[
 while [ "$#" -gt 0 ]; do
   printf '\n=== %s ===\n' "$1"

@@ -317,10 +317,19 @@ local function file(name,revision,media)
   keys('R')
   return path
 end
--- The plugin cannot find pagers. Run the terminal argv with login-only tools.
+-- Simulate Rex's login PATH only for terminals that enable the login shell.
+local function quote(s) return "'"..s:gsub("'","'\\''").."'" end
+local function login(options,dir,command)
+  assert(os.getenv('PATH')=='/usr/bin:/bin')
+  local argv={}
+  for i,v in ipairs(command) do argv[i]=quote(v) end
+  local env=options.shell=='none' and '' or 'PATH='..quote(dir)..':/usr/bin:/bin '
+  local pipe=assert(io.popen('SHELL=/bin/echo '..env..table.concat(argv,' ')..' 2>&1'))
+  local result=pipe:read('*a')
+  assert(pipe:close(),result)
+  return result
+end
 local function viewer(b,tool,path)
-  assert(not b.options.shell, 'viewer bypassed the login PATH')
-  local function quote(s) return "'"..s:gsub("'","'\\''").."'" end
   local dir=home..'/login-'..tool
   assert(os.execute('mkdir -p '..quote(dir)))
   for _,name in ipairs({'less','bat','glow'}) do
@@ -331,11 +340,8 @@ local function viewer(b,tool,path)
     assert(os.execute('chmod +x '..quote(file)))
     if name==tool then break end
   end
-  local argv={}
-  for i,v in ipairs(b.options.command) do argv[i]=quote(v) end
-  local pipe=assert(io.popen('PATH='..quote(dir)..':/usr/bin:/bin '..table.concat(argv,' ')))
-  local result=pipe:read('*a')
-  assert(pipe:close() and result==tool..' 2 '..({glow='-p',bat='--paging=always',less='-R'})[tool]..' '..path..'\n',result)
+  local result=login(b.options,dir,b.options.command)
+  assert(result==tool..' 2 '..({glow='-p',bat='--paging=always',less='-R'})[tool]..' '..path..'\n',result)
 end
 for _,name in ipairs({'one $(false); "x".md','draft.MARKDOWN'}) do
   local path=file(name,rev)
@@ -446,6 +452,14 @@ keys('shift+p'); draw(); keys('y')
 local command=terminal()
 assert(command[1]=='/bin/sh' and command[2]=='-c' and command[5]=='/tmp/demo path' and command[6]=='jj')
 assert(not command[3]:find('/tmp/demo path',1,true))
+local stub=assert(io.open(home..'/jj','w'))
+stub:write('#!/bin/sh\necho "login jj $*"\n')
+stub:close()
+assert(os.execute('chmod +x '..quote(home..'/jj')))
+local trial={table.unpack(command)}
+trial[5]=home
+local pushed=login(split.layout.block.options,home,trial)
+assert(pushed:match('login jj git push\n$'),pushed)
 -- Run only with shell functions standing in for both VCS programs.
 local script="'"..("jj() { echo jj-test; }; git() { return 7; }; "..command[3]):gsub("'","'\\''").."'"
 local pipe=assert(io.popen('SHELL=/bin/echo /bin/sh -c '..script..' test /tmp jj /tmp git /tmp jj 2>&1'))

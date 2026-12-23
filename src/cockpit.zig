@@ -28,23 +28,26 @@ fn dispatch(i: Instance, o: Options, view: Str) !bool {
         for (c.flavors) |f| if (eql(u8, f.flavor, board)) break :outer true;
     } else false;
     if (!connected) return false;
-    const args = .{
-        .client_id = i.r.env.get("REX_CLIENT_ID") orelse "",
-        .session_id = here.group,
-        .host_id = h.host_id,
-        .view = view,
-        .command = @tagName(o.command),
-        .project = o.project,
-        .decisions = o.decisions,
-        .needs_you = o.needs_you,
-        .commits = o.commits,
-        .dedicated = true,
-    };
     for ((try h.snapshot(here.group)).windows) |win| {
         const anchor_here = outer: for (win.layers) |layer| {
             for (layer.blocks) |b| if (eql(u8, b.block_id, here.pane) and b.classify(h) == .terminal) break :outer true;
         } else false;
         if (!anchor_here) continue;
+        const args = .{
+            .source_session_id = here.group,
+            .source_window_id = win.window_id,
+            .source_block_id = here.pane,
+            .client_id = i.r.env.get("REX_CLIENT_ID") orelse "",
+            .session_id = here.group,
+            .host_id = h.host_id,
+            .view = view,
+            .command = @tagName(o.command),
+            .project = o.project,
+            .decisions = o.decisions,
+            .needs_you = o.needs_you,
+            .commits = o.commits,
+            .dedicated = true,
+        };
         const name = switch (o.command) {
             .projects => if (o.project.len == 0) "Projects" else o.project,
             .unread => "Unread",
@@ -60,10 +63,30 @@ fn dispatch(i: Instance, o: Options, view: Str) !bool {
             .focus = true,
             .layout = .{ .block = .{ .flavor = board, .label = label, .options = args } },
         });
-        const window = try i.r.json(struct { block_ids: []Str }, response);
+        const window = try i.r.json(struct { window_id: Str, block_ids: []Str }, response);
         if (window.block_ids.len != 1 or window.block_ids[0].len == 0) return false;
         _ = try h.api("session.focus_block", .{ .session_id = here.group, .block_id = window.block_ids[0] });
+        // The tab exists even when Remote Control is disabled. Do not
+        // fall through to a second, plain rendering on app refusal.
+        selectApps(i, h, args.client_id, here.group, window.window_id) catch {};
         return true;
     }
     return false;
+}
+
+fn selectApps(i: Instance, h: host.Host, origin: Str, session: Str, window: Str) !void {
+    const Client = struct { client_id: Str };
+    const apps: []const Client = if (origin.len != 0)
+        &.{.{ .client_id = origin }}
+    else
+        (try i.r.json(struct { clients: []Client }, try h.api("client.list", .{ .session_id = session, .kinds = .{"app"} }))).clients;
+    for (apps) |app| {
+        const raw = h.api("client.inspect", app) catch continue;
+        const info = i.r.json(struct { actions: []struct { name: Str } }, raw) catch continue;
+        for (info.actions) |action| {
+            if (!eql(u8, action.name, "session.select")) continue;
+            _ = h.api("client.perform", .{ .client_id = app.client_id, .action = action.name, .args = .{ .session_id = session, .window_id = window } }) catch {};
+            break;
+        }
+    }
 }

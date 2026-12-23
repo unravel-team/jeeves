@@ -3,7 +3,7 @@
 local api = dofile(dir..'/bridge.lua')(rex,home,exe,tool_dirs)
 local creator,board = 'org.jeeves.cockpit','org.jeeves.cockpit.board'
 local function open(ctx,view,command,decisions,return_to_board)
-  local host = api.session(ctx)
+  local host,source = api.session(ctx)
   if return_to_board then
     for _,session in ipairs(api.call('session.list',{}).sessions or {}) do
       local sid=session.session_id
@@ -28,13 +28,21 @@ local function open(ctx,view,command,decisions,return_to_board)
   assert(found,'Jeeves board unavailable. Run jeeves doctor and repair with jeeves init.')
   local options = {client_id=ctx.client_id,session_id=ctx.session_id,host_id=host,view=view,command=command,
     project='',decisions=decisions or false,needs_you=false,commits=false,dedicated=true}
+  local terminals=api.blocks(source,host,'com.superlogical.terminal','com.superlogical.terminal.shell')
+  for _,win in ipairs(source.windows) do
+    local id=ctx.block_id or (win.window_id==source.active_window_id and win.focused_block_id)
+    if id and terminals[id]==win.window_id then
+      options.source_session_id,options.source_window_id,options.source_block_id=ctx.session_id,win.window_id,id
+      break
+    end
+  end
   local label=api.title(command)
   local win = api.window(ctx.session_id,label,{block={flavor=board,label=label,options=options}})
   assert(#win.block_ids==1,'Check the new cockpit window')
   local target=win.block_ids[1]
   local now,latest = api.session(ctx)
   assert(now==host and api.blocks(latest,host,creator,board)[target],'Cockpit moved or unavailable')
-  return api.call('session.focus_block',{session_id=ctx.session_id,block_id=target})
+  return api.focus_tab(ctx,win.window_id,target)
 end
 local function action(name,title,view,command,decisions)
   rex.action{name='jeeves_'..name,title='Jeeves: '..title,

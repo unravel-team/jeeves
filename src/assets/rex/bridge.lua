@@ -49,7 +49,7 @@ return function(rex,home,exe,tool_dirs)
       -- Neither the block owner nor the first connected app identifies
       -- the display where an anonymous key event originated.
       local list=rex.call('client.list',{session_id=ctx.session_id,kinds={'app'}})
-      assert(list,'Cannot list Rex apps. Reconnect and press g.')
+      if not list then return false,'Cannot list Rex apps. Reconnect and press g.' end
       apps=list.clients or {}
     end
     local switched,failure=false,nil
@@ -73,8 +73,14 @@ return function(rex,home,exe,tool_dirs)
       end
       if not supported then failure=failure or 'Rex app unavailable or missing session selection.' end
     end
-    if not switched then error(failure or 'No available Rex app. Connect an app to this session.',0) end
-    if failure then return 'Some apps did not switch. '..failure end
+    if not switched then return false,failure or 'No available Rex app. Connect an app to this session.' end
+    return true,failure and 'Some apps did not switch. '..failure
+  end
+  function api.focus_tab(ctx,window,id)
+    local focused,why=rex.call('session.focus_block',{session_id=ctx.session_id,block_id=id})
+    if not focused then return nil,why end
+    local _,notice=select_session(ctx,{session_id=ctx.session_id,window_id=window})
+    return focused,notice
   end
   function api.focus(ctx,target,creator,flavor)
     local sid=target.session_id
@@ -84,7 +90,11 @@ return function(rex,home,exe,tool_dirs)
       api.blocks(view,target.host_id,creator,flavor)[target.block_id]==target.window_id,
       'Rex window or block moved or closed. Press g to refresh.')
     local notice
-    if sid~=ctx.session_id then notice=select_session(ctx,target) end
+    if sid~=ctx.session_id then
+      local ok
+      ok,notice=select_session(ctx,target)
+      if not ok then error(notice,0) end
+    end
     local focused=rex.call('session.focus_block',{session_id=sid,block_id=target.block_id})
     assert(focused,'Rex could not focus the pane. Press g to refresh.')
     return focused,notice
@@ -207,6 +217,7 @@ return function(rex,home,exe,tool_dirs)
         direction='horizontal',side='after',focus=true,layout=layout})
     local id=made.block_ids[1]
     assert(id and id~='','Missing viewer block')
+    if tab then return api.focus_tab(ctx,made.window_id,id) end
     api.call('session.focus_block',{session_id=ctx.session_id,block_id=id})
   end
   local function shell(ctx,label,options,tab)
@@ -391,7 +402,7 @@ done
       return
     end
     local made=api.window(ctx.session_id,label,layout)
-    focus(made.block_ids[1])
+    api.focus_tab(ctx,made.window_id,made.block_ids[1])
   end
   return api
 end

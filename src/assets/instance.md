@@ -334,7 +334,7 @@ the files are ready for its next start. Use `jeeves doctor` to check the files
 and `jeeves init` to repair them after a local build.
 
 In a local Rex terminal, each board command opens a new tab with keyboard focus.
-Press `q` at the top level to close the board without closing your shell.
+Enable Remote Control for automatic tab selection. Press `q` at the top level to close the board and return to your original pane.
 The tab title follows the view while the board is the only block and you keep the default title.
 Each main list starts with
 work that needs attention. Press `a` to show all rows or restore the

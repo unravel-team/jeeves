@@ -558,15 +558,22 @@ class CLI(unittest.TestCase):
                 self.assertTrue(options["dedicated"])
                 self.assertEqual(command, options["command"])
                 self.assertEqual("client:desk", options["client_id"])
+                self.assertEqual(("s", "w", "shell"), tuple(options["source_" + key + "_id"]
+                                                           for key in ("session", "window", "block")))
+                self.assertEqual(dict(client_id="client:desk", action="session.select",
+                                      args=dict(session_id="s", window_id="new-tab")), calls["client.perform"])
                 if command == "tasks":
                     self.assertEqual("work", options["view"])
                 self.assertEqual(dict(session_id="s", block_id="new-board"), calls["session.focus_block"])
                 self.assertNotIn("session.set_window_label", calls)
                 self.assertNotIn("session.new_split", calls)
+        self.env.pop("REX_CLIENT_ID")
         blocks.append(dict(block_id="board", creator_name=creator, flavor=creator+".board"))
         calls = invoke()
         self.assertIn("session.new_window", calls)
         self.assertNotIn("block.method", calls)
+        self.assertEqual({"session_id": "s", "kinds": ["app"]}, calls["client.list"])
+        self.assertEqual("second", calls["client.perform"]["client_id"])
         self.assertEqual("new-board", calls["session.focus_block"]["block_id"])
 
     def test_local_changes_inspection_only(self):

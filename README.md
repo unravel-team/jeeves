@@ -69,7 +69,8 @@ After a local build, run `jeeves init` again. Use `jeeves init --dry-run`
 to preview changes or `jeeves doctor` to check the files.
 
 In a local Rex terminal, each board command opens a new tab with keyboard focus.
-Run `jeeves projects`. Enter opens the same unread reports as `jeeves projects NAME`.
+Press `q` at the top level to return to the original terminal. Enable Remote Control for automatic tab selection.
+Run `jeeves projects`. Only unread report entries count here. Enter opens the same unread reports as `jeeves projects NAME`.
 Press `f` for project files or `D` for unread entries across projects.
 Each main list starts with work that needs attention. Press `a` to show
 all rows or restore the default. The block title follows the view.

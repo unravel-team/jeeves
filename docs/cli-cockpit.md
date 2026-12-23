@@ -31,12 +31,16 @@ Each CLI board command opens a new tab. It never reuses an open board.
 Jeeves calls `session.new_window` with `focus=true`, a `window_label` such as
 `Jeeves: Projects` and one `org.jeeves.cockpit.board` block. It then calls
 `session.focus_block` with the new block ID for keyboard input.
-At the top level, `q` calls `block.close` on the board. If the board is the
+Jeeves also asks the originating app to select the window with `session.select`.
+Without a client ID it asks each attached app that supports the action.
+Enable Remote Control for app selection. Server focus alone does not control the app.
+At the top level, `q` restores the original terminal if its session, tab and pane still match.
+It then calls `block.close` on the board. If the board is the
 last block, Rex closes the tab. The original shell stays open.
 
 The block receives these options:
 
-    {client_id, session_id, host_id, command, view, project, decisions, needs_you, commits, dedicated}
+    {client_id, session_id, host_id, command, view, project, decisions, needs_you, commits, dedicated, source_session_id, source_window_id, source_block_id}
 
 The first six fields are strings. An empty project means all projects.
 The last four fields are booleans. Jeeves sets `dedicated` to true.

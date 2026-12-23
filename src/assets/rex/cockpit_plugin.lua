@@ -135,6 +135,12 @@ local function execute(ctx,host,fx)
   end
   local view=placement(ctx,host)
   if fx.type=='close' then
+    -- Closing our own block can end this callback. Restore the caller first.
+    local src=ctx.cache.source
+    if src.source_session_id==ctx.session_id and src.source_window_id and src.source_block_id and
+       api.blocks(view,host,'com.superlogical.terminal','com.superlogical.terminal.shell')[src.source_block_id]==src.source_window_id then
+      api.focus_tab(ctx,src.source_window_id,src.source_block_id)
+    end
     api.call('block.close',{session_id=ctx.session_id,block_id=ctx.block_id})
     return {}
   end
@@ -273,7 +279,7 @@ local styles = {
 local keys = {left='Left',right='Right',space=' ',['shift+/']='?',
   ['shift+8']='*',['shift+1']='!',['shift+,']='<',['shift+.']='>',esc='Escape',up='Up',down='Down',enter='Enter',tab='Tab',['shift+tab']='Shift+Tab',
   pageup='PageUp',pagedown='PageDown',backspace='Backspace'}
-local options = {client_id='string?',session_id='string',host_id='string',view='string?',command='string?',project='string?',
+local options = {source_session_id='string?',source_window_id='string?',source_block_id='string?',client_id='string?',session_id='string',host_id='string',view='string?',command='string?',project='string?',
   decisions='boolean?',needs_you='boolean?',commits='boolean?',dedicated='boolean?'}
 rex.block_type{
   name='org.jeeves.cockpit.board',title='Jeeves Cockpit',
@@ -282,6 +288,7 @@ rex.block_type{
     local m,fx = core.init{host=self.options.host_id,session=self.options.session_id,
       width=rex.text.width,launch=self.options}
     self.cache.model=m
+    self.cache.source=self.options
     self.cache.client_id=self.options.client_id
     self.cache.label=api.title(fx.view,fx.project)
     if self.options.dedicated then self.cache.window_label=self.cache.label end

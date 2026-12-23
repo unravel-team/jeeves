@@ -126,7 +126,7 @@ rex = {
         extra={window_id='reader',label=window.window_label,layers={{blocks=panes}}}
       end
       if window.layout.block.flavor=='org.jeeves.cockpit.board' then blocks={board('new')} end
-      return {block_ids={'new'}}
+      return {window_id='new-tab',block_ids={'new'}}
     end
     if method=='block.close' then
       for n,b in ipairs(blocks) do
@@ -202,14 +202,17 @@ for action,title in pairs({tasks_board='Tasks',open='Projects',reader='Projects'
     changes='Local Changes',housekeeping='Housekeeping'}) do
   blocks={board('one'),board('two')}
   local before=new_windows
-  focus=nil
+  focus,selected_session=nil,nil
   assert(actions['jeeves_'..action](ctx))
+  assert(selected_session.window_id=='new-tab')
   assert(new_windows==before+1 and window.focus and focus=='new')
   assert(window.window_label=='Jeeves: '..title and window.layout.block.label==window.window_label)
   assert(window.layout.block.options.dedicated)
 end
-assert(actions.jeeves_open(ctx))
-assert(window.layout.block.options.command=='projects')
+local caller={block_id='shell',host_id='h',creator_name='com.superlogical.terminal',flavor='com.superlogical.terminal.shell'}
+blocks={caller}
+assert(actions.jeeves_open({session_id='s',client_id='desk',block_id='shell'}))
+assert(window.layout.block.options.command=='projects' and attempts[#attempts]=='desk')
 blocks={board('one')}
 assert((loadstring or load)(wrapper))()
 local paints,hold,step=0
@@ -218,9 +221,10 @@ local self={id='one',redraw=function() paints=paints+1 end,options=window.layout
   elseif hold then assert(not step); step=callback
   else callback(block) end
 end}
-extra={window_id='shell-tab',layers={{blocks={{block_id='shell',host_id='h',flavor='com.superlogical.terminal.shell'}}}}}
+extra={window_id='window:w',layers={{blocks={caller}}}}
 definition.create(self)
 definition.key(self,{key='q'})
+assert(focus=='shell' and selected_session.window_id=='window:w' and attempts[#attempts]=='desk')
 assert(#blocks==0 and extra.layers[1].blocks[1].block_id=='shell')
 extra=nil
 blocks={board('one')}
@@ -632,7 +636,9 @@ rex.ui.pick=function(p)
   assert(p.items[3].title=='/project/src/main.lua')
   return choice
 end
+selected_session=nil
 view(pane)
+assert(selected_session.window_id=='new-tab')
 assert(window.focus and window.window_label=='View: diagram.png' and focus=='new')
 assert(window.layout.block.flavor=='com.superlogical.viewer.file' and window.layout.block.options.path=='/diagram.png')
 choice='2'

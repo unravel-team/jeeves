@@ -25,8 +25,8 @@ local responses = {
 }
 local definition,writes = nil,{}
 local failure,commands,timer = nil,{},nil
-local extra,new_windows,split,bat = nil,0,nil,true
-local glow,external,open_error=true,{},nil
+local extra,new_windows,split = nil,0,nil
+local external,open_error={},nil
 local has_rex,platform=true,'Darwin'
 local tab_label,block_label='Jeeves: Reports',nil
 local capture,files,active={},{}
@@ -117,7 +117,7 @@ rex = {
     if argv[1]=='uname' then return {ok=true,code=0,stdout=platform..'\n'} end
     if argv[1]=='/bin/sh' then
       assert(argv[2]=='-c' and (argv[3]=='command -v glow' or argv[3]=='command -v bat' or argv[3]=='command -v rex') and not argv[4])
-      local present=(argv[3]=='command -v glow' and glow) or (argv[3]=='command -v bat' and bat) or (argv[3]=='command -v rex' and has_rex)
+      local present=argv[3]=='command -v rex' and has_rex
       return {ok=present,code=present and 0 or 1}
     end
     if argv[1]=='rex' or argv[1]=='open' or argv[1]=='xdg-open' then
@@ -279,18 +279,35 @@ local function file(name,revision,media)
   keys('R')
   return path
 end
+-- The plugin cannot find pagers. Run the terminal argv with login-only tools.
+local function viewer(b,tool,path)
+  assert(not b.options.shell, 'viewer bypassed the login PATH')
+  local function quote(s) return "'"..s:gsub("'","'\\''").."'" end
+  local dir=home..'/login-'..tool
+  assert(os.execute('mkdir -p '..quote(dir)))
+  for _,name in ipairs({'less','bat','glow'}) do
+    local file=dir..'/'..name
+    local f=assert(io.open(file,'w'))
+    f:write('#!/bin/sh\necho '..name..' "$#" "$1" "$2"\n')
+    f:close()
+    assert(os.execute('chmod +x '..quote(file)))
+    if name==tool then break end
+  end
+  local argv={}
+  for i,v in ipairs(b.options.command) do argv[i]=quote(v) end
+  local pipe=assert(io.popen('PATH='..quote(dir)..':/usr/bin:/bin '..table.concat(argv,' ')))
+  local result=pipe:read('*a')
+  assert(pipe:close() and result==tool..' 2 '..({glow='-p',bat='--paging=always',less='-R'})[tool]..' '..path..'\n',result)
+end
 for _,name in ipairs({'one $(false); "x".md','draft.MARKDOWN'}) do
   local path=file(name,rev)
   for _,tool in ipairs({'glow','bat','less'}) do
-    glow,bat=tool=='glow',tool=='bat'
     focus=nil
     keys('enter')
     assert(split and split.anchor_id=='one' and split.focus and focus=='pager')
     local b=split.layout.block
     assert(b.flavor=='com.superlogical.terminal.shell' and b.options.exit.on_completion)
-    local argv=b.options.command
-    assert(#argv==3 and argv[3]==path)
-    assert(b.label==tool..': '..name and argv[1]==tool and argv[2]==({glow='-p',bat='--paging=always',less='-R'})[tool])
+    viewer(b,tool,path)
   end
 end
 local function accept(key)
@@ -342,13 +359,10 @@ open_error=nil
 for _,ext in ipairs({'zig','txt','json','yaml','lua','excalidraw','diff'}) do
   local path=file('example.'..ext,rev)
   for _,available in ipairs({true,false}) do
-    bat=available
     keys('o')
     assert(split.anchor_id=='one' and split.focus and focus=='pager' and new_windows==prior)
     local b=split.layout.block
-    local cmd=b.options.command
-    assert(cmd[1]==(available and 'bat' or 'less') and cmd[2]==(available and '--paging=always' or '-R'))
-    assert(b.options.exit.on_completion and cmd[3]==path and b.label==cmd[1]..': example.'..ext)
+    viewer(b,available and 'bat' or 'less',path)
   end
 end
 keys('shift+b')
@@ -487,13 +501,13 @@ end
 view(pane)
 assert(window.focus and window.window_label=='View: diagram.png' and focus=='new')
 assert(window.layout.block.flavor=='com.superlogical.viewer.file' and window.layout.block.options.path=='/diagram.png')
-choice,glow='2',true
+choice='2'
 view(pane)
-assert(window.window_label=='Notes: notes a.md' and window.layout.block.options.shell=='none')
-assert(table.concat(window.layout.block.options.command,'|')=='glow|-p|/project/notes a.md')
-choice,bat='3',true
+assert(window.window_label=='Notes: notes a.md')
+viewer(window.layout.block,'glow','/project/notes a.md')
+choice='3'
 view(pane)
-assert(table.concat(window.layout.block.options.command,'|')=='bat|--paging=always|/project/src/main.lua')
+viewer(window.layout.block,'bat','/project/src/main.lua')
 local before_windows=new_windows
 rex.ui.pick=function() active='another'; return '1' end
 valid,reason=pcall(view,pane)
@@ -525,6 +539,6 @@ for _,path in ipairs({'/report.html','draft.pdf','/bytes'}) do
   view(pane); assert(#external==n+1 and external[#external][4]==(path=='draft.pdf' and '/project/draft.pdf' or path))
 end
 assert(new_windows==before_windows)
-value,bat='src/main.lua',false
+value='src/main.lua'
 view(pane)
-assert(table.concat(window.layout.block.options.command,'|')=='less|-R|/project/src/main.lua')
+viewer(window.layout.block,'less','/project/src/main.lua')

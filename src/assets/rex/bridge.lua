@@ -162,9 +162,13 @@ return function(rex,home,exe)
       return
     end
     assert(kind=='markdown' or kind=='text','Unsupported viewer')
-    local command=kind=='markdown' and installed('glow') and {'glow','-p',path}
-      or installed('bat') and {'bat','--paging=always',path} or {'less','-R',path}
-    shell(ctx,command[1]..': '..name,{shell='none',command=command},tab)
+    -- Leave Rex's login shell enabled. The plugin's PATH can be launchd's.
+    local command={'/bin/sh','-c',[[
+if [ "$2" = markdown ] && command -v glow >/dev/null; then exec glow -p "$1"; fi
+if command -v bat >/dev/null; then exec bat --paging=always "$1"; fi
+exec less -R "$1"
+]],'viewer',path,kind}
+    shell(ctx,'view: '..name,{command=command},tab)
   end
 
   local function resolve(value,base)

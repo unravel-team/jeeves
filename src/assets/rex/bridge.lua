@@ -22,9 +22,9 @@ return function(rex,home,exe)
   end
   function api.blocks(view,host,creator,flavor)
     local matches = {}
-    for _,win in ipairs(view.windows) do
-      for _,layer in ipairs(win.layers) do
-        for _,b in ipairs(layer.blocks) do
+    for _,win in ipairs(view.windows or {}) do
+      for _,layer in ipairs(win.layers or {}) do
+        for _,b in ipairs(layer.blocks or {}) do
           if b.creator_name==creator and b.flavor==flavor and b.host_id==host and
              (not b.host or b.host=='') and not b.availability and b.block_id and b.block_id~='' then
             matches[b.block_id] = win.window_id
@@ -33,6 +33,44 @@ return function(rex,home,exe)
       end
     end
     return matches
+  end
+  -- In preview.2 session.focus_block activates the enclosing window, but
+  -- switching the visible session is a separate action on the user's app.
+  local function app(ctx,source)
+    local id=ctx.client_id
+    if not id then
+      for _,win in ipairs(source.windows or {}) do
+        for _,layer in ipairs(win.layers or {}) do
+          for _,b in ipairs(layer.blocks or {}) do
+            if b.block_id==ctx.block_id then id=b.owner end
+          end
+        end
+      end
+    end
+    if not id then
+      local apps=api.call('client.list',{session_id=ctx.session_id,kinds={'app'}}).clients or {}
+      assert(#apps==1,'Select one Rex app for this session before jumping.')
+      id=apps[1].client_id
+    end
+    local info=api.call('client.inspect',{client_id=id})
+    for _,action in ipairs(info.actions or {}) do
+      if action.name=='session.select' then return id end
+    end
+    error('Rex app does not offer session.select',0)
+  end
+  function api.focus(ctx,source,target,creator,flavor)
+    local sid=target.session_id
+    local view,why=rex.call('session.view',{session_id=sid})
+    assert(view and view.session_id==sid,'Rex session unavailable: '..tostring(why or sid))
+    assert(target.window_id and target.block_id and
+      api.blocks(view,target.host_id,creator,flavor)[target.block_id]==target.window_id,
+      'Rex window or block moved or closed. Press g to refresh.')
+    if sid~=ctx.session_id then
+      local id=app(ctx,source)
+      api.call('client.perform',{client_id=id,action='session.select',
+        args={session_id=sid,window_id=target.window_id}})
+    end
+    return api.call('session.focus_block',{session_id=sid,block_id=target.block_id})
   end
   function api.run(argv,stdin)
     for _,key in ipairs({'JEEVES_HOST','JEEVES_FORWARDED','JEEVES_DEPUTY','JEEVES_WORKER_NAME',
@@ -43,7 +81,7 @@ return function(rex,home,exe)
     for _,a in ipairs(argv) do cmd[#cmd+1]=a end
     cmd[#cmd+1]='--home'
     cmd[#cmd+1]=home
-    local timeout = (argv[1]=='local-changes' or argv[1]=='housekeeping' or argv[1]=='overview' or argv[1]=='read') and 60 or 5
+    local timeout = (argv[1]=='tasks' or argv[1]=='local-changes' or argv[1]=='housekeeping' or argv[1]=='overview' or argv[1]=='read') and 60 or 5
     local result = rex.exec(cmd,{timeout=timeout,stdin=stdin})
     local command = 'Jeeves '..argv[1]
     if result and result.timed_out then error(command..' timed out after '..timeout..'s',0) end
@@ -53,7 +91,7 @@ return function(rex,home,exe)
         error(failure.message,0)
       end
     end
-    if result and result.code==1 and argv[1]=='report' then
+    if result and result.code==1 and (argv[1]=='report' or argv[1]=='tasks') then
       local ok,failure = pcall(rex.json.decode,result.stdout)
       if ok and failure and failure.status=='runtime_error' and failure.message:match('^stale:') then error('stale',0) end
     end

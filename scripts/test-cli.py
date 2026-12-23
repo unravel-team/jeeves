@@ -43,6 +43,13 @@ if "raw_response" in data: print(data["raw_response"]); sys.exit()
 if args[0] == "create":
     (home / "created.json").write_text(json.dumps(args))
     print(json.dumps({"id": "fixture.1"})); sys.exit()
+if args[:2] == ["comments", "add"]:
+    source = pathlib.Path(args[args.index("--file")+1])
+    assert source.stat().st_mode & 0o777 == 0o600
+    text = source.read_text()
+    assert "reply body" not in str(args)
+    (home / "comment.json").write_text(json.dumps([args[2], text]))
+    print(json.dumps({"id": 1})); sys.exit()
 if args[0] == "show":
     print(json.dumps([data.get("details", {}).get(args[1], {"id": args[1]})])); sys.exit()
 if args[0] == "ready": key = "ready"
@@ -1382,8 +1389,8 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.config['state_dir'] = str(self.root / 'state "x"\\1')
         self.save_config()
         setup = json.loads(self.run_cli('rex', 'setup', '--json'))
-        subprocess.run(['lua', 'tests/rex_actions.lua', setup['include'], setup['wrapper'], BINARY, str(self.home)],
-                       cwd=ROOT, env=self.env, check=True, timeout=10)
+        subprocess.run([shutil.which('lua'), 'tests/rex_actions.lua', setup['include'], setup['wrapper'], BINARY, str(self.home)],
+                       cwd=ROOT, env=dict(self.env, PATH='/usr/bin:/bin'), check=True, timeout=10)
 
     def test_installed_skills_are_neutral_and_preserve_edits(self):
         target = self.root / "skills"
@@ -2683,6 +2690,71 @@ sys.stdin.readline()
         self.assertEqual(["--conversation", "native-123", "-i",
                           "Jeeves resume: start your event reader, report your last verified step, and wait."], args[-4:])
         self.check_resume_calls(args)
+
+    def test_overview_jump_targets(self):
+        self.runtime_fixture()
+        self.run_cli("start")
+        deputy = self.state / "deputies/alpha"
+        deputy.mkdir(parents=True)
+        brief = self.root / "brief.md"
+        brief.write_text("Inspect only.")
+        self.env["JEEVES_TEST_RECEIPT"] = str(self.state / "workers/runs/review.json")
+        launch = json.loads(self.run_cli("worker", "launch", "--name", "review", "--task", "review.1",
+                                         "--cwd", str(self.root), "--brief", str(brief)))
+        wire = json.loads(self.rex_state.read_text())
+        session = wire["sessions"]["session:1"]
+        session["windows"].append(dict(window_id="deputy", label="Jeeves deputy: alpha",
+                                       layers=[dict(blocks=[dict(block_id="alpha")])]))
+        wire["processes"]["alpha"] = wire["processes"]["block:1"]
+        self.rex_state.write_text(json.dumps(wire))
+        self.seed(epics=[issue("review", labels=["jeeves:deputy:alpha"])],
+                  needs=[issue("review.1", status="in_progress", labels=["jeeves:needs-you"])])
+        overview = self.read_json("overview")
+        worker, = overview["workers"]
+        manager, deputy = overview["coordinators"]
+        self.assertEqual(("review", "needs_you", launch["block_id"], str(self.root)),
+                         tuple(worker[k] for k in ("name", "attention_state", "block_id", "cwd")))
+        self.assertEqual(("manager", "running", "block:1"), (manager["role"], manager["live"], manager["block_id"]))
+        self.assertEqual(("Synthetic Manager-alpha", "alpha"), (deputy["name"], deputy["block_id"]))
+        self.assertEqual(deputy["name"], overview["tasks"][0]["coordinator"])
+
+    def test_task_comment_requires_current_question_and_owner(self):
+        self.runtime_fixture()
+        task = issue("case.1", status="open", description="Pick a color",
+                     comments=[dict(author="Team", text="NEEDS YOU: blue?", created_at="today")])
+        data = dict(details={"case.1": task})
+        self.seed(**data)
+        def review():
+            view = self.read_json("tasks", "detail", "case.1")
+            self.assertEqual(task["comments"], view["task"]["comments"])
+            return ("tasks", "reply", "case.1", "--if-revision", view["revision"], "--stdin")
+        args = review()
+        data["epics"] = [issue("case", labels=["jeeves:deputy:alpha"])]
+        self.seed(**data)
+        self.assertIn("stale", self.read_json(*args, input=b"reply body", code=1)["message"])
+        args = review()
+        task["comments"][0]["text"] = "NEEDS YOU: green?"
+        self.seed(**data)
+        self.assertIn("stale", self.read_json(*args, input=b"reply body", code=1)["message"])
+        args = review()
+        for key in ("JEEVES_DEPUTY", "JEEVES_WORKER_NAME", "JEEVES_FORWARDED"):
+            self.run_cli(*args, "--json", input=b"reply body", env=dict(self.env, **{key:"alpha"}), code=1)
+        comment = self.home / "comment.json"
+        self.assertFalse(comment.exists())
+        result = self.read_json(*args, input=b"reply body")
+        self.assertEqual(("saved", "queued", "Synthetic Manager-alpha"),
+                         (result["result"], result["notification"], result["coordinator"]))
+        self.assertEqual(["case.1", "> Morgan (via another agent): reply body"], json.loads(comment.read_text()))
+        events = self.state / "deputies/alpha/events.jsonl"
+        event = json.loads(events.read_text())
+        self.assertEqual(("task-reply", "case.1"), (event["event"], event["task_id"]))
+        self.assertNotIn("reply body", events.read_text())
+        self.assertFalse((self.state / "events.jsonl").exists())
+        self.assertFalse(list(self.state.glob("task-reply-*.md")))
+        events.unlink()
+        events.mkdir()
+        result = self.read_json(*args, input=b"second reply")
+        self.assertEqual(("saved", "failed"), (result["result"], result["notification"]))
 
     def test_worker_list_empty_rex_session(self):
         self.runtime_fixture()

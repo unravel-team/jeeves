@@ -19,7 +19,7 @@ const help =
     \\Usage: jeeves [options] <command> [command options]
     \\
     \\Daily commands:
-    \\  projects, tasks, unread       Open project, task or unread report blocks in Rex.
+    \\  projects, tasks, unread       Open reports or jump to workers and reply to tasks in Rex.
     \\  read                          Mark unread reports read by project or closed task.
     \\  intake, new, note             File a request, start an interview or write a note.
     \\  start, stop, restart, status  Control the manager and check its health.
@@ -120,6 +120,9 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
         },
         .activity => try writeJSON(out, try @import("home_activity.zig").project(i)),
         .tasks => {
+            const task = @import("task_replies.zig");
+            if (options.revision.len != 0) return writeJSON(out, try task.reply(i, options.id, options.revision));
+            if (options.id.len != 0) return writeJSON(out, try task.detail(i, options.id));
             if (options.json) {
                 const result = try tasks.query(i);
                 try std.json.Stringify.value(.{ .status = "ok", .ready = result.ready, .active = result.active, .inbox = result.inbox, .workers = try @import("overview.zig").activeWorkers(i, result.active) }, .{ .emit_null_optional_fields = false }, out);

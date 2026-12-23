@@ -74,7 +74,13 @@ Press `f` for project files or `D` for unread entries across projects.
 Each main list starts with work that needs attention. Press `a` to show
 all rows or restore the default. The block title follows the view.
 Jeeves names unnamed windows and keeps custom titles. Use 1 for Reports, 2 for Work, 3 for Local Changes and
-4 for Housekeeping. See [daily commands](docs/cli-cockpit.md).
+4 for Housekeeping.
+
+Run `jeeves tasks` to see the latest questions, comments and worker status.
+Press Enter or `J` to jump to a live worker, manager or deputy.
+Choose **Jeeves: Tasks board** to return. Press `r` on a task to draft a Beads comment.
+Review the comment and press `s` to save it and notify the coordinator.
+See [task replies and the return shortcut](docs/cli-cockpit.md#work-with-tasks).
 
 Use `n`/`p` or arrows to move, Tab or Shift+Tab to switch panes and `/` to filter.
 Press `g` to refresh, `L` to open a link and `?` for keys.
@@ -92,7 +98,7 @@ Here `P` also reviews pushes. Lowercase `p` always moves up.
 In Reports, press `M` to read a project or `c` to archive closed-task progress.
 
 In Reports, press `v` to cycle Unread, Read and All. In Files, Enter or
-`o` opens text in a focused Rex split. If Glow is available,
+`o` opens text in a focused Rex split. If the login shell can find Glow,
 Markdown uses `glow -p`. Other text and Markdown without Glow use `bat --paging=always`
 or `less -R`. Press `q` to return. PNG, JPEG, WebP and GIF open in the Rex
 file viewer. For HTML, SVG, PDFs or other unsupported files,

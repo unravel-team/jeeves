@@ -376,14 +376,29 @@ default. Use `--plain` for terminal output. Press 1–4 to switch views:
    decisions as `jeeves projects NAME`. Press `v` to cycle Unread, Read
    and All. Press `f` on a project or in Reports for Files. Press `B` on a
    file for its export directory. Use `D` for unread entries and `i` for projects.
-2. Work: select a worker and press `J` to focus its verified local pane
-   in the same session. **Jump to worker** opens this list.
+2. Work: run `jeeves tasks`. Select a live worker, manager or deputy.
+   Press Enter or `J` to jump to its Rex pane, even in another session.
 3. Local Changes: review the commits and recent file statistics.
    Press `x` or `P` to review a push in a terminal split, or `o` to open a shell
    without pushing. Press `r` to refresh the list.
 4. Housekeeping: safe actions appear first. Press `x` to review the action
    or see what blocks it. Press `o` to open a focused shell in the selected
    workspace. Press `r` to refresh.
+
+To return from any tab or session, choose **Jeeves: Tasks board**.
+Rex focuses an open Work board or opens a new `Jeeves: Work` tab.
+For a shortcut, add this line after the Jeeves include in `~/.config/rex/init.lua`:
+
+    rex.bind("ctrl+j>t", "jeeves_tasks_board")
+
+Choose an unused key sequence and reload the Rex configuration.
+To switch sessions, the Rex app must allow Remote Control.
+
+On a task, read the question, recent comments and description in the lower pane.
+Press `r` to reply and Enter to review. Press `e` to edit or `s` to save a Beads comment.
+Jeeves notifies the owning coordinator. The coordinator reviews the comment before relaying it to a worker.
+A reply grants no new authority. It does not change the task labels or status.
+If notification fails after the save, contact the coordinator. Do not post the comment again.
 
 On Projects, Reports, Unread, Local Changes and Housekeeping, press `m` to mark a row and advance.
 Press `u` to unmark and advance, `U` to clear marks or `t` to invert them.
@@ -403,7 +418,7 @@ Press `q` to go back one level or close the board at the root.
 The list sits above the Markdown details. Press `L` for an underlined
 link. For multiple links, use Up or Down, then Enter. Esc cancels.
 
-In Files, Enter or `o` opens text in a focused Rex split. If Glow is available,
+In Files, Enter or `o` opens text in a focused Rex split. If the login shell can find Glow,
 Markdown uses `glow -p`. Other text and Markdown without Glow use
 `bat --paging=always` or `less -R`. Press `q` to return. PNG, JPEG, WebP and GIF
 open in the Rex file viewer. For SVG, HTML, PDFs, Word documents and

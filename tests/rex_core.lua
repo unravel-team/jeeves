@@ -181,7 +181,8 @@ result(key('2'),tasks); key('w'); assert(not key('J'))
 assert(grid(80):find('not on this Rex host'))
 tasks.workers[1].host_id='local'
 tasks.workers[1].session_id='other'
-result(key('R'),tasks); key('J'); assert(grid(80):find('another session'))
+result(key('R'),tasks)
+local cross=key('Enter'); assert(cross.worker.session_id=='other'); result(cross,{})
 tasks.workers[1].session_id='s'
 tasks.workers[1].live='gone'
 result(key('R'),tasks); key('J'); assert(grid(80):find('not running'))
@@ -190,7 +191,7 @@ result(key('R'),tasks); key('w'); key('o')
 core.reduce(m,{type='result',ok=true,seq=core.reduce(m,{type='poll'}).seq,data=tasks,at='12:01'})
 local workers = grid(120,40)
 assert(workers:find('no project') and workers:find('alice %(agent%)  work') and workers:find('alice, agent, worker, running, this session'))
-assert(not workers:find('session:') and not workers:find('window:') and not workers:find('block:'))
+assert(workers:find('Rex: s / w / b',1,true))
 local jump=key('J'); assert(jump.worker.block_id=='b'); result(jump,{})
 result(key('D'),newer); result(key('2'),tasks); key('w'); result(key('R'),nil); key('w'); assert(not key('J'))
 assert(grid(80):find('Refresh with R'))

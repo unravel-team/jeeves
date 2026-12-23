@@ -26,6 +26,7 @@ local function load(fx,ctx,view)
   if fx.view=='projects' or fx.view=='tasks' or (fx.view=='decisions' and fx.decisions) then
     local overview = api.run({'overview','--json'})
     data.tasks,data.workers,data.health=overview.tasks,overview.workers,overview.health
+    data.coordinators=overview.coordinators or {}
     warning=overview.warnings[1]
   end
   if fx.view=='local-changes' then
@@ -89,17 +90,16 @@ local function placement(ctx,host)
   return view
 end
 local function jump(ctx,host,w)
-  local fresh = api.run({'overview','--json'})
-  for _,x in ipairs(fresh.workers) do
-    if x.name==w.name and x.task_id==w.task_id and x.backend=='rex' and x.live=='running' and
-       x.host_id==host and x.session_id==ctx.session_id and x.window_id==w.window_id and x.block_id==w.block_id then
-      local view = placement(ctx,host)
-      assert(w.window_id and w.window_id~='' and api.blocks(view,host,'com.superlogical.terminal','com.superlogical.terminal.shell')[w.block_id]==w.window_id)
-      api.call('session.focus_block',{session_id=ctx.session_id,block_id=w.block_id})
+  local fresh=api.run({'overview','--json'})
+  local rows=w.task_id and fresh.workers or fresh.coordinators
+  for _,x in ipairs(rows or {}) do
+    if x.name==w.name and x.task_id==w.task_id and x.role==w.role and x.backend=='rex' and x.live=='running' and
+       x.host_id==host and x.session_id==w.session_id and x.window_id==w.window_id and x.block_id==w.block_id then
+      api.focus(ctx,placement(ctx,host),x,'com.superlogical.terminal','com.superlogical.terminal.shell')
       return {}
     end
   end
-  error('Worker moved')
+  error('Agent moved or stopped. Press g to refresh.',0)
 end
 -- Only a palette-created window can track the board title. Never adopt
 -- another window, or overwrite a manual rename, even after moving the board.
@@ -139,6 +139,11 @@ local function execute(ctx,host,fx)
   if fx.type=='close' then
     api.call('block.close',{session_id=ctx.session_id,block_id=ctx.block_id})
     return {}
+  end
+  if fx.type=='task' then
+    local view=api.run({'tasks','detail',fx.id,'--json'})
+    assert(view.task.id==fx.id and view.revision,'Task changed. Refresh with g.')
+    return view
   end
   if fx.type=='diff' then
     local diff=api.run({'local-changes','diff',fx.path,'--json'})
@@ -199,7 +204,9 @@ local function execute(ctx,host,fx)
   end
   assert(fx.type=='write' and fx.host==host)
   local result = api.run(fx.argv,fx.stdin)
-  if fx.stdin then assert(result.result=='saved' and result.notification=='pending')
+  if fx.argv[1]=='tasks' then
+    assert(result.result=='saved' and (result.notification=='queued' or result.notification=='failed'))
+  elseif fx.stdin then assert(result.result=='saved' and result.notification=='pending')
   else assert(result.result=='moved') end
   return result
 end

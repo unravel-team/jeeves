@@ -492,6 +492,21 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
     if (o.command == .help or o.command == .version) return r.usage("unexpected arguments; use --help", .{});
 
     const cmd_args = args[1..];
+    if (o.command == .tasks and cmd_args.len > 0 and (eql(u8, cmd_args[0], "detail") or eql(u8, cmd_args[0], "reply"))) {
+        const reply = eql(u8, cmd_args[0], "reply");
+        if (cmd_args.len != @as(usize, if (reply) 6 else 3) or !eql(u8, cmd_args[cmd_args.len - 1], "--json"))
+            return r.usage("expected tasks detail ID --json or tasks reply ID --if-revision HASH --stdin --json", .{});
+        o.id = cmd_args[1];
+        if (o.id.len == 0 or !std.ascii.isAlphanumeric(o.id[0])) return r.usage("invalid task ID", .{});
+        for (o.id) |c| if (!std.ascii.isAlphanumeric(c) and c != '.' and c != '-' and c != '_') return r.usage("invalid task ID", .{});
+        if (reply) {
+            if (!eql(u8, cmd_args[2], "--if-revision") or !@import("report_store.zig").hex(cmd_args[3]) or !eql(u8, cmd_args[4], "--stdin"))
+                return r.usage("expected --if-revision HASH --stdin", .{});
+            o.revision = cmd_args[3];
+        }
+        o.json = true;
+        return o;
+    }
     switch (o.command) {
         .report, .overview, .artifacts, .artifact => return parseReader(r, o, cmd_args),
         .init => return parseInit(r, o, cmd_args),

@@ -30,6 +30,10 @@ local external,open_error={},nil
 local has_rex,platform=true,'Darwin'
 local tab_label,block_label='Jeeves: Reports',nil
 local capture,files,active={},{}
+local other,selected_session,board_view,refusal
+local agent={name='reader',role='worker',task_id='job.1',agent='pi',backend='rex',
+  live='running',attention_state='needs_you',phase='attached',pid=42,model='example',
+  coordinator='Operator',cwd='/tmp/demo path',host_id='h',session_id='other',window_id='work',block_id='agent'}
 local function snapshot()
   return {session_id='s',active_window_id='window:w',windows={{window_id='window:w',focused_block_id=active,label=tab_label,layers={{blocks=blocks}}},extra}}
 end
@@ -55,6 +59,30 @@ rex = {
   call=function(method,args)
     if method=='server.status' then return {host_id='h'} end
     if method=='block_creator.list' then return {creators=registered and {{name='org.jeeves.cockpit',host_id='h',flavors={{flavor='org.jeeves.cockpit.board'}}}} or {}} end
+    if method=='session.list' then return {sessions={{session_id='s'},{session_id='other'}}} end
+    if method=='client.list' then
+      assert(args.kinds[1]=='app' and args.session_id=='s')
+      return {clients={{client_id='app'}}}
+    end
+    if method=='client.inspect' then
+      assert(args.client_id=='app')
+      return {actions={{name='session.select'}}}
+    end
+    if method=='client.perform' then
+      assert(args.client_id=='app' and args.action=='session.select')
+      if refusal then return nil,refusal end
+      selected_session=args.args
+      return {performed_by='app'}
+    end
+    if method=='block.method' and args.method=='summary' then
+      return {view=args.session_id=='s' and 'reports' or board_view}
+    end
+    if args.session_id=='other' then
+      if method=='session.view' then return other,'session_not_found' end
+      assert(method=='session.focus_block' and selected_session.session_id=='other')
+      focus=args.block_id
+      return true
+    end
     assert(args.session_id=='s')
     if method=='com.superlogical.terminal.format' then
       local a=args.args
@@ -129,6 +157,16 @@ rex = {
     count=count+1
     commands[#commands+1]=argv[2]
     if failure then return failure end
+    if argv[2]=='tasks' then
+      assert(argv[4]=='job.1')
+      if argv[3]=='reply' then
+        assert(argv[5]=='--if-revision' and argv[6]==rev and argv[7]=='--stdin' and options.stdin=='details')
+        writes[#writes+1]=options.stdin
+        return {ok=true,code=0,stdout='saved'}
+      end
+      assert(argv[3]=='detail')
+      return {ok=true,code=0,stdout='detail'}
+    end
     if argv[3]=='reply' or argv[3]=='mark-read' then
       assert(options.timeout==5)
       writes[#writes+1]={cmd=table.concat(argv,' ',2,#argv-2),stdin=options.stdin}
@@ -157,7 +195,7 @@ assert(not ok and err:find('unavailable') and not window)
 assert(not pcall(actions.jeeves_reader,{session_id='s',server='remote'}))
 assert(not pcall(actions.jeeves_reader,{session_id='s',host_id='other'}))
 registered=true
-for action,title in pairs({open='Reports',reader='Reports',decisions='Unread',work='Work',jump='Work',
+for action,title in pairs({tasks_board='Work',open='Reports',reader='Reports',decisions='Unread',work='Work',jump='Work',
     changes='Local Changes',housekeeping='Housekeeping'}) do
   blocks={}
   assert(actions['jeeves_'..action](ctx))
@@ -474,6 +512,49 @@ focus='one'
 responses.overview.workers={}
 keys('J')
 assert(focus=='one' and definition.methods.summary.run(self,{}).stale)
+responses.overview.tasks={{id='job.1',title='Review',groups={'needs-you'},coordinator='Operator',status='open'}}
+responses.overview.workers={agent}
+responses.overview.coordinators={{role='manager',name='Operator',agent='pi',model='example',live='running',
+  phase='running',pid=123,cwd='/tmp',host_id='h',backend='rex',session_id='s',window_id='window:w',block_id='live'}}
+responses.detail={task={id='job.1',title='Review',description='Read the [notes](file:///project/brief.md)',
+  comments={{author='Lead',created_at='today',text='NEEDS YOU: which version?'},
+    {author='Reviewer',created_at='now',text='Tests passed'}}},revision=rev,coordinator='Operator'}
+responses.saved={coordinator='Operator',result='saved',notification='queued'}
+dispatch('work','tasks')
+frame.height=32
+local task=draw()
+assert(task:find('which version?') and task:find('Tests passed') and task:find('Read the') and
+  task:find('Coordinator: Operator') and task:find('Rex: other / work / agent') and task:find('/tmp/demo path'))
+files['/project/brief.md']='text/plain'
+keys('shift+l')
+viewer(split.layout.block,'glow','/project/brief.md')
+local sent=#writes
+keys('r')
+assert(draw():find('Your reply') and #writes==sent)
+keys('s')
+assert(#writes==sent+1 and draw():find('Queued for Operator'))
+keys('n','enter')
+assert(focus=='live' and draw():find('PID 123'))
+keys('p')
+focus='one'
+keys('enter')
+assert(draw():find('Rex session unavailable') and focus=='one')
+local panes={board('return')}
+other={session_id='other',windows={{window_id='work',layers={{blocks=panes}}}}}
+keys('g','enter')
+assert(draw():find('window or block moved') and focus=='one')
+panes[2]={block_id='agent',host_id='h',creator_name='com.superlogical.terminal',flavor='com.superlogical.terminal.shell'}
+refusal='Remote Control disabled'
+keys('g','enter')
+assert(draw():find(refusal) and focus=='one')
+refusal=nil
+keys('g','shift+j')
+assert(selected_session.window_id=='work' and focus=='agent')
+local previous=new_windows
+board_view='work'
+selected_session=nil
+assert(actions.jeeves_tasks_board(ctx))
+assert(selected_session.window_id=='work' and focus=='return' and new_windows==previous)
 responses.housekeeping.schema=2
 keys('4')
 assert(draw():find('Invalid Jeeves response') and definition.methods.summary.run(self,{}).stale)

@@ -57,7 +57,7 @@ pub fn forCommand(command: Command) []const u8 {
         .restart => "Usage: jeeves [--home PATH] restart\n",
         .activity => "Usage: jeeves [--home PATH] activity [--json]\n",
         .status => "Usage: jeeves [--home PATH] status [--plain | --json] [--width N]\n",
-        .tasks => "Usage: jeeves [--home PATH] tasks [--plain | --json] [--width N]\n",
+        .tasks => "Usage: jeeves [--home PATH] tasks [--plain | --json] [--width N]\n  tasks detail ID --json\n  tasks reply ID --if-revision HASH --stdin --json\n",
         .watch => "Usage: jeeves [--home PATH] watch [--interval SECONDS] [--checks N] [--watchdog-interval SECONDS]\n",
         .events => "Usage: jeeves [--home PATH] events [--follow | --wait] [--poll SECONDS] [--no-projects]\n",
         .intercom => "Usage: jeeves [--home PATH] intercom <list|send|ask|reply> [--to PEER] [--id MSG_ID] [--text TEXT|-] [--no-wake] [--json]\n",

@@ -705,10 +705,15 @@ pub fn list(i: Instance) ![]Listed {
     return observe(i, false);
 }
 pub fn observe(i: Instance, check_owner: bool) ![]Listed {
-    const r = i.r;
     const records = try loadAll(i);
-    if (records.len == 0) return &.{};
     try checkDeadlines(i, records);
+    return observeRecords(i, records, check_owner);
+}
+
+// A cockpit poll must not enqueue alerts or update launch receipts.
+pub fn observeRecords(i: Instance, records: []const Receipt, check_owner: bool) ![]Listed {
+    const r = i.r;
+    if (records.len == 0) return &.{};
     var observation: ?Observation = blk: {
         const guard = r.guardDiagnostic();
         defer guard.deinit();

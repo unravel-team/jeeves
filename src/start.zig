@@ -32,7 +32,7 @@ pub const Receipt = struct {
         try j.endObject();
     }
 };
-const Inspection = struct { sid: []const u8 = "", manager: ?Receipt = null };
+const Inspection = struct { host_id: []const u8 = "", sid: []const u8 = "", manager: ?Receipt = null };
 pub const Status = struct { heartbeat: ?Heartbeat, manager: ?Receipt, note: []const u8 = "Manager status uses live terminal evidence; receipts alone are not liveness proof.", recorded_manager: ?Receipt, terminal: host.Ownership, terminal_reason: []const u8 };
 
 pub fn alive(pid: i32) bool {
@@ -125,7 +125,7 @@ fn inspectWith(i: Instance, terminal: host.Host, evidence: ?Evidence) !Inspectio
         manager.terminal = selected;
         if (h.enabled and h.terminal.same(selected) and std.mem.eql(u8, h.session_id, sid) and std.mem.eql(u8, h.block_id, manager.block_id) and managerAlive(i, h.pid)) manager.phase = "running";
     }
-    return .{ .sid = sid, .manager = found };
+    return .{ .host_id = terminal.host_id, .sid = sid, .manager = found };
 }
 fn validate(i: Instance) !void {
     const prog = if (i.deputy.len != 0) i.config.agents.deputy.program else i.config.agents.manager.program;

@@ -80,6 +80,7 @@ local function title(m,x)
     local label=x.kind=='workspace' and x.path~='' and basename(x) or item_label(x)
     return '['..x.kind..' · '..words(x.status=='forgotten' and 'dangling' or x.status)..'] '..label
   end
+  if x.coordinator_row then return x.worker.role..'  '..x.worker.name..'  '..x.worker.agent end
   if x.attention then
     local agent=x.worker and x.worker.name..' ('..x.worker.agent..')  ' or ''
     return x.attention:gsub('_',' ')..'  '..agent..x.title
@@ -239,6 +240,12 @@ local function work_rows(m)
     end
   end
   for _,t in ipairs(m.data.tasks) do if not linked[t.id] then row(t) end end
+  for _,w in ipairs(m.data.coordinators or {}) do
+    local x={coordinator_row=true,worker=w,id=w.name,key='coordinator:'..w.name,title=w.role,
+      groups={'active'},status='running',attention='live',priority=6,order=#rows+1}
+    index_entry(x)
+    rows[#rows+1]=x
+  end
   table.sort(rows,function(a,b) return a.priority<b.priority or (a.priority==b.priority and a.order<b.order) end)
   m.counts,m.data.tasks=counts,rows
 end
@@ -376,11 +383,15 @@ function M.init(opts)
 end
 local function preview(m)
   local x=current(m)
+  if m.view=='tasks' and x and x.coordinator and not x.task then
+    return issue(m,{type='task',id=x.id})
+  end
   if x and x.repo and x.ahead_count>0 and not x.diff and x.error=='' then
     return issue(m,{type='diff',path=x.path})
   end
 end
 local function command(x,op)
+  if x.task then return {'tasks','reply',x.id,'--if-revision',x.revision,'--stdin','--json'} end
   local argv = {'report',op,x.project,x.kind,'--entry',x.id,'--if-revision',x.revision}
   if op == 'reply' then argv[#argv+1] = '--stdin' end
   argv[#argv+1] = '--json'
@@ -441,6 +452,19 @@ local function complete(m,e)
     if job.file then b.revisions[job.file]=e.ok and e.revision or false end
     return run_next(m,b)
   end
+  if op=='task' then
+    local x=current(m)
+    if not e.ok or not x or x.id~=e.task.id or x.coordinator~=e.coordinator then
+      m.notice=(m.notice~='' and m.notice..' ' or '')..(e.reason or 'Task owner changed. Refresh with g.')
+      return
+    end
+    x.task,x.revision=e.task,e.revision
+    if m.mode=='conflict' and x.id==m.target.id then
+      m.target,m.mode,m.scroll=x,'review',0
+      m.notice='Review the current task and coordinator before sending.'
+    end
+    return
+  end
   if op=='link' then
     m.mode,m.confirm='list',nil
     if e.question then
@@ -499,14 +523,20 @@ local function complete(m,e)
       m.notice,m.saved = m.saved.notice..' '..m.notice,nil
     elseif op == 'write' then
       m.mode = m.draft and 'conflict' or 'list'
-      m.notice = e.conflict and 'Report changed. Nothing saved. Press R to reload.' or
-        'Write failed or outcome unknown. Check the report before retrying.'
+      m.notice = e.conflict and (m.target.task and 'Task changed. Nothing saved. Press g to reload.' or 'Report changed. Nothing saved. Press R to reload.') or
+        (m.target.task and 'Check Beads before retrying. The comment might already be saved.' or
+          'Write failed or outcome unknown. Check the report before retrying.')
     end
     return
   end
   if op == 'write' then
     cancel(m)
-    m.saved = {notice='Saved for manager review (pending)',id=e.entry_id,reader=m.reader,pos=m.pos}
+    local notice='Saved for manager review (pending)'
+    if e.coordinator then
+      notice=e.notification=='queued' and 'Saved in Beads. Queued for '..e.coordinator or
+        'Saved in Beads. Wake failed. Contact '..e.coordinator..' without reposting.'
+    end
+    m.saved = {notice=notice,id=e.entry_id,reader=m.reader,pos=m.pos}
     return refresh(m)
   end
   if op ~= 'load' then return end
@@ -564,6 +594,11 @@ local function complete(m,e)
   m.reset = false
   if m.mode == 'conflict' then
     local x = current(m)
+    if m.target.task then
+      if x and x.id==m.target.id and x.coordinator then return preview(m) end
+      m.notice='Task missing. Copy your draft before leaving.'
+      return
+    end
     if x and x.id == m.target.id and x.project == m.target.project and x.kind == m.target.kind then
       m.target,m.mode,m.scroll = x,'review',0
       m.notice = 'Check the refreshed entry. Review again before sending.'
@@ -908,6 +943,15 @@ function M.reduce(m,e)
     if k=='m' or k=='u' or k=='U' or k=='t' then return mark(m,k=='t' and 'toggle' or k) end
     if k=='x' or (k=='P' and m.view=='local-changes') then return confirm(m,x) end
   end
+  if m.view=='tasks' and x then
+    if k=='Enter' and x.worker then k='J' end
+    if k=='r' then
+      if m.stale or not x.task then m.notice='Select a task with current details. Press g to refresh.'; return end
+      m.target,m.target_host,m.draft=x,m.opts.host,''
+      return input(m)
+    end
+    if k=='o' and x.coordinator_row and not m.stale then return issue(m,{type='terminal',target=x.worker.cwd}) end
+  end
   if k == 'g' or k == 'R' or (k=='r' and (m.stale or not x or not x.kind or x.safe_actions)) then return refresh(m)
   elseif k=='o' and x and not m.stale and (m.view=='local-changes' or
       (m.view=='housekeeping' and can_shell(x))) then
@@ -961,7 +1005,7 @@ function M.reduce(m,e)
     m.previous_project=x.project
     return drill(m,'reports',x.project)
   elseif k == 't' and m.view == 'tasks' then
-    m.group = m.group % #groups + 1; rebuild(m,false)
+    m.group = m.group % #groups + 1; rebuild(m,false); return preview(m)
   elseif (k=='Enter' or k=='o' or k=='B') and x and x.source then
     if m.stale then m.notice='Stale data. Refresh with R before acting.'; return end
     return open_file(m,x,k=='B')
@@ -982,7 +1026,6 @@ function M.reduce(m,e)
     elseif not w then m.notice='Choose a linked worker with w first.'
     elseif w.live~='running' then m.notice='Worker is not running.'
     elseif w.backend~='rex' or w.host_id~=m.opts.host then m.notice='Worker is not on this Rex host.'
-    elseif w.session_id~=m.opts.session then m.notice='Worker is in another session.'
     else return issue(m,{type='jump',worker=w}) end
   elseif k=='r' then
     if not x.kind or x.safe_actions then m.notice='Select a report entry, not a task or file.'
@@ -1139,11 +1182,30 @@ function detail(m,x)
     return table.concat({'# '..basename(x),x.path,size(x.bytes)..'  Revision '..x.revision:sub(1,12),
       x.base and (x.base..'..'..x.head) or '', 'o open / B export directory'},'\n')
   end
-  local rows = {'# '..x.title,x.id..' / '..(x.project or 'No project'),
+  if x.coordinator_row then
+    local w=x.worker
+    return table.concat({'# '..w.name..' / '..w.role,w.live..' | '..w.phase..' | PID '..w.pid,
+      w.agent..' '..w.model,'Directory: '..w.cwd,'Session: '..w.session_id,
+      'Window: '..w.window_id,'Block: '..w.block_id},'\n')
+  end
+  local rows = {'# '..(x.task and x.task.title or x.title),x.id..' / '..(x.project or 'No project'),
     words(x.status)..' / '..words(table.concat(x.groups,', '))}
   if x.updated_at and x.updated_at~='' then
     local zone = x.updated_at:match('Z$') and ' UTC' or x.updated_at:match('[+-]%d%d:%d%d$') or ''
     rows[3]=rows[3]..' / updated '..x.updated_at:sub(1,16):gsub('T',' ')..zone
+  end
+  if x.coordinator then rows[#rows+1]='Coordinator: '..x.coordinator end
+  local comments=x.task and x.task.comments or {}
+  local question
+  local needs=find(x.groups,'needs-you') or x.attention=='needs_you'
+  if needs then
+    for n=#comments,1,-1 do
+      if comments[n].text:lower():find('needs[%s_%-]+you') then question=n; break end
+    end
+    question=question or (#comments>0 and #comments or nil)
+    local c=comments[question]
+    rows[#rows+1]='# Needs you'..(c and ' / '..c.author..' / '..c.created_at or '')
+    rows[#rows+1]=c and c.text or x.task and x.task.description or ''
   end
   if x.labels and #x.labels>0 then rows[#rows+1]='Labels: '..table.concat(x.labels,', ') end
   if x.owner and x.owner~='' then rows[#rows+1]='Owner: '..x.owner end
@@ -1157,6 +1219,23 @@ function detail(m,x)
     local here = w.host_id==m.opts.host and w.session_id==m.opts.session
     rows[#rows+1] = (m.worker == n and '> ' or '')..table.concat({
       w.name,w.agent,w.role,w.live,here and 'this session' or 'other session'},', ')
+    if w.coordinator then rows[#rows+1]='Worker coordinator: '..w.coordinator end
+    if w.cwd then rows[#rows+1]='Directory: '..w.cwd end
+    if w.session_id then rows[#rows+1]='Rex: '..w.session_id..' / '..(w.window_id or '')..' / '..(w.block_id or '') end
+    if w.phase then rows[#rows+1]=w.phase..(w.pid and ' | PID '..w.pid or '')..' '..(w.model or '') end
+  end
+  if x.task then
+    for n=#comments,math.max(1,#comments-2),-1 do
+      local c=comments[n]
+      if n~=question then
+        rows[#rows+1]='# '..c.author..' / '..c.created_at
+        rows[#rows+1]=c.text
+      end
+    end
+    if x.task.description~='' and (question or not needs) then
+      rows[#rows+1]='# Description'
+      rows[#rows+1]=x.task.description
+    end
   end
   return table.concat(rows,'\n')
 end
@@ -1173,6 +1252,7 @@ local function help(m)
   end
   if x then
     if m.view=='projects' then add('Enter project reports | f files | o project shell')
+    elseif m.view=='tasks' and x.worker then add('Enter/J jump to live Rex pane')
     elseif x.source then add('Enter/o open file | B browse export directory')
     else add('Enter switch panes') end
     if x.repo then
@@ -1181,13 +1261,17 @@ local function help(m)
     elseif x.safe_actions then
       if can_shell(x) then add('o open shell in workspace or repository') end
       add('x review cleanup | y confirm | any other key cancels')
-    elseif x.groups and #workers(m,x)>0 then add('w select worker | J focus local worker | o worker evidence')
+    elseif x.groups and not x.coordinator_row and #workers(m,x)>0 then add('w select worker | J focus worker | o worker evidence')
     elseif x.kind and not x.safe_actions then
       add('o project shell | f files | r reply | Enter review | e edit | s send')
       add('Others can see and submit drafts. Never type secrets.')
     end
   end
-  if m.view=='tasks' then add('t cycle task group | o worker evidence or project shell') end
+  if m.view=='tasks' then
+    add('t cycle task group | o worker evidence or shell')
+    add('r reply in Beads | e edit | s save and notify coordinator')
+    add('Others can see and submit drafts. Never type secrets.')
+  end
   if scopes[m.view] then add('a toggle all / '..scopes[m.view]:lower()..' | r refresh') end
   if m.view=='projects' or m.view=='reports' or m.view=='decisions' then
     add('M read whole project | c archive closed-task progress')
@@ -1211,8 +1295,10 @@ local function screen(m)
   local hint = ({edit='Shared grid: never type secrets or credentials.',
     review='s sends once. e edits. q or Escape to cancel.',conflict='Check outcome. R reloads.',
     discard='Discard your reply? y / n',sending='Sending...'})[m.mode]
-  return hint..'\n'..m.target.project..' / '..m.target.kind..'\n'..
-    (m.draft and '# Your reply\n'..m.draft..'\n# In reply to\n' or '')..body(m.target)
+  local target=m.target.task and ('Beads comment on '..m.target.id..' | Notify '..m.target.coordinator)
+    or m.target.project..' / '..m.target.kind
+  return hint..'\n'..target..'\n'..
+    (m.draft and '# Your reply\n'..m.draft..'\n# In reply to\n' or '')..(m.target.task and detail(m,m.target) or body(m.target))
 end
 local function header(m,width,measure)
   local view = ({work='Work',reports='Reports',['local-changes']='Local Changes',housekeeping='Housekeeping'})[view_name(m)]
@@ -1269,7 +1355,9 @@ local function footer(m,width,progress)
     if x then offer('f files'); offer('M read') end
     offer('c closed')
   elseif m.view=='tasks' then
-    if x and x.worker then offer('J jump'); offer('o evidence') end
+    if x and x.worker then offer('Enter/J jump') end
+    if x and x.task then offer('r reply') end
+    if x and x.worker then offer(x.coordinator_row and 'o shell' or 'o evidence') end
     offer('t group')
   elseif m.view=='local-changes' then
     if can_push(x) then offer('P push') end

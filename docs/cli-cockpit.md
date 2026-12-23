@@ -42,7 +42,7 @@ It rejects a switch while you review a reply or review an action.
 | Key | View | Commands |
 | --- | --- | --- |
 | 1 | Reports | `projects` lists projects. `projects NAME` opens unread entries and decisions for one project. `unread` respects `--decisions` and `--needs-you`. |
-| 2 | Work | `tasks` and `status` show coordinator health and workers in order of urgency. Select a local worker and press `J` to focus its pane in this session. |
+| 2 | Work | `tasks` and `status` show coordinator health and workers in order of urgency. Press Enter or `J` to jump to a live worker, deputy or manager. |
 | 3 | Local Changes | `local-changes` lists local commits and shows recent file statistics. `--commits` puts focus on the details. |
 | 4 | Housekeeping | `housekeeping` shows idle tabs, empty sessions and workspace candidates. |
 
@@ -50,6 +50,36 @@ The palette opens the same views. The block title follows the view, for
 example `Jeeves: Reports` or `Jeeves: demo`. Only a dedicated palette
 window with the board as its sole block follows that title. When the CLI opens a split, it names an unnamed window. It keeps custom titles.
 If Rex has not drawn a frame, the board requests a 100 by 24 grid. A connected client supplies its own dimensions.
+
+## Work with tasks
+
+Run `jeeves tasks`. Use `n` and `p` to select a row. The lower pane shows
+the task description, recent Beads comments, coordinator and worker location.
+For a task that needs you, look for the question near the top.
+Use Tab to scroll through details and `L` to open a link.
+
+Press Enter or `J` to jump to the selected agent. Jeeves checks the live
+agent and its Rex location again. If the pane moved or closed, press `g` and select again.
+
+To return from any tab or session, choose **Jeeves: Tasks board**.
+Rex focuses an open Work board or opens a new `Jeeves: Work` tab.
+For a shortcut, add this line after the Jeeves include in `~/.config/rex/init.lua`:
+
+    rex.bind("ctrl+j>t", "jeeves_tasks_board")
+
+Choose an unused key sequence and reload the Rex configuration.
+To switch sessions, the Rex app must allow Remote Control.
+Rex preview.2 uses `client.perform` with the app action `session.select` to switch sessions.
+If Rex cannot identify the app, keep just one app attached to the source session.
+Within a session, `session.focus_block` also selects the containing window.
+
+On a task, press `r` to draft a reply. Never enter secrets in a shared session.
+Press Enter to review the task ID, coordinator and text. Press `e` to edit or `s` to send.
+Jeeves checks the task and its owner again before it posts a local Beads comment.
+If either changed, refresh and review the draft again.
+The coordinator gets a `task-reply` event and decides what to relay to the worker.
+The reply grants no authority and changes no labels or status.
+If the comment was saved but the wake failed, contact the coordinator instead of posting again.
 
 ## Move around the board
 
@@ -66,12 +96,12 @@ space for details. Below five rows, only the focused pane appears.
 | Space, PageDown / `b`, PageUp | Next / previous page |
 | `L` | Open a link in the selected entry. For multiple links, use Up or Down, then Enter. Esc cancels. |
 | Tab or Shift+Tab | Switch between the list and details. Up and Down move in that pane. |
-| Enter | Open a project, report or file. On other rows, switch panes. |
+| Enter | Open a project, report or file. Jump to an agent. On other rows, switch panes. |
 | `l`, Right / `h`, Left, Backspace | Enter a project, report or detail / go back |
 | `/` | Filter the list. Enter applies the filter. Esc restores the previous selection. |
 | `a` | Show all rows on a main list. Press again to restore the default. |
 | `f` | Open Files for the selected project. |
-| `g` or `R` | Refresh. If the row still exists, keep it selected. Lowercase `r` also refreshes except on report entries, where it starts a reply. |
+| `g` or `R` | Refresh. If the row still exists, keep it selected. On tasks and report entries, `r` starts a reply. |
 | `?` | Show keys for the current view. Close with `?`, `q` or Esc. |
 | `q` | Back one level. At the root, close only the board. |
 
@@ -150,10 +180,11 @@ Press `f` on a project or in Reports to browse Files. Press `q` to return
 to the list you came from. In Work, `t` cycles task groups. Use `w` to
 select a linked worker and `o` for worker evidence.
 
-In Files, Enter or `o` opens a revision-checked copy. If Glow is available,
+In Files, Enter or `o` opens a revision-checked copy. The viewer looks for tools
+on the terminal login shell's PATH, not the plugin's PATH. If it finds Glow,
 Markdown uses `glow -p`. Other text, including code, logs and JSON,
 and Markdown without Glow use `bat --paging=always`. Without Bat,
-Jeeves uses `less -R`. The focused split shows the tool and filename.
+Jeeves uses `less -R`. The focused split shows the filename.
 Press `q` to close it. Press `B` on a file to browse its export directory.
 
 PNG, JPEG, WebP and GIF files open in the built-in Rex file viewer.

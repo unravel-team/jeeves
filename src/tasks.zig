@@ -32,7 +32,8 @@ pub const Issue = struct {
 };
 pub const Tasks = struct { ready: []Issue, active: []Issue, inbox: []Issue };
 
-pub const Detail = struct { id: []const u8 = "", description: []const u8 = "", parent: []const u8 = "", issue_type: []const u8 = "", status: []const u8 = "" };
+pub const Comment = struct { author: []const u8 = "", created_at: []const u8 = "", text: []const u8 };
+pub const Detail = struct { id: []const u8 = "", title: []const u8 = "", updated_at: []const u8 = "", comments: []const Comment = &.{}, description: []const u8 = "", parent: []const u8 = "", issue_type: []const u8 = "", status: []const u8 = "" };
 
 // A successful command need not have returned the one requested issue.
 pub fn show(i: Instance, ledger: []const u8, id: []const u8) !?Detail {

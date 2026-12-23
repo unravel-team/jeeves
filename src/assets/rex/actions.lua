@@ -2,13 +2,27 @@
 -- Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 local api = dofile(dir..'/bridge.lua')(rex,home,exe)
 local creator,board = 'org.jeeves.cockpit','org.jeeves.cockpit.board'
-local function open(ctx,view,command,decisions)
+local function open(ctx,view,command,decisions,return_to_board)
   local host,snapshot = api.session(ctx)
   local options = {session_id=ctx.session_id,host_id=host,view=view,command=command,
     project='',decisions=decisions or false,needs_you=false,commits=false}
   local target
+  if return_to_board then
+    for _,session in ipairs(api.call('session.list',{}).sessions or {}) do
+      local sid=session.session_id
+      local current=rex.call('session.view',{session_id=sid})
+      if current and current.session_id==sid then
+        for id,window in pairs(api.blocks(current,host,creator,board)) do
+          local summary=rex.call('block.method',{session_id=sid,block_id=id,method='summary'})
+          if summary and summary.view==view then
+            return api.focus(ctx,snapshot,{session_id=sid,window_id=window,block_id=id,host_id=host},creator,board)
+          end
+        end
+      end
+    end
+  end
   for id,window in pairs(api.blocks(snapshot,host,creator,board)) do
-    if window==snapshot.active_window_id then
+    if not return_to_board and window==snapshot.active_window_id then
       assert(not target,'Multiple Jeeves boards in this tab. Select a different tab.')
       target=id
     end
@@ -44,6 +58,8 @@ local function action(name,title,view,command,decisions)
   rex.action{name='jeeves_'..name,title='Jeeves: '..title,
     run=function(ctx) return open(ctx,view,command,decisions) end}
 end
+rex.action{name='jeeves_tasks_board',title='Jeeves: Tasks board',
+  run=function(ctx) return open(ctx,'work','tasks',false,true) end}
 action('open','Open Reports','reports','projects')
 action('decisions','Open Unread & Decisions','reports','unread',true)
 action('work','Open Work & Workers','work','tasks')

@@ -5,31 +5,37 @@ const Str = []const u8;
 const Instance = @import("instance.zig").Instance;
 const eql = std.mem.eql;
 const tasks = @import("tasks.zig");
-const Task = struct { id: Str, title: Str, status: Str, assignee: Str, owner: Str, project: ?Str, labels: []const Str, groups: []const Str, updated_at: ?Str };
+const Task = struct { id: Str, coordinator: Str, title: Str, status: Str, assignee: Str, owner: Str, project: ?Str, labels: []const Str, groups: []const Str, updated_at: ?Str };
 const progress = @import("progress.zig");
-const Worker = struct { attached: bool, generation: u64, resumable: bool, progress_age: f64, suspect: Str, attention_state: Str, name: Str, task_id: Str, role: @import("workers.zig").Role, agent: Str, coordinator: Str, read_only: bool, phase: Str, live: Str, backend: Str, host_id: ?Str, session_id: Str, window_id: Str, block_id: Str };
+const Worker = struct { cwd: Str, pid: ?i32, model: Str, attached: bool, generation: u64, resumable: bool, progress_age: f64, suspect: Str, attention_state: Str, name: Str, task_id: Str, role: @import("workers.zig").Role, agent: Str, coordinator: Str, read_only: bool, phase: Str, live: Str, backend: Str, host_id: ?Str, session_id: Str, window_id: Str, block_id: Str };
 const Health = struct { manager: Str, deputies: usize = 0, running: usize = 0, unknown: usize = 0 };
-fn live(i: Instance) Str {
+const Coordinator = struct { name: Str, role: Str, agent: Str, model: Str, pid: i32, cwd: Str, phase: Str, live: Str = "running", backend: Str = "rex", host_id: Str, session_id: Str, window_id: Str, block_id: Str };
+const Coordinators = std.array_list.Managed(Coordinator);
+fn live(i: Instance, coordinators: *Coordinators) !Str {
     const guard = i.r.guardDiagnostic();
     defer guard.deinit();
     const inspection = @import("start.zig").inspect(i) catch return "unknown";
-    return if (inspection.manager != null) "running" else "offline";
+    const rec = inspection.manager orelse return "offline";
+    const deputy = i.deputy.len != 0;
+    const agent = if (deputy) i.config.agents.deputy else i.config.agents.manager;
+    try coordinators.append(.{ .name = i.config.identity.name, .role = if (deputy) "deputy" else "manager", .agent = agent.program, .model = @import("agents.zig").model(agent), .pid = rec.pid, .cwd = rec.cwd, .phase = rec.phase, .host_id = inspection.host_id, .session_id = rec.session_id, .window_id = rec.window_id, .block_id = rec.block_id });
+    return "running";
 }
-fn health(i: Instance, owners: tasks.Owners) !Health {
-    var result = Health{ .manager = live(i) };
+fn health(i: Instance, owners: tasks.Owners, coordinators: *Coordinators) !Health {
+    var result = Health{ .manager = try live(i, coordinators) };
     if (i.deputy.len != 0) return result;
     var seen = std.StringHashMap(void).init(i.r.a);
     var it = owners.valueIterator();
     while (it.next()) |name| {
         if ((try seen.getOrPut(name.*)).found_existing) continue;
         result.deputies += 1;
-        const state = live(try @import("instance.zig").deputyScope(i, name.*));
+        const state = try live(try @import("instance.zig").deputyScope(i, name.*), coordinators);
         if (eql(u8, state, "running")) result.running += 1;
         if (eql(u8, state, "unknown")) result.unknown += 1;
     }
     return result;
 }
-const Overview = struct { health: Health, status: Str = "ok", schema: u8 = 1, observed_at: Str, tasks: []Task, workers: []Worker, warnings: []const Str };
+const Overview = struct { coordinators: []Coordinator, health: Health, status: Str = "ok", schema: u8 = 1, observed_at: Str, tasks: []Task, workers: []Worker, warnings: []const Str };
 pub fn project(labels: []const Str) ?Str {
     var found: ?Str = null;
     for (labels) |label| if (std.mem.startsWith(u8, label, "project:")) {
@@ -75,7 +81,7 @@ pub fn run(i: Instance) !Overview {
             if (!slot.found_existing) {
                 slot.value_ptr.* = rows.items.len;
                 const labels = issue.labels orelse &.{};
-                try rows.append(.{ .id = issue.id, .title = issue.title, .assignee = issue.assignee, .owner = owner, .project = project(labels), .status = issue.status, .updated_at = issue.updated_at, .labels = labels, .groups = &.{} });
+                try rows.append(.{ .id = issue.id, .title = issue.title, .assignee = issue.assignee, .owner = owner, .coordinator = if (owner.len == 0) i.main_name else try std.fmt.allocPrint(a, "{s}-{s}", .{ i.main_name, owner }), .project = project(labels), .status = issue.status, .updated_at = issue.updated_at, .labels = labels, .groups = &.{} });
             }
             const row = &rows.items[slot.value_ptr.*];
             if (row.groups.len == 0 or !eql(u8, row.groups[row.groups.len - 1], group)) row.groups = try std.mem.concat(a, Str, &.{ row.groups, &.{group} });
@@ -84,7 +90,9 @@ pub fn run(i: Instance) !Overview {
     std.mem.sort(Task, rows.items, {}, before);
     var warnings: std.array_list.Managed(Str) = .init(a);
     const workers = try workerRows(i, rows.items, owners, &warnings);
-    return .{ .health = try health(i, owners), .observed_at = try @import("util").rfc3339.formatTime(i.r, @intFromFloat(i.r.now())), .tasks = rows.items, .workers = workers, .warnings = warnings.items };
+    var coordinators: Coordinators = .init(a);
+    const status = try health(i, owners, &coordinators);
+    return .{ .health = status, .coordinators = coordinators.items, .observed_at = try @import("util").rfc3339.formatTime(i.r, @intFromFloat(i.r.now())), .tasks = rows.items, .workers = workers, .warnings = warnings.items };
 }
 pub fn activeWorkers(i: Instance, active: []tasks.Issue) ![]Worker {
     var warnings: std.array_list.Managed(Str) = .init(i.r.a);
@@ -94,7 +102,9 @@ fn workerRows(i: Instance, rows: anytype, owners: ?tasks.Owners, warnings: *std.
     const a = i.r.a;
     const facts = try progress.load(i);
     var workers: std.array_list.Managed(Worker) = .init(a);
-    for (try @import("workers.zig").list(i)) |w| {
+    const runs = @import("workers.zig");
+    const records = if (owners != null) try runs.observeRecords(i, try runs.loadAll(i), true) else try runs.list(i);
+    for (records) |w| {
         if (owners) |map| if (i.deputy.len != 0 and !eql(u8, tasks.owner(w.task_id, map), i.deputy)) continue;
         var active = false;
         var needs = false;
@@ -114,7 +124,7 @@ fn workerRows(i: Instance, rows: anytype, owners: ?tasks.Owners, warnings: *std.
         const failed = active and (eql(u8, suspect, "gone") or eql(u8, w.live, "owner-gone") or (eql(u8, w.live, "pane-gone") and !w.resumable));
         const attention: Str = if (needs) "needs_you" else if (failed) "failed" else if (suspect.len != 0) "suspect" else if (review) "needs_review" else if (w.attached) "working" else "dormant";
         if (eql(u8, w.live, "unknown") or w.host_id == null) try warnings.append(try std.fmt.allocPrint(a, "unavailable: cannot verify terminal for {s}", .{w.name}));
-        try workers.append(.{ .attached = w.attached, .generation = w.generation, .resumable = w.resumable, .progress_age = if (fact) |f| f.age(i.r.now()) else @max(0, i.r.now() - w.started_at), .suspect = suspect, .attention_state = attention, .name = w.name, .task_id = w.task_id, .role = w.role, .agent = w.agent.program, .coordinator = w.coordinator, .read_only = w.read_only, .phase = w.phase, .live = w.live, .backend = w.backend, .host_id = w.host_id, .session_id = w.session_id, .window_id = w.window_id, .block_id = w.block_id });
+        try workers.append(.{ .cwd = w.cwd, .pid = w.pid, .model = @import("agents.zig").model(w.agent), .attached = w.attached, .generation = w.generation, .resumable = w.resumable, .progress_age = if (fact) |f| f.age(i.r.now()) else @max(0, i.r.now() - w.started_at), .suspect = suspect, .attention_state = attention, .name = w.name, .task_id = w.task_id, .role = w.role, .agent = w.agent.program, .coordinator = w.coordinator, .read_only = w.read_only, .phase = w.phase, .live = w.live, .backend = w.backend, .host_id = w.host_id, .session_id = w.session_id, .window_id = w.window_id, .block_id = w.block_id });
     }
     std.mem.sort(Worker, workers.items, {}, workerBefore);
     return workers.items;

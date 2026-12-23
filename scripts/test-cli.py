@@ -542,15 +542,21 @@ class CLI(unittest.TestCase):
         self.assertEqual("shell", split["anchor_id"])
         self.assertEqual("work", split["layout"]["block"]["options"]["view"])
         self.assertEqual("Jeeves: Work", split["layout"]["block"]["label"])
-        for command, args, name in [("projects", [], "Reports"), ("projects", ["demo"], "demo"),
+        for command, args, name in [("tasks", [], "Work"), ("projects", [], "Reports"), ("projects", ["demo"], "demo"),
                                     ("unread", [], "Unread"), ("status", [], "Work"),
                                     ("housekeeping", [], "Housekeeping"), ("local-changes", [], "Local Changes")]:
             calls = invoke(*args, command=command)
             self.assertEqual("Jeeves: " + name, calls["session.new_split"]["layout"]["block"]["label"])
-            self.assertNotIn("session.set_window_label", calls)
+            self.assertEqual(dict(session_id="s", window_id="w", label="Jeeves: " + name),
+                             calls["session.set_window_label"])
+        state["sessions"]["s"]["windows"][0]["label"] = "Window w"
+        self.assertEqual("Jeeves: Work", invoke()["session.set_window_label"]["label"])
         blocks.append(dict(block_id="board", creator_name=creator, flavor=creator+".board"))
         calls = invoke()
         self.assertNotIn("session.new_split", calls)
+        self.assertEqual("Jeeves: Work", calls["session.set_window_label"]["label"])
+        state["sessions"]["s"]["windows"][0]["label"] = "My terminal"
+        self.assertNotIn("session.set_window_label", invoke())
         self.assertEqual("board", calls["block.method"]["block_id"])
         self.assertEqual("board", calls["session.focus_block"]["block_id"])
 

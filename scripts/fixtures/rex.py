@@ -80,7 +80,7 @@ elif command == "api":
         assert window["label"] == params["label"] and params["label"].strip()
         window["layers"][0]["blocks"][0]["label"] = params["label"]
         out = {}
-    elif method in ("block.method", "session.focus_block"):
+    elif method in ("block.method", "session.focus_block", "session.set_window_label"):
         out = {}
     elif method == "session.view":
         sid = params["session_id"]

@@ -41,7 +41,7 @@ pub const Pane = struct {
 };
 pub const Layer = struct { blocks: []Pane = &.{} };
 pub const Window = struct { window_id: []const u8 = "", label: []const u8 = "", layers: []Layer = &.{} };
-pub const Session = struct { session_id: []const u8 = "", label: []const u8 = "", windows: []Window = &.{} };
+pub const Session = struct { active_window_id: ?Str = null, session_id: []const u8 = "", label: []const u8 = "", windows: []Window = &.{} };
 pub const Location = struct { terminal: Ownership = .{}, group: []const u8 = "", tab: []const u8 = "", pane: []const u8 = "" };
 pub const Process = struct { name: []const u8 = "", pid: i32 = 0, argv0: []const u8 = "", cwd: []const u8 = "" };
 pub const Snapshot = struct { foreground: Process = .{}, raw: std.json.Value = .null };
@@ -131,7 +131,7 @@ pub const Host = struct {
     pub fn snapshot(h: Host, group: Str) !Session {
         const WireLayer = struct { blocks: ?[]Pane };
         const WireWindow = struct { window_id: Str, label: Str = "", layers: ?[]WireLayer };
-        const view = try strict(h.i, struct { revision: std.json.Value, session_id: Str, label: Str = "", windows: ?[]WireWindow = null }, try h.api("session.view", .{ .session_id = group }));
+        const view = try strict(h.i, struct { revision: std.json.Value, session_id: Str, label: Str = "", active_window_id: ?Str = null, windows: ?[]WireWindow = null }, try h.api("session.view", .{ .session_id = group }));
         if (view.revision != .integer or view.revision.integer < 0) return h.i.r.fail("invalid Rex snapshot; inspect the terminal", .{});
         if (std.mem.trim(u8, group, " \r\n\t").len == 0 or !eql(u8, group, view.session_id)) return error.InvalidRexIdentity;
         var windows = std.StringHashMap(void).init(h.i.r.a);
@@ -147,7 +147,7 @@ pub const Host = struct {
                 for (layer.blocks) |p| try unique(&blocks, p.block_id);
             }
         }
-        return .{ .session_id = group, .label = view.label, .windows = result };
+        return .{ .session_id = group, .label = view.label, .active_window_id = view.active_window_id, .windows = result };
     }
     pub fn listedBlocks(h: Host, group: Str) !std.StringHashMap(void) {
         var ids = std.StringHashMap(void).init(h.i.r.a);

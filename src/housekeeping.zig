@@ -175,6 +175,7 @@ fn act(i: Instance, data: inventory.Result, rows: []Item, id: Str, kind: Str, ex
             const pane = try terminal.guard(s.session_id, id, b.block_id, win.label);
             const p = (try terminal.foreground(s.session_id, pane)).foreground;
             if (p.pid <= 1 or !eql(u8, p.cwd, b.cwd) or !eql(u8, std.fs.path.basename(if (p.argv0.len > 0) p.argv0 else p.name), b.program)) return i.r.fail("tab foreground changed", .{});
+            if (eql(u8, (try terminal.snapshot(s.session_id)).active_window_id orelse "", id)) return i.r.fail("tab is now active", .{});
             return terminal.closeTab(s.session_id, id, b.block_id, win.label);
         };
         unreachable;

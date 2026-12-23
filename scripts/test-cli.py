@@ -597,6 +597,11 @@ elif sys.argv[-1]=='push': Path('sent').touch()
         self.run_cli(*args, "kill-session", "--target", "s", "--yes", code=1)
         self.run_cli(*args, "close-tab", "--target", "w", "--yes",
                      env=dict(self.env, REX_SESSION="s", REX_BLOCK="b"), code=1)
+        state["sessions"]["s"]["active_window_id"] = "w"
+        path.write_text(json.dumps(state))
+        self.run_cli(*args, "close-tab", "--target", "w", "--yes", code=1)
+        state["sessions"]["s"].pop("active_window_id")
+        path.write_text(json.dumps(state))
         self.run_cli(*args, "close-tab", "--target", "w", "--yes")
         state = json.loads(path.read_text())
         self.assertFalse(state["sessions"]["s"]["windows"])

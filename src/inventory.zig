@@ -95,7 +95,7 @@ fn tabs(i: Instance, all: []Issue, errors: *std.array_list.Managed([]const u8)) 
             var blocks: std.array_list.Managed(Block) = .init(i.r.a);
             var needles: std.array_list.Managed([]const u8) = .init(i.r.a);
             try needles.append(w.window_id);
-            var protected = std.mem.eql(u8, w.label, i.main_manager_tab) or std.mem.eql(u8, w.label, "Jeeves watchdog") or std.mem.startsWith(u8, w.label, i.config.rex.deputy_tab_prefix);
+            var protected = std.mem.eql(u8, detail.active_window_id orelse "", w.window_id) or std.mem.eql(u8, w.label, i.main_manager_tab) or std.mem.eql(u8, w.label, "Jeeves watchdog") or std.mem.startsWith(u8, w.label, i.config.rex.deputy_tab_prefix);
             for (worker_receipts) |wr| {
                 if (std.mem.eql(u8, wr.session_id, s.session_id) and std.mem.eql(u8, wr.window_id, w.window_id) and wr.task_id.len > 0) {
                     try needles.append(wr.task_id);

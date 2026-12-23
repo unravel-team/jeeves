@@ -47,7 +47,7 @@ result(load,realistic)
 for _,width in ipairs({80,120}) do
   local screen = grid(width,width==80 and 24 or 40)
   assert(screen:find('Tasks waiting on you %(1%)') < screen:find('Decision notes %(2%)'))
-  assert(screen:find('Decision notes') < screen:find('Progress asks %(1%)'))
+  assert(screen:find('Needs You %(1%)') < screen:find('Decision notes'))
   assert(screen:find('  other') and screen:find('  demo') and not screen:find('%*%*'))
 end
 assert(grid(120):find('11:30 UTC'))
@@ -444,7 +444,8 @@ for i,group in ipairs({'ready','active','needs-review','needs-you','inbox','inve
   queue.tasks[i]={id='t'..i,project='p'..i,title='Task '..i,groups={group},
     status=i==6 and 'deferred' or i==7 and 'closed' or 'open'}
 end
-inventory('2',queue,'Active',{'t4','t3','t2','t1'},7)
+queue.workers={{task_id='missing',name='helper',live='running',agent='pi',role='worker',attention_state='working'}}
+inventory('2',queue,'Active',{'t4','t3','missing','t2','t1'},8)
 inventory('1',{tasks=queue.tasks,projects={{project='p2'},{project='p1'},{project='p4'},{project='p5',unread=1}}},
   'Active',{'p4','p5','p2'},4)
 inventory('4',{housekeeping={

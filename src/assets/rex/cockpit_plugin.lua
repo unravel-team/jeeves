@@ -51,14 +51,15 @@ local function load(fx)
     for _,x in ipairs(files) do if x.source~='report' then push(data.research,x) end end
   elseif fx.view=='reports' then
     data.reports={}
+    local documents
     for _,p in ipairs(data.projects) do
-      if p.project==fx.project then
-        for _,kind in ipairs(p.documents) do
-          local file=api.run({'report',fx.project,kind,'--json'})
-          for _,entry in ipairs(file.unread) do push(data.reports,entry) end
-          for _,entry in ipairs(file.log) do push(data.reports,entry) end
-        end
-      end
+      if p.project==fx.project then documents=p.documents; break end
+    end
+    assert(documents,'Project not found. Press q for projects.')
+    for _,kind in ipairs(documents) do
+      local file=api.run({'report',fx.project,kind,'--json'})
+      for _,entry in ipairs(file.unread) do push(data.reports,entry) end
+      for _,entry in ipairs(file.log) do push(data.reports,entry) end
     end
   elseif fx.view=='decisions' then
     local argv={'unread'}
@@ -97,6 +98,7 @@ end
 -- Only a palette-created window can track the board title. Never adopt
 -- another window, or overwrite a manual rename, even after moving the board.
 local function relabel(ctx,view,fx)
+  if not view.windows then return end
   local cache=ctx.cache
   local label=api.title(fx.view,fx.project)
   local window=api.blocks(view,ctx.host_id,'org.jeeves.cockpit','org.jeeves.cockpit.board')[ctx.block_id]

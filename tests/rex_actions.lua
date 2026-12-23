@@ -181,7 +181,9 @@ local function dispatch(view,cmd,project)
   return definition.methods.show.run(self,{session_id='s',host_id='h',command=cmd,view=view,
     decisions=cmd=='unread',needs_you=false,commits=false,project=project or ''})
 end
-keys('shift+m'); assert(draw():find('Archived 1 entry'))
+dispatch('reports','projects','missing')
+assert(draw():find('Project not found') and not draw():find('All caught up'))
+keys('q','shift+m'); assert(draw():find('Archived 1 entry'))
 keys('c'); assert(draw():find('Archived 1 closed%-task entry'))
 keys('enter')
 assert(tab_label=='Jeeves: demo' and block_label==tab_label)

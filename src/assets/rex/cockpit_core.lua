@@ -102,9 +102,9 @@ local function index_entry(x)
     x.kind and prose(x.text) or x.source and x.path or x.id..' '..x.title..' '..(x.worker and x.worker.name or '')
   x.search = ((x.project or '')..' '..text):lower()
 end
-local sections = {'Tasks waiting on you','Decision notes','Progress asks','Progress'}
+local sections = {'Tasks waiting on you','Needs You','Decision notes','Progress'}
 local function section(x)
-  return x.groups and 1 or x.kind=='decisions' and 2 or x.needs_you and 3 or 4
+  return x.groups and 1 or x.needs_you and 2 or x.kind=='decisions' and 3 or 4
 end
 -- Sort project groups by their newest row, retaining source order for date ties.
 -- Only the presentation index contains headings; pos always counts actual items.
@@ -234,6 +234,8 @@ local function work_rows(m)
     if t then
       row(t,w)
       linked[w.task_id]=true
+    elseif w.live=='running' then
+      row({id=w.task_id or w.name,title='Running worker',status='running',groups={'active'}},w)
     end
   end
   for _,t in ipairs(m.data.tasks) do if not linked[t.id] then row(t) end end
@@ -630,7 +632,7 @@ function M.reduce(m,e)
   if m.pending then return end
   if k == 's' or k == 'y' then return end
   m.notice = ''
-  if k == 'R' or (k=='r' and (not x or not x.kind or x.safe_actions)) then return refresh(m)
+  if k == 'R' or (k=='r' and (m.stale or not x or not x.kind or x.safe_actions)) then return refresh(m)
   elseif k=='o' and x and not m.stale and (m.view=='local-changes' or
       (m.view=='housekeeping' and can_shell(x))) then
     return issue(m,{type='terminal',target=x.path})

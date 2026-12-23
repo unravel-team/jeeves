@@ -22,7 +22,9 @@ local function open(ctx,view,command,decisions)
       end
     end
     assert(found,'Jeeves board unavailable. Check jeeves rex status and reload the plugin.')
-    local win = api.window(ctx.session_id,'Jeeves Cockpit',{block={flavor=board,options=options}})
+    options.dedicated=true
+    local label=api.title(command)
+    local win = api.window(ctx.session_id,label,{block={flavor=board,label=label,options=options}})
     assert(#win.block_ids==1,'Check the new cockpit window')
     target=win.block_ids[1]
   else

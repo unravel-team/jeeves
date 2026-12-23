@@ -81,6 +81,11 @@ return function(rex,home,exe)
     end
     return text
   end
+  function api.title(view,project)
+    local names={projects='Reports',unread='Unread',decisions='Unread',tasks='Work',
+      ['local-changes']='Local Changes',housekeeping='Housekeeping'}
+    return api.label('Jeeves: '..(names[view] or project)..(view=='research' and ' / Files' or ''))
+  end
   function api.window(session,label,layout)
     return api.call('session.new_window',{session_id=session,window_label=label,focus=true,layout=layout})
   end

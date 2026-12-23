@@ -520,9 +520,9 @@ class CLI(unittest.TestCase):
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)
 
-        def invoke(*args):
+        def invoke(*args, command="tasks"):
             path.write_text(json.dumps(state))
-            result = subprocess.run([BINARY, "tasks", *args], stdout=slave,
+            result = subprocess.run([BINARY, command, *args], stdout=slave,
                                     stderr=subprocess.PIPE, env=self.env, timeout=10)
             self.assertEqual((0, b""), (result.returncode, result.stderr))
             return {c[-2]: json.loads(c[-1]) for c in json.loads(path.read_text()).get("calls", [])
@@ -541,6 +541,13 @@ class CLI(unittest.TestCase):
         self.assertEqual("new-board", calls["session.focus_block"]["block_id"])
         self.assertEqual("shell", split["anchor_id"])
         self.assertEqual("work", split["layout"]["block"]["options"]["view"])
+        self.assertEqual("Jeeves: Work", split["layout"]["block"]["label"])
+        for command, args, name in [("projects", [], "Reports"), ("projects", ["demo"], "demo"),
+                                    ("unread", [], "Unread"), ("status", [], "Work"),
+                                    ("housekeeping", [], "Housekeeping"), ("local-changes", [], "Local Changes")]:
+            calls = invoke(*args, command=command)
+            self.assertEqual("Jeeves: " + name, calls["session.new_split"]["layout"]["block"]["label"])
+            self.assertNotIn("session.set_window_label", calls)
         blocks.append(dict(block_id="board", creator_name=creator, flavor=creator+".board"))
         calls = invoke()
         self.assertNotIn("session.new_split", calls)
@@ -2603,7 +2610,7 @@ sys.stdin.readline()
             if call[0] == "-S":
                 call = call[2:]
             if call[0] == "api":
-                self.assertIn(call[2], ("server.status", "session.view", "session.list_blocks"))
+                self.assertIn(call[2], ("server.status", "session.view", "session.list_blocks", "session.set_block_label"))
             elif call[0] not in ("whoami", "ls"):
                 mutations.append(call[0])
         self.assertEqual(["new"], mutations)

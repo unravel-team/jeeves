@@ -72,7 +72,14 @@ elif command == "api":
     elif method == "block_creator.list":
         out = dict(creators=s.get("creators", []))
     elif method == "session.new_split":
+        assert params["layout"]["block"]["label"].strip()
         out = dict(block_ids=["new-board"])
+    elif method == "session.set_block_label":
+        window, = [w for w in sessions[params["session_id"]]["windows"]
+                   if w["layers"][0]["blocks"][0]["block_id"] == params["block_id"]]
+        assert window["label"] == params["label"] and params["label"].strip()
+        window["layers"][0]["blocks"][0]["label"] = params["label"]
+        out = {}
     elif method in ("block.method", "session.focus_block"):
         out = {}
     elif method == "session.view":

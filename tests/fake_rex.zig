@@ -32,7 +32,13 @@ pub fn run(a: std.mem.Allocator, io: std.Io, root: []const u8, argv: []const []c
     var out: []const u8 = undefined;
     const api = std.mem.eql(u8, command, "api");
     if (api and (args.len != 6 or !std.mem.eql(u8, args[3], "call"))) return error.InvalidRexProtocol;
-    const params = if (api) try std.json.parseFromSliceLeaky(struct { session_id: []const u8 = "", block_id: []const u8 = "" }, a, args[5], .{}) else null;
+    const params = if (api) try std.json.parseFromSliceLeaky(struct { session_id: []const u8 = "", block_id: []const u8 = "", label: []const u8 = "" }, a, args[5], .{}) else null;
+    if (api and std.mem.eql(u8, args[4], "session.set_block_label")) {
+        for (state.windows) |win| {
+            if (std.mem.eql(u8, win.session_id, params.?.session_id) and std.mem.eql(u8, win.label, params.?.label) and std.mem.eql(u8, win.layers[0].blocks[0].block_id, params.?.block_id)) return "{}";
+        }
+        return error.InvalidBlockLabel;
+    }
     if (api and std.mem.eql(u8, args[4], "server.status")) return "{\"host_id\":\"local\"}";
     if (api and std.mem.eql(u8, args[4], "session.list_blocks")) return if (std.mem.eql(u8, mode, "detached")) "{\"blocks\":[{\"block_id\":\"block:2\"}]}" else "{\"blocks\":[]}";
     if (std.mem.eql(u8, command, "whoami")) {

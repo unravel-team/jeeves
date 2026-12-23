@@ -28,8 +28,9 @@ local failure,commands,timer = nil,{},nil
 local extra,new_windows,split,bat = nil,0,nil,true
 local glow,external,open_error=true,{},nil
 local has_rex,platform=true,'Darwin'
+local tab_label,block_label='Jeeves: Reports',nil
 local function snapshot()
-  return {session_id='s',active_window_id='window:w',windows={{window_id='window:w',label='Cockpit',layers={{blocks=blocks}}},extra}}
+  return {session_id='s',active_window_id='window:w',windows={{window_id='window:w',label=tab_label,layers={{blocks=blocks}}},extra}}
 end
 local function browser(block)
   return {block_id='browser:'..block.label,host_id='h',flavor=block.flavor,label=block.label}
@@ -56,6 +57,16 @@ rex = {
     assert(args.session_id=='s')
     if method=='session.attach' then return {view=snapshot()} end
     if method=='session.view' then return snapshot() end
+    if method=='session.set_block_label' then
+      assert(args.block_id=='one')
+      block_label=args.label
+      return {}
+    end
+    if method=='session.set_window_label' then
+      assert(args.window_id=='window:w' and #blocks==1)
+      tab_label=args.label
+      return {}
+    end
     if method=='session.new_split' then
       split=args
       local block=args.layout.block
@@ -68,11 +79,12 @@ rex = {
     if method=='session.new_window' then
       window=args
       new_windows=new_windows+1
-      if window.window_label~='Jeeves Cockpit' then
+      assert(window.window_label and window.layout.block.label)
+      if window.window_label=='Jeeves evidence' then
         local panes={browser(window.layout.block)}
         extra={window_id='reader',label=window.window_label,layers={{blocks=panes}}}
       end
-      if window.window_label=='Jeeves Cockpit' then blocks={board('new')} end
+      if window.window_label~='Jeeves evidence' then blocks={board('new')} end
       return {block_ids={'new'}}
     end
     if method=='block.method' then assert(args.method=='show'); show=args; return true end
@@ -129,6 +141,7 @@ assert(not pcall(actions.jeeves_reader,{session_id='s',server='remote'}))
 assert(not pcall(actions.jeeves_reader,{session_id='s',host_id='other'}))
 registered=true
 assert(actions.jeeves_open(ctx))
+assert(window.window_label=='Jeeves: Reports' and window.layout.block.label==window.window_label)
 assert(window.focus and window.layout.block.options.command=='projects' and focus=='new')
 blocks={board('one')}
 for name,expected in pairs({reader='projects',decisions='unread',jump='tasks',work='tasks',
@@ -171,14 +184,24 @@ end
 keys('shift+m'); assert(draw():find('Archived 1 entry'))
 keys('c'); assert(draw():find('Archived 1 closed%-task entry'))
 keys('enter')
+assert(tab_label=='Jeeves: demo' and block_label==tab_label)
 local drilled=draw()
 assert(drilled:find('Read "this"'))
 dispatch('reports','projects','demo')
 assert(draw()==drilled)
-keys('f'); assert(draw():find('progress.md') and draw():find('decisions.md') and draw():find('paper.md'))
+keys('f'); assert(tab_label=='Jeeves: demo / Files' and block_label==tab_label)
+assert(draw():find('progress.md') and draw():find('decisions.md') and draw():find('paper.md'))
 keys('backspace'); assert(draw()==drilled)
 keys('q'); assert(draw():find('Demo'))
 assert(dispatch('reports','unread').view=='reports' and paints>1 and draw():find('Read "this"'))
+assert(block_label=='Jeeves: Unread' and tab_label==block_label)
+blocks[2]={block_id='shell',host_id='h',flavor='com.superlogical.terminal.shell'}
+keys('2'); assert(block_label=='Jeeves: Work' and tab_label=='Jeeves: Unread')
+blocks[2]=nil
+tab_label='My shell'
+keys('1'); assert(block_label=='Jeeves: Reports' and tab_label=='My shell')
+dispatch('reports','unread')
+assert(tab_label=='My shell')
 local input=self.input
 self.input=function() return nil,'no_client' end
 keys('r'); assert(draw():find('Connect a Rex client'))

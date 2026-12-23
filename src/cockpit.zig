@@ -45,7 +45,16 @@ fn dispatch(i: Instance, o: Options, view: Str) !bool {
             _ = try h.api("block.method", .{ .session_id = here.group, .block_id = id, .method = "show", .args = args });
             _ = try h.api("session.focus_block", .{ .session_id = here.group, .block_id = id });
         } else {
-            const response = try h.api("session.new_split", .{ .session_id = here.group, .anchor_id = here.pane, .direction = "horizontal", .side = "after", .focus = true, .layout = .{ .block = .{ .flavor = board, .options = args } } });
+            const name = switch (o.command) {
+                .projects => if (o.project.len == 0) "Reports" else o.project,
+                .unread => "Unread",
+                .tasks, .status => "Work",
+                .@"local-changes" => "Local Changes",
+                .housekeeping => "Housekeeping",
+                else => unreachable,
+            };
+            const label = try std.mem.concat(i.r.a, u8, &.{ "Jeeves: ", name[0..@min(name.len, 120)] });
+            const response = try h.api("session.new_split", .{ .session_id = here.group, .anchor_id = here.pane, .direction = "horizontal", .side = "after", .focus = true, .layout = .{ .block = .{ .flavor = board, .label = label, .options = args } } });
             const split = try i.r.json(struct { block_ids: []Str }, response);
             if (split.block_ids.len != 1 or split.block_ids[0].len == 0) return false;
             _ = try h.api("session.focus_block", .{ .session_id = here.group, .block_id = split.block_ids[0] });

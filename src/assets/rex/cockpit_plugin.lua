@@ -94,9 +94,37 @@ local function jump(ctx,host,w)
   end
   error('Worker moved')
 end
+-- Only a palette-created window can track the board title. Never adopt
+-- another window, or overwrite a manual rename, even after moving the board.
+local function relabel(ctx,view,fx)
+  local cache=ctx.cache
+  local label=api.title(fx.view,fx.project)
+  local window=api.blocks(view,ctx.host_id,'org.jeeves.cockpit','org.jeeves.cockpit.board')[ctx.block_id]
+  if not window then return end
+  if cache.label~=label then
+    api.call('session.set_block_label',{session_id=ctx.session_id,block_id=ctx.block_id,label=label})
+    cache.label=label
+  end
+  if not cache.window_label then return end
+  for _,win in ipairs(view.windows) do
+    if win.window_id==window then
+      if (cache.window and cache.window~=window) or win.label~=cache.window_label then
+        cache.window_label=nil
+        return
+      end
+      cache.window=window
+      if #win.layers==1 and #win.layers[1].blocks==1 and win.label~=label then
+        api.call('session.set_window_label',{session_id=ctx.session_id,window_id=window,label=label})
+        cache.window_label=label
+      end
+    end
+  end
+end
 local function execute(ctx,host,fx)
   if fx.type=='load' then
-    assert(api.session(ctx)==host,'Wrong host')
+    local now,view=api.session(ctx)
+    assert(now==host,'Wrong host')
+    relabel(ctx,view,fx)
     return load(fx)
   end
   placement(ctx,host)
@@ -153,7 +181,7 @@ local function apply(self,fx)
       ok,result = not why,{draft=draft,reason=why}
     else
       local co = coroutine.create(execute)
-      local ctx = {session_id=m.opts.session,host_id=m.opts.host,block_id=self.id}
+      local ctx = {session_id=m.opts.session,host_id=m.opts.host,block_id=self.id,cache=self.cache}
       local a,b
       ok,result,a,b = coroutine.resume(co,ctx,m.opts.host,fx)
       while ok and coroutine.status(co)=='suspended' do
@@ -192,7 +220,7 @@ local keys = {left='Left',right='Right',space=' ',['shift+/']='?',
   esc='Escape',up='Up',down='Down',enter='Enter',tab='Tab',
   pageup='PageUp',pagedown='PageDown',backspace='Backspace'}
 local options = {session_id='string',host_id='string',view='string?',command='string?',project='string?',
-  decisions='boolean?',needs_you='boolean?',commits='boolean?'}
+  decisions='boolean?',needs_you='boolean?',commits='boolean?',dedicated='boolean?'}
 rex.block_type{
   name='org.jeeves.cockpit.board',title='Jeeves Cockpit',
   options=options,
@@ -200,6 +228,8 @@ rex.block_type{
     local m,fx = core.init{host=self.options.host_id,session=self.options.session_id,
       width=rex.text.width,launch=self.options}
     self.cache.model=m
+    self.cache.label=api.title(fx.view,fx.project)
+    if self.options.dedicated then self.cache.window_label=self.cache.label end
     apply(self,fx)
     self:redraw()
     -- A headless session has no client to supply the initial grid size.

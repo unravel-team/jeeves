@@ -227,6 +227,11 @@ pub const Host = struct {
             if (reported.len != 0 and !eql(u8, reported, tab)) return h.ambiguous();
         }
         if (tab.len == 0) return h.ambiguous();
+        // rex new and window new label the tab only. A cosmetic failure
+        // must not lose the receipt for a process already running.
+        const diagnostic = h.i.r.guardDiagnostic();
+        defer diagnostic.deinit();
+        _ = h.api("session.set_block_label", .{ .session_id = group, .block_id = blocks[0], .label = spec.label }) catch {};
         return .{ .location = .{ .terminal = h.owned, .group = group, .tab = tab, .pane = blocks[0] }, .raw = raw };
     }
     fn ambiguous(h: Host) error{ Reported, OutOfMemory } {

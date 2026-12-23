@@ -74,6 +74,25 @@ pub fn canonicalFuture(r: *Runtime, path: []const u8) ![]const u8 {
         return r.path(&.{ resolved, std.mem.trimStart(u8, path[ancestor.len..], "/") });
     }
 }
+pub fn selectedHome(r: *Runtime, home: ?[]const u8) !?Instance {
+    if (home == null and r.env.get("JEEVES_HOME") == null) {
+        var path: []const u8 = try std.process.currentPathAlloc(r.io, r.a);
+        while (true) {
+            if (@import("vcs.zig").exists(.{ .r = r, .root = path, .config = .{}, .base_state = "", .main_actor = "", .main_name = "", .main_manager_tab = "" }, try r.path(&.{ path, "config/jeeves.json" }))) break;
+            const parent = std.fs.path.dirname(path) orelse path;
+            if (std.mem.eql(u8, parent, path)) {
+                _ = std.Io.Dir.cwd().statFile(r.io, try r.path(&.{ r.env.get("HOME") orelse "", "jeeves" }), .{ .follow_symlinks = false }) catch |err| switch (err) {
+                    error.FileNotFound => return null,
+                    else => return err,
+                };
+                break;
+            }
+            path = parent;
+        }
+    }
+    return try resolve(r, home);
+}
+
 pub fn resolve(r: *Runtime, selection_: ?[]const u8) !Instance {
     var selection = selection_ orelse r.env.get("JEEVES_HOME");
     if (selection == null) {

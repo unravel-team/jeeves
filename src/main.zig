@@ -25,10 +25,9 @@ const help =
     \\  start, stop, restart, status  Control the manager and check its health.
     \\
     \\Setup commands:
-    \\  init                          Create a Jeeves home.
+    \\  init                          Create a home or refresh its Rex cockpit.
     \\  doctor                        Check tools and configuration.
     \\  update                        Check for or install a release.
-    \\  rex                           Set up, check or remove the Rex cockpit.
     \\  skill                         Show, install, check or remove skills.
     \\
     \\Plugins:
@@ -94,7 +93,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
     switch (options.command) {
         .help => return usage.write(out, r.color, if (options.rest.len == 0) help else if (std.mem.eql(u8, options.rest[0], "agent")) agent_help else remote_help),
         .version => return out.writeAll("jeeves " ++ version ++ "\n"),
-        .update => return @import("update.zig").run(r, options.rest, out),
+        .update => return @import("update.zig").run(r, options.home, options.rest, out),
         .init => return @import("initialize.zig").run(r, options.initialize, out),
         .doctor => return @import("doctor.zig").run(r, options.home, options.json, out),
         .plugin => return @import("plugins.zig").run(r, options.home, options.rest, options.json, out),
@@ -111,7 +110,6 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
         return r.fail("table needs at least 11 terminal columns; widen the terminal or use --json", .{});
     }
     switch (options.command) {
-        .rex => try @import("rex_assets.zig").run(i, options, out),
         .housekeeping => try @import("housekeeping.zig").run(i, options, out),
         .@"local-changes" => {
             if (options.id.len > 0) return writeJSON(out, try @import("local_changes.zig").diff(i, options.id));

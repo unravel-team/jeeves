@@ -49,7 +49,7 @@ pub fn write(out: *std.Io.Writer, color: Palette, help: []const u8) !void {
 
 pub fn forCommand(command: Command) []const u8 {
     return switch (command) {
-        .init => "Usage: jeeves init [--source-root PATH] [--start-at-login [--yes]] [PATH]\n",
+        .init => "Usage: jeeves init [--dry-run] [--source-root PATH] [--json | --start-at-login [--yes]] [PATH]\nCreate a home or refresh Rex files and reload the local cockpit. Save drafts first.\n",
         .update => "Usage: jeeves update [--check | vMAJOR.MINOR.PATCH] [--json]\nAfter installation, show release notes if available. With --json, release_notes contains the notes or null.\n",
         .doctor => "Usage: jeeves [--home PATH] doctor [--json]\n",
         .start => "Usage: jeeves [--home PATH] start [--open-app]\n",
@@ -82,7 +82,6 @@ pub fn forCommand(command: Command) []const u8 {
         .housekeeping => "Usage: jeeves [--home PATH] housekeeping [--plain | --json]\n       jeeves housekeeping act --kind close-tab|kill-session|trash-workspace|forget-workspace --target ID --yes [--expect landed|forgotten] [--json]\n",
         .@"local-changes" => "Usage: jeeves [--home PATH] local-changes [--plain | --json] [--commits]\n       jeeves local-changes diff PATH --json\n",
         .plugin => "Usage: jeeves plugin {install SOURCE [--sha256 HEX] | update ID | uninstall ID | list [--available] | status [ID] | enable ID | disable ID} [--scope user|project|local] [--json]\n       jeeves plugin marketplace {add SOURCE | list | update MARKET | remove MARKET}\n       jeeves plugin {validate PATH | link DIR | gc | upgrade ID SOURCE [--sha256 HEX]}\n       jeeves [--home PATH] plugin run ID VERB [ARG ...]\n       jeeves --home PATH plugin schedule {enable|disable} ID [--json]\n       A manual check can launch a declared worker without enabling background checks.\n       jeeves --home PATH plugin resolve ID RUN_KEY {launched|abandoned} [--json]\n",
-        .rex => "Usage: jeeves [--home PATH] rex {setup [--dry-run]|status|remove} [--json]\nSetup reloads local Rex config and restarts the loaded cockpit. Use --dry-run to preview.\n",
         .skill => "Usage: jeeves skill show NAME (including jeeves-pi) | {show|setup|status|remove} ID/NAME | {setup|status|remove} [--project | --target PATH]\n",
         .prompt => "Usage: jeeves [--home PATH] prompt show worker-brief | reviewer-brief | ID/NAME\n",
         .help => "Usage: jeeves help [agent|remote]\n",

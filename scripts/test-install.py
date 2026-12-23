@@ -198,7 +198,14 @@ esac
                     notes = '## Changes\n\n- Show "release notes".'
                     metadata = home / "metadata.json"
                     metadata.write_text(json.dumps({"body": f" \r\n{notes}\n\t"}))
+                    root = Path(active)
+                    env = dict(env, JEEVES_HOME=str(root / "instance"), XDG_CONFIG_HOME=str(root / "settings"))
+                    config = root / "instance/config"
+                    config.mkdir(parents=True)
+                    (config / "jeeves.json").write_text(json.dumps({"state_dir": str(root / "state")}))
+                    wiring = root / "settings/rex/init.lua"
                     check = update("--check", "--json")
+                    self.assertFalse(wiring.exists())
                     self.assertEqual(check.returncode, 0, check.stderr)
                     info = json.loads(check.stdout)
                     self.assertEqual(info["target"], TAG)
@@ -230,6 +237,9 @@ esac
                             pause.unlink()
                         stdout, remaining = proc.communicate(timeout=20)
                     progress = (live + remaining).decode()
+                    self.assertIn("no local Rex server", progress)
+                    self.assertIn("org.jeeves.cockpit", wiring.read_text())
+                    self.assertTrue((root / "state/rex/bridge.lua").is_file())
                     self.assertEqual(proc.returncode, 0, progress)
                     self.assertIn(str(legacy), progress)
                     self.assertEqual(legacy.read_bytes(), b"operator file")

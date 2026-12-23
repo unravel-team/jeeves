@@ -8,7 +8,7 @@ const process = @import("process.zig");
 const state = @import("util").files;
 const vcs = @import("vcs.zig");
 const template = @import("template.zig");
-pub const Options = struct { path: []const u8 = "", source_root: []const u8 = "", login: bool = false, yes: bool = false };
+pub const Options = struct { path: []const u8 = "", source_root: []const u8 = "", login: bool = false, yes: bool = false, dry_run: bool = false, json: bool = false };
 
 fn available(r: *Runtime, tool: []const u8) bool {
     std.Io.Dir.cwd().access(r.io, tool, .{ .execute = true }) catch return false;
@@ -82,7 +82,7 @@ fn create(r: *Runtime, options: Options) !Instance {
         @field(c.tools, field) = try process.lookPath(r, field);
     }
     const v = try vcs.preferred(r, c.tools.jj);
-    for ([_][]const u8{ if (std.mem.eql(u8, v, "jj")) c.tools.jj else c.tools.git, c.tools.br }) |tool| if (!available(r, tool)) return r.fail("required tool {s} not found on PATH; install it before init", .{tool});
+
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(root, &digest, .{});
     const hex = std.fmt.bytesToHex(digest, .lower);
@@ -93,12 +93,15 @@ fn create(r: *Runtime, options: Options) !Instance {
     c.operator.name = r.env.get("USER") orelse "Operator";
     if (c.operator.name.len == 0) c.operator.name = "Operator";
     c.identity.session_id = id;
+
+    const i: Instance = .{ .r = r, .root = root, .config = c, .base_state = c.state_dir, .main_actor = c.identity.actor, .main_name = c.identity.name, .main_manager_tab = c.rex.manager_tab };
+    if (vcs.contained(root, c.state_dir)) return r.fail("home must not contain its runtime state directory", .{});
+    if (options.dry_run) return i;
+    for ([_][]const u8{ if (std.mem.eql(u8, v, "jj")) c.tools.jj else c.tools.git, c.tools.br }) |tool| if (!available(r, tool)) return r.fail("required tool {s} not found on PATH; install it before init", .{tool});
     for ([_][]const u8{ c.tools.jj, c.tools.git }) |tool| if (attempt(r, home, &.{ tool, "config", "get", "user.name" })) |name| {
         c.operator.name = name;
         break;
     };
-    const i: Instance = .{ .r = r, .root = root, .config = c, .base_state = c.state_dir, .main_actor = c.identity.actor, .main_name = c.identity.name, .main_manager_tab = c.rex.manager_tab };
-    if (vcs.contained(root, c.state_dir)) return r.fail("home must not contain its runtime state directory", .{});
     try state.privateDir(r, std.fs.path.dirname(root).?);
     std.Io.Dir.cwd().createDir(r.io, root, .fromMode(0o700)) catch |err| return r.fail("create new home: {s}", .{try r.pathError("mkdir", root, err)});
     const config = try std.json.Stringify.valueAlloc(r.a, .{ .identity = c.identity, .log_dir = c.log_dir, .operator = c.operator, .repositories = c.repositories, .state_dir = c.state_dir }, .{ .whitespace = .indent_2 });
@@ -162,7 +165,21 @@ fn login(i: Instance) ![]const u8 {
     return path;
 }
 pub fn run(r: *Runtime, options: Options, out: *std.Io.Writer) !void {
-    const i = try create(r, options);
+    const selected = if (options.path.len == 0)
+        try instance.selectedHome(r, null)
+    else blk: {
+        const path = try instance.resolvePath(r, try std.process.currentPathAlloc(r.io, r.a), options.path);
+        _ = std.Io.Dir.cwd().statFile(r.io, path, .{}) catch |err| switch (err) {
+            error.FileNotFound => break :blk null,
+            else => return r.failPath("stat", path, err),
+        };
+        break :blk try instance.resolve(r, path);
+    };
+    if (selected != null and options.login) return r.fail("--start-at-login requires a new home", .{});
+    const i = selected orelse try create(r, options);
+    if (!options.json and selected == null and options.dry_run) try out.print("Would create Jeeves home: {s}\n", .{i.root});
+    try @import("rex_assets.zig").setup(i, options.dry_run, options.json, out);
+    if (options.dry_run or options.json or selected != null) return;
     try out.print("Created Jeeves home: {s}\nSource root: {s}\n", .{ i.root, i.config.repositories.root });
     var buffer: [1024]u8 = undefined;
     var stderr = std.Io.File.Writer.initStreaming(.stderr(), r.io, &buffer);

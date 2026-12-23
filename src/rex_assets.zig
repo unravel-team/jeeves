@@ -118,14 +118,37 @@ fn refresh(i: Instance, dry_run: bool, blocked: bool) !Live {
     return .{ .reload = "reloaded", .reason = "plugin not loaded" };
 }
 
-pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !void {
+fn includePath(r: *Runtime, path: Str) !config.Include {
+    const absolute = try quote(r, path);
+    const home = std.mem.trimEnd(u8, r.env.get("HOME") orelse "", "/");
+    const portable = home.len > 0 and std.mem.startsWith(u8, path, home) and path.len > home.len and path[home.len] == '/';
+    const suffix = if (portable) try quote(r, path[home.len..]) else null;
+    return .{
+        .absolute = absolute[1 .. absolute.len - 1],
+        .suffix = if (suffix) |s| s[1 .. s.len - 1] else null,
+        .line = if (suffix) |s| try std.fmt.allocPrint(r.a, "dofile(os.getenv(\"HOME\") .. {s})", .{s}) else try std.fmt.allocPrint(r.a, "dofile({s})", .{absolute}),
+    };
+}
+
+const Report = struct {
+    directory: Str,
+    state: State,
+    files: [names.len]Asset,
+    rex_config: config.Checks,
+    include: Str,
+    wrapper: Str,
+    plugin: Str = config.plugin,
+    status: Str = "ok",
+    dry_run: bool,
+    live: Live,
+};
+
+fn prepare(i: Instance, write: bool) !Report {
     const r = i.r;
     const path = try r.path(&.{ i.base_state, "rex" });
-    const actions_path = try quote(r, try r.path(&.{ path, "actions.lua" }));
-    const plugin_path = try quote(r, try r.path(&.{ path, "cockpit_plugin.lua" }));
-    const include = try std.fmt.allocPrint(r.a, "dofile({s})", .{actions_path});
-    const wrapper = try std.fmt.allocPrint(r.a, "dofile({s})", .{plugin_path});
-    const checks = try config.inspect(r, actions_path, plugin_path);
+    const actions = try includePath(r, try r.path(&.{ path, "actions.lua" }));
+    const wrapper = try includePath(r, try r.path(&.{ path, "cockpit_plugin.lua" }));
+    var checks = try config.inspect(r, actions, wrapper);
     const header = try std.fmt.allocPrint(r.a, "local dir,home,exe = {s},{s},{s}\n", .{ try quote(r, path), try quote(r, i.root), try quote(r, try std.process.executablePathAlloc(r.io, r.a)) });
     var b: Bundle = .{ .assets = undefined, .contents = undefined, .receipt = undefined };
     inline for (names, 0..) |name, n| {
@@ -135,8 +158,7 @@ pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !voi
         b.assets[n] = .{ .name = name, .sha256 = hash };
         b.receipt[n] = .{ .name = name, .sha256 = hash };
     }
-    const write = !o.dry_run and o.rex_action != .status;
-    if (write and o.rex_action == .setup) _ = try Dir.cwd().createDirPathStatus(r.io, i.base_state, .fromMode(0o700));
+    if (write) _ = try Dir.cwd().createDirPathStatus(r.io, i.base_state, .fromMode(0o700));
     var base = safe.directory(r, i.base_state, "") catch |err| switch (err) {
         error.FileNotFound => null,
         else => return err,
@@ -156,7 +178,7 @@ pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !voi
     }
     const blocked = b.state == .modified or b.state == .conflict;
     if (write and blocked) return r.fail("refusing modified or foreign Rex files, unsafe permissions or symlinks: {s}", .{path});
-    if (write and o.rex_action == .setup and b.state != .current) {
+    if (write and b.state != .current) {
         const upgrade = existing != null;
         if (!upgrade) {
             try base.?.createDir(r.io, "rex", .fromMode(0o700));
@@ -169,45 +191,40 @@ pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !voi
         try install(r, existing.?, marker, try std.json.Stringify.valueAlloc(r.a, b.receipt, .{}), upgrade);
         b.state = .current;
     }
-    if (write and o.rex_action == .remove and existing != null) {
-        for (&b.assets) |*a| {
-            if (a.state != .missing) try existing.?.deleteFile(r.io, a.name);
-            a.state = .missing;
-        }
-        try existing.?.deleteFile(r.io, marker);
-        try base.?.deleteDir(r.io, "rex");
-        b.state = .missing;
+    if (write and !checks.wired()) {
+        try config.wire(r, checks, actions, wrapper);
+        checks = try config.inspect(r, actions, wrapper);
+        if (!checks.wired()) return r.fail("Check the appended Rex lines in {s} before reloading.", .{checks.directory});
     }
-    const live = if (o.rex_action == .setup) try refresh(i, o.dry_run, blocked) else null;
-    const removing = o.rex_action == .remove;
-    const summary: Str = if (removing) "not installed" else switch (b.state) {
-        .missing => "needs setup",
-        .outdated => "needs update",
-        .modified, .conflict => "needs review",
-        .current => if (checks.wired()) "current and wired" else "needs Rex config",
-    };
-    if (o.json) {
-        try std.json.Stringify.value(.{ .status = "ok", .schema = 2, .directory = path, .state = b.state, .summary = summary, .files = b.assets, .rex_config = checks, .include = include, .wrapper = wrapper, .plugin = config.plugin, .dry_run = o.dry_run, .live = live }, .{ .emit_null_optional_fields = false }, out);
+    return .{ .directory = path, .state = b.state, .files = b.assets, .rex_config = checks, .include = actions.line, .wrapper = wrapper.line, .dry_run = !write, .live = .{} };
+}
+
+pub fn doctor(i: Instance) !@import("doctor.zig").Check {
+    const report = try prepare(i, false);
+    const c = report.rex_config;
+    var detail: std.Io.Writer.Allocating = .init(i.r.a);
+    for (report.files) |file| try detail.writer.print("{s}: {s}; ", .{ file.name, @tagName(file.state) });
+    try detail.writer.print("init.lua actions: {s}, plugin: {s}; jeeves_cockpit.lua: {s}", .{ @tagName(c.actions), @tagName(c.plugin), @tagName(c.wrapper) });
+    return .{ .name = "Rex cockpit", .optional = true, .ok = report.state == .current and c.wired(), .detail = detail.written(), .fix = "Review local edits, then run jeeves init." };
+}
+
+pub fn setup(i: Instance, dry_run: bool, json: bool, out: *std.Io.Writer) !void {
+    var report = try prepare(i, !dry_run);
+    const c = report.rex_config;
+    const blocked = report.state == .modified or report.state == .conflict or c.actions == .conflict or c.wrapper == .conflict;
+    report.live = try refresh(i, dry_run, blocked);
+    if (json) {
+        try std.json.Stringify.value(report, .{ .emit_null_optional_fields = false }, out);
         return out.writeByte('\n');
     }
-    const color = r.color;
-    try out.print("{f} {f}{s}\n", .{ color.paint(.bold, "Rex:"), color.paint(if (blocked) .red else .status, summary), if (o.dry_run) " (dry run)" else "" });
-    for (b.assets) |a| try out.print("{f}: {f}\n", .{ color.paint(.cyan, a.name), color.paint(.status, @tagName(a.state)) });
-    if (live) |l| {
-        try out.print("Rex config reload: {f}\norg.jeeves.cockpit restart: {f}\n", .{ color.paint(.status, l.reload), color.paint(.status, l.restart) });
-        if (l.reason) |reason| try out.print("Skipped: {s}.\n", .{reason});
+    const color = i.r.color;
+    try out.print("{f} {s}{s}\n", .{ color.paint(.bold, "Rex:"), report.directory, if (dry_run) " (dry run)" else "" });
+    for (report.files) |file| try out.print("{s}: {s}\n", .{ file.name, @tagName(file.state) });
+    try out.print("Rex config: {s}\n", .{c.directory});
+    inline for (.{ c.actions, c.wrapper, c.plugin }, .{ "init.lua (actions)", "jeeves_cockpit.lua", "init.lua (cockpit)" }, .{ report.include, report.wrapper, config.plugin }) |state, label, line| {
+        try out.print("{s}: {s}\n", .{ label, @tagName(state) });
+        if (!blocked and state != .current) try out.print("  Would append: {s}\n", .{line});
     }
-    if (blocked) try out.print("Inspect {s} for edits, unrelated files, unsafe permissions or links.\n", .{path});
-    if (!removing and (b.state == .missing or b.state == .outdated)) try out.print("Run: {f}\n", .{color.paint(.cyan, "jeeves rex setup")});
-    if (removing and checks.actions != .current and checks.plugin != .current and checks.wrapper != .current) return;
-    try out.print("Rex config: {s}\n", .{checks.directory});
-    inline for (.{ checks.actions, checks.wrapper, checks.plugin }, .{ "init.lua (actions)", "jeeves_cockpit.lua", "init.lua (cockpit)" }, .{ include, wrapper, config.plugin }) |state, label, line| {
-        if (removing) {
-            if (state == .current) try out.print("Remove from {s}:\n{s}\n", .{ label, line });
-        } else {
-            try out.print("{f}: {f}\n", .{ color.paint(.cyan, label), color.paint(.status, if (state == .not_configured) "not configured" else @tagName(state)) });
-            if (state == .conflict) try out.writeAll("  Check permissions and links.\n");
-            if (!blocked and (state == .missing or state == .not_configured)) try out.print("  {s}\n", .{line});
-        }
-    }
+    try out.print("Rex config reload: {s}\norg.jeeves.cockpit restart: {s}\n", .{ report.live.reload, report.live.restart });
+    if (report.live.reason) |reason| try out.print("Skipped: {s}.\n", .{reason});
 }

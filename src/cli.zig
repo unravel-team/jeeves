@@ -44,7 +44,6 @@ pub const Command = enum {
     housekeeping,
     @"local-changes",
     plugin,
-    rex,
     skill,
     prompt,
 };
@@ -59,7 +58,6 @@ pub const Options = struct {
     json: bool = false,
     plain: bool = false,
 
-    rex_action: enum { setup, status, remove } = .status,
     dry_run: bool = false,
     report_action: enum { read, mark, reply, pending, ack } = .read,
     expected_status: []const u8 = "",
@@ -213,13 +211,17 @@ fn parseInit(r: *Runtime, original: Options, args: []const []const u8) !Options 
             o.initialize.source_root = try needValue(r, .init, args, &n, f.key, f.value);
         } else if (eql(u8, f.key, "yes")) {
             o.initialize.yes = try parseBool(r, .init, f.key, f.value);
+        } else if (eql(u8, f.key, "dry-run")) {
+            o.initialize.dry_run = try parseBool(r, .init, f.key, f.value);
+        } else if (eql(u8, f.key, "json")) {
+            o.initialize.json = try parseBool(r, .init, f.key, f.value);
         } else if (eql(u8, f.key, "start-at-login")) {
             o.initialize.login = try parseBool(r, .init, f.key, f.value);
         } else return flagError(r, .init, "unknown flag --{s}", .{f.key});
     }
     if (o.home) |home| if (std.mem.trim(u8, home, " \t\r\n").len == 0) return r.usage("Jeeves home selection is empty", .{});
-    if (args.len - n > 1 or (o.home != null and n != args.len) or (o.initialize.yes and !o.initialize.login)) {
-        return r.usage("usage: jeeves init [--source-root PATH] [--start-at-login [--yes]] [PATH]; use PATH or --home, not both", .{});
+    if (args.len - n > 1 or (o.home != null and n != args.len) or (o.initialize.yes and !o.initialize.login) or (o.initialize.json and o.initialize.login)) {
+        return r.usage("usage: jeeves init [--dry-run] [--source-root PATH] [--json | --start-at-login [--yes]] [PATH]; use PATH or --home, not both", .{});
     }
     o.initialize.path = if (n < args.len) args[n] else o.home orelse "";
     return o;
@@ -349,7 +351,7 @@ pub fn helpCommand(argv: []const []const u8) ?Command {
     const cmd = std.meta.stringToEnum(Command, args[0]) orelse return null;
     if (args.len == 2) return cmd;
     if (args.len == 3 and !flagShaped(args[1])) switch (cmd) {
-        .worker, .intercom, .skill, .prompt, .rex => return cmd,
+        .worker, .intercom, .skill, .prompt => return cmd,
         else => {},
     };
     return null;
@@ -516,14 +518,6 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
             return o;
         },
         .worker => return parseWorker(r, o, cmd_args),
-        .rex => {
-            if (cmd_args.len == 0) return r.usage("expected rex setup, status or remove", .{});
-            o.rex_action = std.meta.stringToEnum(@TypeOf(o.rex_action), cmd_args[0]) orelse return r.usage("expected rex setup, status or remove", .{});
-            for (cmd_args[1..]) |arg| {
-                if (eql(u8, arg, "--json")) o.json = true else if (o.rex_action == .setup and eql(u8, arg, "--dry-run")) o.dry_run = true else return r.usage("unexpected rex argument: {s}", .{arg});
-            }
-            return o;
-        },
         .plugin => {
             const end = pluginFlagEnd(cmd_args);
             var operands: std.ArrayList([]const u8) = .empty;

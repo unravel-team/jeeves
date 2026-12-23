@@ -31,24 +31,6 @@ fn emit(r: *Runtime, out: *std.Io.Writer, check: Check, report: *Report) !void {
         try out.print("  Fix: {s}\n", .{check.fix});
     }
 }
-fn selectedHome(r: *Runtime, home: ?[]const u8) !?instance.Instance {
-    if (home == null and r.env.get("JEEVES_HOME") == null) {
-        var path: []const u8 = try std.process.currentPathAlloc(r.io, r.a);
-        while (true) {
-            if (@import("vcs.zig").exists(.{ .r = r, .root = path, .config = .{}, .base_state = "", .main_actor = "", .main_name = "", .main_manager_tab = "" }, try r.path(&.{ path, "config/jeeves.json" }))) break;
-            const parent = std.fs.path.dirname(path) orelse path;
-            if (std.mem.eql(u8, parent, path)) {
-                _ = std.Io.Dir.cwd().statFile(r.io, try r.path(&.{ r.env.get("HOME") orelse "", "jeeves" }), .{ .follow_symlinks = false }) catch |err| switch (err) {
-                    error.FileNotFound => return null,
-                    else => return err,
-                };
-                break;
-            }
-            path = parent;
-        }
-    }
-    return try instance.resolve(r, home);
-}
 fn version(r: *Runtime, name: []const u8, tool: []const u8, fix: []const u8, optional: bool, probe: bool) !Check {
     var check: Check = .{ .name = name, .fix = fix, .optional = optional };
     const path = try process.lookPath(r, tool);
@@ -116,7 +98,7 @@ fn selectionValue(r: *Runtime, configured: ?[]const u8, builtin: []const u8) ![]
 }
 pub fn run(r: *Runtime, home: ?[]const u8, machine: bool, out: *std.Io.Writer) !void {
     var report: Report = .{ .machine = machine, .entries = .init(r.a) };
-    const selected = selectedHome(r, home) catch null;
+    const selected = instance.selectedHome(r, home) catch null;
     var check: Check = .{ .name = "home configuration", .fix = home_fix };
     if (r.diagnostic) |message| check.detail = message else if (selected) |i| {
         var fields: std.array_list.Managed([]const u8) = .init(r.a);
@@ -140,6 +122,8 @@ pub fn run(r: *Runtime, home: ?[]const u8, machine: bool, out: *std.Io.Writer) !
         for ([_][]const u8{ "AGENTS.md", "prompts/manager.md", "projects/INDEX.md", ".beads" }) |item| {
             try emit(r, out, try homePath(home_instance, item, item, if (std.mem.eql(u8, item, ".beads")) .directory else .file), &report);
         }
+        const cockpit = @import("rex_assets.zig").doctor(home_instance) catch |err| Check{ .name = "Rex cockpit", .optional = true, .detail = r.takeDiagnostic(err), .fix = "Check permissions and run jeeves init." };
+        try emit(r, out, cockpit, &report);
         const memory = home_instance.config.memory.skill_path;
         if (memory.len != 0) try emit(r, out, try homePath(home_instance, "memory.skill_path", memory, .file), &report);
     }

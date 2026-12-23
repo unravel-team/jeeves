@@ -35,7 +35,7 @@ local function open(ctx,view,command,decisions,return_to_board)
         for _,f in ipairs(c.flavors) do if f.flavor==board then found=true end end
       end
     end
-    assert(found,'Jeeves board unavailable. Check jeeves rex status and reload the plugin.')
+    assert(found,'Jeeves board unavailable. Run jeeves doctor and repair with jeeves init.')
     options.dedicated=true
     local label=api.title(command)
     local win = api.window(ctx.session_id,label,{block={flavor=board,label=label,options=options}})

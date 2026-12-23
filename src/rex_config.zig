@@ -19,7 +19,39 @@ pub const Checks = struct {
     }
 };
 
-pub fn inspect(r: *Runtime, actions: Str, wrapper: Str) !Checks {
+pub const Include = struct {
+    absolute: Str,
+    suffix: ?Str,
+    line: Str,
+};
+
+pub fn wire(r: *Runtime, checks: Checks, actions: Include, wrapper: Include) !void {
+    if (checks.wired()) return;
+    if (checks.actions == .conflict or checks.wrapper == .conflict)
+        return r.fail("Cannot safely read Rex configuration in {s}. Check permissions and links.", .{checks.directory});
+    _ = try std.Io.Dir.cwd().createDirPathStatus(r.io, checks.directory, .fromMode(0o700));
+    if (checks.wrapper != .current) try append(r, checks.directory, "jeeves_cockpit.lua", checks.wrapper, wrapper.line);
+    if (checks.actions != .current or checks.plugin != .current) {
+        const lines = if (checks.actions == .current) plugin else if (checks.plugin == .current) actions.line else try std.mem.join(r.a, "\n", &.{ actions.line, plugin });
+        try append(r, checks.directory, "init.lua", checks.actions, lines);
+    }
+}
+
+fn append(r: *Runtime, dir: Str, name: Str, state: State, lines: Str) !void {
+    const path = try r.path(&.{ dir, name });
+    const cwd = std.Io.Dir.cwd();
+    const f = (if (state == .missing)
+        cwd.createFile(r.io, path, .{ .exclusive = true, .permissions = .fromMode(0o600) })
+    else
+        cwd.openFile(r.io, path, .{ .mode = .write_only, .follow_symlinks = false })) catch |err| return r.failPath("append", path, err);
+    defer f.close(r.io);
+    const stat = try f.stat(r.io);
+    if (stat.kind != .file) return error.UnsafePath;
+    const bytes = try std.mem.concat(r.a, u8, &.{ if (stat.size == 0) "" else "\n", lines, "\n" });
+    try @import("util").files.appendBytes(r.io, f, bytes);
+}
+
+pub fn inspect(r: *Runtime, actions: Include, wrapper: Include) !Checks {
     const xdg = r.env.get("XDG_CONFIG_HOME") orelse "";
     const dir = if (xdg.len != 0) try r.path(&.{ xdg, "rex" }) else try r.path(&.{ r.env.get("HOME") orelse return r.fail("Rex configuration requires HOME or XDG_CONFIG_HOME", .{}), ".config", "rex" });
     const init = read(r, dir, "init.lua");
@@ -31,7 +63,7 @@ pub fn inspect(r: *Runtime, actions: Str, wrapper: Str) !Checks {
     };
 }
 
-const Call = union(enum) { dofile: Str, plugin };
+const Call = union(enum) { dofile: Include, plugin };
 
 const File = union(enum) {
     absent: State,
@@ -47,7 +79,7 @@ const File = union(enum) {
                     if (!eq(u8, previous, ".") and !eq(u8, previous, ":")) {
                         var call = tokens;
                         const matches = switch (expected) {
-                            .dofile => |quoted| eq(u8, token, "dofile") and call.take("(") and call.literal(quoted[1 .. quoted.len - 1]) and call.take(")"),
+                            .dofile => |include| eq(u8, token, "dofile") and call.take("(") and call.path(include) and call.take(")"),
                             .plugin => eq(u8, token, "rex") and call.pluginCall(),
                         };
                         if (matches) return .current;
@@ -65,8 +97,8 @@ fn read(r: *Runtime, dir: Str, name: Str) File {
     return .{ .lua = data };
 }
 
-// Dotfiles managers link the Rex directory and the files in it. Inspection only
-// reads, so it follows links. It still requires a regular file within the limit.
+// Dotfiles managers link the Rex directory and the files in it. Inspection
+// follows links, but appending to a linked file needs manual review. It still requires a regular file within the limit.
 fn load(r: *Runtime, dir: Str, name: Str) !Str {
     var d = try std.Io.Dir.cwd().openDir(r.io, dir, .{});
     defer d.close(r.io);
@@ -136,6 +168,13 @@ const Tokens = struct {
     fn literal(t: *Tokens, value: Str) bool {
         const s = t.next() orelse return false;
         return s.len == value.len + 2 and (s[0] == '\'' or s[0] == '"') and eq(u8, value, s[1 .. s.len - 1]);
+    }
+
+    fn path(t: *Tokens, include: Include) bool {
+        if (!t.take("os")) return t.literal(include.absolute);
+        const suffix = include.suffix orelse return false;
+        return t.take(".") and t.take("getenv") and t.take("(") and t.literal("HOME") and
+            t.take(")") and t.take(".") and t.take(".") and t.literal(suffix);
     }
 
     fn pluginCall(t: *Tokens) bool {

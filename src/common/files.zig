@@ -62,6 +62,9 @@ fn appendLine(r: anytype, path: []const u8, value: anytype) !void {
     const a = arena.allocator();
     const bytes = try std.json.Stringify.valueAlloc(a, value, .{ .emit_null_optional_fields = false });
     const line = try std.mem.concat(a, u8, &.{ bytes, "\n" });
+    try appendBytes(r.io, f, line);
+}
+pub fn appendBytes(io: std.Io, f: std.Io.File, line: []const u8) !void {
     // std.Io's file options do not expose O_APPEND. Set it on the owned
     // descriptor so independent event writers cannot overwrite the same offset.
     const raw_flags = std.c.fcntl(f.handle, std.posix.F.GETFL);
@@ -69,5 +72,5 @@ fn appendLine(r: anytype, path: []const u8, value: anytype) !void {
     var flags: std.posix.O = @bitCast(@as(u32, @intCast(raw_flags)));
     flags.APPEND = true;
     if (std.c.fcntl(f.handle, std.posix.F.SETFL, @as(u32, @bitCast(flags))) < 0) return error.AppendFlagsFailed;
-    try f.writeStreamingAll(r.io, line);
+    try f.writeStreamingAll(io, line);
 }

@@ -37,7 +37,7 @@ If you run 1.x, follow the [upgrade checklist](docs/install.md#upgrade-from-1x) 
 On the manager Mac, install Rex for terminal tabs. Install Beads Rust (`br`), jj or Git, and your agent CLI. Jeeves supports Claude Code, Antigravity CLI (`agy`), and Pi for every role. Jeeves includes native intercom for local messages and a bundled Pi extension. Messages wait in local mailboxes, even for offline peers. Use `jeeves intercom list` to find peers and `jeeves events --follow` or `--wait` to receive messages. No listener daemon is needed.
 
 1. Run `jeeves doctor`. Fix any required failures. Read the [permission guide](docs/permissions.md) before you start an agent. Doctor checks for tools and policy files, not whether your agent enforces the rules.
-2. Run `jeeves init` to create your private home at `~/jeeves`. The directory must not already exist. Review `AGENTS.md` and `prompts/manager.md`. Init leaves the `agents` section out of `config/jeeves.json`. Built-in choices apply unless you add overrides.
+2. Run `jeeves init` to create your private home at `~/jeeves`. If you already have a home, init refreshes Rex without changing your home files. Review `AGENTS.md` and `prompts/manager.md`. Init leaves the `agents` section out of `config/jeeves.json`. Built-in choices apply unless you add overrides.
 3. Run `jeeves doctor --home ~/jeeves` to check the new home and see the agent selected for each role. Fix any required failures.
 4. Run `jeeves skill setup` to install the Jeeves guides and the Pi extension. Run `jeeves skill status` to see the installed files.
 5. When you are ready to launch the manager, run `jeeves start`. Run `jeeves status` to check the manager and its watcher.
@@ -60,13 +60,11 @@ Rex is a hard dependency of Jeeves. Rich views live in Rex blocks.
 The intentionally minimal `--plain` fallback lasts only while the Rex
 custom-block APIs are in preview. Use `--json` for scripts.
 
-On the manager host, run `jeeves rex setup --dry-run` to preview the files.
-Run `jeeves rex setup` and follow the printed instructions for both
-`init.lua` and `jeeves_cockpit.lua`. Run setup again after editing those files.
-When local Rex is running, setup reloads the configuration and restarts
-`org.jeeves.cockpit` if loaded. Save any cockpit drafts first.
-If Rex is offline, setup still installs the files. When Rex is available,
-run setup again, then choose **Jeeves: Open Reports**.
+Save cockpit drafts before running `jeeves init` or `jeeves update`.
+Both refresh the managed Lua files, append missing lines to the local Rex
+configuration and reload the running cockpit. Neither starts Rex.
+After a local build, run `jeeves init` again. Use `jeeves init --dry-run`
+to preview changes or `jeeves doctor` to check the files.
 
 In a local Rex terminal, run `jeeves projects` to open the board beside
 the terminal. Enter opens the same unread reports as `jeeves projects NAME`.
@@ -112,11 +110,7 @@ Replies add `> <operator> (via another agent):` context to the report and a
 durable receipt in `operator-replies` for manager review. They do not grant
 approval, send input to a terminal or create a version control commit.
 
-See [setup and removal](src/assets/instance.md#optional-rex-cockpit)
-before enabling the cockpit. Run `jeeves rex status` to check the four managed
-files and the lines in `init.lua` and `jeeves_cockpit.lua`. Jeeves never edits your Rex configuration.
-Remove the includes and plugin declaration and reload Rex before you run
-`jeeves rex remove`.
+See [Rex setup and removal](src/assets/instance.md#rex-cockpit).
 
 ## Review a project against its requirements
 

@@ -1179,106 +1179,98 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
                 self.assertLess(len(output), 12000)
                 self.assertEqual([], list(self.state.iterdir()), "doctor created runtime state")
 
-    def test_rex_setup_refreshes_running_cockpit(self):
+    def test_init_rex_refreshes_running_cockpit(self):
         self.runtime_fixture()
         plugin = 'org.jeeves.cockpit'
         self.rex_state.write_text(json.dumps(dict(plugins=[dict(name=plugin)])))
-        preview = json.loads(self.run_cli('rex', 'setup', '--dry-run', '--json'))
+        preview = json.loads(self.run_cli('init', '--dry-run', '--json'))
         self.assertIn('would', preview['live']['reload'])
         self.assertIn('would', preview['live']['restart'])
-        self.assertIn(b'would reload', self.run_cli('rex', 'setup', '--dry-run'))
+        self.assertIn(b'would reload', self.run_cli('init', '--dry-run'))
         self.assertFalse(json.loads(self.rex_state.read_text()).get('calls'))
-        setup = json.loads(self.run_cli('rex', 'setup', '--json'))
+        setup = json.loads(self.run_cli('init', '--json'))
         self.assertEqual('restarted', setup['live']['restart'])
         calls = json.loads(self.rex_state.read_text())['calls']
         self.assertEqual([('server.config_reload', {}), ('server.plugin_restart', {'name': plugin})],
                          [(c[-2], json.loads(c[-1])) for c in calls if c[-2] in
                           ('server.config_reload', 'server.plugin_restart')])
-        self.assertIn(b'restarted', self.run_cli('rex', 'setup'))
+        self.assertIn(b'restarted', self.run_cli('init'))
 
-    def test_rex_setup_without_cockpit_or_server(self):
+    def test_init_rex_without_cockpit_or_server(self):
         self.runtime_fixture()
-        setup = json.loads(self.run_cli('rex', 'setup', '--json'))
+        setup = json.loads(self.run_cli('init', '--json'))
         self.assertEqual('reloaded', setup['live']['reload'])
         self.assertEqual('skipped', setup['live']['restart'])
         calls = json.loads(self.rex_state.read_text())['calls']
         self.assertIn('server.config_reload', [c[-2] for c in calls])
         self.assertNotIn('server.plugin_restart', [c[-2] for c in calls])
         self.rex_state.write_text('{"offline":true}')
-        self.assertIn(b'no local Rex server', self.run_cli('rex', 'setup'))
-        offline = json.loads(self.run_cli('rex', 'setup', '--json'))
+        self.assertIn(b'no local Rex server', self.run_cli('init'))
+        offline = json.loads(self.run_cli('init', '--json'))
         self.assertEqual('current', offline['state'])
         self.assertEqual('skipped', offline['live']['reload'])
         self.assertTrue(all(c[0] == 'whoami' for c in json.loads(self.rex_state.read_text())['calls']))
 
-    def test_rex_setup_reports_live_failures(self):
+    def test_init_rex_reports_live_failures(self):
         self.runtime_fixture()
         for state, error in [({'diagnostics': [{'severity': 'error', 'message': 'init.lua:9: syntax error'}]},
                               'error: init.lua:9: syntax error'),
                              ({'plugins': [{'name': 'org.jeeves.cockpit'}], 'restart_error': 'plugin crashed'},
                               'plugin crashed')]:
             self.rex_state.write_text(json.dumps(state))
-            result = json.loads(self.run_cli('rex', 'setup', '--json', code=1))
+            result = json.loads(self.run_cli('init', '--json', code=1))
             self.assertIn(error, result['message'])
             self.assertNotIn('{"generation"', result['message'])
-            text = subprocess.run([BINARY, 'rex', 'setup'], env=self.env, capture_output=True, timeout=15)
+            text = subprocess.run([BINARY, 'init'], env=self.env, capture_output=True, timeout=15)
             self.assertEqual(1, text.returncode)
             self.assertIn(error, text.stderr.decode())
 
+
     def test_rex_wiring(self):
         self.runtime_fixture()
-        def status():
-            return self.run_cli('rex', 'status').decode()
-
-        self.assertIn('Run: jeeves rex setup', status())
-        setup = json.loads(self.run_cli('rex', 'setup', '--json'))
-        self.assertEqual('missing', setup['rex_config']['actions'])
-        self.assertIn('needs Rex config', status())
-        colored = self.run_cli("--color=always", "rex", "status")
-        self.assertIn(b"\x1b[33mneeds Rex config\x1b[0m", colored)
-        self.assertIn(b"\x1b[32mcurrent\x1b[0m", colored)
         config = self.root / '.config/rex'
+        init, wrapper = config / 'init.lua', config / 'jeeves_cockpit.lua'
+        def preview():
+            return json.loads(self.run_cli('init', '--dry-run', '--json'))
+        def cockpit():
+            report = json.loads(self.run_cli('doctor', '--json', code=1))
+            return next(c for c in report['checks'] if c['name'] == 'Rex cockpit')
+        first = preview()
+        self.assertIn('jeeves init', cockpit()['fix'])
+        self.assertFalse(config.exists())
+        actions, plugin, load = (first[k] for k in ('include', 'plugin', 'wrapper'))
+        self.assertIn('os.getenv("HOME") .. "/state/rex/', actions)
         config.mkdir(parents=True)
-        init = config / 'init.lua'
-        wrapper = config / 'jeeves_cockpit.lua'
-        actions, plugin, load = (setup[k] for k in ('include', 'plugin', 'wrapper'))
-        init.write_text(f'-- {actions}\n--[=[\n{plugin}\n]=]\nlocal example = [[{actions}]]\n')
-        self.assertIn('not configured', status())
-        self.assertIn(actions, status())
-        self.assertIn(plugin, status())
-        reader = actions.replace('dofile(', 'dofile ( ').replace('"', "'")
-        init.write_text(reader)
-        partial = status()
-        self.assertNotIn(actions, partial)
-        self.assertIn(plugin, partial)
-        self.assertIn(load, partial)
-        wiring = reader + '\nrex.plugin {\n module = "jeeves_cockpit", name = "org.jeeves.cockpit",\n}'
-        init.write_text(wiring)
-        wrapper.write_text(load.replace('/rex/', '/old/rex/'))
-        stale = status()
-        self.assertIn(load, stale)
-        self.assertNotIn(plugin, stale)
-        wrapper.write_text(load)
-        for args in [('status',), ('setup', '--dry-run'), ('setup',)]:
-            result = self.run_cli('rex', *args).decode()
-            self.assertIn('current and wired', result)
-            self.assertNotRegex(result, r'[0-9a-f]{64}|After setup|Run:|dofile|rex\.plugin')
+        user = f'-- {actions}\n--[=[\n{plugin}\n]=]\nlocal example = [[{actions}]]\nrex.bind("cmd+j>t", "jeeves_tasks_board")'
+        init.write_text(user)
+        self.assertEqual('not_configured', preview()['rex_config']['actions'])
+        self.run_cli('init')
+        self.run_cli('init')
+        self.assertEqual(user+'\n'+actions+'\n'+plugin+'\n', init.read_text())
+        self.assertEqual(load+'\n', wrapper.read_text())
+        init.write_text(actions.replace('"', "'").replace(' .. ', '..')+'\n'+user)
+        wrapper.write_text(load.replace('"', "'").replace(' .. ', '  ..'))
+        original = init.read_bytes(), wrapper.read_bytes()
+        self.run_cli('init')
+        self.assertEqual(original[0]+('\n'+plugin+'\n').encode(), init.read_bytes())
+        self.assertEqual(original[1], wrapper.read_bytes())
+        self.assertEqual('ok', cockpit()['status'])
+        init.write_text(f"dofile('{self.state}/rex/actions.lua')\n{plugin}\n")
+        wrapper.write_text(f'dofile("{self.state}/rex/cockpit_plugin.lua")\n')
+        self.assertEqual('ok', cockpit()['status'])
+        outside = dict(self.env, HOME=str(self.root / 'other'))
+        plan = json.loads(self.run_cli('init', '--dry-run', '--json', env=outside))
+        self.assertEqual(f'dofile("{self.state}/rex/actions.lua")', plan['include'])
         self.env['XDG_CONFIG_HOME'] = str(self.root / 'custom')
-        self.assertIn('needs Rex config', status())
-        (self.root / 'custom').mkdir()
-        config.rename(self.root / 'custom/rex')
-        self.assertIn('current and wired', status())
-        removed = self.run_cli('rex', 'remove').decode()
-        self.assertNotIn('Run: jeeves rex setup', removed)
-        self.assertEqual(wiring, (self.root / 'custom/rex/init.lua').read_text())
-        self.assertEqual(load, (self.root / 'custom/rex/jeeves_cockpit.lua').read_text())
+        self.run_cli('init')
+        self.assertTrue((self.root / 'custom/rex/init.lua').is_file())
 
     def test_rex_status_reads_linked_config(self):
         self.runtime_fixture()
         def checks():
-            return json.loads(self.run_cli('rex', 'status', '--json'))['rex_config']
+            return json.loads(self.run_cli('init', '--dry-run', '--json'))['rex_config']
 
-        setup = json.loads(self.run_cli('rex', 'setup', '--json'))
+        setup = json.loads(self.run_cli('init', '--dry-run', '--json'))
         dotfiles = self.root / 'dotfiles/rex'
         dotfiles.mkdir(parents=True)
         (self.root / '.config').mkdir(exist_ok=True)
@@ -1288,7 +1280,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         shared.write_text(wiring)
         init.symlink_to('shared.lua')
         wrapper.write_text(setup['wrapper'])
-        self.assertIn('current and wired', self.run_cli('rex', 'status').decode())
+        self.assertEqual('current', checks()['actions'])
         self.assertTrue(init.is_symlink())
         self.assertEqual(wiring, shared.read_text())
         init.unlink()
@@ -1317,17 +1309,16 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.save_config()
         target = self.state / 'rex'
 
-        def rex(*args, **kwargs):
-            return json.loads(self.run_cli('rex', *args, '--json', **kwargs))
+        def setup(*args, **kwargs):
+            return json.loads(self.run_cli('init', *args, '--json', **kwargs))
 
-        preview = rex('setup', '--dry-run')
+        preview = setup('--dry-run')
         self.assertEqual('missing', preview['state'])
         self.assertFalse(self.state.exists())
-        self.assertEqual('usage_error', rex('remove', '--dry-run', code=2)['status'])
-        self.assertEqual('runtime_error', rex('setup', env=dict(self.env, JEEVES_HOST='elsewhere'), code=1)['status'])
-        installed = rex('setup')
+        self.assertEqual('runtime_error', setup(env=dict(self.env, JEEVES_HOST='elsewhere'), code=1)['status'])
+        installed = setup()
         self.assertEqual('skipped', installed['live']['reload'])
-        self.assertEqual('current', rex('status')['state'])
+        self.assertEqual('current', setup('--dry-run')['state'])
         self.assertEqual(preview['include'], installed['include'])
         self.assertEqual(0o700, target.stat().st_mode & 0o777)
         for asset in installed['files']:
@@ -1335,53 +1326,46 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         action = target / 'actions.lua'
         original = action.read_bytes()
         other = shutil.copy(BINARY, self.root / 'alternate-jeeves')
-        def alternate(op):
-            return json.loads(subprocess.check_output([other, 'rex', op, '--json'], env=self.env))
-        self.assertEqual('outdated', alternate('status')['state'])
-        self.assertEqual('current', alternate('setup')['state'])
-        stale = rex('status')
+        def alternate(*args):
+            return json.loads(subprocess.check_output([other, 'init', *args, '--json'], env=self.env))
+        self.assertEqual('outdated', alternate('--dry-run')['state'])
+        self.assertEqual('current', alternate()['state'])
+        stale = setup('--dry-run')
         self.assertEqual('outdated', stale['state'])
         self.assertEqual({'actions.lua', 'cockpit_plugin.lua'},
                          {f['name'] for f in stale['files'] if f['state'] == 'outdated'})
-        self.assertIn(b'needs update', self.run_cli('rex', 'status'))
-        rex('setup')
+        setup()
         self.assertEqual(original, action.read_bytes())
         action.unlink()
-        self.assertEqual('missing', rex('status')['state'])
-        rex('setup')
+        self.assertEqual('missing', setup('--dry-run')['state'])
+        setup()
         self.assertEqual(original, action.read_bytes())
         foreign = target / 'notes'
         foreign.write_text('keep')
-        self.assertEqual('conflict', rex('setup', '--dry-run')['state'])
-        rex('remove', code=1)
+        self.assertEqual('conflict', setup('--dry-run')['state'])
         self.assertEqual('keep', foreign.read_text())
         foreign.unlink()
         action.write_text('edit')
-        self.assertEqual('modified', rex('status')['state'])
-        self.assertNotIn(b'Run: jeeves rex setup', self.run_cli('rex', 'status'))
-        for op in ('setup', 'remove'):
-            rex(op, code=1)
-            self.assertEqual('edit', action.read_text())
+        self.assertEqual('modified', setup('--dry-run')['state'])
+        setup(code=1)
+        self.assertEqual('edit', action.read_text())
         action.unlink()
         outside = self.root / 'outside'
         outside.write_bytes(original)
         action.symlink_to(outside)
-        report = rex('status')
+        report = setup('--dry-run')
         self.assertEqual('conflict', report['files'][0]['state'])
         self.assertEqual('current', report['files'][1]['state'])
-        rex('setup', code=1)
-        rex('remove', code=1)
+        setup(code=1)
         self.assertTrue(action.is_symlink())
         action.unlink()
         action.write_bytes(original)
         moved = target.rename(self.state / 'moved')
         target.symlink_to(moved)
-        rex('setup', code=1)
-        rex('remove', code=1)
+        setup(code=1)
         target.unlink()
         moved.rename(target)
-        rex('remove')
-        self.assertFalse(target.exists())
+        self.assertTrue(target.exists())
         self.assertEqual(original, outside.read_bytes())
 
     @unittest.skipUnless(shutil.which('lua'), 'Lua is optional')
@@ -1390,7 +1374,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         subprocess.run(['lua', 'tests/rex_core.lua'], cwd=ROOT, env=self.env, check=True, timeout=10)
         self.config['state_dir'] = str(self.root / 'state "x"\\1')
         self.save_config()
-        setup = json.loads(self.run_cli('rex', 'setup', '--json'))
+        setup = json.loads(self.run_cli('init', '--json'))
         subprocess.run([shutil.which('lua'), 'tests/rex_actions.lua', setup['include'], setup['wrapper'], BINARY, str(self.home)],
                        cwd=ROOT, env=dict(self.env, PATH='/usr/bin:/bin'), check=True, timeout=10)
 
@@ -1652,13 +1636,13 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
     def test_color_machine_and_human_views(self):
         self.housekeeping_fixture()
         for args in (("status",), ("worker", "list"), ("projects",), ("unread",), ("tasks",),
-                     ("rex", "status"), ("rex", "setup", "--dry-run"), ("housekeeping",), ("local-changes",)):
+                     ("init", "--dry-run"), ("housekeeping",), ("local-changes",)):
             with self.subTest(args=args):
                 prefix = ("--home", str(self.home), "--color", "always", *args)
                 machine = self.run_cli(*prefix, "--json")
                 self.assertNotIn(b"\x1b[", machine)
                 json.loads(machine)
-                flags = () if args[0] in ("worker", "rex") else ("--plain",)
+                flags = () if args[0] in ("worker", "init") else ("--plain",)
                 self.assertIn(b"\x1b[", self.run_cli(*prefix, *flags))
         error = self.run_cli("--color=always", "tasks", "--bad", "--json", code=2)
         self.assertEqual("usage_error", json.loads(error)["status"])

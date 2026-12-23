@@ -43,8 +43,8 @@ An explicit `PATH` changes only the home location.
 The source tree root still defaults to `~/src`.
 Place flags before `PATH`.
 An explicit `--home PATH` can also select the new destination, but cannot be combined with a positional path.
-Initialization ignores ambient `JEEVES_HOME` and cwd discovery.
-Remote mode still forwards the command to the declared host.
+Without a path, init looks for an existing home as doctor does.
+Run init on the manager host with `JEEVES_HOST` unset.
 
 Initialization requires `br` and either `jj` or `git` on PATH.
 If jj is installed, Jeeves prefers it. Otherwise, it uses Git. There is no version-control setting.
@@ -79,14 +79,14 @@ The template contains no personal identity, host, jobs or permission policy.
 Only the detected GitHub login is owned by default. Organization memberships do not permit setup commits.
 To permit setup commits in an organization, move its name to the owned list.
 Authentication failure leaves no inferred ownership and does not prevent initialization.
-Edit the local prompt to change procedures. Initialization refuses existing homes and never overwrites those edits.
+Edit the local prompt to change procedures. Initialization never overwrites those edits.
 Runtime state and log paths use an identity derived from the canonical home path.
 State lives outside the repository under `~/.local/state/` and logs under `~/Library/Logs/`.
 
-Initialization refuses any existing destination, including an empty directory.
-It never merges, updates or imports an existing home.
-If a creation command fails, inspect the partial home before taking further action.
-A second initialization will refuse that path.
+With an existing home, init refreshes only the Rex cockpit. It does not
+repeat ledger setup, edit home files or install login startup.
+It refuses an existing directory without a valid configuration.
+If creation fails, inspect the partial home before trying again.
 
 ### Optional login startup
 
@@ -310,61 +310,26 @@ If the server changes or a receipt names another backend, Jeeves refuses the ope
 Inspect the live resources and receipts before retrying. Never relabel an old receipt to use its pane IDs in Rex.
 Jeeves does not migrate receipts.
 
-### Optional Rex cockpit
+### Rex cockpit
 
 Use a private manager account and a local session on the manager host.
 The actions reject routed sessions. Do not load the files on a laptop to
 read another host's files. Use the CLI over SSH instead. Run setup locally
 with no `JEEVES_HOST`. Select the same home each time.
 
-```sh
-jeeves rex setup --dry-run
-jeeves rex setup
-jeeves rex status
-```
+Save drafts before `jeeves init` or `jeeves update`. Use `jeeves init --dry-run`
+to preview changes without writing files or contacting Rex.
+Init installs four managed Lua files in the state directory under `rex/`.
+It appends only missing lines to `init.lua` and `jeeves_cockpit.lua` in
+`$XDG_CONFIG_HOME/rex` (normally `~/.config/rex`). It uses `os.getenv("HOME")`
+for paths under your home and accepts absolute paths too. It never adds
+key bindings. If a linked file needs changes, edit its target yourself.
 
-Each command also accepts `--json`. Setup pins the absolute Jeeves executable
-and home. It writes Lua files and a SHA-256 receipt under the instance state
-directory in `rex/`. No command edits `init.lua` or `jeeves_cockpit.lua`,
-starts or restarts Rex, or binds keys.
-
-Save cockpit drafts before setup. After it installs or verifies the files,
-setup reloads the configuration on the local Rex server.
-If `org.jeeves.cockpit` is loaded, setup restarts it and discards drafts. Setup uses
-the local socket selected by Rex, including a local `REX_SERVER` override.
-If Rex is unavailable, setup still installs the files. When Rex is
-running, run setup again. A dry run previews both steps without contacting Rex.
-In setup JSON, `live` reports the reload and restart results and the reason
-for any skipped step.
-
-Status compares the four files with the receipt and the bundled files.
-For `missing` or `outdated` files, run `jeeves rex setup` again.
-For `modified` or `conflict`, inspect the directory first. Jeeves refuses
-to replace or remove edits, links or unrelated files.
-
-Status also checks for the two literal `dofile` calls and the cockpit
-declaration. It reads `$XDG_CONFIG_HOME/rex`. If `XDG_CONFIG_HOME` is empty
-or unset, it reads `$HOME/.config/rex`. It does not run Lua or check the running server.
-If a line points to an old path, correct it instead of adding a second call.
-When all three
-checks and all four files pass, the summary says `current and wired`.
-
-In JSON schema 2, `files` replaces `assets` and `current` replaces `installed`.
-Use `state` for the managed files and `rex_config` for the configuration checks.
-
-1. Add the printed actions and plugin lines to the server's
-   `$XDG_CONFIG_HOME/rex/init.lua` (normally `~/.config/rex/init.lua`).
-2. Create `jeeves_cockpit.lua` beside `init.lua` with the printed wrapper
-   line. Do not overwrite an existing module.
-3. Run `jeeves rex setup` again. For manual recovery, run
-   `rex --autostart=false config reload --json` and resolve any errors.
-   If the plugin is loaded, run
-   `rex --autostart=false api call server.plugin_restart '{"name":"org.jeeves.cockpit"}'`.
-   Look for
-   `org.jeeves.cockpit.board` in `rex block types --json`.
-4. Choose **Jeeves: Open Reports**. Press Enter to open a project.
-   Press `f` for Files and Enter to open a file. Use Backspace
-   to go back. **Browse reports and research** opens the same browser.
+After an update installs a binary, the new binary runs init for the selected
+local home. Both commands reload the selected local server's configuration
+and restart the loaded cockpit plugin. Neither starts Rex. If Rex is offline,
+the files are ready for its next start. Use `jeeves doctor` to check the files
+and `jeeves init` to repair them after a local build.
 
 In a local Rex terminal, daily commands open or reuse a board in the same
 tab. Jeeves names unnamed windows and keeps custom titles. The block title follows the view. Only a dedicated board window
@@ -457,9 +422,9 @@ Use a session you trust. Key presses do not prove who sent a reply.
 receipt in `operator-replies`. It does not mean the manager read it. Replies
 do not grant approval, send terminal input or create version control commits.
 
-To uninstall, remove the actions line and any plugin declaration from
-`init.lua`. Reload and check the diagnostics. Remove the wrapper you created.
-Then run `jeeves rex remove` (or `jeeves rex remove --json`).
+To disconnect the cockpit, remove its bindings, include and plugin declaration
+from `init.lua`. Reload Rex, then remove the cockpit include from
+`jeeves_cockpit.lua`. Keep any unrelated lines. Init and update restore the wiring.
 
 ### Mixed Rex windows
 

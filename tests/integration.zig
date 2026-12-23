@@ -288,7 +288,7 @@ fn basic(h: *Harness) !void {
     _ = sections.next();
     for ([_][]const []const u8{
         &.{ "Daily commands:", "projects, tasks, unread", "Mark unread reports read", "intake, new, note", "start, stop, restart, status" },
-        &.{ "Setup commands:", "init", "doctor", "update", "rex", "skill" },
+        &.{ "Setup commands:", "init", "doctor", "update", "skill" },
         &.{ "Plugins:", "housekeeping", "local-changes", "plugin", "spring-cleaning", "session-learning" },
         &.{ "Automation commands:", "worker", "events", "watch", "intercom", "deputy", "release", "guard", "jeeves help agent", "jeeves help remote" },
         &.{ "Options:", "--home PATH", "--color WHEN", "auto, always or never", "-h, --help", "--version" },
@@ -297,7 +297,7 @@ fn basic(h: *Harness) !void {
         if (!std.mem.startsWith(u8, section, expected[0])) return error.WrongHelpSection;
         for (expected[1..]) |item| try contains(section, item);
     }
-    if (std.mem.count(u8, help.stdout, "\n  rex ") != 1 or std.mem.indexOf(u8, help.stdout, "\n  rex setup") != null) return error.DuplicateRexHelp;
+    if (std.mem.indexOf(u8, help.stdout, "\n  rex ") != null) return error.ObsoleteRexHelp;
     try contains((try h.run(&.{ "help", "agent" }, "", 0)).stdout, "watchdog");
     try contains((try h.run(&.{ "help", "remote" }, "", 0)).stdout, "JEEVES_REMOTE_BIN");
     try contains((try h.run(&.{ "intake", "--help" }, "", 0)).stdout, "--title TEXT");
@@ -479,7 +479,7 @@ fn initHome(h: *Harness) !void {
     try equal(try std.fmt.allocPrint(h.a, "jeeves-{s}", .{hex[0..16]}), config_.object.get("identity").?.object.get("session_id").?.string);
     try contains(try h.read("output/new-home/projects/INDEX.md"), "| Project |");
     const before = try h.effects();
-    _ = try h.run(&.{ "init", target }, "", 1);
+    _ = try h.run(&.{ "init", target }, "", 0);
     try equal(before, try h.effects());
 }
 fn doctor(h: *Harness) !void {

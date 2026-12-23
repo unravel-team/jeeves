@@ -5,7 +5,7 @@ const Runtime = @import("runtime.zig").Runtime;
 const release = @import("release_info.zig");
 const version = @import("build_options").version;
 
-pub fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
+pub fn run(r: *Runtime, home: ?[]const u8, args: []const []const u8, out: *std.Io.Writer) !void {
     var target: ?[]const u8 = null;
     var json = false;
     var check = false;
@@ -37,6 +37,15 @@ pub fn run(r: *Runtime, args: []const []const u8, out: *std.Io.Writer) !void {
             defer child.kill(r.io);
             if (!(try child.wait(r.io)).success()) return r.fail("Installer failed. See the diagnostic above.", .{});
         }
+    }
+    // The running image embeds the old Lua sources. Only the new binary can install its bundle.
+    if (install and r.env.get("JEEVES_HOST") == null) {
+        if (try @import("instance.zig").selectedHome(r, home)) |i| {
+            const exe = try r.path(&.{ env.get("BINDIR").?, "jeeves" });
+            var child = try std.process.spawn(r.io, .{ .argv = &.{ exe, "init", "--home", i.root }, .environ_map = r.env, .stdin = .ignore, .stdout = .{ .file = .stderr() } });
+            defer child.kill(r.io);
+            if (!(try child.wait(r.io)).success()) return r.fail("Installed jeeves, but Rex refresh failed. Run jeeves init.", .{});
+        } else try std.Io.File.stderr().writeStreamingAll(r.io, "Rex refresh skipped: no home selected. Run jeeves init.\n");
     }
     const notes = if (install) release.notes(r.a, r.io, &env, tag, !json) catch null else null;
     if (json) {

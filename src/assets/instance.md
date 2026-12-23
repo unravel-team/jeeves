@@ -395,7 +395,9 @@ Press `q` to go back one level or close the board at the root.
 The list sits above the Markdown details. Press `L` for an underlined
 link. For multiple links, use Up or Down, then Enter. Esc cancels.
 
-In Files, Enter or `o` opens text in a focused Rex split. If the login shell can find Glow,
+In Files, Enter or `o` opens the selected file. Rex focuses text and image viewers below the board.
+The viewer takes the full width and 75% of the board pane’s height.
+Close the viewer to return to the board. If the login shell can find Glow,
 Markdown uses `glow -p`. Other text and Markdown without Glow use
 `bat --paging=always` or `less -R`. Press `q` to return. PNG, JPEG, WebP and GIF
 open in the Rex file viewer. For SVG, HTML, PDFs, Word documents and

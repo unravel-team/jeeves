@@ -206,7 +206,11 @@ Press `f` on a project or in Reports to browse Files. Press `q` to return
 to the list you came from. In Work, `v` cycles task groups. Use `w` to
 select a linked worker and `o` for worker evidence.
 
-In Files, Enter or `o` opens a revision-checked copy. The viewer looks for tools
+In Files, Enter or `o` opens a revision-checked copy. For both Files and file links (`L`), Rex focuses the viewer below the board.
+The viewer takes the full width and 75% of the board pane’s height.
+Close the viewer to return to the board.
+
+The text viewer looks for tools
 on the terminal login shell's PATH, not the plugin's PATH. If it finds Glow,
 Markdown uses `glow -p`. Other text, including code, logs and JSON,
 and Markdown without Glow use `bat --paging=always`. Without Bat,

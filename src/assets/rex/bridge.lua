@@ -212,25 +212,29 @@ return function(rex,home,exe,tool_dirs)
     end
     return 'Opened '..path:match('[^/]+$')..' with OS default app'
   end
-  local function place(ctx,block,tab)
+  local function place(ctx,block,tab,direction,ratio)
     local layout={block=block}
     local made=tab and api.window(ctx.session_id,api.label(tab),layout) or
       api.call('session.new_split',{session_id=ctx.session_id,anchor_id=ctx.block_id,
-        direction='horizontal',side='after',focus=true,layout=layout})
+        direction=direction,side='after',ratio=ratio,focus=true,layout=layout})
     local id=made.block_ids[1]
     assert(id and id~='','Missing viewer block')
     if tab then return api.focus_tab(ctx,made.window_id,id) end
     api.call('session.focus_block',{session_id=ctx.session_id,block_id=id})
   end
-  local function shell(ctx,label,options,tab)
+  local function shell(label,options)
     options.exit={on_completion=true,quick_exit_threshold_ms=0}
-    place(ctx,{flavor='com.superlogical.terminal.shell',label=api.label(label),options=options},tab)
+    return {flavor='com.superlogical.terminal.shell',label=api.label(label),options=options}
   end
   function api.view(ctx,path,kind,new_tab)
     local name=path:match('[^/]+$')
     local tab=new_tab and ((kind=='markdown' and 'Notes: ' or 'View: ')..name)
+    local function viewer(block)
+      -- Rex measures the top (before) pane, which holds the board.
+      place(ctx,block,tab,'vertical',0.25)
+    end
     if kind=='image' then
-      place(ctx,{flavor='com.superlogical.viewer.file',label=api.label('view: '..name),options={path=path}},tab)
+      viewer({flavor='com.superlogical.viewer.file',label=api.label('view: '..name),options={path=path}})
       return
     end
     assert(kind=='markdown' or kind=='text','Unsupported viewer')
@@ -240,7 +244,7 @@ if [ "$2" = markdown ] && command -v glow >/dev/null; then exec glow -p "$1"; fi
 if command -v bat >/dev/null; then exec bat --paging=always "$1"; fi
 exec less -R "$1"
 ]],'viewer',path,kind}
-    shell(ctx,'view: '..name,{command=command},tab)
+    viewer(shell('view: '..name,{command=command}))
   end
 
   local function resolve(value,base)
@@ -371,7 +375,8 @@ done
         table.insert(options.command,job.action)
       end
     end
-    shell(ctx,(pushes and 'push: ' or 'shell: ')..(path:match('[^/]+$') or '/'),options)
+    local label=(pushes and 'push: ' or 'shell: ')..(path:match('[^/]+$') or '/')
+    place(ctx,shell(label,options),nil,'horizontal')
   end
   function api.browse(ctx,host,view,path)
     local function focus(id)

@@ -114,7 +114,9 @@ Here `P` also reviews pushes. Lowercase `p` always moves up.
 In Reports, press `M` to read a project or `c` to archive closed-task progress.
 
 In Reports, press `v` to cycle Unread, Read and All. In Files, Enter or
-`o` opens text in a focused Rex split. If the login shell can find Glow,
+`o` opens the selected file. Rex focuses text and image viewers below the board.
+The viewer takes the full width and 75% of the board pane’s height.
+Close the viewer to return to the board. If the login shell can find Glow,
 Markdown uses `glow -p`. Other text and Markdown without Glow use `bat --paging=always`
 or `less -R`. Press `q` to return. PNG, JPEG, WebP and GIF open in the Rex
 file viewer. For HTML, SVG, PDFs or other unsupported files,

@@ -111,7 +111,14 @@ rex = {
       split=args
       local block=args.layout.block
       assert(block.label and block.label~='')
-      if block.options.cwd then return {block_ids={'terminal'}} end
+      if block.options.cwd then
+        assert(args.direction=='horizontal' and args.side=='after' and args.ratio==nil)
+        return {block_ids={'terminal'}}
+      end
+      if block.flavor=='com.superlogical.viewer.file' or block.options.command then
+        assert(args.direction=='vertical' and args.side=='after' and args.ratio==0.25,
+          'file viewer must take the bottom 75% of the board')
+      end
       if block.flavor=='com.superlogical.viewer.file' then return {block_ids={'image'}} end
       if block.options.command then return {block_ids={'pager'}} end
       blocks[#blocks+1]=browser(block)
@@ -370,7 +377,7 @@ for _,name in ipairs({'one $(false); "x".md','draft.MARKDOWN'}) do
     keys('enter')
     assert(split and split.anchor_id=='one' and split.focus and focus=='pager')
     local b=split.layout.block
-    assert(b.flavor=='com.superlogical.terminal.shell' and b.options.exit.on_completion)
+    assert(b.flavor=='com.superlogical.terminal.shell' and b.options.exit.on_completion and b.options.exit.quick_exit_threshold_ms==0)
     viewer(b,tool,path)
   end
 end

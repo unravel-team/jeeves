@@ -45,3 +45,6 @@ action('changes','Open Local Changes','local-changes','local-changes')
 action('housekeeping','Open Housekeeping','housekeeping','housekeeping')
 action('jump','Jump to worker','work','tasks')
 action('reader','Browse reports and research','reports','projects')
+local core=dofile(dir..'/cockpit_core.lua')
+rex.action{name='jeeves_view_file',title='Jeeves: View file from pane',
+  run=function(ctx) return api.from_pane(ctx,core) end}

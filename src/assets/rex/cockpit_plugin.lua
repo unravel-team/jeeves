@@ -163,7 +163,7 @@ local function execute(ctx,host,fx)
     local view=placement(ctx,host)
     if fx.browser then api.browse(ctx,host,view,path)
     elseif fx.external then return {notice=api.external(path)}
-    else api.pager(ctx,path) end
+    else api.view(ctx,path,fx.viewer) end
     return {}
   end
   assert(fx.type=='write' and fx.host==host)

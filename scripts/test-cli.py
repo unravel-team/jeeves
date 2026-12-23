@@ -2302,6 +2302,22 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         receipt.unlink()
         self.read_json(*args, code=1)
 
+    def test_rex_viewer_exports_keep_the_file_type_and_bytes(self):
+        research = self.home / "projects/a/research"
+        research.mkdir(parents=True)
+        files = {"diagram.PNG": b"\x89PNG\r\n\x1a\n\x00", "page.html": b"<h1>Report</h1>",
+                 "notes.pdf": b"%PDF-1.7\n\x00", "figure.svg": b"<svg/>"}
+        for name, data in files.items():
+            (research / name).write_bytes(data)
+        items = self.read_json("artifacts", "a")["items"]
+        self.assertEqual(set(files), {Path(item["path"]).name for item in items})
+        for item in items:
+            name = Path(item["path"]).name
+            page = self.read_json("artifact", "a", item["id"], "--if-revision", item["revision"])
+            copy = Path(page["viewer_path"])
+            self.assertEqual(name, copy.name)
+            self.assertEqual(files[name], copy.read_bytes())
+
     def test_artifact_pages_and_confinement(self):
         research = self.home / "projects/a/research"
         research.mkdir(parents=True)

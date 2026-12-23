@@ -390,17 +390,29 @@ proceed. Any other key cancels. Check the refreshed list after the command.
 A successful push command can leave local commits.
 
 Use `n`/`p`, `j`/`k` or arrows to move. Use `g`/`G` for the first or last
-row and Space/`b` to page. Press Tab to switch panes and Enter to open
+row and Space/`b` to page. Press Tab or Shift+Tab to switch panes and Enter to open
 the selection. Use `/` to filter, `R` to refresh and `?` for help.
 Press `q` to go back one level or close the board at the root.
 
 In Files, Enter or `o` opens text in a focused Rex split. If Glow is available,
 Markdown uses `glow -p`. Other text and Markdown without Glow use
-`bat --paging=always` or `less -R`. Press `q` to return. For HTML, PDFs,
-images and binary files, press `y` to confirm opening the OS default app
+`bat --paging=always` or `less -R`. Press `q` to return. PNG, JPEG, WebP and GIF
+open in the Rex file viewer. For SVG, HTML, PDFs, Word documents and
+other binary files, press `y` to confirm opening the OS default app
 or any other key to cancel. After confirmation Jeeves uses `rex open` on
 the connected client. If Rex or a client is absent, it tries the local app.
 Other connected clients can confirm actions. Use a trusted session.
+
+In a terminal, choose **Jeeves: View file from pane** in the Rex palette.
+Pick a visible server path or file URI, newest first. If none match, type
+a path. Relative paths use the terminal's reported directory. Check the
+full path before you choose. The action opens a focused tab for text and
+raster images. It does not change what a mouse click does.
+
+To add a shortcut, check the client shortcuts and `rex keymap` first.
+If the sequence is free, add this after the Jeeves include in `init.lua`:
+
+    rex.bind("ctrl+j>f", "jeeves_view_file")
 
 **Never type secrets or credentials in a shared Rex session.** Rex displays
 `self:input` on the block grid. Attached clients can read and submit a draft.

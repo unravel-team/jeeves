@@ -141,21 +141,131 @@ return function(rex,home,exe)
     end
     return 'Opened '..path:match('[^/]+$')..' with OS default app'
   end
-  local function shell(ctx,label,options)
-    options.exit={on_completion=true,quick_exit_threshold_ms=0}
-    local made=api.call('session.new_split',{session_id=ctx.session_id,anchor_id=ctx.block_id,
-      direction='horizontal',side='after',focus=true,layout={block={
-        flavor='com.superlogical.terminal.shell',label=api.label(label),options=options}}})
+  local function place(ctx,block,tab)
+    local layout={block=block}
+    local made=tab and api.window(ctx.session_id,api.label(tab),layout) or
+      api.call('session.new_split',{session_id=ctx.session_id,anchor_id=ctx.block_id,
+        direction='horizontal',side='after',focus=true,layout=layout})
     local id=made.block_ids[1]
-    assert(id and id~='','Missing terminal block')
+    assert(id and id~='','Missing viewer block')
     api.call('session.focus_block',{session_id=ctx.session_id,block_id=id})
   end
-  function api.pager(ctx,path)
-    local ext=(path:match('%.([^./]+)$') or ''):lower()
-    local markdown=ext=='md' or ext=='markdown'
-    local command=markdown and installed('glow') and {'glow','-p',path}
+  local function shell(ctx,label,options,tab)
+    options.exit={on_completion=true,quick_exit_threshold_ms=0}
+    place(ctx,{flavor='com.superlogical.terminal.shell',label=api.label(label),options=options},tab)
+  end
+  function api.view(ctx,path,kind,new_tab)
+    local name=path:match('[^/]+$')
+    local tab=new_tab and ((kind=='markdown' and 'Notes: ' or 'View: ')..name)
+    if kind=='image' then
+      place(ctx,{flavor='com.superlogical.viewer.file',label=api.label('view: '..name),options={path=path}},tab)
+      return
+    end
+    assert(kind=='markdown' or kind=='text','Unsupported viewer')
+    local command=kind=='markdown' and installed('glow') and {'glow','-p',path}
       or installed('bat') and {'bat','--paging=always',path} or {'less','-R',path}
-    shell(ctx,command[1]..': '..path:match('[^/]+$'),{command=command})
+    shell(ctx,command[1]..': '..name,{shell='none',command=command},tab)
+  end
+
+  local function resolve(value,base)
+    if not value or value=='' or #value>4096 then return end
+    if value:find('^file:///') then
+      if value:find('[?#%s]') or value:gsub('%%[%x][%x]',''):find('%%') then return end
+      value=value:sub(8):gsub('%%(%x%x)',function(hex) return string.char(tonumber(hex,16)) end)
+      if value:find('%%[%x][%x]') then return end
+    elseif value:find('^[%a][%w+.-]*:') then return end
+    if value:find('[%c\\]') or value:find('\194[\128-\159]') or value:find('//')
+        or ('/'..value..'/'):find('/%.%./') then return end
+    if value:sub(1,1)~='/' then
+      if not base then return end
+      value=base:gsub('/$','')..'/'..value:gsub('^%./','')
+    end
+    return value
+  end
+  local function probe(argv)
+    local r=rex.exec(argv,{timeout=3})
+    if r and r.ok and r.code==0 and not r.timed_out then return r.stdout or '' end
+  end
+  local function regular(path)
+    if not path or not probe({'/bin/test','-f',path}) then return end
+    local real=probe({'/bin/realpath',path})
+    if real==path..'\n' then return path end
+    -- macOS aliases its temporary directory to /private/tmp.
+    if path:find('^/tmp/') and real=='/private'..path..'\n' then return '/private'..path end
+  end
+  function api.inspect(value,core)
+    local path=assert(regular(resolve(value)),'Select a regular server file without symlinks or traversal')
+    local mime=assert(probe({'/usr/bin/file','-b','--mime-type',path}),'Cannot check file type')
+    local text=mime:find('^text/') or mime:find('^application/json') or mime:find('^application/xml')
+      or mime:find('^application/javascript') or mime:find('empty')
+    return path,core.viewer(path,text and 'text/plain' or 'binary')
+  end
+  local function prompt(value,why)
+    if not value and why and why~='cancelled' then
+      error(why=='no_client' and 'Connect a Rex client to choose a file.' or 'File prompt failed: '..why,0)
+    end
+    return value
+  end
+  local function source(ctx)
+    local host,view=api.session(ctx)
+    local window=api.blocks(view,host,'com.superlogical.terminal','com.superlogical.terminal.shell')[ctx.block_id]
+    assert(window and window==view.active_window_id,'Select a local terminal pane')
+    return host
+  end
+  local function candidates(content,base)
+    -- Discard OSC payloads, including hidden targets. Never replay captured VT.
+    local visible=content:gsub('\27%]([^\7\27]*)\7',' '):gsub('\27%][^\27]*\27\\',' ')
+      :gsub('\27%[[0-?]*[ -/]*[@-~]','')
+    local tokens,items,seen={},{},{}
+    for token in visible:gmatch("[^%s<>\"'()]+") do
+      local value=token:gsub('^%[',''):gsub('[,.;%]%}]+$','')
+      if value:find('/') or value:find('^[%w_.-]+%.[%w]+$') then
+        local path=resolve(value,base)
+        if path then tokens[#tokens+1]=path end
+      end
+    end
+    local checked=0
+    for i=#tokens,1,-1 do
+      local path=tokens[i]
+      if not seen[path] then
+        checked=checked+1
+        local file=regular(path)
+        if file and not seen[file] then
+          items[#items+1]={id=tostring(#items+1),title=file}
+          seen[file]=true
+        end
+        seen[path]=true
+        if checked==64 then break end
+      end
+    end
+    return items
+  end
+  function api.from_pane(ctx,core)
+    local host=source(ctx)
+    local pane={session_id=ctx.session_id,block_id=ctx.block_id}
+    local capture=api.call('com.superlogical.terminal.format',{session_id=ctx.session_id,block_id=ctx.block_id,
+      args={format='vt',area={from={tag='active',x=0,y=0}},unwrap=true,trim=true,max_bytes=65536}})
+    assert(not capture.id and #capture.content<=65536,'Incomplete pane capture. Reduce the pane size.')
+    local pwd=api.call('com.superlogical.terminal.pwd',pane)
+    local base=resolve(pwd.pwd)
+    local items=candidates(capture.content,base)
+    local path
+    if #items==0 then
+      local value=prompt(rex.ui.input{title='Server file on '..host..(base and ' (relative to '..base..')' or ' (absolute path)')})
+      if value then path=assert(resolve(value,base),'Invalid server path') end
+    else
+      local id=prompt(rex.ui.pick{title='View file on '..host,items=items})
+      if id then path=assert(items[tonumber(id)],'Invalid choice').title end
+    end
+    if not path then return end
+    local file,kind=api.inspect(path,core)
+    if kind=='external' then
+      local answer=prompt(rex.ui.input{title=core.question(file:match('[^/]+$'))})
+      if answer~='y' then return end
+    end
+    assert(source(ctx)==host and regular(file)==file,'File or pane changed')
+    if kind=='external' then api.external(file)
+    else api.view(ctx,file,kind,true) end
   end
   function api.terminal(ctx,path,argv)
     assert(path:sub(1,1)=='/' and not path:find('%c'),'Invalid terminal directory')

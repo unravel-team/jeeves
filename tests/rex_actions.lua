@@ -29,6 +29,7 @@ local extra,new_windows,split,bat = nil,0,nil,true
 local glow,external,open_error=true,{},nil
 local has_rex,platform=true,'Darwin'
 local tab_label,block_label='Jeeves: Reports',nil
+local capture,files={},{}
 local function snapshot()
   return {session_id='s',active_window_id='window:w',windows={{window_id='window:w',label=tab_label,layers={{blocks=blocks}}},extra}}
 end
@@ -55,6 +56,13 @@ rex = {
     if method=='server.status' then return {host_id='h'} end
     if method=='block_creator.list' then return {creators=registered and {{name='org.jeeves.cockpit',host_id='h',flavors={{flavor='org.jeeves.cockpit.board'}}}} or {}} end
     assert(args.session_id=='s')
+    if method=='com.superlogical.terminal.format' then
+      local a=args.args
+      assert(args.block_id=='live' and a.format=='vt' and a.unwrap and a.trim and a.max_bytes==65536)
+      assert(a.area.from.tag=='active' and a.area.from.x==0 and a.area.from.y==0)
+      return capture
+    end
+    if method=='com.superlogical.terminal.pwd' then assert(args.block_id=='live'); return {pwd='file:///project'} end
     if method=='session.attach' then return {view=snapshot()} end
     if method=='session.view' then return snapshot() end
     if method=='session.set_block_label' then
@@ -72,6 +80,7 @@ rex = {
       local block=args.layout.block
       assert(block.label and block.label~='')
       if block.options.cwd then return {block_ids={'terminal'}} end
+      if block.flavor=='com.superlogical.viewer.file' then return {block_ids={'image'}} end
       if block.options.command then return {block_ids={'pager'}} end
       blocks[#blocks+1]=browser(block)
       return {block_ids={blocks[#blocks].block_id}}
@@ -84,7 +93,7 @@ rex = {
         local panes={browser(window.layout.block)}
         extra={window_id='reader',label=window.window_label,layers={{blocks=panes}}}
       end
-      if window.window_label~='Jeeves evidence' then blocks={board('new')} end
+      if window.layout.block.flavor=='org.jeeves.cockpit.board' then blocks={board('new')} end
       return {block_ids={'new'}}
     end
     if method=='block.method' then assert(args.method=='show'); show=args; return true end
@@ -97,6 +106,14 @@ rex = {
     assert(method=='session.focus_block'); focus=args.block_id; return true
   end,
   exec=function(argv,options)
+    if argv[1]=='/bin/test' then
+      assert(#argv==3 and argv[2]=='-f')
+      return {ok=files[argv[3]]~=nil,code=0}
+    end
+    if argv[1]=='/bin/realpath' then
+      return {ok=true,code=0,stdout=(argv[2]=='/link' and '/other' or argv[2])..'\n'}
+    end
+    if argv[1]=='/usr/bin/file' then return {ok=true,code=0,stdout=assert(files[argv[4]])} end
     if argv[1]=='uname' then return {ok=true,code=0,stdout=platform..'\n'} end
     if argv[1]=='/bin/sh' then
       assert(argv[2]=='-c' and (argv[3]=='command -v glow' or argv[3]=='command -v bat' or argv[3]=='command -v rex') and not argv[4])
@@ -251,8 +268,18 @@ local function accept(key)
   assert(draw():find('Open with OS default app? [y/N]',1,true))
   keys('y')
 end
+for _,ext in ipairs({'png','JPG','jpeg','webp','gif'}) do
+  local name='diagram.'..ext
+  local path=file(name,rev,'application/octet-stream')
+  local n=#external
+  focus=nil
+  keys('enter')
+  local b=split.layout.block
+  assert(split.focus and focus=='image' and b.flavor=='com.superlogical.viewer.file')
+  assert(b.options.path==path and b.label=='view: '..name and #external==n)
+end
 split=nil
-for _,ext in ipairs({'html','HTM','png','svg','pdf','jpg','webp','docx','bin'}) do
+for _,ext in ipairs({'html','HTM','svg','pdf','docx','bin'}) do
   local name='draft $x.'..ext
   local path=file(name,rev,ext=='bin' and 'application/octet-stream' or nil)
   local n=#external
@@ -399,3 +426,58 @@ keys('4')
 assert(draw():find('Invalid Jeeves response') and definition.methods.summary.run(self,{}).stale)
 keys('q')
 assert(#blocks==1 and blocks[1].block_id=='live')
+
+local pane={session_id='s',block_id='live'}
+local view=actions.jeeves_view_file
+assert(not pcall(view,ctx))
+assert(not pcall(view,{session_id='s',block_id='other'}))
+files={['/project/notes a.md']='text/plain',['/project/src/main.lua']='text/plain',
+  ['/diagram.png']='image/png',['/link']='text/plain',['/report.html']='text/html',
+  ['/project/draft.pdf']='application/pdf',['/bytes']='application/octet-stream'}
+capture.content='/diagram.png\nsrc/main.lua /link\n\27[31mfile:///project/notes%20a.md\27[0m\n/diagram.png'
+local choice='1'
+rex.ui.pick=function(p)
+  assert(#p.items==3 and p.items[1].title=='/diagram.png' and p.items[2].title=='/project/notes a.md')
+  assert(p.items[3].title=='/project/src/main.lua')
+  return choice
+end
+view(pane)
+assert(window.focus and window.window_label=='View: diagram.png' and focus=='new')
+assert(window.layout.block.flavor=='com.superlogical.viewer.file' and window.layout.block.options.path=='/diagram.png')
+choice,glow='2',true
+view(pane)
+assert(window.window_label=='Notes: notes a.md' and window.layout.block.options.shell=='none')
+assert(table.concat(window.layout.block.options.command,'|')=='glow|-p|/project/notes a.md')
+choice,bat='3',true
+view(pane)
+assert(table.concat(window.layout.block.options.command,'|')=='bat|--paging=always|/project/src/main.lua')
+local before_windows=new_windows
+rex.ui.pick=function() return nil,'no_client' end
+local success,why=pcall(view,pane)
+assert(not success and why:find('Connect a Rex client'))
+capture.id='partial'
+assert(not pcall(view,pane))
+capture={content='file://foreign/diagram.png file:///project/%2e%2e/diagram.png /link /directory'}
+local value,answer
+rex.ui.input=function(p)
+  if p.title:find('Server file') then return value end
+  assert(p.title:find('Open with OS default app? [y/N]',1,true))
+  return answer
+end
+for _,bad in ipairs({'file://foreign/diagram.png','file:///project/%2e%2e/diagram.png','/link',
+    '/directory','../diagram.png','file:///diagram.png%00','file:///diagram.png%0a','file:///diagram.png%ZZ'}) do
+  value=bad
+  assert(not pcall(view,pane),bad)
+end
+has_rex,open_error=true,nil
+for _,path in ipairs({'/report.html','draft.pdf','/bytes'}) do
+  local n=#external
+  value,answer=path,'n'
+  view(pane); assert(#external==n)
+  answer='y'
+  view(pane); assert(#external==n+1 and external[#external][4]==(path=='draft.pdf' and '/project/draft.pdf' or path))
+end
+assert(new_windows==before_windows)
+value,bat='src/main.lua',false
+view(pane)
+assert(table.concat(window.layout.block.options.command,'|')=='less|-R|/project/src/main.lua')

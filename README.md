@@ -88,7 +88,8 @@ In Reports, press `M` to read a project or `c` to archive closed-task progress.
 In Reports, press `v` to cycle Unread, Read and All. In Files, Enter or
 `o` opens text in a focused Rex split. If Glow is available,
 Markdown uses `glow -p`. Other text and Markdown without Glow use `bat --paging=always`
-or `less -R`. Press `q` to return. For HTML, images, PDFs or binary files,
+or `less -R`. Press `q` to return. PNG, JPEG, WebP and GIF open in the Rex
+file viewer. For HTML, SVG, PDFs or other unsupported files,
 only `y` opens the OS default app. Any other key cancels.
 Press `m` once to mark the selected entry Read. Press `r` to
 reply, Enter to review, then `s` to send. Use `e` to edit or Esc to cancel.

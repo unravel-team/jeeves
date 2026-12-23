@@ -564,16 +564,26 @@ local function blocked(x)
 end
 -- The artifact catalog checks the bytes for UTF-8 and NUL. Some text
 -- formats still need a renderer, not a source pager.
-local rendered={html=true,htm=true,pdf=true,svg=true,docx=true,doc=true,png=true,jpeg=true,
-  jpg=true,gif=true,webp=true,bmp=true,tif=true,tiff=true,avif=true,heic=true}
+local images={png=true,jpeg=true,jpg=true,gif=true,webp=true}
+local rendered={html=true,htm=true,pdf=true,svg=true,docx=true,doc=true,
+  bmp=true,tif=true,tiff=true,avif=true,heic=true}
+function M.viewer(path,media)
+  local ext=(path:match('%.([^./]+)$') or ''):lower()
+  if images[ext] then return 'image' end
+  if rendered[ext] or media~='text/plain' then return 'external' end
+  return (ext=='md' or ext=='markdown') and 'markdown' or 'text'
+end
+function M.question(name)
+  return 'No native Rex viewer for '..name..'. Open with OS default app? [y/N]'
+end
 local function open_file(m,x,browser)
   local name=basename(x)
   if not name or name:find('%c') or clean(name)~=name then m.notice='Cannot display filename safely.'; return end
   local fx={type='export',item=x,browser=browser}
-  local ext=(name:match('%.([^.]+)$') or ''):lower()
-  if not browser and (x.media~='text/plain' or rendered[ext]) then
+  fx.viewer=M.viewer(name,x.media)
+  if not browser and fx.viewer=='external' then
     fx.external=true
-    fx.question='No native Rex viewer for '..name..'. Open with OS default app? [y/N]'
+    fx.question=M.question(name)
     m.mode,m.confirm,m.visible='confirm',fx,false
     return
   end

@@ -123,11 +123,33 @@ and Markdown without Glow use `bat --paging=always`. Without Bat,
 Jeeves uses `less -R`. The focused split shows the tool and filename.
 Press `q` to close it. Press `B` on a file to browse its export directory.
 
-Rex's built-in viewer does not promise to render images. For images,
-HTML, PDFs and binary files, the board asks before opening the OS
+PNG, JPEG, WebP and GIF files open in the built-in Rex file viewer.
+The client can show file information instead of pixels. Rex does not
+promise to render SVG. For SVG, HTML, PDFs, Word documents and other
+binary files, the board asks before opening the OS
 default app. Only `y` runs `rex open` to send the copy to the connected
 client. Any other key cancels. If Rex or a client is absent,
 Jeeves tries local `open` or `xdg-open` after you press `y`.
+
+## View a file from a terminal
+
+In a terminal, choose **Jeeves: View file from pane** in the Rex palette.
+Pick a visible server path or file URI, newest first. If none match, type
+a path. Relative paths use the terminal's reported directory. Check the
+full path before you choose. The action opens a focused tab for text and
+raster images. It does not change what a mouse click does.
+
+To add a shortcut, check the client shortcuts and `rex keymap` first.
+If the sequence is free, add this after the Jeeves include in `init.lua`:
+
+    rex.bind("ctrl+j>f", "jeeves_view_file")
+
+The action reads up to 64 KiB from the active grid, not scrollback.
+It checks at most 64 distinct candidates and ignores hidden link targets.
+Use a regular file, not a symbolic link. Unlike Files, this action reads
+the live path, not a revision-checked copy. Only open files you trust.
+For an external app, type `y` at the prompt. Cancel to keep the file on
+the server.
 
 ## Review actions
 
@@ -137,7 +159,7 @@ For example, use that shell to push a specific bookmark instead of the tip.
 
 Press `P` to review the repository and command (`jj git push` or `git push`).
 Press `y` to run it in a focused split. Any other key cancels.
-The command uses the checkout and repository settings at execution time.
+The command uses the checkout and repository configuration at execution time.
 On success, Rex closes the split. On failure, the split shows the exit
 status and opens your login shell there. Exit the shell to close the split.
 Press `r` to refresh Local Changes.

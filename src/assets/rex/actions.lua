@@ -5,15 +5,23 @@ local creator,board = 'org.jeeves.cockpit','org.jeeves.cockpit.board'
 local function open(ctx,view,command,decisions,return_to_board)
   local host,source = api.session(ctx)
   if return_to_board then
+    local function find(current)
+      for id,window in pairs(api.blocks(current,host,creator,board)) do
+        local summary=rex.call('block.method',{session_id=current.session_id,block_id=id,method='summary'})
+        if summary and summary.view==view then
+          return {session_id=current.session_id,block_id=id,window_id=window,host_id=host}
+        end
+      end
+    end
+    local target=find(source)
+    if target then return api.focus(ctx,target,creator,board) end
     for _,session in ipairs(api.call('session.list',{}).sessions or {}) do
       local sid=session.session_id
-      local current=api.attach_view(sid)
-      if current and current.session_id==sid then
-        for id,window in pairs(api.blocks(current,host,creator,board)) do
-          local summary=rex.call('block.method',{session_id=sid,block_id=id,method='summary'})
-          if summary and summary.view==view then
-            return api.focus(ctx,{session_id=sid,window_id=window,block_id=id,host_id=host},creator,board)
-          end
+      if sid~=ctx.session_id then
+        local current=api.attach_view(sid)
+        if current and current.session_id==sid then
+          target=find(current)
+          if target then return api.focus(ctx,target,creator,board) end
         end
       end
     end

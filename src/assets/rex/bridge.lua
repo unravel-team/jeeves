@@ -41,6 +41,13 @@ return function(rex,home,exe,tool_dirs)
     return attached and attached.view
   end
   local function select_session(ctx,target)
+    local args={session_id=target.session_id,window_id=target.window_id}
+    -- Return the selection with client.action instead of waiting for the
+    -- invoking app to answer a second request while it handles the key.
+    if ctx.origin=='key' or ctx.origin=='palette' then
+      rex.client.queue('session.select',args)
+      return true
+    end
     local apps
     if ctx.client_id and ctx.client_id~='' then
       -- A disconnected caller must never redirect a jump to another app.
@@ -60,7 +67,7 @@ return function(rex,home,exe,tool_dirs)
         if action.name=='session.select' then
           supported=true
           local done,why=rex.call('client.perform',{client_id=app.client_id,action='session.select',
-            args={session_id=target.session_id,window_id=target.window_id}})
+            args=args})
           if done and done.performed_by==app.client_id then
             switched=true
           elseif tostring(why):find('refused',1,true) or tostring(why):find('Remote Control',1,true) then

@@ -83,7 +83,8 @@ Jeeves checks the live agent and its Rex location again.
 If the pane moved or closed, press `g` and select again.
 
 To return from any tab or session, choose **Jeeves: Tasks board**.
-Rex focuses an open Work board or opens a new `Jeeves: Tasks` tab.
+Rex looks for a Tasks board in the current session first, then in other sessions.
+If none is open, Rex opens a new `Jeeves: Tasks` tab.
 For a shortcut, add this line after the Jeeves include in `~/.config/rex/init.lua`:
 
     rex.bind("cmd+j>t", "jeeves_tasks_board")
@@ -92,7 +93,8 @@ This shortcut avoids conflicts with the `ctrl+j` picker. Save your drafts and ru
 `jeeves init` to apply it. If local Rex is running, init reloads its configuration
 and restarts the loaded cockpit plugin. No file changes are necessary.
 
-Rex preview.2 uses `client.perform` with the app action `session.select` to switch sessions.
+For a shortcut or palette action, Rex returns `session.select` directly to the app that called it.
+For jumps from inside a board, Jeeves uses `client.perform` to request `session.select`.
 If Rex identifies the invoking app, Jeeves switches only that app.
 Otherwise, the jump switches all attached apps that support session selection
 and allow Remote Control. If a jump fails, read the footer and press `g` to refresh.

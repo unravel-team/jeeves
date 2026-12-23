@@ -31,6 +31,8 @@ local has_rex,platform=true,'Darwin'
 local tab_label,block_label='Jeeves: Projects',nil
 local capture,files,active={},{}
 local other,selected_session,board_view,refusal
+local shortcut={session_id='s',client_id='desk',block_id='shell',origin='key'}
+local queued
 local attempts,decline={},{}
 local clients={{client_id='app'}}
 local agent={name='reader',role='worker',task_id='job.1',agent='pi',backend='rex',
@@ -50,6 +52,10 @@ local function width(text)
   return cells
 end
 rex = {
+  client={queue=function(action,args)
+    assert(action=='session.select' and not queued)
+    queued=args
+  end},
   text={width=width},
   tui={style=function() return function(s) return s end end},
   block_type=function(spec) definition=spec end,
@@ -61,7 +67,7 @@ rex = {
   call=function(method,args)
     if method=='server.status' then return {host_id='h'} end
     if method=='block_creator.list' then return {creators=registered and {{name='org.jeeves.cockpit',host_id='h',flavors={{flavor='org.jeeves.cockpit.board'}}}} or {}} end
-    if method=='session.list' then return {sessions={{session_id='s'},{session_id='other'}}} end
+    if method=='session.list' then return {sessions={{session_id='other'},{session_id='s'}}} end
     if method=='client.list' then
       assert(args.kinds[1]=='app' and args.session_id=='s')
       return {clients=clients}
@@ -79,11 +85,12 @@ rex = {
       return {performed_by=args.client_id}
     end
     if method=='block.method' and args.method=='summary' then
+      if args.block_id=='local-tasks' then return {view='work'} end
       return {view=args.session_id=='s' and 'reports' or board_view}
     end
     if args.session_id=='other' then
       if method=='session.attach' then return other and {view=other},'session_not_found' end
-      assert(method=='session.focus_block' and selected_session.session_id=='other')
+      assert(method=='session.focus_block')
       focus=args.block_id
       return true
     end
@@ -222,6 +229,13 @@ for action,title in pairs({tasks_board='Tasks',open='Projects',reader='Projects'
   assert(window.layout.block.options.dedicated)
 end
 local caller={block_id='shell',host_id='h',creator_name='com.superlogical.terminal',flavor='com.superlogical.terminal.shell'}
+blocks={caller}
+local before_shortcut=new_windows
+attempts={}
+assert(actions.jeeves_tasks_board(shortcut))
+assert(queued and queued.session_id=='s' and queued.window_id=='new-tab' and #attempts==0)
+assert(new_windows==before_shortcut+1 and focus=='new' and window.layout.block.options.source_block_id=='shell')
+queued=nil
 blocks={caller}
 assert(actions.jeeves_open({session_id='s',client_id='desk',block_id='shell'}))
 assert(window.layout.block.options.command=='projects' and attempts[#attempts]=='desk')
@@ -648,9 +662,17 @@ selected_session,attempts=nil,{}
 assert(actions.jeeves_tasks_board(ctx))
 assert(table.concat(attempts,',')=='desk,mobile')
 attempts={}
-assert(actions.jeeves_tasks_board({session_id='s',host_id='h',client_id='desk'}))
-assert(table.concat(attempts,',')=='desk')
-assert(selected_session.window_id=='work' and focus=='return' and new_windows==previous)
+local original_blocks=blocks
+blocks={caller,board('local-tasks')}
+assert(actions.jeeves_tasks_board(shortcut))
+assert(queued and queued.session_id=='s' and queued.window_id=='window:w' and focus=='local-tasks')
+queued=nil
+blocks={caller}
+assert(actions.jeeves_tasks_board(shortcut))
+assert(queued and queued.session_id=='other' and queued.window_id=='work' and focus=='return')
+assert(#attempts==0 and new_windows==previous)
+queued=nil
+blocks=original_blocks
 responses.housekeeping.schema=2
 keys('4')
 assert(draw():find('Invalid Jeeves response') and definition.methods.summary.run(self,{}).stale)

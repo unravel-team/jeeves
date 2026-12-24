@@ -68,6 +68,16 @@ Then open **Settings** in the Rex app and turn on **Remote Control**. Remote Con
 
 Without Remote Control, Jeeves opens the tab but the app does not show it. Turn the setting on at each Mac where you use the boards.
 
+### Claude Code
+
+Claude Code is the default agent. Follow its [quickstart](https://code.claude.com/docs/en/quickstart). Then run `claude` once in a terminal and sign in. Run this command:
+
+```sh
+claude --version
+```
+
+With no configuration, Jeeves starts every role with `claude --model claude-opus-5-6 --effort medium`. Make sure that your account can use that model. Jeeves cannot test model access. To select another model or agent later, see [agent selection](src/assets/instance.md#agent-selection). You do not need Pi or Antigravity CLI.
+
 ### Beads Rust
 
 Follow the [installation section of Beads Rust](https://github.com/Dicklesworthstone/beads_rust#installation). Then run `br --version`.
@@ -228,7 +238,14 @@ Then run doctor:
 jeeves doctor
 ```
 
-Doctor works without a Jeeves home. It does not install tools or change configuration. Each result starts with `ok`, `missing` or `warn`. A `missing` result includes a repair hint.
+Doctor works without a Jeeves home. It does not install tools or change configuration. Each result starts with `ok`, `missing` or `warn`. A `missing` result includes a repair hint. A result with `(optional)` does not stop Jeeves. Pi, Antigravity CLI and rem are optional.
+
+A passing run ends with these lines:
+
+```text
+All required checks passed. Items marked optional do not stop Jeeves.
+No Jeeves home is selected. To create one, run: jeeves init
+```
 
 Exit status 0 means that every required item is present. Exit status 1 means that a required item is missing. Fix each `missing` item and run doctor again before you continue. See [doctor](docs/doctor.md) for each check and its limits.
 
@@ -248,7 +265,11 @@ The preview writes no files and does not contact Rex. If you approve the changes
 jeeves init
 ```
 
-Init creates your private home at `~/jeeves`. It needs `br` and jj. The new home contains `config/jeeves.json`, `AGENTS.md`, `prompts/manager.md`, `projects/INDEX.md` and a new Beads ledger. Init commits this baseline to a new local repository.
+Init creates your private home at `~/jeeves`. It needs `br` and jj. The new home contains `config/jeeves.json`, `AGENTS.md`, `prompts/manager.md`, `projects/INDEX.md` and a new Beads ledger. Init commits this baseline to a new local repository. You do not run `br init` or `jj git init` yourself.
+
+Init ends with the agent that every role uses and with the next three commands: `jeeves doctor`, `jeeves skill setup` and `jeeves start`. Steps 5 to 7 of this guide run them in that order.
+
+The source root is the folder under which Jeeves looks for your repositories. Init records `~/src`. If that folder does not exist, init says so. The Local Changes and Housekeeping boards then list only the Jeeves home. To use another folder, set `repositories.root` in `config/jeeves.json`.
 
 Init also sets up the Rex cockpit. It writes four managed Lua files to the Jeeves state directory. It appends missing lines to `init.lua` and `jeeves_cockpit.lua` in `~/.config/rex`. If Rex is running, init reloads the cockpit. Init does not start Rex, create a service, or launch a manager.
 
@@ -266,7 +287,7 @@ Now run doctor for the new home:
 jeeves doctor --home ~/jeeves
 ```
 
-This run also shows the agent, model and thinking level for each role. Fix each `missing` item before you continue.
+This run also shows the agent, model and thinking level for each role. A new home shows `claude`, `claude-opus-5-6 (built-in default)` and `medium (built-in default)` for all five roles. Fix each `missing` item before you continue. A passing run ends with the `jeeves start` command for this home.
 
 Review `AGENTS.md` and `prompts/manager.md` in the new home. The [onboarding guide](docs/onboarding.md#5-create-your-jeeves-home) explains the generated files, custom source roots and agent selection.
 
@@ -345,6 +366,7 @@ After a source build, run `jeeves init` again to refresh the Rex cockpit files.
 | The installer reports a SHA-256 mismatch | Nothing was installed. Run the installer again. If the mismatch repeats, stop and report it. |
 | `jeeves` is not found after installation | Add `~/.local/bin` to the `PATH` of your shell. See step 4. |
 | Doctor reports a required item as missing | Use its repair hint, then run doctor again. Jeeves never installs the missing tool. |
+| `jeeves status` or a board command reports that Rex is not running or not reachable | Open the Rex app, then run the command again. |
 | Init refuses a directory | Use a path that does not exist yet. Inspect a partial home before you try again. Do not delete it blindly. |
 | A command reads the wrong home | Jeeves uses `--home`, then `JEEVES_HOME`, then the nearest parent folder with `config/jeeves.json`, then `~/jeeves`. |
 | Start reports a duplicate, a held identity or a lock | Inspect the existing manager tab. Do not start another manager and do not remove a lock file. |

@@ -343,6 +343,8 @@ A smaller grid keeps the plain layout. Use the same filter keys without the comm
   so a mouse drag over them selects no text of the list. Press `z` to put the list and the details side by side.
   A scrollbar appears when a pane holds more lines than it shows.
 - A notice appears as a highlighted bar on the last row.
+- A new home has no project and no task. Reports then shows `No projects yet. Reports appear here when the manager starts work.`
+  Work shows `No tasks yet. File one with jeeves intake, or ask the manager.`
 
 | Key | Action |
 | --- | --- |

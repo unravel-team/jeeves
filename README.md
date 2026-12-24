@@ -6,16 +6,22 @@ Jeeves coordinates coding agents on your Mac. A manager records your requests in
 
 Point your agent to https://github.com/unravel-team/jeeves/blob/main/INSTALL.md to install Jeeves.
 
+If the repository is private for you, the link needs a GitHub login that your agent does not have. Let the agent read the file with the GitHub CLI instead:
+
+```sh
+gh api -H 'Accept: application/vnd.github.raw+json' repos/unravel-team/jeeves/contents/INSTALL.md
+```
+
 To install it yourself, follow [INSTALL.md](INSTALL.md). It covers the requirements, the release installer, a source build, your first Jeeves home and the first manager start. Jeeves needs an Apple Silicon Mac.
 
 If you run 1.x, follow the [upgrade checklist](INSTALL.md#upgrade-from-1x) before installing. Do not use the 1.x update command.
 
 ## Quick start
 
-On the manager Mac, install Rex from its Preview channel for terminal tabs, and turn on Remote Control in the Rex settings. Install Beads Rust (`br`), jj, and your agent CLI. To show HTML and PDF files in Rex panes, you can also install [rex-html](https://github.com/unravel-team/rex-html) and [rex-pdf](https://github.com/unravel-team/rex-pdf). Jeeves supports Claude Code, Antigravity CLI (`agy`), and Pi for every role. Jeeves includes native intercom for local messages and a bundled Pi extension. Messages wait in local mailboxes, even for offline peers. Use `jeeves intercom list` to find peers and `jeeves events --follow` or `--wait` to receive messages. No listener daemon is needed.
+On the manager Mac, install Rex from its Preview channel for terminal tabs, and turn on Remote Control in the Rex settings. Install Beads Rust (`br`), jj, and your agent CLI. To show HTML and PDF files in Rex panes, you can also install [rex-html](https://github.com/unravel-team/rex-html) and [rex-pdf](https://github.com/unravel-team/rex-pdf). Jeeves supports Claude Code, Antigravity CLI (`agy`), and Pi for every role. With no configuration, every role uses Claude Code with the model `claude-opus-5-6` at `medium` thinking. Jeeves includes native intercom for local messages and a bundled Pi extension. Messages wait in local mailboxes, even for offline peers. Use `jeeves intercom list` to find peers and `jeeves events --follow` or `--wait` to receive messages. No listener daemon is needed.
 
-1. Run `jeeves doctor`. Fix any required failures. Read the [permission guide](docs/permissions.md) before you start an agent. Doctor checks for tools and policy files, not whether your agent enforces the rules.
-2. Run `jeeves init` to create your private home at `~/jeeves`. If you already have a home, init refreshes Rex without changing your home files. Review `AGENTS.md` and `prompts/manager.md`. Init leaves the `agents` section out of `config/jeeves.json`. Built-in choices apply unless you add overrides.
+1. Run `jeeves doctor`. Fix any required failures. A passing run ends with `All required checks passed.` and the next command. Read the [permission guide](docs/permissions.md) before you start an agent. Doctor checks for tools and policy files, not whether your agent enforces the rules.
+2. Run `jeeves init` to create your private home at `~/jeeves`. If you already have a home, init refreshes Rex without changing your home files. Init ends with the next three commands for the new home. Review `AGENTS.md` and `prompts/manager.md`. Init leaves the `agents` section out of `config/jeeves.json`. Built-in choices apply unless you add overrides.
 3. Run `jeeves doctor --home ~/jeeves` to check the new home and see the agent selected for each role. Fix any required failures.
 4. Run `jeeves skill setup` to install the Jeeves guides and the Pi extension. Run `jeeves skill status` to see the installed files.
 5. When you are ready to launch the manager, run `jeeves start`. Run `jeeves status` to check the manager and its watcher.
@@ -93,6 +99,11 @@ The list shows each project on the board with its row count. Type to narrow it, 
 Use `/ k` to add a keyword, `/ u` to undo the last filter and `/ /` to clear all filters.
 Press `g` to refresh, `L` to open a link and `?` for keys.
 Press `q` to go back or close the board. Use `o` to inspect a file or open a shell.
+
+Every board shows the list above the details, at any width. Press `z` to put them side by side.
+When the list cannot move, `n` and `p` scroll the details.
+Press `C` to copy a command, a link, a path, an ID or the whole text from the details.
+Drag with the mouse to select text, as in a terminal. A click selects nothing, so use the keys.
 
 In Housekeeping, press `* s` to mark empty sessions, then `x` to review and `y` to end them.
 Use `* t` for idle tabs or `* w` for safe workspaces. Jeeves moves folders to Trash.

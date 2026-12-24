@@ -58,8 +58,8 @@ Prepare these requirements on the Mac that will run the manager:
 
 | Requirement | What Jeeves uses |
 |---|---|
-| [Rex and its `rex` CLI](https://www.superlogical.com/rex/docs/automate/agent-skill) | Visible interactive terminals and process inspection. |
-| [Claude Code, `claude`](https://code.claude.com/docs/en/quickstart) | The default agent for the manager and request interviews. A Claude manager needs background jobs and Monitor support. |
+| [Rex and its `rex` CLI](https://www.superlogical.com/rex/docs/automate/agent-skill), Preview channel, `1.1.0-preview.2` or newer | Visible interactive terminals, process inspection and the boards. Turn on Remote Control in the Rex settings. See [Rex Preview with Remote Control](../INSTALL.md#rex-preview-with-remote-control). |
+| [Claude Code, `claude`](https://code.claude.com/docs/en/quickstart) | The default agent for every role. A Claude manager needs background jobs and Monitor support. |
 | [Pi, `pi`](https://pi.dev/docs/latest/quickstart) | Optional for any role. Jeeves supplies its intercom extension. |
 | [Beads Rust, `br`](https://github.com/Dicklesworthstone/beads_rust) | Task creation, queries, claims, and review status. Use this Rust implementation, not another `bd` implementation. |
 | [jj](https://docs.jj-vcs.dev/latest/install-and-setup/) or Git | Versioned homes and project history. Jeeves prefers installed jj but leaves Git-only repositories as Git. |
@@ -96,6 +96,7 @@ Doctor checks tools, the login shell, and recognizable permission evidence.
 It does not create a home, contact a terminal server, launch an agent, or repair anything.
 A required failure returns exit status 1 and a repair hint. Fix it before continuing.
 Optional failures do not change the exit status. Read the permission warnings anyway.
+A passing run ends with `All required checks passed.` and the next command: `jeeves init` with no home, or `jeeves start` for the selected home.
 Doctor cannot prove authentication, folder trust, effective policy, or Monitor support.
 See [doctor](doctor.md) for the exact checks and limits.
 
@@ -134,6 +135,8 @@ It requires `br` and either jj or Git. It detects the operator name and runtime 
 If Rex or a selected agent is missing, init prints a warning. It does not install tools.
 It creates a new ledger, commits a neutral baseline, and leaves an empty jj change or clean Git worktree.
 Ordinary initialization creates no service and launches no manager.
+Init ends with the agent, model and thinking level that every role uses, and with the next three commands: `jeeves doctor`, `jeeves skill setup` and `jeeves start`.
+If the source root does not exist, init says so. The Local Changes and Housekeeping boards then list only the Jeeves home.
 
 The generated files include:
 
@@ -252,7 +255,8 @@ A terminal receipt or `launched` phase alone is not a health result.
 Read the startup errors before another attempt. After an ambiguous launch, a tab can already exist.
 
 `tasks` shows Ready, Active, and Inbox sections.
-A new home can have no work in all four sections. That is not a startup failure.
+A new home can have no work in all three sections. That is not a startup failure.
+The Work board then shows `No tasks yet`, and the Reports board shows `No projects yet`.
 Active includes ongoing tasks from other actors and shows the owner.
 For program input, use `status --json` or `tasks --json` instead of parsing the tables.
 

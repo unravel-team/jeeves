@@ -16,6 +16,11 @@ Exit status 0 means that all required installation checks passed.
 Exit status 1 means that a required item is missing or unusable.
 Invalid command arguments return status 2.
 
+A passing run ends with `All required checks passed. Items marked optional do not stop Jeeves.`
+With a selected home, the last line is the `jeeves start` command for that home. With no home, it names `jeeves init`.
+A failing run ends with an error that tells you to fix each missing item that is not optional.
+The `--json` output has no such lines. Read its `status` field.
+
 ## Required and optional items
 
 The required executables are Rex, the selected agents, br, and either jj or Git.
@@ -60,6 +65,7 @@ Core does not require either first-party plugin. Run `jeeves --home HOME plugin 
 Zig is a source-build dependency, not an installed runtime dependency. Go is needed only for optional reference comparisons.
 
 Pi worker safety extensions and Claude Code permission rules are also optional checks.
+With no home selected, doctor makes these checks for the built-in default agent only, which is Claude Code.
 With Claude Code for both the worker and watchdog, doctor omits the unrelated Pi safety extension result.
 The Claude permission result applies to the manager and any Claude workers.
 Missing results include a fix pointing to [the permission guide](permissions.md).

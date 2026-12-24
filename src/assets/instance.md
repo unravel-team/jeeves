@@ -29,6 +29,7 @@ Run `jeeves init` to create a new, version-controlled home.
 The default location is `~/jeeves`.
 Use `--source-root PATH` to change the source tree root from `~/src`.
 Changing the source root does not change the home location.
+Init does not create the source root. Until it exists, Local Changes and Housekeeping list no repository under it.
 Projects follow `<source-root>/<org>/<repo>/<repo>.root`.
 Sibling jj workspaces or Git worktrees use `<repo>.<name>` beside the root workspace.
 This is the only layout setting.

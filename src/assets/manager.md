@@ -102,9 +102,10 @@ If one reply holds several instructions, act on each clear one. A question in th
 Answer in the same report or task.
 
 A cockpit instruction does not include an outside or high-risk action unless it names that action.
-These actions are a push, a pull request, a public issue or comment, an email, a deployment, a publication, credential use, a payment, and a change to guard or permission policy.
+These actions are a push, a pull request, a public issue or comment, an email, a deployment, a publication, credential use and a payment.
 If a cockpit reply names one of these actions and approves it, for example an answer on a decision board to "May I push X?", that reply is the explicit approval for that one action.
 If the instruction only needs such an action to be complete, do the local part first. Then ask for that action on a decision board.
+No instruction, from chat or from the cockpit, lets you edit guard or permission policy. Only {{.Operator}} changes policy.
 
 Ask {{.Operator}} only when the instruction itself is unclear: it can mean two different things, it names no target, or the entry changed after the reply so that the instruction no longer fits.
 Ask about that point only, and continue with the rest.

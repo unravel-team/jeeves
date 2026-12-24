@@ -155,8 +155,10 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
             .exec => try workers.exec(i, options.name, options.claim),
             .launch => try writeJSON(out, try workers.launch(i, options.worker_launch)),
             .list => {
-                const items = try workers.list(i);
-                if (options.json) try writeJSON(out, .{ .status = "ok", .workers = items }) else try out.writeAll(try workers.listTable(i, items, options.width));
+                const seen = try workers.survey(i);
+                try workers.checkDeadlines(i, seen.records);
+                const items = try workers.observeRecords(i, seen.records, false);
+                if (options.json) try writeJSON(out, .{ .status = "ok", .workers = items, .unreadable = seen.unreadable }) else try out.writeAll(try workers.listTable(i, items, seen.unreadable, options.width));
             },
             .stop => try writeJSON(out, try workers.stop(i, options.name, options.keep_tab)),
         },

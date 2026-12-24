@@ -3042,6 +3042,130 @@ sys.stdin.readline()
                 worker, = json.loads(self.run_cli("worker", "list", "--json"))["workers"]
                 self.assertEqual(live, worker["live"])
 
+    def unreadable_receipts(self):
+        """Yield one receipt entry that proves nothing about ownership, then remove it."""
+        ghost = self.state / "workers/runs/ghost.json"
+        ghost.parent.mkdir(parents=True, exist_ok=True)
+        outside = self.root / "outside-receipt.json"
+        outside.write_text(json.dumps(dict(name="ghost", cwd=str(self.root))))
+        for reason, make in (("not a valid worker receipt", lambda: ghost.write_text('{"name": "ghost", "cwd":')),
+                             ("not a valid worker receipt", lambda: ghost.write_text('{"name": 7}')),
+                             ("not a valid worker receipt", lambda: ghost.write_text("{}")),
+                             ("not a regular file", lambda: ghost.symlink_to(outside)),
+                             ("not a regular file", lambda: ghost.symlink_to(self.root / "absent")),
+                             ("not a regular file", ghost.mkdir)):
+            make()
+            before = os.lstat(ghost)
+            with self.subTest(reason=reason):
+                yield ghost, reason
+            after = os.lstat(ghost)
+            self.assertEqual((before.st_ino, before.st_size, before.st_mtime_ns), (after.st_ino, after.st_size, after.st_mtime_ns))
+            ghost.rmdir() if ghost.is_dir() and not ghost.is_symlink() else ghost.unlink()
+
+    def test_unreadable_worker_receipt_blocks_launch_and_resume(self):
+        self.runtime_fixture()
+        brief = self.root / "brief.md"
+        brief.touch()
+        receipt = self.state / "workers/runs/review.json"
+        self.env["JEEVES_TEST_RECEIPT"] = str(receipt)
+        launch = ("worker", "launch", "--name", "review", "--task", "review.1", "--cwd", str(self.root), "--brief", str(brief))
+        wire = self.rex_state.read_text()
+
+        def refused(*args):
+            result = subprocess.run([BINARY, *args], env=self.env, capture_output=True, timeout=15)
+            self.assertEqual((1, b""), (result.returncode, result.stdout))
+            return result.stderr.decode()
+
+        for ghost, reason in self.unreadable_receipts():
+            self.rex_state.write_text(wire)
+            message = refused(*launch)
+            self.assertIn(f"cannot establish worker ownership: receipt ghost.json is {reason}.", message)
+            self.assertIn("Jeeves does not delete it", message)
+            self.assertEqual(["ghost.json"], os.listdir(receipt.parent))
+            self.assertFalse((self.state / "workers/agy").exists())
+            self.assertFalse(any("new" in call for call in json.loads(self.rex_state.read_text())["calls"]))
+            listed = json.loads(self.run_cli("worker", "list", "--json"))
+            self.assertEqual(("ok", [], [dict(receipt="ghost.json", reason=reason)]),
+                             (listed["status"], listed["workers"], listed["unreadable"]))
+            self.assertEqual(f"error: worker receipt ghost.json is {reason}; ownership is unknown\n".encode(),
+                             self.run_cli("worker", "list"))
+        self.rex_state.write_text(wire)
+        self.assertEqual("launched", json.loads(self.run_cli(*launch))["phase"])
+        listed = json.loads(self.run_cli("worker", "list", "--json"))
+        self.assertEqual((["review"], []), ([w["name"] for w in listed["workers"]], listed["unreadable"]))
+        saved = receipt.read_bytes()
+        calls = len(json.loads(self.rex_state.read_text())["calls"])
+        for ghost, reason in self.unreadable_receipts():
+            self.assertIn(f"receipt ghost.json is {reason}.", refused("worker", "resume", "review"))
+            self.assertEqual(saved, receipt.read_bytes())
+            self.assertFalse(any("new" in call for call in json.loads(self.rex_state.read_text())["calls"][calls:]))
+            listed = json.loads(self.run_cli("worker", "list", "--json"))
+            self.assertEqual((["review"], ["ghost.json"]),
+                             ([w["name"] for w in listed["workers"]], [u["receipt"] for u in listed["unreadable"]]))
+            table = self.run_cli("worker", "list")
+            self.assertIn(b"review", table)
+            self.assertIn(b"error: worker receipt ghost.json", table)
+        self.assertNotIn("cannot establish worker ownership", refused("worker", "resume", "review"))
+
+    def test_unreadable_worker_receipt_blocks_housekeeping(self):
+        old = self.housekeeping_fixture()
+        repo = old.parent / "project.root"
+        old.joinpath(".jj").rmdir()
+        old.rmdir()
+        repo.joinpath(".jj").rmdir()
+        self.config["tools"].update(jj=shutil.which("jj"), git=shutil.which("git"))
+        self.save_config()
+        (self.home / ".beads/issues.jsonl").write_text("")
+
+        def jj(*args, cwd=repo):
+            return subprocess.check_output([self.config["tools"]["jj"], *args], cwd=cwd, env=self.env, stderr=subprocess.PIPE)
+        jj("git", "init")
+        (repo / "file").write_text("base")
+        jj("commit", "-m", "base")
+        jj("bookmark", "create", "main", "-r", "@-")
+        landed = repo.with_name("project.work")
+        gone = repo.with_name("project.gone")
+        for path in (landed, gone):
+            jj("workspace", "add", "--name", path.name.split(".")[1], str(path), "-r", "main")
+        saved = self.root / "saved-checkout"
+        gone.rename(saved)
+        trash = self.root / ".Trash"
+        actions = {landed: "trash-workspace", gone: "forget-workspace"}
+
+        def report():
+            data = json.loads(self.run_cli("housekeeping", "--json"))
+            return data["errors"], {Path(x["path"]): x for x in data["items"] if x["kind"] == "workspace"}
+
+        def act(path, **kwargs):
+            return subprocess.run([BINARY, "housekeeping", "act", "--kind", actions[path], "--target", str(path), "--yes", "--json"],
+                                  env=self.env, capture_output=True, timeout=15, **kwargs)
+
+        errors, rows = report()
+        self.assertEqual(([], {p: [a] for p, a in actions.items()}), (errors, {p: rows[p]["safe_actions"] for p in actions}))
+        registered = jj("workspace", "list")
+        for ghost, reason in self.unreadable_receipts():
+            errors, rows = report()
+            self.assertEqual([f"worker receipt ghost.json is {reason}; workspace ownership is unknown"], errors)
+            for path in actions:
+                self.assertEqual(("unreadable worker receipt ghost.json", []), (rows[path]["reason"], rows[path]["safe_actions"]))
+                result = act(path)
+                self.assertEqual(1, result.returncode)
+                self.assertEqual("action not safe for this target: unreadable worker receipt ghost.json", json.loads(result.stdout)["message"])
+                self.assertEqual(b"", result.stderr)
+            self.assertIn(b"ghost.json", self.run_cli("housekeeping", "--plain"))
+            self.assertEqual(registered, jj("workspace", "list"))
+            self.assertEqual("base", (landed / "file").read_text())
+            self.assertFalse(trash.exists())
+            self.assertFalse((self.state / "workers.lock").exists())
+        for path in (gone, landed):
+            result = act(path)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertTrue(json.loads(result.stdout)["forgot"])
+        self.assertEqual("base", (trash / landed.name / "file").read_text())
+        self.assertNotIn(b"work:", jj("workspace", "list"))
+        self.assertNotIn(b"gone:", jj("workspace", "list"))
+        self.assertTrue(saved.is_dir())
+
     def test_mixed_manager_probe_targets(self):
         self.runtime_fixture()
         self.run_cli("start")

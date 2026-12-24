@@ -56,11 +56,11 @@ fn actionableFirst(_: void, a: Item, b: Item) bool {
     return a.safe_actions.len > b.safe_actions.len;
 }
 
-fn items(i: Instance, data: inventory.Result) ![]Item {
+fn items(i: Instance, data: inventory.Result, seen: workers.Survey) ![]Item {
     var rows: std.array_list.Managed(Item) = .init(i.r.a);
     const clear = !data.incomplete_tabs;
     const tree = try vcs.repositoryTree(i);
-    const receipts = try workers.loadAll(i);
+    const receipts = seen.records;
     for (data.tabs) |s| {
         if (s.empty) {
             const safe_kill = clear and !eql(u8, s.session_id, (try host.caller(i)).group) and !eql(u8, s.session, i.config.rex.session_label);
@@ -122,6 +122,8 @@ fn items(i: Instance, data: inventory.Result) ![]Item {
             if (name == .string and eql(u8, name.string, "default")) break :blk "default workspace";
             if (path.len == 0) break :blk "unknown workspace path";
             if (active) break :blk "active worker receipt";
+            // An unreadable receipt can hold any workspace.
+            if (seen.unreadable.len != 0) break :blk try std.fmt.allocPrint(i.r.a, "unreadable worker receipt {s}", .{seen.unreadable[0].receipt});
             if (exists and failed) break :blk "workspace check failed";
             if (eql(u8, status, "dirty")) break :blk "uncommitted edits";
             if (eql(u8, status, "unlanded")) break :blk "unlanded commits";
@@ -180,12 +182,15 @@ fn act(i: Instance, data: inventory.Result, rows: []Item, id: Str, kind: Str, ex
         };
         unreachable;
     }
+    // Hold the launch lock so that no worker can claim the workspace during the action.
+    const held = try @import("util").files.lock(i.r, try i.r.path(&.{ i.base_state, "workers.lock" }), true);
+    defer held.close(i.r.io);
     const repo = row.repository;
     const forget = eql(u8, row.status, "landed");
     const tree = try vcs.repositoryTree(i);
     if (eql(u8, kind, "forget-workspace")) {
         try registration(i, row, true);
-        if (try owned(i, try workers.loadAll(i), id) or !absent(i, id)) return i.r.fail("workspace no longer missing or in use", .{});
+        if (try owned(i, try workers.inventory(i), id) or !absent(i, id)) return i.r.fail("workspace no longer missing or in use", .{});
         return forgetRegistered(i, row, forgot);
     }
     if (!try sibling(i, tree, repo, id, false)) return i.r.fail("not a canonical sibling workspace", .{});
@@ -237,7 +242,7 @@ fn verify(i: Instance, row: Item, tree: Str, before: std.Io.File.Stat) !void {
     if (row.empty_dir) {
         if ((try vcs.directories(i, id)).len != 0) return i.r.fail("folder is no longer empty", .{});
     } else if (!eql(u8, try workspaces.pointer(i, id), try i.r.path(&.{ row.repository, ".jj/repo" }))) return i.r.fail("workspace pointer changed", .{});
-    if (try owned(i, try workers.loadAll(i), id)) return i.r.fail("active worker receipt", .{});
+    if (try owned(i, try workers.inventory(i), id)) return i.r.fail("active worker receipt", .{});
 }
 
 fn registration(i: Instance, row: Item, forget: bool) !void {
@@ -264,7 +269,11 @@ fn registration(i: Instance, row: Item, forget: bool) !void {
 pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !void {
     const scope: inventory.Scope = if (o.id.len == 0) .all else if (eql(u8, o.kind, "kill-session")) .{ .session = o.id } else if (eql(u8, o.kind, "close-tab")) .{ .tab = o.id } else .{ .workspace = o.id };
     const data = try inventory.run(i, scope);
-    const rows = try items(i, data);
+    const seen = try workers.survey(i);
+    const rows = try items(i, data, seen);
+    var errors: std.array_list.Managed(Str) = .init(i.r.a);
+    try errors.appendSlice(data.errors);
+    for (seen.unreadable) |bad| try errors.append(try std.fmt.allocPrint(i.r.a, "worker receipt {s} is {s}; workspace ownership is unknown", .{ bad.receipt, bad.reason }));
     if (o.id.len > 0) {
         var destination: Str = "";
         var forgot = false;
@@ -275,13 +284,13 @@ pub fn run(i: Instance, o: @import("cli.zig").Options, out: *std.Io.Writer) !voi
             try out.print("Moved {s} to {s} (jj workspace forget: {})", .{ o.id, destination, forgot });
         } else try out.print("{s}: {s}", .{ o.kind, o.id });
     } else if (o.json) {
-        try std.json.Stringify.value(.{ .status = "ok", .schema = 1, .items = rows, .tabs = data.tabs, .workspaces = data.workspaces, .errors = data.errors }, .{}, out);
+        try std.json.Stringify.value(.{ .status = "ok", .schema = 1, .items = rows, .tabs = data.tabs, .workspaces = data.workspaces, .errors = errors.items }, .{}, out);
     } else {
         const color = i.r.color;
         try color.write(out, .bold, "Kind\tStatus\tTarget\tSummary");
         try out.writeByte('\n');
         for (rows) |row| try out.print("{s}\t{f}\t{f}\t{s}\n", .{ row.kind, color.paint(.status, row.status), color.paint(.cyan, row.id), row.summary });
-        for (data.errors) |msg| try out.print("{f} {s}\n", .{ color.paint(.red, "error:"), msg });
+        for (errors.items) |msg| try out.print("{f} {s}\n", .{ color.paint(.red, "error:"), msg });
         return;
     }
     try out.writeByte('\n');

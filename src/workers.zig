@@ -145,43 +145,75 @@ pub fn receiptPath(i: Instance, name: []const u8) ![]const u8 {
     return i.r.path(&.{ i.base_state, "workers", "runs", try std.mem.concat(i.r.a, u8, &.{ name, ".json" }) });
 }
 
+pub const Unreadable = struct { receipt: []const u8, reason: []const u8 };
+pub const Survey = struct { records: []Receipt, unreadable: []Unreadable };
+
+/// Read-only observation for listings. It skips an entry that it cannot read.
+/// Its result never proves that a working copy or task has no owner.
 pub fn loadAll(i: Instance) ![]Receipt {
-    return loadRecords(i, false);
+    return (try survey(i)).records;
 }
 
-fn loadRecords(i: Instance, strict: bool) ![]Receipt {
+/// Mutation authority. Every `.json` entry must be a regular file that holds a
+/// named receipt. If one is not, ownership is unknown and the caller must stop.
+/// Jeeves never removes an entry that it cannot read.
+pub fn inventory(i: Instance) ![]Receipt {
+    const seen = try survey(i);
+    if (seen.unreadable.len == 0) return seen.records;
+    const bad = seen.unreadable[0];
+    return i.r.fail("cannot establish worker ownership: receipt {s} is {s}. Inspect it, then repair it or move it out of {s}. Jeeves does not delete it", .{ bad.receipt, bad.reason, try runsDir(i) });
+}
+
+/// Every `.json` entry appears in exactly one of the two lists.
+pub fn survey(i: Instance) !Survey {
     const r = i.r;
     const dir_path = try runsDir(i);
     var dir = std.Io.Dir.cwd().openDir(r.io, dir_path, .{ .iterate = true }) catch |err| switch (err) {
-        error.FileNotFound => return &.{},
+        error.FileNotFound => return .{ .records = &.{}, .unreadable = &.{} },
         else => return r.failPath("open", dir_path, err),
     };
     defer dir.close(r.io);
     var names: std.array_list.Managed([]const u8) = .init(r.a);
     var it = dir.iterate();
     while (try it.next(r.io)) |entry| {
-        if (entry.kind == .file and std.mem.endsWith(u8, entry.name, ".json")) {
-            try names.append(try r.a.dupe(u8, entry.name));
-        }
+        if (std.mem.endsWith(u8, entry.name, ".json")) try names.append(try r.a.dupe(u8, entry.name));
     }
     std.mem.sort([]const u8, names.items, {}, @import("vcs.zig").less);
     var result: std.array_list.Managed(Receipt) = .init(r.a);
+    var unreadable: std.array_list.Managed(Unreadable) = .init(r.a);
     for (names.items) |name| {
-        const bytes = (try r.read(try r.path(&.{ dir_path, name }))) orelse continue;
-        const rec = r.json(Receipt, bytes) catch |err| {
-            if (strict) return err;
+        const guard = r.guardDiagnostic();
+        // readAt refuses symbolic links, directories and hard links.
+        const bytes = @import("confined.zig").readAt(r, dir, name) catch |err| {
+            guard.deinit();
+            try unreadable.append(.{ .receipt = name, .reason = switch (err) {
+                error.OutOfMemory, error.Canceled => |e| return e,
+                error.UnsafePath => "not a regular file",
+                error.FileNotFound => "missing",
+                else => "unreadable",
+            } });
             continue;
         };
+        guard.deinit();
+        const rec = r.json(Receipt, bytes) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            try unreadable.append(.{ .receipt = name, .reason = "not a valid worker receipt" });
+            continue;
+        };
+        if (rec.name.len == 0) {
+            try unreadable.append(.{ .receipt = name, .reason = "not a valid worker receipt" });
+            continue;
+        }
         try host.validateReceipt(i, rec.terminal, name);
-        if (rec.name.len > 0) try result.append(rec);
+        try result.append(rec);
     }
-    return result.items;
+    return .{ .records = result.items, .unreadable = unreadable.items };
 }
 
 // Caller holds workers.lock through the ledger change. A missing app or
 // uncertain pane is not proof that a launch stopped.
 pub fn taskBusy(i: Instance, id: []const u8) !bool {
-    for (try loadRecords(i, true)) |rec| {
+    for (try inventory(i)) |rec| {
         if (!eql(u8, rec.task_id, id)) continue;
         if (eql(u8, rec.phase, "launching") or eql(u8, rec.phase, "resuming")) return true;
         if (rec.claim) |owner| if (try owner.alive(i)) return true;
@@ -349,7 +381,7 @@ pub fn launch(i: Instance, opts: LaunchOptions) !Receipt {
     }
     const held = try state.lock(r, try r.path(&.{ i.base_state, "workers.lock" }), true);
     defer held.close(r.io);
-    const existing = try loadAll(i);
+    const existing = try inventory(i);
     const terminal = try host.mutation(i);
     const label = opts.session orelse projectLabel(cwd);
     try validateLabel(r, "--session", label);
@@ -533,7 +565,7 @@ pub fn recover(i: Instance, name: []const u8, park: bool) !Receipt {
     defer held.close(r.io);
     var rec = try readWorker(i, name);
     var observation = try Observation.init(try host.read(i));
-    const result = try decision(i, rec, &observation, try loadAll(i));
+    const result = try decision(i, rec, &observation, try inventory(i));
     if (result == .deaf) return r.fail("{s} (pane {s})", .{ result.reason(), rec.block_id });
     if (result != .ready) return r.fail("{s}", .{result.reason()});
     if (park) {
@@ -811,9 +843,9 @@ pub fn observeRecords(i: Instance, records: []const Receipt, check_owner: bool) 
     return out.items;
 }
 
-pub fn listTable(i: Instance, items: []const Listed, width: usize) ![]const u8 {
+pub fn listTable(i: Instance, items: []const Listed, unreadable: []const Unreadable, width: usize) ![]const u8 {
     const a = i.r.a;
-    if (items.len == 0) return std.fmt.allocPrint(a, "{f}\n", .{i.r.color.paint(.dim, "No recorded workers.")});
+    var output: std.Io.Writer.Allocating = .init(a);
     var rows: std.array_list.Managed([]const []const u8) = .init(a);
     for (items) |item| {
         const row = try a.alloc([]const u8, 11);
@@ -830,8 +862,10 @@ pub fn listTable(i: Instance, items: []const Listed, width: usize) ![]const u8 {
         row[10] = try table.cell(a, item.cwd);
         try rows.append(row);
     }
-    var output: std.Io.Writer.Allocating = .init(a);
-    try table.render(a, &.{ "WORKER", "TASK", "LIVE", "MODE", "COORDINATOR", "ROLE", "GEN", "PID", "ATTACHED", "RESUME", "CWD" }, rows.items, width, 10, &.{ 0, 2, 3, 9 }, i.r.color, &.{ .cyan, .cyan, .status, .dim, .cyan, .plain, .dim, .dim, .plain, .plain, .dim }, &output.writer);
+    if (items.len != 0) {
+        try table.render(a, &.{ "WORKER", "TASK", "LIVE", "MODE", "COORDINATOR", "ROLE", "GEN", "PID", "ATTACHED", "RESUME", "CWD" }, rows.items, width, 10, &.{ 0, 2, 3, 9 }, i.r.color, &.{ .cyan, .cyan, .status, .dim, .cyan, .plain, .dim, .dim, .plain, .plain, .dim }, &output.writer);
+    } else if (unreadable.len == 0) try output.writer.print("{f}\n", .{i.r.color.paint(.dim, "No recorded workers.")});
+    for (unreadable) |bad| try output.writer.print("{f} worker receipt {s} is {s}; ownership is unknown\n", .{ i.r.color.paint(.red, "error:"), bad.receipt, bad.reason });
     return output.written();
 }
 

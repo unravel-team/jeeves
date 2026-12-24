@@ -112,9 +112,13 @@ pub fn query(i: Instance) !Tasks {
     return queryWithOwners(i, try owners(i), false);
 }
 
+fn list(i: Instance, args: []const []const u8) ![]Issue {
+    return if (args.len == 0) &.{} else br(i, args);
+}
+/// The caller read the owners first, so Beads is up to date and these only read.
 pub fn queryWithOwners(i: Instance, map: Owners, all_active: bool) !Tasks {
-    const ready = try br(i, &.{ "ready", "--label", "jeeves:ready", "--unassigned" });
-    const active = if (all_active) try br(i, &.{ "list", "--status", "in_progress", "--limit", "0" }) else try br(i, &.{ "list", "--status", "in_progress", "--assignee", i.config.identity.actor });
-    const inbox = if (i.deputy.len == 0) try br(i, &.{ "list", "--label", "jeeves:inbox", "--status", "open" }) else try i.r.a.alloc(Issue, 0);
-    return .{ .ready = try scoped(i, ready, map), .active = if (all_active) active else try scoped(i, active, map), .inbox = inbox };
+    const active: []const []const u8 = if (all_active) &.{ "list", "--status", "in_progress", "--limit", "0" } else &.{ "list", "--status", "in_progress", "--assignee", i.config.identity.actor };
+    const inbox: []const []const u8 = if (i.deputy.len == 0) &.{ "list", "--label", "jeeves:inbox", "--status", "open" } else &.{};
+    const found = try @import("parallel.zig").map(i, []const []const u8, []Issue, &.{ &.{ "ready", "--label", "jeeves:ready", "--unassigned" }, active, inbox }, list);
+    return .{ .ready = try scoped(i, found[0], map), .active = if (all_active) found[1] else try scoped(i, found[1], map), .inbox = found[2] };
 }

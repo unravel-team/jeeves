@@ -31,9 +31,10 @@ Jeeves uses these tools. Use the installation and login procedure of each tool.
 
 | Tool | Needed for | Required |
 |---|---|---|
-| [Rex and its `rex` CLI](https://www.superlogical.com/rex/docs/automate/agent-skill), `1.1.0-preview.2` or newer | Terminal tabs and the interactive boards | Yes |
+| [Rex and its `rex` CLI](https://www.superlogical.com/rex/docs/automate/agent-skill), Preview channel, `1.1.0-preview.2` or newer | Terminal tabs and the interactive boards | Yes |
 | [Beads Rust, `br`](https://github.com/Dicklesworthstone/beads_rust) | The task ledger | Yes |
-| [jj](https://docs.jj-vcs.dev/latest/install-and-setup/) or Git | History for the Jeeves home and your projects | One of the two |
+| [jj](https://docs.jj-vcs.dev/latest/install-and-setup/) | History for the Jeeves home and your projects | Yes |
+| Git | Inventories of Git repositories | No |
 | [Claude Code, `claude`](https://code.claude.com/docs/en/quickstart) | The default agent for every role | Yes, unless you select another agent |
 | Antigravity CLI (`agy`) or [Pi, `pi`](https://pi.dev/docs/latest/quickstart) | Alternative agents for any role | No |
 | `curl` and `jq` | Release downloads over public HTTPS | For the installer |
@@ -48,6 +49,55 @@ for tool in rex br jj git claude agy pi curl jq gh; do command -v "$tool" || ech
 ```
 
 `jeeves doctor` repeats the required checks in step 4.
+
+### Rex Preview with Remote Control
+
+Install Rex from its Preview channel. The stable channel does not have the block APIs that the Jeeves boards use. Run this command:
+
+```sh
+rex version
+```
+
+The first line must show `1.1.0-preview.2` or a newer version.
+
+Then open **Settings** in the Rex app and turn on **Remote Control**. Remote Control lets a command ask the Rex app to select a tab or a session. It is off by default. Jeeves needs it for these actions:
+
+- A board command such as `jeeves tasks` selects its new tab for you.
+- Enter or `J` on a board jumps to an agent in another Rex session.
+- The keys 1 to 4 and the **Jeeves** actions switch between boards.
+
+Without Remote Control, Jeeves opens the tab but the app does not show it. Turn the setting on at each Mac where you use the boards.
+
+### Beads Rust
+
+Follow the [installation section of Beads Rust](https://github.com/Dicklesworthstone/beads_rust#installation). Then run `br --version`.
+
+### jj
+
+Jeeves is developed and tested with jj, so this guide requires it. Install jj with Homebrew:
+
+```sh
+brew install jj
+```
+
+If you use Cargo instead, run `cargo install --locked --bin jj jj-cli`. The [jj installation guide](https://docs.jj-vcs.dev/latest/install-and-setup/) lists other methods. Then set your name and email address, which jj writes into each commit:
+
+```sh
+jj config set --user user.name "Your Name"
+jj config set --user user.email "you@example.com"
+jj --version
+```
+
+You do not need to learn jj to start. Jeeves and its agents run the jj commands. jj stores its history in a Git repository, so your Git remotes and hosting continue to work.
+
+### Optional: HTML and PDF files in Rex panes
+
+Two separate programs show a file inside a Rex pane, so that you can read agent output without another app:
+
+- [rex-html](https://github.com/unravel-team/rex-html) renders an HTML file.
+- [rex-pdf](https://github.com/unravel-team/rex-pdf) renders a PDF file.
+
+Jeeves works without them. Follow the README of each repository to install it.
 
 ## 2. Install the release binary
 
@@ -198,7 +248,7 @@ The preview writes no files and does not contact Rex. If you approve the changes
 jeeves init
 ```
 
-Init creates your private home at `~/jeeves`. It needs `br` and either jj or Git. The new home contains `config/jeeves.json`, `AGENTS.md`, `prompts/manager.md`, `projects/INDEX.md` and a new Beads ledger. Init commits this baseline to a new local repository.
+Init creates your private home at `~/jeeves`. It needs `br` and jj. The new home contains `config/jeeves.json`, `AGENTS.md`, `prompts/manager.md`, `projects/INDEX.md` and a new Beads ledger. Init commits this baseline to a new local repository.
 
 Init also sets up the Rex cockpit. It writes four managed Lua files to the Jeeves state directory. It appends missing lines to `init.lua` and `jeeves_cockpit.lua` in `~/.config/rex`. If Rex is running, init reloads the cockpit. Init does not start Rex, create a service, or launch a manager.
 

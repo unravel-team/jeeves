@@ -81,7 +81,7 @@ If you need to build before a release exists, see [development](development.md).
 
 ## 3. Install Jeeves and run doctor
 
-Follow the [README install command](../README.md#install) or [build from source](install.md#build-from-source). Neither method starts a session.
+Follow the [installer command](../INSTALL.md#2-install-the-release-binary) or [build from source](../INSTALL.md#3-build-from-source-instead). Neither method starts a session.
 
 If the installer warns that the executable directory is not on `PATH`, add it to your shell's `PATH`.
 Then run:
@@ -99,7 +99,7 @@ Optional failures do not change the exit status. Read the permission warnings an
 Doctor cannot prove authentication, folder trust, effective policy, or Monitor support.
 See [doctor](doctor.md) for the exact checks and limits.
 
-The [update command](../README.md#update) replaces only `jeeves`. It does not restart running managers.
+The [update command](../INSTALL.md#update) replaces only `jeeves`. It does not restart running managers.
 Review any running-home switch separately. Never run two manager versions against one state directory or mailbox identity.
 
 ## 4. Review permissions before starting agents
@@ -513,7 +513,7 @@ See [remote operation](../src/assets/instance.md#run-ordinary-commands-over-exis
 
 | Symptom | Next action |
 |---|---|
-| Installer cannot find a release or repository | Make sure that the first release exists and your account can read it. See [release installation](install.md#install-a-release). |
+| Installer cannot find a release or repository | Make sure that the first release exists and your account can read it. See [release installation](../INSTALL.md#2-install-the-release-binary). |
 | `jeeves` is not found after installation | Inspect the installer warning and your shell's PATH setup for `~/.local/bin`. Do not replace the agent's PATH. |
 | Doctor reports a required item as missing | Use its repair hint, then rerun doctor. Jeeves never installs the missing tool. |
 | Doctor passes but an agent stops | Inspect authentication, folder trust, Monitor support, and effective policy. Doctor does not prove them. |
@@ -531,7 +531,7 @@ For a manager context reset, use the [guarded restart procedure](../src/assets/i
 It requires a nonempty committed handoff and exact live process evidence. Do not substitute another `start` for an uncertain restart.
 For stale local work or cleanup questions, read the [maintenance inventories](../src/assets/instance.md#maintenance-inventories).
 Inventories do not approve deletion, tab closure, fetching, or publication.
-Optional [session learning](../src/assets/instance.md#session-learning) requires the `session_learning` package, a reviewed job, and rem. For a 1.x home, follow the [installer and cursor checklist](install.md#upgrade-from-1x). Init does not enable it.
+Optional [session learning](../src/assets/instance.md#session-learning) requires the `session_learning` package, a reviewed job, and rem. For a 1.x home, follow the [installer and cursor checklist](../INSTALL.md#upgrade-from-1x). Init does not enable it.
 
 ## Evidence and limits
 

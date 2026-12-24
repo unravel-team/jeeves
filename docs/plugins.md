@@ -18,7 +18,7 @@ Run `jeeves skill setup` as your login user. Restart the host. Project and custo
 
 With no arguments, the menu lists installed packages and shows the default install scope and available actions. It does not fetch or run a plugin. For example, `/jeeves:plugin install OWNER/REPO` shows the terminal command to run. A handoff does **not** install the plugin. The operator reviews the proposal and answers the CLI in their own terminal. The adapters do not bypass role checks or clear `JEEVES_HOST`. Plugin operations refuse remote invocation.
 
-In fresh Claude Code and Pi sessions, Jeeves lists enabled skills as qualified `jeeves skill show ID/NAME` commands. Managed agy sessions get instructions to read the same list with `jeeves plugin discover-skills`. A disabled selection hides its guides. Private prompts are never listed. For the upgrade from 2.0, [stop, reconcile and reinstall before granting a new schedule](install.md#upgrade-from-20).
+In fresh Claude Code and Pi sessions, Jeeves lists enabled skills as qualified `jeeves skill show ID/NAME` commands. Managed agy sessions get instructions to read the same list with `jeeves plugin discover-skills`. A disabled selection hides its guides. Private prompts are never listed. For the upgrade from 2.0, [stop, reconcile and reinstall before granting a new schedule](../INSTALL.md#upgrade-from-20).
 
 ## Install a portable package
 

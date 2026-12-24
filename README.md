@@ -4,33 +4,11 @@ Jeeves coordinates coding agents on your Mac. A manager records your requests in
 
 ## Install
 
-Use an Apple Silicon Mac (`darwin_arm64`). For private access to `unravel-team/jeeves`, sign in with `gh auth login` using an account that can read the repository. Public releases need only HTTPS and no GitHub login.
+Point your agent to https://github.com/unravel-team/jeeves/blob/main/INSTALL.md to install Jeeves.
 
-Paste this command to install the latest release:
+To install it yourself, follow [INSTALL.md](INSTALL.md). It covers the requirements, the release installer, a source build, your first Jeeves home and the first manager start. Jeeves needs an Apple Silicon Mac.
 
-```sh
-sh -c '
-  set -e
-  f=$(mktemp)
-  clean() { rm -f "$f"; }
-  trap clean 0
-  export GH_HOST=github.com GH_PROMPT_DISABLED=1
-  api=repos/unravel-team/jeeves/contents/install.sh
-  if command -v gh >/dev/null && gh auth status --hostname github.com >/dev/null 2>&1; then
-    gh api -H "Accept: application/vnd.github.raw+json" "$api" >"$f"
-  else
-    curl --disable --proto "=https" --proto-redir "=https" -fsSL \
-      -H "Accept: application/vnd.github.raw+json" "https://api.github.com/$api" -o "$f"
-  fi
-  sh "$f"
-'
-```
-
-The installer checks the archive against `SHA256SUMS`. It installs only `jeeves` in `~/.local/bin` without sudo. If that directory is not on your `PATH`, add it before running `jeeves --version`.
-
-See the [installation guide](docs/install.md) to inspect the script, install a specific version, or build from source.
-
-If you run 1.x, follow the [upgrade checklist](docs/install.md#upgrade-from-1x) before installing. Do not use the 1.x update command.
+If you run 1.x, follow the [upgrade checklist](INSTALL.md#upgrade-from-1x) before installing. Do not use the 1.x update command.
 
 ## Quick start
 
@@ -156,7 +134,7 @@ Use `jeeves prompt show reviewer-brief` to prepare a packet. See [project review
 
 ## Update
 
-If you run 1.x, use the [standalone installer](docs/install.md#upgrade-from-1x) instead. On 2.0 or later, run `jeeves update --check` to compare versions. Run `jeeves update` to install it. Jeeves shows progress. If the release has notes, Jeeves prints them after installation. An update does not restart a running manager.
+If you run 1.x, use the [standalone installer](INSTALL.md#upgrade-from-1x) instead. On 2.0 or later, run `jeeves update --check` to compare versions. Run `jeeves update` to install it. Jeeves shows progress. If the release has notes, Jeeves prints them after installation. An update does not restart a running manager.
 
 ## Commands and guides
 
@@ -172,7 +150,7 @@ Run `jeeves skill show NAME` to read `tell-jeeves`, `housekeeping`, or `local-ch
 
 ## Optional plugins
 
-After `jeeves skill setup`, start a fresh Claude Code or Pi session. Type `/jeeves:plugin` to see installed plugins, scopes and actions. To install from GitHub, type `/jeeves:plugin install OWNER/REPO`. Run the displayed command in your terminal and review the source before you approve it. In agy, use `jeeves plugin` in a terminal. See [host support, catalogs and scopes](docs/plugins.md#manage-plugins-from-a-session) and the [2.0 upgrade steps](docs/install.md#upgrade-from-20).
+After `jeeves skill setup`, start a fresh Claude Code or Pi session. Type `/jeeves:plugin` to see installed plugins, scopes and actions. To install from GitHub, type `/jeeves:plugin install OWNER/REPO`. Run the displayed command in your terminal and review the source before you approve it. In agy, use `jeeves plugin` in a terminal. See [host support, catalogs and scopes](docs/plugins.md#manage-plugins-from-a-session) and the [2.0 upgrade steps](INSTALL.md#upgrade-from-20).
 
 Run `jeeves plugin install spring_cleaning` or `jeeves plugin install session_learning` to install a verified official release. See the [plugin guide](docs/plugins.md) for third-party sources and background work. To build your own package, follow [Write a plugin](docs/plugin-authoring.md). Core updates do not change plugins.
 

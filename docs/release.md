@@ -16,7 +16,7 @@ Run `scripts/test-release.py` to build and check temporary archives. On Apple Si
 
 ## Install or upgrade
 
-See [Install Jeeves](install.md) for the latest release, a specific version, or a source build. For a 1.x installation, follow the [upgrade checklist](install.md#upgrade-from-1x). For later upgrades, see [Update](../README.md#update) to compare versions or install a newer release.
+See [Install Jeeves](../INSTALL.md) for the latest release, a specific version, or a source build. For a 1.x installation, follow the [upgrade checklist](../INSTALL.md#upgrade-from-1x). For later upgrades, see [Update](../INSTALL.md#update) to compare versions or install a newer release.
 
 ## Offline test boundary
 

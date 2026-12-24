@@ -1411,7 +1411,14 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
     @unittest.skipUnless(shutil.which('lua'), 'Lua is optional')
     def test_rex_offline(self):
         self.config['tools'] = {'rex': str(self.root / 'absent')}
-        subprocess.run(['lua', 'tests/rex_core.lua'], cwd=ROOT, env=self.env, check=True, timeout=10)
+        for script in ('rex_core.lua', 'rex_lab.lua'):
+            subprocess.run(['lua', f'tests/{script}'], cwd=ROOT, env=self.env, check=True, timeout=10)
+        replay = subprocess.run(['lua', 'scripts/rex-lab/terminal.lua', '--stream'],
+                                input='24 112 5\n24 112 j\n12 48 ?\n', text=True, capture_output=True,
+                                cwd=ROOT, env=self.env, check=True, timeout=10)
+        self.assertIn('Safe actions', replay.stdout)
+        self.assertIn('2 / 6', replay.stdout)
+        self.assertIn('Freeze', replay.stdout)
         self.config['state_dir'] = str(self.root / 'state "x"\\1')
         self.save_config()
         setup = json.loads(self.run_cli('init', '--json'))

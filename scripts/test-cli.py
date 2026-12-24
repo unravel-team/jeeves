@@ -1164,6 +1164,20 @@ else: raise AssertionError(a)
                              'else: raise AssertionError(a)\n')
         self.assertEqual(expected, row())
 
+    def test_housekeeping_probes_panes_together(self):
+        self.housekeeping_fixture()
+        marks = self.root / "marks"
+        marks.mkdir()
+        rex = Path(self.env["JEEVES_TEST_REX"])
+        windows = [dict(window_id=f"w{n}", label=f"tab {n}", layers=[dict(blocks=[dict(block_id=f"b{n}")])]) for n in range(4)]
+        process = dict(foreground=dict(pid=os.getpid(), argv0="fish", cwd=str(self.root)))
+        rex.write_text(json.dumps(dict(sessions=dict(s=dict(label="demo", windows=windows)), process_marks=str(marks),
+                                       processes={f"b{n}": process for n in range(4)})))
+        result = self.read_json("housekeeping")
+        self.assertEqual([], result["errors"])
+        self.assertEqual([f"b{n}" for n in range(4)], [w["blocks"][0]["block_id"] for w in result["tabs"][0]["windows"]])
+        self.assertEqual({str(self.root)}, {w["blocks"][0]["cwd"] for w in result["tabs"][0]["windows"]})
+
     def test_housekeeping_preserves_empty_commit_description_space(self):
         self.housekeeping_fixture()
         result = json.loads(self.run_cli("housekeeping", "--json"))
@@ -3558,8 +3572,9 @@ os.execv(real, [real]+sys.argv[1:])
         self.assertIn("synthetic process failure", tab["blocks"][3]["error"])
         calls = [c for c in json.loads(rex.read_text())["calls"]
                  if len(c) >= 4 and c[-2].startswith("com.superlogical.terminal.")]
-        self.assertEqual([("process", "shell"), ("title", "shell"), ("process", "failed")],
-                         [(c[-2].split(".")[-1], json.loads(c[-1])["block_id"]) for c in calls])
+        # The panes are probed together, so the order of the calls is free.
+        self.assertEqual([("process", "failed"), ("process", "shell"), ("title", "shell")],
+                         sorted((c[-2].split(".")[-1], json.loads(c[-1])["block_id"]) for c in calls))
 
     def test_single_owner_even_after_lost_dispatch_reply(self):
         self.runtime_fixture()

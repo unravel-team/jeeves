@@ -147,4 +147,15 @@ if s.get("fail_after_create") and command in ("new", "window"):
 if s.get("omit_created_ids") and command in ("new", "window"):
     out = {}
 path.write_text(json.dumps(s))
+if s.get("process_marks") and args[:2] == ["api", "call"] and args[2].endswith(".process"):
+    # A pane probe waits for a second probe. A serial inventory never satisfies it.
+    import time
+    turn.close()
+    marks = Path(s["process_marks"])
+    (marks / params["block_id"]).touch()
+    deadline = time.time() + 10
+    while len(list(marks.iterdir())) < 2:
+        if time.time() > deadline:
+            sys.exit("no concurrent pane probe")
+        time.sleep(0.01)
 print(json.dumps(out))

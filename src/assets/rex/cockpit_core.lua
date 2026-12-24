@@ -1998,7 +1998,11 @@ local function project_rows(m,width,measure,add)
   end
 end
 local function empty_label(m)
-  return m.pending and 'Loading...' or m.stale and 'Data unavailable. Press R to retry.' or
+  -- A new home holds no project and no task. Say what fills the board.
+  local fresh=not m.pending and not m.stale and not m.filters[#m.filters] and #(m.data[m.view] or {})==0
+  return fresh and m.view=='projects' and 'No projects yet. Reports appear here when the manager starts work.' or
+    fresh and m.view=='tasks' and m.group==1 and 'No tasks yet. File one with jeeves intake, or ask the manager.' or
+    m.pending and 'Loading...' or m.stale and 'Data unavailable. Press R to retry.' or
     m.filters[#m.filters] and 'No rows match '..(m.filters[#m.filters].name or m.filters[#m.filters].query) or
     m.view=='local-changes' and 'No local-only commits' or m.view=='housekeeping' and 'No cleanup candidates' or
     m.view=='projects' and (m.show_all and 'No projects' or 'No unread projects. Press a for all.') or m.view=='tasks' and (m.group==1 and 'No work' or 'No work in this group. Press v to switch groups.') or

@@ -1420,3 +1420,17 @@ do
     end
   end
 end
+-- A new home holds no project and no task. Reports and Work say what fills the board.
+do
+  local none={projects={},reports={},decisions={},tasks={},workers={},research={}}
+  m,load=core.init({launch={view='reports'},host='local',session='s'}); result(load,none)
+  assert(grid(100):find('No projects yet. Reports appear here when the manager starts work.',1,true),grid(100))
+  key('a'); assert(grid(100):find('No projects yet.',1,true))
+  m,load=core.init({launch={view='work'},host='local',session='s'}); result(load,none)
+  assert(grid(100):find('No tasks yet. File one with jeeves intake, or ask the manager.',1,true),grid(100))
+  -- Another group, or a home that has projects, keeps the short labels.
+  key('v'); assert(grid(100):find('No work in this group. Press v to switch groups.',1,true))
+  m,load=core.init({launch={view='reports'},host='local',session='s'})
+  result(load,{projects={{project='demo',unread=0}},reports={},decisions={},tasks={},workers={},research={}})
+  assert(grid(100):find('No unread projects. Press a for all.',1,true),grid(100))
+end

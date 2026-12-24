@@ -1598,6 +1598,130 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.assertTrue(target.exists())
         self.assertEqual(original, outside.read_bytes())
 
+    def test_rex_interrupted_init_converges(self):
+        import resource
+        import signal
+        self.config['tools'] = {'rex': str(self.root / 'absent')}
+        self.save_config()
+        target = self.state / 'rex'
+        journal = self.state / 'rex-recovery.json'
+        marker = target / '.jeeves-rex.json'
+        managed = ['actions.lua', 'cockpit_core.lua', 'cockpit_plugin.lua', 'bridge.lua']
+        other = shutil.copy(BINARY, self.root / 'alternate-jeeves')
+
+        def setup(*args, binary=BINARY, code=0):
+            result = subprocess.run([binary, 'init', *args, '--json'], env=self.env, capture_output=True, timeout=15)
+            self.assertEqual(code, result.returncode, result.stderr)
+            return json.loads(result.stdout)
+
+        def states(report):
+            return {f['name']: f['state'] for f in report['files']}
+
+        def interrupt(binary):
+            """Stop init with a real write error: no file can grow past 10 kB, so only actions.lua fits."""
+            def cap():
+                signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+                resource.setrlimit(resource.RLIMIT_FSIZE, (10000, resource.RLIM_INFINITY))
+            result = subprocess.run([binary, 'init', '--json'], env=self.env, capture_output=True, timeout=15, preexec_fn=cap)
+            self.assertEqual(1, result.returncode, result.stdout)
+            self.assertEqual([dict(name=name) for name in managed],
+                             [dict(name=change['name']) for change in json.loads(journal.read_text())])
+
+        def snapshot():
+            return {name: (target / name).read_bytes() for name in managed}
+
+        def converged(report):
+            self.assertEqual(('current', dict.fromkeys(managed, 'current')), (report['state'], states(report)))
+            self.assertFalse(journal.exists())
+            self.assertCountEqual(managed + [marker.name], os.listdir(target))
+            self.assertEqual([dict(name=f['name'], sha256=hashlib.sha256((target / f['name']).read_bytes()).hexdigest()) for f in report['files']],
+                             json.loads(marker.read_text()))
+
+        # (a) A first install stops after the first file and before the marker.
+        interrupt(BINARY)
+        self.assertEqual(['actions.lua'], os.listdir(target))
+        preview = setup('--dry-run')
+        self.assertEqual(('missing', 'current', 'missing'), (preview['state'], states(preview)['actions.lua'], states(preview)['bridge.lua']))
+        self.assertTrue(journal.exists())
+        converged(setup())
+        first = snapshot()
+
+        # (b) An upgrade stops after the first changed file and before the marker.
+        receipt = marker.read_bytes()
+        interrupt(other)
+        torn = snapshot()
+        self.assertNotEqual(first['actions.lua'], torn['actions.lua'])
+        self.assertEqual((first['cockpit_plugin.lua'], receipt), (torn['cockpit_plugin.lua'], marker.read_bytes()))
+        for binary, expected in ((other, dict(zip(managed, ('current', 'current', 'outdated', 'current')))),
+                                 (BINARY, dict(zip(managed, ('outdated', 'current', 'current', 'current'))))):
+            preview = setup('--dry-run', binary=binary)
+            self.assertEqual(('outdated', expected), (preview['state'], states(preview)))
+        self.assertEqual(torn, snapshot())
+        converged(setup(binary=other))
+        second = snapshot()
+        self.assertNotEqual(first['cockpit_plugin.lua'], second['cockpit_plugin.lua'])
+        converged(setup())
+        self.assertEqual(first, snapshot())
+
+        # (c) An edit by the user during the interruption stays, and both binaries refuse.
+        interrupt(other)
+        pending = journal.read_bytes()
+        core = target / 'cockpit_core.lua'
+        core.write_text('edit')
+        for binary in (BINARY, other):
+            preview = setup('--dry-run', binary=binary)
+            self.assertEqual(('modified', 'modified'), (preview['state'], states(preview)['cockpit_core.lua']))
+            self.assertIn('refusing modified or foreign Rex files', setup(binary=binary, code=1)['message'])
+            self.assertEqual(('edit', pending, receipt), (core.read_text(), journal.read_bytes(), marker.read_bytes()))
+        core.write_bytes(first['cockpit_core.lua'])
+
+        # (d) With an intent pending, a foreign file and a symlink still block. A leftover temporary file does not.
+        foreign = target / 'notes'
+        foreign.write_text('keep')
+        self.assertEqual('conflict', setup('--dry-run')['state'])
+        setup(code=1)
+        self.assertEqual('keep', foreign.read_text())
+        foreign.unlink()
+        plugin = target / 'cockpit_plugin.lua'
+        outside = self.root / 'outside.lua'
+        outside.write_bytes(first['cockpit_plugin.lua'])
+        plugin.unlink()
+        plugin.symlink_to(outside)
+        self.assertEqual('conflict', states(setup('--dry-run'))['cockpit_plugin.lua'])
+        setup(binary=other, code=1)
+        self.assertTrue(plugin.is_symlink())
+        self.assertEqual((first['cockpit_plugin.lua'], pending), (outside.read_bytes(), journal.read_bytes()))
+        plugin.unlink()
+        plugin.write_bytes(first['cockpit_plugin.lua'])
+        leftover = target / '0123456789abcdef'
+        leftover.write_text('partial')
+        self.assertEqual('outdated', setup('--dry-run')['state'])
+        self.assertTrue(leftover.exists())
+        converged(setup(binary=other))
+        self.assertEqual(second, snapshot())
+        leftover.write_text('not ours')
+        self.assertEqual('conflict', setup('--dry-run', binary=other)['state'])
+        setup(binary=other, code=1)
+        self.assertEqual('not ours', leftover.read_text())
+        leftover.unlink()
+
+        # An intent that Jeeves cannot read is an explicit stop, not a guess.
+        for make in (lambda: journal.write_text('[{"name":"actions.lua"'), lambda: journal.symlink_to(outside)):
+            make()
+            self.assertEqual('conflict', setup('--dry-run')['state'])
+            self.assertIn('cannot finish the previous Rex file update', setup(code=1)['message'])
+            self.assertEqual(second, snapshot())
+            journal.unlink()
+        converged(setup())
+
+        # Two first installs at the same time serialize on rex.lock.
+        shutil.rmtree(target)
+        with ThreadPoolExecutor(4) as pool:
+            reports = list(pool.map(lambda _: setup(), range(4)))
+        for report in reports:
+            converged(report)
+        self.assertEqual(first, snapshot())
+
     @unittest.skipUnless(shutil.which('lua'), 'Lua is optional')
     def test_rex_offline(self):
         self.config['tools'] = {'rex': str(self.root / 'absent')}

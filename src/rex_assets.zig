@@ -9,8 +9,14 @@ const Str = []const u8;
 const eq = std.mem.eql;
 const names = [_]Str{ "actions.lua", "cockpit_core.lua", "cockpit_plugin.lua", "bridge.lua" };
 const marker = ".jeeves-rex.json";
+// The intent lives beside the directory. An older jeeves treats any extra file
+// inside the directory as foreign.
+const journal = "rex-recovery.json";
 const Receipt = struct { name: Str, sha256: Str };
+// One planned replacement: the bytes found before the write and the bytes to install.
+const Change = struct { name: Str, old: ?Str = null, new: Str };
 const config = @import("rex_config.zig");
+const files = @import("util").files;
 const State = enum { current, outdated, missing, modified, conflict };
 const Asset = struct { name: Str, sha256: Str, state: State = .missing };
 const Bundle = struct {
@@ -18,25 +24,44 @@ const Bundle = struct {
     receipt: [names.len]Receipt,
     assets: [names.len]Asset,
     state: State = .missing,
+    // An interrupted init left this plan. Only a rerun of init removes it.
+    intent: ?[names.len]Change = null,
+    found: [names.len]?Str = @splat(null),
+    // Temporary files that an interrupted atomic write left in the directory.
+    stale: std.ArrayList(Str) = .empty,
 
     fn inspect(b: *Bundle, r: *Runtime, d: Dir) !void {
         var st: std.c.Stat = undefined;
         if (std.c.fstat(d.handle, &st) != 0 or st.uid != std.c.getuid() or (try d.stat(r.io)).permissions.toMode() & 0o777 != 0o700) return error.UnsafePath;
-        b.state = .current;
+        // A pending intent means that init must finish, even if every file is in place.
+        b.state = if (b.intent == null) .current else .outdated;
         var it = d.iterate();
         while (try it.next(r.io)) |entry| {
             if (eq(u8, entry.name, marker)) continue;
             for (names) |name| {
                 if (eq(u8, name, entry.name)) break;
-            } else b.state = .conflict;
+            } else if (b.intent != null and entry.kind == .file and temporary(entry.name)) {
+                try b.stale.append(r.a, try r.a.dupe(u8, entry.name));
+            } else {
+                b.state = .conflict;
+            }
         }
-        const proof = try safe.readAt(r, d, marker);
-        const old = try std.json.parseFromSliceLeaky([names.len]Receipt, r.a, proof, .{});
-        if (!eq(u8, proof, try std.json.Stringify.valueAlloc(r.a, old, .{}))) return error.InvalidReceipt;
-        for (&b.assets, old, b.contents) |*asset, rec, expected| {
-            if (!eq(u8, rec.name, asset.name) or rec.sha256.len != 64) return error.InvalidReceipt;
-            if (safe.readAt(r, d, rec.name)) |data| {
-                asset.state = if (!eq(u8, rec.sha256, try safe.digest(r, data))) .modified else if (!eq(u8, data, expected)) .outdated else .current;
+        // An interrupted first install has an intent and no marker yet.
+        const old: ?[names.len]Receipt = if (safe.readAt(r, d, marker)) |proof| blk: {
+            const receipt = try std.json.parseFromSliceLeaky([names.len]Receipt, r.a, proof, .{});
+            if (!eq(u8, proof, try std.json.Stringify.valueAlloc(r.a, receipt, .{}))) return error.InvalidReceipt;
+            break :blk receipt;
+        } else |err| if (err == error.FileNotFound and b.intent != null) null else return err;
+        for (&b.assets, b.contents, 0..) |*asset, expected, n| {
+            if (old) |receipt| if (!eq(u8, receipt[n].name, asset.name) or receipt[n].sha256.len != 64) return error.InvalidReceipt;
+            if (safe.readAt(r, d, asset.name)) |data| {
+                const hash = try safe.digest(r, data);
+                b.found[n] = hash;
+                // Jeeves wrote the bytes if the marker or the pending intent names them.
+                // Any other bytes are an edit by the user.
+                var ours = if (old) |receipt| eq(u8, receipt[n].sha256, hash) else false;
+                if (b.intent) |plan| ours = ours or eq(u8, plan[n].new, hash) or eq(u8, plan[n].old orelse "", hash);
+                asset.state = if (!ours) .modified else if (!eq(u8, data, expected)) .outdated else .current;
             } else |err| {
                 asset.state = if (err == error.FileNotFound) .missing else .conflict;
             }
@@ -50,6 +75,24 @@ const Bundle = struct {
         for (&b.assets) |*asset| asset.state = .conflict;
     }
 };
+
+// std.Io names the temporary file of an atomic write with 16 hex digits.
+fn temporary(name: Str) bool {
+    return name.len == 16 and std.mem.indexOfNone(u8, name, "0123456789abcdef") == null;
+}
+
+fn pending(r: *Runtime, root: Dir) !?[names.len]Change {
+    const bytes = safe.readAt(r, root, journal) catch |err| return if (err == error.FileNotFound) null else err;
+    const plan = try std.json.parseFromSliceLeaky([names.len]Change, r.a, bytes, .{});
+    for (plan, names) |change, name| {
+        if (!eq(u8, change.name, name) or change.new.len != 64 or (change.old orelse change.new).len != 64) return error.InvalidJournal;
+    }
+    return plan;
+}
+
+fn syncDir(r: *Runtime, d: Dir) !void {
+    try (std.Io.File{ .handle = d.handle, .flags = .{ .nonblocking = false } }).sync(r.io);
+}
 
 // Decimal byte escapes work in Lua 5.1, including before a digit.
 fn quote(r: *Runtime, s: Str) !Str {
@@ -65,6 +108,7 @@ fn install(r: *Runtime, d: Dir, name: Str, data: Str, replace: bool) !void {
     var tmp = try d.createFileAtomic(r.io, name, .{ .replace = replace, .permissions = .fromMode(0o600) });
     defer tmp.deinit(r.io);
     try tmp.file.writeStreamingAll(r.io, data);
+    try tmp.file.sync(r.io);
     if (replace) try tmp.replace(r.io) else try tmp.link(r.io);
 }
 const Live = struct {
@@ -173,6 +217,9 @@ fn prepare(i: Instance, write: bool) !Report {
         b.receipt[n] = .{ .name = name, .sha256 = hash };
     }
     if (write) _ = try Dir.cwd().createDirPathStatus(r.io, i.base_state, .fromMode(0o700));
+    // One init at a time reads the intent, writes the files and removes the intent.
+    const held = if (write) try files.lock(r, try r.path(&.{ i.base_state, "rex.lock" }), true) else null;
+    defer if (held) |f| f.close(r.io);
     var base = safe.directory(r, i.base_state, "") catch |err| switch (err) {
         error.FileNotFound => null,
         else => return err,
@@ -181,6 +228,14 @@ fn prepare(i: Instance, write: bool) !Report {
     var existing: ?Dir = null;
     defer if (existing) |*d| d.close(r.io);
     if (base) |root| {
+        b.intent = pending(r, root) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            else => blk: {
+                if (write) return r.fail("cannot finish the previous Rex file update ({s}); inspect {s}", .{ @errorName(err), try r.path(&.{ i.base_state, journal }) });
+                b.conflict();
+                break :blk null;
+            },
+        };
         existing = root.openDir(r.io, "rex", .{ .follow_symlinks = false, .iterate = true }) catch |err| switch (err) {
             error.FileNotFound => null,
             else => blk: {
@@ -188,21 +243,32 @@ fn prepare(i: Instance, write: bool) !Report {
                 break :blk null;
             },
         };
-        if (existing) |d| b.inspect(r, d) catch b.conflict();
+        if (existing) |d| {
+            if (b.state != .conflict) b.inspect(r, d) catch b.conflict();
+        }
     }
     const blocked = b.state == .modified or b.state == .conflict;
     if (write and blocked) return r.fail("refusing modified or foreign Rex files, unsafe permissions or symlinks: {s}", .{path});
     if (write and b.state != .current) {
-        const upgrade = existing != null;
-        if (!upgrade) {
+        // Record the plan before the first write. If init stops between two files,
+        // or before the marker, the next init reads the plan and accepts both the
+        // old and the new bytes as its own.
+        var plan: [names.len]Change = undefined;
+        for (&plan, b.receipt, b.found) |*change, rec, found| change.* = .{ .name = rec.name, .old = found, .new = rec.sha256 };
+        try files.atomicBytes(r, try r.path(&.{ i.base_state, journal }), try std.json.Stringify.valueAlloc(r.a, plan, .{}));
+        if (existing == null) {
             try base.?.createDir(r.io, "rex", .fromMode(0o700));
             existing = try base.?.openDir(r.io, "rex", .{ .follow_symlinks = false });
         }
+        for (b.stale.items) |name| try existing.?.deleteFile(r.io, name);
         for (&b.assets, b.contents) |*a, data| {
             if (a.state != .current) try install(r, existing.?, a.name, data, a.state == .outdated);
             a.state = .current;
         }
-        try install(r, existing.?, marker, try std.json.Stringify.valueAlloc(r.a, b.receipt, .{}), upgrade);
+        try install(r, existing.?, marker, try std.json.Stringify.valueAlloc(r.a, b.receipt, .{}), true);
+        try syncDir(r, existing.?);
+        try base.?.deleteFile(r.io, journal);
+        try syncDir(r, base.?);
         b.state = .current;
     }
     if (write and !checks.wired()) {

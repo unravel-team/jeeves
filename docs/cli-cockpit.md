@@ -19,6 +19,17 @@ the plugin. If the plugin is not loaded, skip the restart.
 
 Use `jeeves init --dry-run` to preview the steps without contacting Rex.
 
+Init records its plan in `rex-recovery.json` in the state directory before it
+writes the first Lua file, and removes the plan after it writes the marker.
+If init stops between those steps, run `jeeves init` again. It accepts the
+files that the plan names, finishes the update and removes the plan. Until
+then `jeeves doctor` and `--dry-run` report the files as `outdated` or
+`missing`. A file with other contents is your edit: init reports `modified`
+and changes nothing. An unreadable plan also stops init. Inspect the file
+before you remove it. Concurrent runs wait on `rex.lock`. A directory that an
+older Jeeves left without a marker has no plan, so init still reports a
+conflict for it.
+
 When stdout is a local terminal, Jeeves checks block_creator.list for
 org.jeeves.cockpit on the local host. Rex identifies the caller with
 REX_SESSION_ID and REX_BLOCK_ID or REX_SESSION and REX_BLOCK.

@@ -1625,8 +1625,14 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
                 resource.setrlimit(resource.RLIMIT_FSIZE, (10000, resource.RLIM_INFINITY))
             result = subprocess.run([binary, 'init', '--json'], env=self.env, capture_output=True, timeout=15, preexec_fn=cap)
             self.assertEqual(1, result.returncode, result.stdout)
-            self.assertEqual([dict(name=name) for name in managed],
-                             [dict(name=change['name']) for change in json.loads(journal.read_text())])
+            plan = json.loads(journal.read_text())
+            self.assertEqual(managed, [change['name'] for change in plan['changes']])
+            # The write that stopped left its stage file. The journal names it exactly.
+            stage = target / plan['stage']
+            self.assertRegex(stage.name, r'\A\.stage-[0-9a-f]{32}\Z')
+            self.assertEqual((10000, 0o600), (stage.stat().st_size, stage.stat().st_mode & 0o777))
+            self.assertCountEqual([stage.name], set(os.listdir(target)) - set(managed) - {marker.name})
+            return stage
 
         def snapshot():
             return {name: (target / name).read_bytes() for name in managed}
@@ -1639,17 +1645,20 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
                              json.loads(marker.read_text()))
 
         # (a) A first install stops after the first file and before the marker.
-        interrupt(BINARY)
-        self.assertEqual(['actions.lua'], os.listdir(target))
+        stage = interrupt(BINARY)
+        self.assertCountEqual(['actions.lua', stage.name], os.listdir(target))
+        partial = stage.read_bytes()
         preview = setup('--dry-run')
         self.assertEqual(('missing', 'current', 'missing'), (preview['state'], states(preview)['actions.lua'], states(preview)['bridge.lua']))
         self.assertTrue(journal.exists())
+        self.assertEqual(partial, stage.read_bytes())
         converged(setup())
         first = snapshot()
 
         # (b) An upgrade stops after the first changed file and before the marker.
         receipt = marker.read_bytes()
-        interrupt(other)
+        stage = interrupt(other)
+        partial = stage.read_bytes()
         torn = snapshot()
         self.assertNotEqual(first['actions.lua'], torn['actions.lua'])
         self.assertEqual((first['cockpit_plugin.lua'], receipt), (torn['cockpit_plugin.lua'], marker.read_bytes()))
@@ -1657,7 +1666,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
                                  (BINARY, dict(zip(managed, ('outdated', 'current', 'current', 'current'))))):
             preview = setup('--dry-run', binary=binary)
             self.assertEqual(('outdated', expected), (preview['state'], states(preview)))
-        self.assertEqual(torn, snapshot())
+        self.assertEqual((torn, partial), (snapshot(), stage.read_bytes()))
         converged(setup(binary=other))
         second = snapshot()
         self.assertNotEqual(first['cockpit_plugin.lua'], second['cockpit_plugin.lua'])
@@ -1665,7 +1674,8 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.assertEqual(first, snapshot())
 
         # (c) An edit by the user during the interruption stays, and both binaries refuse.
-        interrupt(other)
+        stage = interrupt(other)
+        partial = stage.read_bytes()
         pending = journal.read_bytes()
         core = target / 'cockpit_core.lua'
         core.write_text('edit')
@@ -1673,10 +1683,10 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
             preview = setup('--dry-run', binary=binary)
             self.assertEqual(('modified', 'modified'), (preview['state'], states(preview)['cockpit_core.lua']))
             self.assertIn('refusing modified or foreign Rex files', setup(binary=binary, code=1)['message'])
-            self.assertEqual(('edit', pending, receipt), (core.read_text(), journal.read_bytes(), marker.read_bytes()))
+            self.assertEqual(('edit', pending, receipt, partial), (core.read_text(), journal.read_bytes(), marker.read_bytes(), stage.read_bytes()))
         core.write_bytes(first['cockpit_core.lua'])
 
-        # (d) With an intent pending, a foreign file and a symlink still block. A leftover temporary file does not.
+        # (d) With an intent pending, a foreign file and a symlink still block. The stage file that the journal names does not.
         foreign = target / 'notes'
         foreign.write_text('keep')
         self.assertEqual('conflict', setup('--dry-run')['state'])
@@ -1694,12 +1704,36 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.assertEqual((first['cockpit_plugin.lua'], pending), (outside.read_bytes(), journal.read_bytes()))
         plugin.unlink()
         plugin.write_bytes(first['cockpit_plugin.lua'])
-        leftover = target / '0123456789abcdef'
-        leftover.write_text('partial')
-        self.assertEqual('outdated', setup('--dry-run')['state'])
-        self.assertTrue(leftover.exists())
+        # The journal proves one exact name. A file that only looks like a temporary
+        # file is foreign: Jeeves stops, and the file keeps every byte.
+        before = snapshot()
+        other_stage = '.stage-' + ('0' * 32 if stage.name != '.stage-' + '0' * 32 else '1' * 32)
+        for name in ('0123456789abcdef', other_stage, stage.name + '.bak'):
+            leftover = target / name
+            leftover.write_text('not ours')
+            made = os.lstat(leftover)
+            for binary in (BINARY, other):
+                self.assertEqual('conflict', setup('--dry-run', binary=binary)['state'])
+                self.assertIn('refusing modified or foreign Rex files', setup(binary=binary, code=1)['message'])
+            kept = os.lstat(leftover)
+            self.assertEqual(('not ours', made.st_ino, made.st_mtime_ns), (leftover.read_text(), kept.st_ino, kept.st_mtime_ns))
+            self.assertEqual((before, pending, partial, receipt), (snapshot(), journal.read_bytes(), stage.read_bytes(), marker.read_bytes()))
+            leftover.unlink()
+        # The proven name gives no authority over a symlink or a directory.
+        for make, undo in ((lambda: stage.symlink_to(outside), stage.unlink), (stage.mkdir, stage.rmdir)):
+            stage.unlink()
+            make()
+            self.assertEqual('conflict', setup('--dry-run')['state'])
+            setup(binary=other, code=1)
+            self.assertTrue(stage.is_symlink() or stage.is_dir())
+            self.assertEqual((first['cockpit_plugin.lua'], pending), (outside.read_bytes(), journal.read_bytes()))
+            undo()
+            stage.write_bytes(partial)
+        self.assertEqual('outdated', setup('--dry-run', binary=other)['state'])
+        self.assertEqual(partial, stage.read_bytes())
         converged(setup(binary=other))
         self.assertEqual(second, snapshot())
+        leftover = target / '0123456789abcdef'
         leftover.write_text('not ours')
         self.assertEqual('conflict', setup('--dry-run', binary=other)['state'])
         setup(binary=other, code=1)
@@ -1707,7 +1741,13 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         leftover.unlink()
 
         # An intent that Jeeves cannot read is an explicit stop, not a guess.
-        for make in (lambda: journal.write_text('[{"name":"actions.lua"'), lambda: journal.symlink_to(outside)):
+        changes = [dict(name=name, new='0' * 64) for name in managed]
+        for make in (lambda: journal.write_text('[{"name":"actions.lua"'), lambda: journal.symlink_to(outside),
+                     # A journal cannot name a managed file, a path or an arbitrary file as its stage file.
+                     lambda: journal.write_text(json.dumps(changes)),
+                     lambda: journal.write_text(json.dumps(dict(stage='actions.lua', changes=changes))),
+                     lambda: journal.write_text(json.dumps(dict(stage='../rex/actions.lua', changes=changes))),
+                     lambda: journal.write_text(json.dumps(dict(stage='0123456789abcdef', changes=changes)))):
             make()
             self.assertEqual('conflict', setup('--dry-run')['state'])
             self.assertIn('cannot finish the previous Rex file update', setup(code=1)['message'])

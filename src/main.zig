@@ -14,6 +14,7 @@ test {
     _ = @import("plugin_archive.zig");
     _ = reports;
     _ = @import("cockpit.zig");
+    _ = @import("rex_assets.zig");
 }
 const version = @import("build_options").version;
 

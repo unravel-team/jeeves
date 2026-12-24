@@ -15,6 +15,12 @@ const journal = "rex-recovery.json";
 const Receipt = struct { name: Str, sha256: Str };
 // One planned replacement: the bytes found before the write and the bytes to install.
 const Change = struct { name: Str, old: ?Str = null, new: Str };
+// The journal. It names the one stage file that init writes inside the directory.
+// Init writes each file there, then renames it into place. The journal is on disk
+// before the stage file exists, so a file with that exact name is a leftover of
+// init. No other name proves that.
+const Plan = struct { stage: Str, changes: [names.len]Change };
+const stage_prefix = ".stage-";
 const config = @import("rex_config.zig");
 const files = @import("util").files;
 const State = enum { current, outdated, missing, modified, conflict };
@@ -25,10 +31,12 @@ const Bundle = struct {
     assets: [names.len]Asset,
     state: State = .missing,
     // An interrupted init left this plan. Only a rerun of init removes it.
-    intent: ?[names.len]Change = null,
+    intent: ?Plan = null,
     found: [names.len]?Str = @splat(null),
-    // Temporary files that an interrupted atomic write left in the directory.
-    stale: std.ArrayList(Str) = .empty,
+    // The digest of the marker bytes, if the marker exists.
+    proof: ?Str = null,
+    // The stage file that the pending plan names is still in the directory.
+    stale: bool = false,
 
     fn inspect(b: *Bundle, r: *Runtime, d: Dir) !void {
         var st: std.c.Stat = undefined;
@@ -40,9 +48,10 @@ const Bundle = struct {
             if (eq(u8, entry.name, marker)) continue;
             for (names) |name| {
                 if (eq(u8, name, entry.name)) break;
-            } else if (b.intent != null and entry.kind == .file and temporary(entry.name)) {
-                try b.stale.append(r.a, try r.a.dupe(u8, entry.name));
+            } else if (b.intent != null and entry.kind == .file and eq(u8, entry.name, b.intent.?.stage)) {
+                b.stale = true;
             } else {
+                // Any other file belongs to someone else, whatever its name looks like.
                 b.state = .conflict;
             }
         }
@@ -50,6 +59,7 @@ const Bundle = struct {
         const old: ?[names.len]Receipt = if (safe.readAt(r, d, marker)) |proof| blk: {
             const receipt = try std.json.parseFromSliceLeaky([names.len]Receipt, r.a, proof, .{});
             if (!eq(u8, proof, try std.json.Stringify.valueAlloc(r.a, receipt, .{}))) return error.InvalidReceipt;
+            b.proof = try safe.digest(r, proof);
             break :blk receipt;
         } else |err| if (err == error.FileNotFound and b.intent != null) null else return err;
         for (&b.assets, b.contents, 0..) |*asset, expected, n| {
@@ -60,7 +70,7 @@ const Bundle = struct {
                 // Jeeves wrote the bytes if the marker or the pending intent names them.
                 // Any other bytes are an edit by the user.
                 var ours = if (old) |receipt| eq(u8, receipt[n].sha256, hash) else false;
-                if (b.intent) |plan| ours = ours or eq(u8, plan[n].new, hash) or eq(u8, plan[n].old orelse "", hash);
+                if (b.intent) |plan| ours = ours or eq(u8, plan.changes[n].new, hash) or eq(u8, plan.changes[n].old orelse "", hash);
                 asset.state = if (!ours) .modified else if (!eq(u8, data, expected)) .outdated else .current;
             } else |err| {
                 asset.state = if (err == error.FileNotFound) .missing else .conflict;
@@ -76,15 +86,17 @@ const Bundle = struct {
     }
 };
 
-// std.Io names the temporary file of an atomic write with 16 hex digits.
-fn temporary(name: Str) bool {
-    return name.len == 16 and std.mem.indexOfNone(u8, name, "0123456789abcdef") == null;
+fn stageName(name: Str) bool {
+    const id = name[@min(name.len, stage_prefix.len)..];
+    return std.mem.startsWith(u8, name, stage_prefix) and id.len == 32 and std.mem.indexOfNone(u8, id, "0123456789abcdef") == null;
 }
 
-fn pending(r: *Runtime, root: Dir) !?[names.len]Change {
+fn pending(r: *Runtime, root: Dir) !?Plan {
     const bytes = safe.readAt(r, root, journal) catch |err| return if (err == error.FileNotFound) null else err;
-    const plan = try std.json.parseFromSliceLeaky([names.len]Change, r.a, bytes, .{});
-    for (plan, names) |change, name| {
+    const plan = try std.json.parseFromSliceLeaky(Plan, r.a, bytes, .{});
+    // The journal gives authority to remove one file. Accept only a name that init makes.
+    if (!stageName(plan.stage)) return error.InvalidJournal;
+    for (plan.changes, names) |change, name| {
         if (!eq(u8, change.name, name) or change.new.len != 64 or (change.old orelse change.new).len != 64) return error.InvalidJournal;
     }
     return plan;
@@ -104,13 +116,55 @@ fn quote(r: *Runtime, s: Str) !Str {
     try w.writer.writeByte('"');
     return w.written();
 }
-fn install(r: *Runtime, d: Dir, name: Str, data: Str, replace: bool) !void {
-    var tmp = try d.createFileAtomic(r.io, name, .{ .replace = replace, .permissions = .fromMode(0o600) });
-    defer tmp.deinit(r.io);
-    try tmp.file.writeStreamingAll(r.io, data);
-    try tmp.file.sync(r.io);
-    if (replace) try tmp.replace(r.io) else try tmp.link(r.io);
+// Write `data` to the stage file, then move it to `name`. `expected` is the digest
+// that the inspection found at `name`, or null if no file was there. If the file
+// changed since then, the user edited it during the update, and the write stops.
+// A failure leaves the stage file. The journal names it, and the next init removes it.
+fn install(r: *Runtime, d: Dir, stage: Str, name: Str, data: Str, expected: ?Str) !void {
+    {
+        const file = try d.createFile(r.io, stage, .{ .exclusive = true, .permissions = .fromMode(0o600) });
+        defer file.close(r.io);
+        try file.writeStreamingAll(r.io, data);
+        try file.sync(r.io);
+    }
+    const current: ?Str = if (safe.readAt(r, d, name)) |bytes| try safe.digest(r, bytes) else |err| if (err == error.FileNotFound) null else return err;
+    if (!eq(u8, current orelse "", expected orelse "")) return error.ChangedDuringUpdate;
+    // renamePreserve never replaces a file that appeared after the check above.
+    if (expected == null) try d.renamePreserve(stage, d, name, r.io) else try d.rename(stage, d, name, r.io);
 }
+
+test "install never replaces a file that changed after the inspection" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const env: std.process.Environ.Map = .init(arena.allocator());
+    var r: Runtime = .{ .a = arena.allocator(), .io = std.testing.io, .env = &env };
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+    const stage = stage_prefix ++ "0123456789abcdef0123456789abcdef";
+    const seen = try safe.digest(&r, "old");
+
+    try tmp.dir.writeFile(r.io, .{ .sub_path = "a.lua", .data = "old" });
+    try install(&r, tmp.dir, stage, "a.lua", "new", seen);
+    try std.testing.expectEqualStrings("new", try safe.readAt(&r, tmp.dir, "a.lua"));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(r.io, stage, .{}));
+
+    // The user saved an edit after the inspection read "old".
+    try tmp.dir.writeFile(r.io, .{ .sub_path = "a.lua", .data = "edit" });
+    try std.testing.expectError(error.ChangedDuringUpdate, install(&r, tmp.dir, stage, "a.lua", "new", seen));
+    try std.testing.expectEqualStrings("edit", try safe.readAt(&r, tmp.dir, "a.lua"));
+    try tmp.dir.deleteFile(r.io, stage);
+
+    // The user created the file after the inspection found none.
+    try std.testing.expectError(error.ChangedDuringUpdate, install(&r, tmp.dir, stage, "a.lua", "new", null));
+    try std.testing.expectEqualStrings("edit", try safe.readAt(&r, tmp.dir, "a.lua"));
+    try tmp.dir.deleteFile(r.io, stage);
+
+    // The user removed the file after the inspection read it.
+    try tmp.dir.deleteFile(r.io, "a.lua");
+    try std.testing.expectError(error.ChangedDuringUpdate, install(&r, tmp.dir, stage, "a.lua", "new", seen));
+    try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(r.io, "a.lua", .{}));
+}
+
 const Live = struct {
     reload: Str = "skipped",
     restart: Str = "skipped",
@@ -252,21 +306,30 @@ fn prepare(i: Instance, write: bool) !Report {
     if (write and b.state != .current) {
         // Record the plan before the first write. If init stops between two files,
         // or before the marker, the next init reads the plan and accepts both the
-        // old and the new bytes as its own.
-        var plan: [names.len]Change = undefined;
-        for (&plan, b.receipt, b.found) |*change, rec, found| change.* = .{ .name = rec.name, .old = found, .new = rec.sha256 };
+        // old and the new bytes as its own. A rerun keeps the stage name of the
+        // pending plan, so the journal always names any leftover stage file.
+        var plan: Plan = .{ .stage = if (b.intent) |old| old.stage else blk: {
+            var random: [16]u8 = undefined;
+            try r.io.randomSecure(&random);
+            break :blk try std.mem.concat(r.a, u8, &.{ stage_prefix, &std.fmt.bytesToHex(random, .lower) });
+        }, .changes = undefined };
+        for (&plan.changes, b.receipt, b.found) |*change, rec, found| change.* = .{ .name = rec.name, .old = found, .new = rec.sha256 };
+        // atomicBytes syncs the journal and its directory before it returns.
         try files.atomicBytes(r, try r.path(&.{ i.base_state, journal }), try std.json.Stringify.valueAlloc(r.a, plan, .{}));
         if (existing == null) {
             try base.?.createDir(r.io, "rex", .fromMode(0o700));
             existing = try base.?.openDir(r.io, "rex", .{ .follow_symlinks = false });
         }
-        for (b.stale.items) |name| try existing.?.deleteFile(r.io, name);
-        for (&b.assets, b.contents) |*a, data| {
-            if (a.state != .current) try install(r, existing.?, a.name, data, a.state == .outdated);
+        const d = existing.?;
+        if (b.stale) try d.deleteFile(r.io, plan.stage);
+        const proof = try std.json.Stringify.valueAlloc(r.a, b.receipt, .{});
+        const changed = "a Rex file changed during the update. Jeeves did not replace it. Review {s}, then run jeeves init again";
+        for (&b.assets, b.contents, b.found) |*a, data, found| {
+            if (a.state != .current) install(r, d, plan.stage, a.name, data, found) catch |err| return if (err == error.ChangedDuringUpdate) r.fail(changed, .{try r.path(&.{ path, a.name })}) else err;
             a.state = .current;
         }
-        try install(r, existing.?, marker, try std.json.Stringify.valueAlloc(r.a, b.receipt, .{}), true);
-        try syncDir(r, existing.?);
+        if (!eq(u8, b.proof orelse "", try safe.digest(r, proof))) install(r, d, plan.stage, marker, proof, b.proof) catch |err| return if (err == error.ChangedDuringUpdate) r.fail(changed, .{try r.path(&.{ path, marker })}) else err;
+        try syncDir(r, d);
         try base.?.deleteFile(r.io, journal);
         try syncDir(r, base.?);
         b.state = .current;

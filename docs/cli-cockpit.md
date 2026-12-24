@@ -26,7 +26,15 @@ files that the plan names, finishes the update and removes the plan. Until
 then `jeeves doctor` and `--dry-run` report the files as `outdated` or
 `missing`. A file with other contents is your edit: init reports `modified`
 and changes nothing. An unreadable plan also stops init. Inspect the file
-before you remove it. Concurrent runs wait on `rex.lock`. A directory that an
+before you remove it. Concurrent runs wait on `rex.lock`.
+
+Init writes each file to one stage file in the Rex directory, then renames it
+into place. The plan records the exact name of that stage file,
+`.stage-` and 32 hex digits, before init creates it. A rerun removes only a
+regular file with that exact name. Any other extra file is a conflict, even if
+its name looks like a temporary file, and init leaves it as it is. Immediately
+before each rename, init reads the file again. If you changed it after init
+inspected it, init stops and does not replace it. A directory that an
 older Jeeves left without a marker has no plan, so init still reports a
 conflict for it.
 

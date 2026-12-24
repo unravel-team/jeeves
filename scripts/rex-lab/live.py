@@ -20,6 +20,8 @@ the operator, the running Rex server, or a Jeeves home.
                               test fixtures with local remotes: y runs a real push
   live.py shot --launch '{"command":"tasks","task":"lab-101","target":"Jeeves: Tasks · lab-101"}'
                               open a decision board, as jeeves tasks --task lab-101 does
+  live.py shot --view local-changes --keys "C 1" --clipboard
+                              copy the first choice of the Copy sheet, then print what the server holds
 """
 import argparse
 import json
@@ -188,6 +190,15 @@ def shot(lab, args):
                  "<body style='margin:16px;background:%s;color:%s;font:14px/1.25 Menlo,monospace;%s'>%s"
                  % (args.theme, back, text, colors, frame))
     sys.stdout.write(frame)
+    if args.clipboard:
+        # The text that the board last copied, as the server holds it for a client,
+        # and whether the block asks the app for mouse events in place of a text selection.
+        # The read fails when the board copied nothing.
+        held = json.loads(lab.call("api", "call", "block.method", json.dumps(
+            dict(lab.target(), method="clipboard_read", args={})), check=False) or "{}")
+        modes = lab.api("block.method", dict(lab.target(), method="modes", args={}))["modes"]
+        tracking = any(mode["set"] for mode in modes if mode["name"].startswith("mouse_event_"))
+        print(json.dumps({"clipboard": held.get("data"), "mouse_tracking": tracking}, sort_keys=True))
     if args.summary:
         print(json.dumps(lab.api("block.method", dict(lab.target(), method="summary", args={})), sort_keys=True))
 
@@ -249,6 +260,8 @@ def main():
     parser.add_argument("--launch", default="{}", help="JSON with more block options: command, project, task, entry, target, needs_you")
     parser.add_argument("--jeeves", help="a real jeeves binary in place of fake_jeeves.py. Needs --home")
     parser.add_argument("--home", help="the Jeeves home that the real binary reads")
+    parser.add_argument("--clipboard", action="store_true",
+                        help="for shot: print the text that the board copied last, and whether the block tracks the mouse")
     parser.add_argument("--summary", action="store_true", help="for shot: print the summary of the board after the frame")
     args = parser.parse_args()
     columns, rows = (int(n) for n in args.size.split("x"))

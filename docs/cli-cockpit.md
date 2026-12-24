@@ -142,7 +142,7 @@ Run `jeeves tasks`. Use `n` and `p` to select a row. The lower pane shows
 the next action, latest update and description. Press `i` for launch records,
 worker locations and comment history. Press `v` to cycle through All Active,
 Needs You, Running and In Review.
-Use Tab to scroll through details and `L` to open a link.
+Use Tab to scroll through details, `L` to open a link, and `C` to copy a command, a link or the text.
 
 To resolve the current task, press `x`. For several tasks, mark them first with `m`.
 Review the list and press `y` once. Jeeves skips live or unconfirmed workers.
@@ -201,6 +201,7 @@ On a grid of 72 by 12 cells or more, the board uses the layout in
 | `<` / `>` or `G` | First / last |
 | Space, PageDown / `b`, PageUp | Next / previous page |
 | `L` | Open a link in the selected entry. For multiple links, use Up or Down, then Enter. Esc cancels. |
+| `C` | Copy from the details of the selected entry. See [Copy from the details](#copy-from-the-details). |
 | Tab or Shift+Tab | Switch between the list and details. Up and Down move in that pane. |
 | Enter | Open a project, report or file. Jump to an agent. On other rows, switch panes. |
 | `l`, Right / `h`, Left, Backspace | Enter a project, report or detail / go back |
@@ -234,6 +235,35 @@ Space, PageDown, `b`, PageUp, `<` and `>` scroll by a page or to an end.
 The same keys scroll the details from the list when the list cannot move in that direction.
 A board with one row, such as a decision board, then scrolls with no change of focus.
 On a longer list, `n` on the last row scrolls the details of that row, and `p` selects the previous row.
+
+## Copy from the details
+
+Press `C` on any board to copy from the details of the selected entry. The key works from the list and from the details.
+The Copy sheet lists each choice with a number:
+
+| Choice | Source |
+| --- | --- |
+| `command` | Code of several words, such as `jeeves read demo --all`, and the push command of a repository |
+| `code` | Other code spans and code blocks. A block keeps its lines and its relative indent. |
+| `link` | Each link in the entry |
+| `path`, `commit`, `ID` | The fields of the row: a repository or workspace path, a local commit, a task or tab ID |
+| `details` | The whole text of the entry, with its Markdown marks. It is always the last choice. |
+
+In the sheet, press a digit from `1` to `9` to copy that choice. Use `n` and `p` or Up and Down to choose, then Enter.
+Press `C` again to copy the whole text. Esc or `q` closes the sheet with no copy.
+An entry with only its text has no sheet. `C` copies the text at once.
+The footer then shows a notice such as `Copied command to clipboard.`
+
+The board hands the text to Rex with the clipboard call of the block. Rex records a clipboard write for that block,
+as it does when a terminal program copies with OSC 52 (the escape sequence that sets the clipboard).
+A Rex app applies such a write on the machine that shows the board, not on the machine that runs the server.
+No shell and no `pbcopy` process sees the text. Control characters never reach the clipboard.
+The tests read the copy back from a private Rex server with no app. They do not prove the paste in a Rex app.
+
+A drag with the mouse does not select text on the board. The board asks Rex for mouse events, so a click can
+select a tab, a row or a pane. Rex then sends each drag to the board and does not start a text selection.
+Rex preview.2 turns mouse events on for the whole life of a block type and has no call to turn them off,
+so the board keeps the click and gives `C` for the copy.
 
 ## Filter by project, then by keyword
 
@@ -321,6 +351,11 @@ cockpit Lua files of the checkout, and answers with synthetic data. Ctrl+C ends 
 To print one frame of a decision board, pass the block options as JSON:
 
     scripts/rex-lab/live.py shot --summary --launch '{"command":"tasks","task":"lab-101","target":"Jeeves: Tasks · lab-101"}'
+
+To see what a copy puts on the clipboard, add `--clipboard`. The last line is JSON with the text that the private
+server holds, and with `mouse_tracking`, which is true while the block asks Rex for mouse events:
+
+    scripts/rex-lab/live.py shot --view local-changes --keys 'j C 1' --clipboard
 
 To see one report entry in its own tab, take a lab entry ID and pass it as `entry`:
 

@@ -217,6 +217,7 @@ local function commands(m)
     if x.kind and not x.safe_actions then add('Reply to this entry',{'r'}) end
     add('Focus details',{'Tab'})
     add('Open links in this entry',{'L'})
+    add('Copy a command, a link or the details',{'C'})
   end
   if ui.markable[view] then
     local verb = view=='tasks' and 'Close' or view=='housekeeping' and 'Clean up' or
@@ -685,6 +686,8 @@ local function pane_title(label,focused,width,measure,legend)
   end
   return b.add(string.rep('─',width),rule).done()
 end
+-- The keys that act on the details, at the right end of the pane title.
+local function details_hint(m) return m.reader and 'n/p scroll  C copy' or 'C copy' end
 local function list_pane(m,u,width,height,measure,y)
   local rows,display = {},m.display or {}
   m.top=ui.viewport(m.top or 0,(m.positions or {})[m.pos] or 1,#display,height)
@@ -915,7 +918,7 @@ end
 -- Modes that ask or confirm stay in core.rows, inside a frame. The core
 -- computes whether the whole confirmation is visible from the inner size.
 local function modal(m,u,width,height,measure,rows)
-  local title = ({help='Help',confirm='Confirm',links='Links',retry='Reply',edit='Reply',conflict='Conflict',
+  local title = ({help='Help',confirm='Confirm',links='Links',copy='Copy',retry='Reply',edit='Reply',conflict='Conflict',
     discard='Discard reply',sending='Sending'})[m.mode] or 'Jeeves'
   local head = '╭─ '..title..' '
   rows[#rows+1]=builder(width,measure).add(head,'box_title')
@@ -994,7 +997,7 @@ function U.rows(m,width,height)
       local page
       for _,row in ipairs(board_pane(m,u,width,board_rows,measure,#rows+1)) do rows[#rows+1]=row end
       page=m.page
-      rows[#rows+1]=pane_title('DETAILS',m.reader,width,measure)
+      rows[#rows+1]=pane_title('DETAILS',m.reader,width,measure,details_hint(m))
       local details,total = detail_pane(m,u,width,detail_rows,measure)
       for _,row in ipairs(details) do rows[#rows+1]=row end
       m.page=math.max(1,m.reader and detail_rows or page)
@@ -1008,7 +1011,7 @@ function U.rows(m,width,height)
       local details,total = detail_pane(m,u,right,page,measure)
       local head = pane_title(list_label,not m.reader,left,measure,legend)
       head[#head+1]={text='┬',style='rule_off'}
-      for _,span in ipairs(pane_title('DETAILS',m.reader,right,measure)) do head[#head+1]=span end
+      for _,span in ipairs(pane_title('DETAILS',m.reader,right,measure,details_hint(m))) do head[#head+1]=span end
       u.hits[#u.hits+1]={y=#rows+1,x1=left+2,x2=width,keys={'Tab'}}
       rows[#rows+1]=head
       for n=1,page do
@@ -1026,7 +1029,7 @@ function U.rows(m,width,height)
       local detail_rows = available-list_rows
       rows[#rows+1]=pane_title(list_label,not m.reader,width,measure,legend)
       for _,row in ipairs(list_pane(m,u,width,list_rows,measure,#rows+1)) do rows[#rows+1]=row end
-      rows[#rows+1]=pane_title('DETAILS',m.reader,width,measure)
+      rows[#rows+1]=pane_title('DETAILS',m.reader,width,measure,details_hint(m))
       local details,total = detail_pane(m,u,width,detail_rows,measure)
       for _,row in ipairs(details) do rows[#rows+1]=row end
       m.page=math.max(1,m.reader and detail_rows or list_rows)

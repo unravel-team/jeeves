@@ -479,3 +479,61 @@ do
   assert(texts[line]:find('%* a mark eligible │ %* ! clear │ Esc cancel prefix') and styled({rows[line]},'key')=='* a')
   key('q')
 end
+-- C opens the Copy sheet in a frame. The pane title and the footer name the key.
+do
+  local long = {'Run `jeeves read atlas --all` first.','```','make test','```','See https://example.org/guide'}
+  for n=1,40 do long[#long+1]='line '..n end
+  local one = overview()
+  one.tasks = {{id='t1',title='Task 1',project='atlas',groups={'needs-you'},status='open',
+    task={id='t1',title='Task 1',description=table.concat(long,'\n'),comments={}}}}
+  one.workers = {}
+  -- Board, side by side and stacked: each layout names the keys and frames the sheet.
+  for _,size in ipairs({{140,30,'board'},{132,20,'side'},{100,20,'stacked'}}) do
+    start('work'); result(load,one)
+    if m.pending then core.reduce(m,{type='result',ok=false,seq=m.seq}); m.notice='' end
+    local screen,rows,texts = grid(size[1],size[2])
+    assert(m.lanes==(size[3]=='board') and (screen:find('┬ DETAILS ',1,true)~=nil)==(size[3]=='side'),size[3])
+    assert(screen:find(' DETAILS ─[^\n]- C copy ─') and texts[size[2]]:find('C copy') and not screen:find('n/p scroll'),size[3])
+    -- One row: n and p scroll the details and the focus stays on the list.
+    local function top() grid(size[1],size[2]); return m.scroll end
+    key('n'); key('n'); key('n'); assert(top()==3 and not m.reader and m.pos==1,size[3])
+    key('p'); assert(top()==2 and not m.reader,size[3])
+    key('<'); assert(top()==0)
+    key('Tab')
+    screen = grid(size[1],size[2])
+    assert(m.reader and screen:find(' DETAILS ─[^\n]- n/p scroll  C copy ─'),size[3])
+    key('n'); key('n'); key('p'); assert(top()==1 and m.reader,size[3])
+    -- The sheet is the one thing in the frame. Every row of it fits the box.
+    assert(not key('C') and m.mode=='copy')
+    screen,rows,texts = grid(size[1],size[2])
+    assert(texts[2]:find('^╭─ Copy ─') and texts[size[2]]:find('^╰─') and styled(rows,'box_title')=='╭─ Copy ',size[3])
+    assert(screen:find('│ Copy 1/5  Enter or 1-9 copy  C all details  Esc cancel',1,true) and
+      screen:find('│ > 1 command: jeeves read atlas --all',1,true) and styled(rows,'selected'):find('^> 1 command') and
+      screen:find('│   2 command: make test',1,true) and screen:find('│   3 link: https://example.org/guide',1,true) and
+      screen:find('│   4 ID: t1',1,true) and screen:find('│   5 details: # Task 1',1,true),screen)
+    -- The palette, the layout key and a click wait for the sheet to close.
+    assert(not ux.key(m,':') and not ux.key(m,'z') and not ux.click(m,10,1) and m.mode=='copy')
+    key('n')
+    local fx = key('Enter')
+    assert(fx.type=='copy' and fx.text=='make test' and m.mode=='list' and m.reader and m.scroll==1,size[3])
+    result(fx,{})
+    screen,rows,texts = grid(size[1],size[2])
+    assert(texts[size[2]]:find('● Copied command to clipboard.',1,true) and styled({rows[size[2]]},'toast_hot') or
+      styled({rows[size[2]]},'toast'),size[3])
+    key('Shift+Tab')
+  end
+  -- The command palette lists the copy command with its key and replays it.
+  key(':'); for _,c in ipairs({'c','o','p','y'}) do key(c,c) end
+  local screen = grid(100,20)
+  assert(screen:find('Copy a command, a link or the details',1,true) and screen:find(' C ',1,true))
+  local fx,handled = key('Enter')
+  assert(handled and m.mode=='copy' and not m.ux.palette)
+  key('Escape'); assert(m.mode=='list')
+  -- A narrow or short split keeps the plain layout of the core, with the same sheet.
+  key('C')
+  local plain = core.rows(m,60,10)
+  assert(plain[2][1].text:find('^Copy 1/5') and plain[3][1].text:find('^> 1 command: jeeves read atlas') and
+    plain[3][1].style=='selected')
+  for y,row in ipairs(ux.rows(m,60,10)) do assert(row[1].text==plain[y][1].text) end
+  fx = key('C'); assert(fx.type=='copy' and fx.text:find('^# Task 1')); result(fx,{})
+end

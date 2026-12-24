@@ -385,6 +385,19 @@ tab_label='My shell'
 keys('1'); assert(block_label=='Jeeves: Projects' and tab_label=='My shell')
 dispatch('reports','unread')
 assert(tab_label=='My shell')
+-- C copies with the clipboard call of the block. No Jeeves command and no shell sees the text.
+do
+  local copied,ran={},count
+  function self:copy(text) assert(self.id=='one'); copied[#copied+1]=text end
+  keys('shift+c')
+  assert(#copied==1 and copied[1]=='Read "this"' and count==ran and draw():find('Copied details to clipboard.',1,true))
+  self.copy=function() error('no clipboard') end
+  keys('shift+c')
+  assert(#copied==1 and draw():find('Copy failed: Rex refused the text.',1,true) and not draw():find('STALE'))
+  -- n and p on the one row of this board do not leave it.
+  keys('n','p'); assert(definition.methods.summary.run(self,{}).selected_id=='note')
+  self.copy=nil
+end
 local input=self.input
 self.input=function() return nil,'no_client' end
 keys('r'); assert(draw():find('Connect a Rex client'))

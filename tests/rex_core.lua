@@ -1163,6 +1163,101 @@ do
   key('Tab'); core.select(m,2)
   assert(m.pos==2 and not m.reader)
 end
+-- C offers what a reader can copy from the details: commands and code, links,
+-- the fields of the row, then the whole text. The effect carries only text.
+do
+  local entry={project='demo',id='c',revision='one',kind='progress',section='unread',text=[[# Run the import
+Use `jeeves read demo --all`, then check `status`.
+```sh
+  make format
+    make test
+
+```
+~~~
+zig build
+~~~
+See https://example.org/guide and `status` again.]]}
+  m,load=core.init(opts); result(load,snapshot(entry))
+  assert(grid(100,12):find('C copy'))
+  assert(not key('C') and m.mode=='copy')
+  local sheet=grid(100,12)
+  for _,row in ipairs({'Copy 1/6  Enter or 1-9 copy  C all details  Esc cancel','> 1 command: jeeves read demo --all',
+      '  2 code: status','  3 command: make format  (+1 line)','  4 command: zig build',
+      '  5 link: https://example.org/guide','  6 details: # Run the import  (+10 lines)'}) do
+    assert(sheet:find(row,1,true),row..'\n'..sheet)
+  end
+  assert(grid(100,12):find('Copy | refreshed') and m.copies[7]==nil and m.copies[6].kind=='details')
+  -- A block keeps its lines and its relative indent. A code span in two places is one choice.
+  assert(m.copies[3].text=='make format\n  make test' and m.copies[6].text:find('~~~\nzig build\n~~~',1,true))
+  -- n and p move the choice, as in every other sheet.
+  key('n'); key('n'); key('p'); assert(m.choice==2)
+  key('G'); assert(m.choice==6); key('<'); assert(m.choice==1); key('j'); key('Down'); key('k')
+  local fx=key('Enter')
+  assert(fx.type=='copy' and fx.text=='status' and m.mode=='list' and not m.copies and m.pending=='copy')
+  assert(not key('C') and m.mode=='list')
+  result(fx,{}); assert(grid(100,12):find('Copied code to clipboard.',1,true) and not m.stale)
+  -- A digit copies that choice at once. A digit with no choice keeps the sheet.
+  key('C'); assert(not key('9') and m.mode=='copy')
+  fx=key('3'); assert(fx.text=='make format\n  make test')
+  result(fx,{}); assert(m.notice=='Copied command to clipboard.')
+  key('C'); fx=key('5'); assert(fx.text=='https://example.org/guide'); result(fx,{})
+  assert(m.notice=='Copied link to clipboard.')
+  -- C twice copies the whole text of the details.
+  key('C'); fx=key('C')
+  assert(fx.text:find('^# Run the import\nUse `jeeves read demo') and fx.text:find('again%.$'))
+  result(fx,{}); assert(m.notice=='Copied details to clipboard.')
+  -- Esc and q leave the sheet. The keys of the board do not act inside it.
+  for _,leave in ipairs({'Escape','q'}) do
+    key('C')
+    for _,k in ipairs({'x','m','r','L','g','/','?','y','P'}) do assert(not key(k) and m.mode=='copy',k) end
+    assert(not key(leave) and m.mode=='list' and not m.copies and m.view=='decisions')
+  end
+  -- A refusal is a notice. The data stays current.
+  key('C'); fx=key('Enter')
+  core.reduce(m,{type='result',ok=false,seq=fx.seq,reason='Rex refused the text.'})
+  assert(m.notice=='Copy failed: Rex refused the text.' and not m.stale and m.mode=='list')
+  -- Control bytes never reach the clipboard.
+  result(key('R'),snapshot(question))
+  fx=key('C'); assert(fx.type=='copy' and not fx.text:find('[%z\1-\9\11-\31\127]') and fx.text:find('red'))
+  result(fx,{}); assert(m.notice=='Copied details to clipboard.')
+  -- Stale data can still be copied. No row means nothing to copy.
+  m.stale=true; fx=key('C'); assert(fx.type=='copy'); result(fx,{}); m.stale=false
+  result(key('R'),{projects={},reports={},decisions={},tasks={},workers={},research={}})
+  assert(not key('C') and m.mode=='list' and not grid(100,12):find('C copy'))
+end
+-- Each board offers the fields of its row.
+do
+  local function kinds()
+    local out={}
+    for _,c in ipairs(m.copies) do out[#out+1]=c.kind..'='..c.text:match('^[^\n]*') end
+    return table.concat(out,'|')
+  end
+  m,load=core.init({launch={view='local-changes'},host='local',session='s'})
+  result(load,{['local-changes']={{repo='/tmp/demo path',path='/tmp/demo path',vcs='jj',ahead_count=2,
+    commits={{id='abcdef01',subject='Ship it'},{id='abcdef02',subject='Fix it'}},error='',remote=true,
+    push={remote='origin',url='/remotes/demo.git',bookmark='main',ref='refs/heads/main',commit=('c'):rep(40),local_commit=('b'):rep(40),
+      remote_commit=('a'):rep(40),head='@-',move=true,count=2,reason=''}}}})
+  core.reduce(m,{type='result',ok=true,seq=m.seq,summary='file | 1 +'})
+  key('C')
+  assert(kinds()=='command=jj bookmark set main -r cccccccc && jj --at-op=CHECKED git push --remote origin --bookmark main|'..
+    'path=/tmp/demo path|commit=abcdef01|commit=abcdef02|details=# demo path / 2 local commits',kinds())
+  local fx=key('1'); assert(fx.text:find('^jj bookmark set main')); result(fx,{})
+  assert(m.notice=='Copied command to clipboard.')
+  key('C'); fx=key('2'); assert(fx.text=='/tmp/demo path'); result(fx,{}); assert(m.notice=='Copied path to clipboard.')
+  m,load=core.init({launch={view='housekeeping'},host='local',session='s'})
+  result(load,{housekeeping={{kind='workspace',summary='demo.old',status='missing',path='/tmp/demo.old',id='ws:1',
+    repository='/tmp/demo',open_beads=0,safe_actions={'forget-workspace'}}}})
+  key('C'); assert(kinds():find('^path=/tmp/demo.old|path=/tmp/demo|ID=ws:1|details='),kinds())
+  key('Escape')
+  m,load=core.init({launch={view='work'},host='local',session='s'})
+  result(load,{workers={},tasks={{id='t-1',title='First',groups={'needs-you'},status='open'}}})
+  key('C'); assert(kinds():find('^ID=t%-1|details=# First'),kinds())
+  local fx=key('Enter'); assert(fx.text=='t-1'); result(fx,{}); assert(m.notice=='Copied ID to clipboard.')
+  -- A row with nothing but its text copies that text at once.
+  m,load=core.init({launch={view='reports'},host='local',session='s'})
+  result(load,{projects={{project='demo',unread=1}}})
+  fx=key('C'); assert(fx.type=='copy' and fx.text:find('^# demo\nUnread 1') and m.mode=='list')
+end
 -- n and p scroll the details in every focus where the list cannot move: in
 -- the details pane, and on a list at its first or last row.
 do

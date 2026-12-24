@@ -244,6 +244,11 @@ local function apply(self,fx,client_id,painted)
     if fx.type=='input' then
       local draft,why = self:input{title='Shared reply: no secrets. Enter to send, Esc to cancel',text=fx.draft}
       ok,result = not why,{draft=draft,reason=why}
+    elseif fx.type=='copy' then
+      -- Rex writes the text to the clipboard of the client, as a terminal
+      -- program does with OSC 52. The text never passes through a shell.
+      ok,result = pcall(self.copy,self,fx.text)
+      result = {reason=not ok and 'Rex refused the text.' or nil}
     else
       local co = coroutine.create(execute)
       local ctx = {session_id=m.opts.session,host_id=m.opts.host,block_id=self.id,cache=self.cache,client_id=client_id or self.cache.client_id}

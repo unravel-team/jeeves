@@ -676,6 +676,7 @@ local function complete(m,e)
     m.mode='sending'
     return issue(m,{type='write',argv=command(m.target,'reply'),stdin=m.draft,host=m.target_host})
   end
+  if op=='copy' and not e.ok then m.notice='Copy failed: '..(e.reason or 'Rex refused the text.'); return end
   if not e.ok then
     m.stale,m.notice = true,e.reason or 'Refresh with R before acting.'
     m.load_error=op=='load'
@@ -706,6 +707,7 @@ local function complete(m,e)
     return refresh(m)
   end
   if op=='jump' then m.notice=e.notice or ''; return end
+  if op=='copy' then m.notice='Copied '..m.copied..' to clipboard.'; return end
   if op ~= 'load' then return end
   local first = not m.at
   local worker = m.worker>0 and current(m) and workers(m,current(m))[m.worker]
@@ -789,14 +791,17 @@ end
 -- Keep destinations separate from the cells: wrapping must never split an action.
 local function markdown(s,emit)
   local links,seen={},{}
-  local fence
+  local fence,block
+  block=0
   for raw in (clean(s)..'\n'):gmatch('([^\n]*)\n') do
     local line=raw:match('^%s*(.-)%s*$')
     local marker=line:match('^(```)') or line:match('^(~~~)')
     if marker and (not fence or marker==fence) then
       fence=not fence and marker or nil
+      if fence then block=block+1 end
     elseif fence then
-      if emit then emit({{text=raw,style='code'}},0,false,true) end
+      -- The block number lets a reader of the lines keep each block whole.
+      if emit then emit({{text=raw,style='code'}},0,false,block) end
     elseif line:match('^%-%-%-+%s*$') then
       if emit then emit({{text=line,style='divider'}},0) end
     else
@@ -867,6 +872,63 @@ local detail
 local function open_link(m,url)
   m.mode,m.links='list',nil
   return issue(m,{type='link',url=url})
+end
+-- What a reader can want on the clipboard from one entry: each command or
+-- code block, each link, the fields of the row, then the whole text.
+local function snippets(m,x)
+  local text=clean(detail(m,x))
+  local out,seen,blocks={},{},{}
+  local function add(kind,value)
+    value=(value or ''):gsub('^%s+',''):gsub('%s+$','')
+    -- Several words of code are a command line, as in `jeeves read demo`.
+    if kind=='code' and value:find('^[%w%./~_-]+ +%S') then kind='command' end
+    if value~='' and not seen[value] then seen[value]=true; out[#out+1]={kind=kind,text=value} end
+  end
+  if can_push(x) then add('command',select(2,push_plan(x))) end
+  local links=markdown(text,function(spans,_,_,block)
+    if block then
+      local rows=blocks[block]
+      if not rows then rows={}; blocks[block]=rows; out[#out+1]={kind='code',rows=rows} end
+      rows[#rows+1]=spans[1].text
+      return
+    end
+    for _,span in ipairs(spans) do if span.style=='code' then add('code',span.text) end end
+  end)
+  -- A block keeps its line breaks and its relative indent.
+  for n=#out,1,-1 do
+    local rows=out[n].rows
+    if rows then
+      local indent
+      for _,row in ipairs(rows) do
+        local pad=row:find('%S') and #row:match('^ *')
+        if pad and (not indent or pad<indent) then indent=pad end
+      end
+      for i,row in ipairs(rows) do rows[i]=row:sub((indent or 0)+1):gsub('%s+$','') end
+      local value=table.concat(rows,'\n'):gsub('^\n+',''):gsub('\n+$','')
+      if value=='' or seen[value] then table.remove(out,n)
+      else seen[value]=true; out[n]={kind=value:find('^[%w%./~_-]+ +%S') and 'command' or 'code',text=value} end
+    end
+  end
+  for _,url in ipairs(links) do add('link',url) end
+  if x.repo then
+    add('path',x.path)
+    for _,c in ipairs(x.commits) do add('commit',c.id) end
+  elseif x.safe_actions then
+    add('path',x.path)
+    if x.kind=='workspace' then add('path',x.repository) end
+    add('ID',x.id)
+  elseif x.source then add('path',x.path)
+  elseif x.coordinator_row then add('path',x.worker.cwd)
+  elseif x.attention then
+    add('ID',x.id)
+    for _,w in ipairs(workers(m,x)) do add('path',w.cwd) end
+  end
+  out[#out+1]={kind='details',text=text}
+  return out
+end
+local function copy(m,item)
+  m.mode,m.copies,m.copied='list',nil,item.kind
+  return issue(m,{type='copy',text=item.text})
 end
 local function applied(m)
   m.mode,m.editing,m.picker='list',nil,nil
@@ -946,6 +1008,15 @@ local function modal(m,k,text)
     if k=='Enter' then return open_link(m,m.links[m.choice]) end
     if k=='q' or k=='Escape' or k=='L' then m.mode,m.links='list',nil
     else m.choice=math.max(1,math.min(#m.links,move(k,m.choice,1) or m.choice)) end
+    return
+  end
+  if m.mode=='copy' then
+    local items=m.copies
+    local n=k=='Enter' and m.choice or k=='C' and #items or k:match('^[1-9]$') and tonumber(k)
+    if n then
+      if items[n] then return copy(m,items[n]) end
+    elseif k=='q' or k=='Escape' then m.mode,m.copies='list',nil
+    else m.choice=math.max(1,math.min(#items,move(k,m.choice,m.page or 1) or m.choice)) end
     return
   end
   if m.mode=='confirm' then
@@ -1225,6 +1296,10 @@ function M.reduce(m,e)
     if #links==0 then m.notice='No links in this entry.'
     elseif #links==1 then return open_link(m,links[1])
     else m.mode,m.links,m.choice='links',links,1 end
+  elseif k=='C' and x then
+    local items=snippets(m,x)
+    if #items==1 then return copy(m,items[1]) end
+    m.mode,m.copies,m.choice='copy',items,1
   elseif k=='a' and scopes[m.view] then
     m.show_all=not m.show_all
     rebuild(m,false); prune(m)
@@ -1644,6 +1719,7 @@ local function help(m)
   if m.view=='reports' then add('v cycle Unread / Read / All | a unread or all') end
   add('1 projects | D unread and decisions | f project files')
   add('L open link | multiple links: Up/Down, Enter open, Esc cancel')
+  add('C copy from details: command, code, link, path or ID | Enter or 1-9 copy | C C all details')
   add('# Move around')
   add('n/j/Down next | p/k/Up previous | </> first/last')
   add('In details, and at the end of the list, the same keys scroll the details')
@@ -1706,7 +1782,7 @@ local function header(m,width,measure)
   local status = m.pending=='load' and 'Loading...' or m.stale and 'STALE' or
     'refreshed '..((m.at or ''):match('%d%d:%d%d') or '--:--')
   local filter = filter_label(m)
-  local focus = ({help='Help',confirm='Confirm',retry='Reply',discard='Discard reply',filter='Filter',pick='Project'})[m.mode]
+  local focus = ({help='Help',confirm='Confirm',copy='Copy',retry='Reply',discard='Discard reply',filter='Filter',pick='Project'})[m.mode]
     or (m.reader and 'Reader' or 'List')
   local left = view..' '..m.pos..'/'..#m.list
   local context=(scope~='' and ' | '..scope or '')..(m.project and ' | '..m.project or '')
@@ -1758,6 +1834,7 @@ local function footer(m,width,progress)
   if m.view=='projects' and x then offer('Enter reports') end
   if markable[m.view] then offer('m mark'); offer('x '..(m.view=='tasks' and 'close' or m.view=='housekeeping' and 'cleanup' or m.view=='local-changes' and 'push' or 'read')) end
   if m.has_links then offer('L links') end
+  if x then offer('C copy') end
   if progress then offer(progress) end
   if m.view=='projects' then
     if x then offer('f files'); offer('M read') end
@@ -1877,6 +1954,21 @@ function M.rows(m,width,height,compact)
   if m.mode=='links' then
     add(('Link %d/%d  Up/Down choose  Enter open  Esc cancel'):format(m.choice,#m.links),'footer')
     for _,row in ipairs(lines(m.links[m.choice],width,measure,true)) do add(row[1].text,'link') end
+    return result
+  end
+  if m.mode=='copy' then
+    local items=m.copies
+    add(('Copy %d/%d  Enter or 1-9 copy  C all details  Esc cancel'):format(m.choice,#items),'footer')
+    local shown=math.max(1,height-2)
+    m.page=shown
+    local first=math.max(0,math.min(#items-shown,m.choice-shown))
+    for n=first+1,math.min(#items,first+shown) do
+      local c=items[n]
+      local head,rest=c.text:match('^([^\n]*)(.*)$')
+      local _,more=rest:gsub('\n','')
+      add((n==m.choice and '> ' or '  ')..(n<10 and n or ' ')..' '..c.kind..': '..head..
+        (more>0 and '  (+'..more..(more==1 and ' line)' or ' lines)') or ''),n==m.choice and 'selected' or 'text')
+    end
     return result
   end
   if m.mode=='pick' then

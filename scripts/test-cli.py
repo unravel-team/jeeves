@@ -2229,6 +2229,82 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.assertIn('Tab list', frame)
         self.assertEqual('lab-101', selected)
 
+    @unittest.skipUnless(shutil.which('rex') and shutil.which('lua'), 'The private Rex lab needs rex and lua')
+    def test_rex_private_lab_details_copy_and_scroll(self):
+        """The real cockpit on a private Rex server: n and p scroll the details, and C copies from them."""
+        short = tempfile.mkdtemp(prefix='jl-', dir='/tmp')
+        self.addCleanup(shutil.rmtree, short, ignore_errors=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('JEEVES_', 'REX_'))}
+        env.update(TMPDIR=short, HOME=short)
+        decision = json.dumps(dict(command='tasks', task='lab-101', target='Jeeves: Tasks · lab-101'))
+        def shot(keys='', view='work', launch='{}', size='100x14'):
+            done = subprocess.run([sys.executable, 'scripts/rex-lab/live.py', 'shot', '--view', view, '--size', size,
+                                   '--clipboard', '--settle', '1', '--keys', keys, '--launch', launch],
+                                  cwd=ROOT, env=env, capture_output=True, text=True, timeout=90)
+            self.assertEqual(0, done.returncode, done.stderr)
+            frame, probe = done.stdout.rstrip('\n').rsplit('\n', 1)
+            return re.sub(r'\x1b\[[0-9;:]*m', '', frame), json.loads(probe)
+        # A decision board has one row. The list cannot move, so n and p scroll the details below it.
+        frame, probe = shot(launch=decision)
+        for text in ('Decide the retry budget', ' DETAILS ', ' C copy ', 'NEEDS YOU  lab-101', 'Tab detail', 'C copy'):
+            self.assertIn(text, frame)
+        self.assertNotIn('Option B', frame)
+        self.assertNotIn('n/p scroll', frame)
+        # The block asks Rex for mouse events, so a drag is not a text selection. Nothing is copied yet.
+        self.assertEqual({'clipboard': None, 'mouse_tracking': True}, probe)
+        for down in ('n n n', 'j j j', '<down> <down> <down>'):
+            frame, _ = shot(down, launch=decision)
+            self.assertIn('Option B', frame, down)
+            self.assertNotIn('NEEDS YOU  lab-101', frame, down)
+            self.assertIn('Tab detail', frame, down)
+        frame, _ = shot('n n n p p p', launch=decision)
+        self.assertIn('NEEDS YOU  lab-101', frame)
+        self.assertNotIn('Option B', frame)
+        # In the details pane the same keys scroll, and the pane title names them.
+        frame, _ = shot('<tab> n n n', launch=decision)
+        for text in ('Option B', ' n/p scroll  C copy ', 'Tab list'):
+            self.assertIn(text, frame)
+        frame, _ = shot('<tab> n n n p p p', launch=decision)
+        self.assertNotIn('Option B', frame)
+        # C lists what the entry holds. Nothing is copied until a choice.
+        frame, probe = shot('C', launch=decision)
+        for text in ('╭─ Copy ', 'Copy 1/4  Enter or 1-9 copy  C all details  Esc cancel',
+                     '> 1 link: https://example.com/retry-budget', '  2 ID: lab-101', '  3 path: ', '  4 details: # Decide'):
+            self.assertIn(text, frame)
+        self.assertIsNone(probe['clipboard'])
+        for keys, notice, held in (('C <enter>', 'Copied link to clipboard.', 'https://example.com/retry-budget'),
+                                   ('C 2', 'Copied ID to clipboard.', 'lab-101'),
+                                   ('C n n p <enter>', 'Copied ID to clipboard.', 'lab-101'),
+                                   ('<tab> n C 2', 'Copied ID to clipboard.', 'lab-101')):
+            frame, probe = shot(keys, launch=decision)
+            self.assertIn(notice, frame, keys)
+            self.assertNotIn('╭─ Copy ', frame, keys)
+            self.assertEqual(held, probe['clipboard'], keys)
+        frame, probe = shot('C C', launch=decision)
+        self.assertIn('Copied details to clipboard.', frame)
+        for text in ('# Decide the retry budget', '- **Option B**: 10 retries with backoff, then alert.', 'https://example.com/retry-budget'):
+            self.assertIn(text, probe['clipboard'])
+        frame, probe = shot('C <esc>', launch=decision)
+        self.assertNotIn('Copied', frame)
+        self.assertIsNone(probe['clipboard'])
+        # Each board copies the fields of its row. Local Changes offers the push command first.
+        frame, probe = shot('C', view='local-changes', size='130x16')
+        self.assertIn('> 1 path: ', frame)
+        frame, probe = shot('j C', view='local-changes', size='130x16')
+        self.assertIn('> 1 command: jj bookmark set main', frame)
+        frame, probe = shot('j C 1', view='local-changes', size='130x16')
+        self.assertIn('Copied command to clipboard.', frame)
+        self.assertRegex(probe['clipboard'], r'^jj bookmark set main -r \w+ && jj --at-op=CHECKED git push --remote origin --bookmark main$')
+        frame, probe = shot('C 1', view='housekeeping', size='130x16')
+        self.assertIn('Copied ID to clipboard.', frame)
+        self.assertTrue(probe['clipboard'])
+        frame, probe = shot('C', view='reports', size='130x16')
+        self.assertIn('Copied details to clipboard.', frame)
+        self.assertIn('Atlas search', probe['clipboard'])
+        frame, probe = shot('D C C', view='reports', size='130x16')
+        self.assertIn('Copied details to clipboard.', frame)
+        self.assertIn('Shipped the first cut', probe['clipboard'])
+
     def test_installed_skills_are_neutral_and_preserve_edits(self):
         target = self.root / "skills"
         self.run_cli("skill", "setup", "--target", str(target))

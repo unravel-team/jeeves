@@ -2836,6 +2836,41 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
             for flag in ("--task ID", "--needs-you", "--open", "--background"):
                 self.assertIn(flag, usage, command)
 
+    def test_overview_runs_group_queries_together_after_the_epic_query(self):
+        self.config.update(terminal=dict(backend="rex"), tools=dict(rex=str(self.root / "offline")))
+        self.save_config()
+        task = issue("p.1", status="in_progress")
+        self.seed(epics=[issue("p")], needs=[task], inventory=[task, issue("later", status="deferred")],
+                  review=[task], active=[task], ready=[issue("a", status="open")], inbox=[issue("q", status="open")])
+        marks = self.root / "marks"
+        marks.mkdir()
+        br = self.root / "tools/br"
+        real = br.rename(br.with_name("br-real"))
+        # The epic query runs alone. Each group query waits for a second one.
+        br.write_text(f"""#!{sys.executable}
+import os, sys, time
+from pathlib import Path
+marks, alone, real = Path({str(marks)!r}), Path({str(self.root / "epic.running")!r}), {str(real)!r}
+if "epic" in sys.argv:
+    if list(marks.iterdir()): sys.exit("a group query ran before the epic query")
+    alone.touch()
+    time.sleep(0.1)
+    alone.unlink()
+else:
+    if alone.exists(): sys.exit("a group query overlapped the epic query")
+    (marks/str(os.getpid())).touch()
+    deadline = time.time()+10
+    while len(list(marks.iterdir())) < 2:
+        if time.time() > deadline: sys.exit("no concurrent query")
+        time.sleep(0.01)
+os.execv(real, [real]+sys.argv[1:])
+""")
+        br.chmod(0o755)
+        view = self.read_json("overview")
+        self.assertEqual(6, len(list(marks.iterdir())))
+        self.assertEqual(["p.1", "a", "q", "later"], [t["id"] for t in view["tasks"]])
+        self.assertEqual(["needs-you", "needs-review", "active"], view["tasks"][0]["groups"])
+
     def test_overview_without_terminal(self):
         self.config.update(terminal=dict(backend="rex"), tools=dict(rex=str(self.root / "offline")))
         self.save_config()

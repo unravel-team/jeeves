@@ -7,31 +7,40 @@ const eql = std.mem.eql;
 const tasks = @import("tasks.zig");
 pub const Task = struct { id: Str, coordinator: Str, title: Str, status: Str, assignee: Str, owner: Str, project: ?Str, labels: []const Str, groups: []const Str, updated_at: ?Str };
 const progress = @import("progress.zig");
-const Worker = struct { agent_session_id: Str, cwd: Str, pid: ?i32, model: Str, attached: bool, generation: u64, resumable: bool, progress_age: f64, suspect: Str, attention_state: Str, name: Str, task_id: Str, role: @import("workers.zig").Role, agent: Str, coordinator: Str, read_only: bool, phase: Str, live: Str, backend: Str, host_id: ?Str, session_id: Str, window_id: Str, block_id: Str };
+const parallel = @import("parallel.zig");
+const runs = @import("workers.zig");
+const Worker = struct { agent_session_id: Str, cwd: Str, pid: ?i32, model: Str, attached: bool, generation: u64, resumable: bool, progress_age: f64, suspect: Str, attention_state: Str, name: Str, task_id: Str, role: runs.Role, agent: Str, coordinator: Str, read_only: bool, phase: Str, live: Str, backend: Str, host_id: ?Str, session_id: Str, window_id: Str, block_id: Str };
 const Health = struct { manager: Str, deputies: usize = 0, running: usize = 0, unknown: usize = 0 };
 const Coordinator = struct { name: Str, role: Str, agent: Str, model: Str, pid: i32, cwd: Str, phase: Str, live: Str = "running", backend: Str = "rex", host_id: Str, session_id: Str, window_id: Str, block_id: Str };
 const Coordinators = std.array_list.Managed(Coordinator);
-fn live(i: Instance, coordinators: *Coordinators) !Str {
+const Liveness = struct { state: Str, coordinator: ?Coordinator = null };
+fn live(i: Instance, _: void) !Liveness {
     const guard = i.r.guardDiagnostic();
     defer guard.deinit();
-    const inspection = @import("start.zig").inspect(i) catch return "unknown";
-    const rec = inspection.manager orelse return "offline";
+    const inspection = @import("start.zig").inspect(i) catch return .{ .state = "unknown" };
+    const rec = inspection.manager orelse return .{ .state = "offline" };
     const deputy = i.deputy.len != 0;
     const agent = if (deputy) i.config.agents.deputy else i.config.agents.manager;
-    try coordinators.append(.{ .name = i.config.identity.name, .role = if (deputy) "deputy" else "manager", .agent = agent.program, .model = @import("agents.zig").model(agent), .pid = rec.pid, .cwd = rec.cwd, .phase = rec.phase, .host_id = inspection.host_id, .session_id = rec.session_id, .window_id = rec.window_id, .block_id = rec.block_id });
-    return "running";
+    return .{ .state = "running", .coordinator = .{ .name = i.config.identity.name, .role = if (deputy) "deputy" else "manager", .agent = agent.program, .model = @import("agents.zig").model(agent), .pid = rec.pid, .cwd = rec.cwd, .phase = rec.phase, .host_id = inspection.host_id, .session_id = rec.session_id, .window_id = rec.window_id, .block_id = rec.block_id } };
 }
-fn health(i: Instance, owners: tasks.Owners, coordinators: *Coordinators) !Health {
-    var result = Health{ .manager = try live(i, coordinators) };
+fn deputyLive(i: Instance, name: Str) !Liveness {
+    return live(try @import("instance.zig").deputyScope(i, name), {});
+}
+fn health(i: Instance, manager: Liveness, owners: tasks.Owners, coordinators: *Coordinators) !Health {
+    var result = Health{ .manager = manager.state };
+    if (manager.coordinator) |c| try coordinators.append(c);
     if (i.deputy.len != 0) return result;
     var seen = std.StringHashMap(void).init(i.r.a);
+    var names: std.array_list.Managed(Str) = .init(i.r.a);
     var it = owners.valueIterator();
     while (it.next()) |name| {
-        if ((try seen.getOrPut(name.*)).found_existing) continue;
+        if (!(try seen.getOrPut(name.*)).found_existing) try names.append(name.*);
+    }
+    for (try parallel.map(i, Str, Liveness, names.items, deputyLive)) |deputy| {
         result.deputies += 1;
-        const state = try live(try @import("instance.zig").deputyScope(i, name.*), coordinators);
-        if (eql(u8, state, "running")) result.running += 1;
-        if (eql(u8, state, "unknown")) result.unknown += 1;
+        if (deputy.coordinator) |c| try coordinators.append(c);
+        if (eql(u8, deputy.state, "running")) result.running += 1;
+        if (eql(u8, deputy.state, "unknown")) result.unknown += 1;
     }
     return result;
 }
@@ -55,26 +64,32 @@ fn before(_: void, a: Task, b: Task) bool {
 fn workerBefore(_: void, a: Worker, b: Worker) bool {
     return if (eql(u8, a.task_id, b.task_id)) std.mem.lessThan(u8, a.name, b.name) else std.mem.lessThan(u8, a.task_id, b.task_id);
 }
-pub fn run(i: Instance) !Overview {
+const queries = [_][]const Str{
+    &.{ "list", "--label", "jeeves:needs-you", "--status", "all", "--limit", "0" },
+    &.{ "list", "--label", "jeeves:needs-review", "--status", "all", "--limit", "0" },
+    &.{ "list", "--status", "in_progress", "--limit", "0" },
+    &.{ "ready", "--label", "jeeves:ready", "--unassigned", "--limit", "0" },
+    &.{ "list", "--label", "jeeves:inbox", "--status", "open", "--limit", "0" },
+    &.{ "list", "--status", "all", "--deferred", "--limit", "0" },
+};
+fn group(i: Instance, n: usize) ![]tasks.Issue {
+    if (i.deputy.len != 0 and eql(u8, groups[n], "inbox")) return &.{};
+    return tasks.br(i, queries[n]);
+}
+const Ledger = struct { owners: tasks.Owners, rows: []Task };
+fn ledger(i: Instance) !Ledger {
     const a = i.r.a;
+    // The first query alone brings the Beads database up to date with its
+    // JSONL file. The six group queries then only read, so they can overlap.
     const owners = try tasks.ownerMap(i, try tasks.br(i, &.{ "list", "--type", "epic", "--status", "all", "--limit", "0" }), null);
     var rows: std.array_list.Managed(Task) = .init(a);
     var ids = std.StringHashMap(usize).init(a);
-    const queries = [_][]const Str{
-        &.{ "list", "--label", "jeeves:needs-you", "--status", "all", "--limit", "0" },
-        &.{ "list", "--label", "jeeves:needs-review", "--status", "all", "--limit", "0" },
-        &.{ "list", "--status", "in_progress", "--limit", "0" },
-        &.{ "ready", "--label", "jeeves:ready", "--unassigned", "--limit", "0" },
-        &.{ "list", "--label", "jeeves:inbox", "--status", "open", "--limit", "0" },
-        &.{ "list", "--status", "all", "--deferred", "--limit", "0" },
-    };
-    for (groups, queries) |group, query| {
-        if (i.deputy.len != 0 and eql(u8, group, "inbox")) continue;
-        for (try tasks.br(i, query)) |issue| {
+    for (groups, try parallel.map(i, usize, []tasks.Issue, &.{ 0, 1, 2, 3, 4, 5 }, group)) |name, issues| {
+        for (issues) |issue| {
             if (issue.id.len == 0 or issue.status.len == 0) return i.r.fail("invalid: missing ledger issue ID or status", .{});
             const owner = tasks.owner(issue.id, owners);
             if (i.deputy.len != 0 and !eql(u8, i.deputy, owner)) continue;
-            if (eql(u8, group, "inventory")) {
+            if (eql(u8, name, "inventory")) {
                 if (ids.contains(issue.id)) continue;
             } else if (eql(u8, issue.status, "closed")) continue;
             const slot = try ids.getOrPut(issue.id);
@@ -84,15 +99,33 @@ pub fn run(i: Instance) !Overview {
                 try rows.append(.{ .id = issue.id, .title = issue.title, .assignee = issue.assignee, .owner = owner, .coordinator = if (owner.len == 0) i.main_name else try std.fmt.allocPrint(a, "{s}-{s}", .{ i.main_name, owner }), .project = project(labels), .status = issue.status, .updated_at = issue.updated_at, .labels = labels, .groups = &.{} });
             }
             const row = &rows.items[slot.value_ptr.*];
-            if (row.groups.len == 0 or !eql(u8, row.groups[row.groups.len - 1], group)) row.groups = try std.mem.concat(a, Str, &.{ row.groups, &.{group} });
+            if (row.groups.len == 0 or !eql(u8, row.groups[row.groups.len - 1], name)) row.groups = try std.mem.concat(a, Str, &.{ row.groups, &.{name} });
         }
     }
     std.mem.sort(Task, rows.items, {}, before);
+    return .{ .owners = owners, .rows = rows.items };
+}
+const Part = enum { ledger, workers, manager };
+const Seen = union(Part) { ledger: Ledger, workers: []runs.Listed, manager: Liveness };
+fn part(i: Instance, which: Part) !Seen {
+    return switch (which) {
+        .ledger => .{ .ledger = try ledger(i) },
+        // A cockpit poll must not enqueue alerts or update launch receipts.
+        .workers => .{ .workers = try runs.observeRecords(i, try runs.loadAll(i), true) },
+        .manager => .{ .manager = try live(i, {}) },
+    };
+}
+pub fn run(i: Instance) !Overview {
+    const a = i.r.a;
+    // Beads, the worker panes and the manager pane do not depend on each other.
+    const seen = try parallel.map(i, Part, Seen, &.{ .ledger, .workers, .manager }, part);
+    const owners = seen[0].ledger.owners;
+    const rows = seen[0].ledger.rows;
     var warnings: std.array_list.Managed(Str) = .init(a);
-    const workers = try workerRows(i, rows.items, owners, &warnings);
+    const workers = try workerRows(i, rows, owners, seen[1].workers, &warnings);
     var coordinators: Coordinators = .init(a);
-    const status = try health(i, owners, &coordinators);
-    return .{ .health = status, .coordinators = coordinators.items, .observed_at = try @import("util").rfc3339.formatTime(i.r, @intFromFloat(i.r.now())), .tasks = rows.items, .workers = workers, .warnings = warnings.items };
+    const status = try health(i, seen[2].manager, owners, &coordinators);
+    return .{ .health = status, .coordinators = coordinators.items, .observed_at = try @import("util").rfc3339.formatTime(i.r, @intFromFloat(i.r.now())), .tasks = rows, .workers = workers, .warnings = warnings.items };
 }
 // The rows of one decision. A project is an exact project:NAME label, and a
 // task is one whole Bead ID or its suffix after the project prefix.
@@ -110,14 +143,12 @@ pub fn only(i: Instance, all: Overview, project_name: Str, task: Str, needs_you:
 }
 pub fn activeWorkers(i: Instance, active: []tasks.Issue) ![]Worker {
     var warnings: std.array_list.Managed(Str) = .init(i.r.a);
-    return workerRows(i, active, null, &warnings);
+    return workerRows(i, active, null, try runs.list(i), &warnings);
 }
-fn workerRows(i: Instance, rows: anytype, owners: ?tasks.Owners, warnings: *std.array_list.Managed(Str)) ![]Worker {
+fn workerRows(i: Instance, rows: anytype, owners: ?tasks.Owners, records: []const runs.Listed, warnings: *std.array_list.Managed(Str)) ![]Worker {
     const a = i.r.a;
     const facts = try progress.load(i);
     var workers: std.array_list.Managed(Worker) = .init(a);
-    const runs = @import("workers.zig");
-    const records = if (owners != null) try runs.observeRecords(i, try runs.loadAll(i), true) else try runs.list(i);
     for (records) |w| {
         if (owners) |map| if (i.deputy.len != 0 and !eql(u8, tasks.owner(w.task_id, map), i.deputy)) continue;
         var active = false;

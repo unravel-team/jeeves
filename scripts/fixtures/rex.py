@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 """Synthetic terminal transport. Never contacts Rex or starts a model."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,10 @@ import subprocess
 import sys
 
 path = Path(os.environ["JEEVES_TEST_REX"])
+# Jeeves calls Rex from several threads. Each call reads and rewrites the
+# state, so hold a lock until this process exits.
+turn = open(f"{path}.lock", "w")
+fcntl.flock(turn, fcntl.LOCK_EX)
 s = json.loads(path.read_text())
 assert not any(k.startswith("PI_INTERCOM_") or k in ("PI_SESSION_ID", "PI_SESSION_FILE", "PI_PARENT_SESSION_ID", "CLAUDECODE", "JEEVES_DEPUTY") for k in os.environ), "identity leaked to Rex"
 autostart, *args = sys.argv[1:]

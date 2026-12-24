@@ -11,6 +11,10 @@ the operator, the running Rex server, or a Jeeves home.
 
   live.py                     mirror the board in this terminal (Ctrl+C ends)
   live.py shot --view work    print one frame and exit
+  live.py shot --theme light --format html > /tmp/light.html
+                              one frame as a page, in the light colors
+  live.py check               run rex config check on the lab configuration, then
+                              load the cockpit plugin on the private server
   live.py shot --launch '{"command":"tasks","task":"lab-101","target":"Jeeves: Tasks · lab-101"}'
                               open a decision board, as jeeves tasks --task lab-101 does
 """
@@ -33,6 +37,10 @@ KEYS = {"\r": "enter", "\n": "enter", "\t": "tab", "\x7f": "backspace", "\x1b": 
         "\x1b[A": "up", "\x1b[B": "down", "\x1b[C": "right", "\x1b[D": "left", "\x1b[5~": "pageup",
         "\x1b[6~": "pagedown", "\x1b[Z": "shift+tab", "\x0b": "ctrl+k", "\x10": "ctrl+p"}
 SHIFTED = {"?": "shift+/", "*": "shift+8", "!": "shift+1", "<": "shift+,", ">": "shift+."}
+# Page colors for an HTML frame: background, text, and the 16 terminal colors.
+PAPER = {"dark": ("#0a0f1b", "#d6deeb"), "light": ("#ffffff", "#1f2328")}
+ANSI = ["#3b4252", "#c62828", "#1a7f37", "#a05a00", "#0969da", "#6f42c1", "#0b7285", "#8c959f",
+        "#6e7781", "#fa8888", "#7fd88f", "#eac46d", "#88bbff", "#c5a8ff", "#82e2ed", "#f6f8fa"]
 
 
 def lua(text):
@@ -58,13 +66,20 @@ class Lab:
     def api(self, method, payload):
         return json.loads(self.call("api", "call", method, json.dumps(payload)) or "{}")
 
-    def start(self, view, columns, rows, launch=None):
+    def write_config(self, theme="auto"):
         config = os.path.join(self.root, "config")
         os.makedirs(config)
         with open(os.path.join(ASSETS, "cockpit_ux.lua"), encoding="utf-8") as handle:
             ux = handle.read()
         with open(os.path.join(ASSETS, "cockpit_plugin.lua"), encoding="utf-8") as handle:
             plugin = handle.read()
+        if theme != "auto":
+            # A server without an app draws the dark color of each pair.
+            # A fixed set shows the other one.
+            fixed = plugin.replace("ux.styles()", "ux.styles(%s)" % lua(theme))
+            if fixed == plugin:
+                sys.exit("cockpit_plugin.lua no longer calls ux.styles(). Update live.py.")
+            plugin = fixed
         # The same file that jeeves init assembles, with lab paths in the header.
         header = "local dir,home,exe,tool_dirs = %s,%s,%s,%s\n" % (
             lua(ASSETS), lua(self.root), lua(os.path.join(HERE, "fake_jeeves.py")), lua(""))
@@ -72,6 +87,10 @@ class Lab:
             handle.write(header + "local load_ux = function()\n" + ux + "end\n" + plugin)
         with open(os.path.join(config, "init.lua"), "w", encoding="utf-8") as handle:
             handle.write("rex.plugin{name='org.jeeves.cockpit', module='jeeves_cockpit'}\n")
+        return config
+
+    def start(self, view, columns, rows, launch=None, theme="auto"):
+        config = self.write_config(theme)
         # The plugin refuses an inherited worker identity. REX_SERVER keeps any
         # rex command that the plugin starts on the private server.
         env = {k: v for k, v in os.environ.items() if not k.startswith(("JEEVES_", "REX_"))}
@@ -152,7 +171,14 @@ def shot(lab, args):
             lab.press(token)
             time.sleep(0.15)
     time.sleep(args.settle)
-    sys.stdout.write(lab.frame(args.format))
+    frame = lab.frame(args.format)
+    if args.format == "html":
+        back, text = PAPER["light" if args.theme == "light" else "dark"]
+        colors = "".join("--vt-palette-%d:%s;" % pair for pair in enumerate(ANSI))
+        frame = ("<!doctype html><meta charset='utf-8'><title>Jeeves cockpit, %s</title>"
+                 "<body style='margin:16px;background:%s;color:%s;font:14px/1.25 Menlo,monospace;%s'>%s"
+                 % (args.theme, back, text, colors, frame))
+    sys.stdout.write(frame)
     if args.summary:
         print(json.dumps(lab.api("block.method", dict(lab.target(), method="summary", args={})), sort_keys=True))
 
@@ -203,11 +229,13 @@ def mirror(lab):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("mode", nargs="?", default="mirror", choices=["mirror", "shot"])
+    parser.add_argument("mode", nargs="?", default="mirror", choices=["mirror", "shot", "check"])
     parser.add_argument("--view", default="work", choices=["reports", "work", "local-changes", "housekeeping"])
     parser.add_argument("--size", default="140x40", help="columns x rows for shot (default 140x40)")
     parser.add_argument("--keys", default="", help="steps for shot: keys, <enter>, <esc>, <click:COLUMN,ROW>, <wait:SECONDS>")
     parser.add_argument("--format", default="text", choices=["text", "vt", "html"])
+    parser.add_argument("--theme", default="auto", choices=["auto", "light", "dark"],
+                        help="auto keeps the light and dark pairs. light or dark fixes one set for a capture")
     parser.add_argument("--settle", type=float, default=1.0, help="seconds to wait before the capture")
     parser.add_argument("--launch", default="{}", help="JSON with more block options: command, project, task, entry, target, needs_you")
     parser.add_argument("--summary", action="store_true", help="for shot: print the summary of the board after the frame")
@@ -215,12 +243,23 @@ def main():
     columns, rows = (int(n) for n in args.size.split("x"))
     lab = Lab()
     try:
+        if args.mode == "check":
+            # The file check needs no server. The server then loads the plugin.
+            done = subprocess.run([lab.rex, "config", "check", os.path.join(lab.write_config(), "init.lua")],
+                                  capture_output=True, text=True, timeout=20)
+            sys.stdout.write(done.stdout + done.stderr)
+            if done.returncode != 0:
+                sys.exit(done.returncode)
+            shutil.rmtree(os.path.join(lab.root, "config"))
+            lab.start(args.view, columns, rows)
+            print("The private Rex server loaded the cockpit plugin and created a board.")
+            return
         if args.mode == "mirror":
             if not sys.stdin.isatty():
                 sys.exit("The mirror needs a terminal. Use: live.py shot")
             size = shutil.get_terminal_size()
             columns, rows = size.columns, size.lines
-        lab.start(args.view, columns, rows, json.loads(args.launch))
+        lab.start(args.view, columns, rows, json.loads(args.launch), args.theme)
         time.sleep(1.0)
         if args.mode == "shot":
             shot(lab, args)

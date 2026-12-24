@@ -216,7 +216,8 @@ On a grid of 72 by 12 cells or more, the board uses the layout in
 
 The header shows how many rows are visible out of the inventory. Work
 shows requests for you, reviews, ongoing work and ready tasks, in that
-order. Use `a` to include idle, deferred and closed work. Local Changes
+order. Use `a` to include idle, deferred and closed work. Of the closed
+tasks, the board holds the 50 that closed last. Local Changes
 starts with unpushed repositories, most commits first. Housekeeping puts
 safe actions before blocked workspaces. Use `a` to inspect retained
 workspaces, busy tabs or clean repositories in their respective views.

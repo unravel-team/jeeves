@@ -1186,6 +1186,9 @@ jeeves report example progress --json
 jeeves overview --json
 ```
 
+`overview --json` holds every task that is not closed and the 50 tasks that closed last.
+`jeeves tasks --task ID --json` finds one task of any age.
+
 Use `progress` or `decisions` as the report kind. Select one entry from
 `unread` or `log`. Replace ID and REV below with its `id` and `revision`.
 The revision covers the exact file bytes. A stale selection changes nothing.

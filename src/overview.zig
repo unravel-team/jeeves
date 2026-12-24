@@ -64,27 +64,35 @@ fn before(_: void, a: Task, b: Task) bool {
 fn workerBefore(_: void, a: Worker, b: Worker) bool {
     return if (eql(u8, a.task_id, b.task_id)) std.mem.lessThan(u8, a.name, b.name) else std.mem.lessThan(u8, a.task_id, b.task_id);
 }
-const queries = [_][]const Str{
-    &.{ "list", "--label", "jeeves:needs-you", "--status", "all", "--limit", "0" },
-    &.{ "list", "--label", "jeeves:needs-review", "--status", "all", "--limit", "0" },
-    &.{ "list", "--status", "in_progress", "--limit", "0" },
-    &.{ "ready", "--label", "jeeves:ready", "--unassigned", "--limit", "0" },
-    &.{ "list", "--label", "jeeves:inbox", "--status", "open", "--limit", "0" },
-    &.{ "list", "--status", "all", "--deferred", "--limit", "0" },
+const Query = struct { group: Str, argv: []const Str };
+const queries = [_]Query{
+    .{ .group = "needs-you", .argv = &.{ "list", "--label", "jeeves:needs-you", "--status", "all", "--limit", "0" } },
+    .{ .group = "needs-review", .argv = &.{ "list", "--label", "jeeves:needs-review", "--status", "all", "--limit", "0" } },
+    .{ .group = "active", .argv = &.{ "list", "--status", "in_progress", "--limit", "0" } },
+    .{ .group = "ready", .argv = &.{ "ready", "--label", "jeeves:ready", "--unassigned", "--limit", "0" } },
+    .{ .group = "inbox", .argv = &.{ "list", "--label", "jeeves:inbox", "--status", "open", "--limit", "0" } },
+    // Without a status, br leaves out closed issues.
+    .{ .group = "inventory", .argv = &.{ "list", "--deferred", "--limit", "0" } },
+    // Closed tasks grow without end, so the overview holds only the newest.
+    .{ .group = "inventory", .argv = &.{ "list", "--status", "closed", "--sort", "updated_at", "--limit", "50" } },
+    .{ .group = "inventory", .argv = &.{ "list", "--status", "closed", "--limit", "0" } },
 };
+const recent = [_]usize{ 0, 1, 2, 3, 4, 5, 6 };
+const every = [_]usize{ 0, 1, 2, 3, 4, 5, 7 };
 fn group(i: Instance, n: usize) ![]tasks.Issue {
-    if (i.deputy.len != 0 and eql(u8, groups[n], "inbox")) return &.{};
-    return tasks.br(i, queries[n]);
+    if (i.deputy.len != 0 and eql(u8, queries[n].group, "inbox")) return &.{};
+    return tasks.br(i, queries[n].argv);
 }
 const Ledger = struct { owners: tasks.Owners, rows: []Task };
-fn ledger(i: Instance) !Ledger {
+fn ledger(i: Instance, picked: []const usize) !Ledger {
     const a = i.r.a;
     // The first query alone brings the Beads database up to date with its
-    // JSONL file. The six group queries then only read, so they can overlap.
+    // JSONL file. The group queries then only read, so they can overlap.
     const owners = try tasks.ownerMap(i, try tasks.br(i, &.{ "list", "--type", "epic", "--status", "all", "--limit", "0" }), null);
     var rows: std.array_list.Managed(Task) = .init(a);
     var ids = std.StringHashMap(usize).init(a);
-    for (groups, try parallel.map(i, usize, []tasks.Issue, &.{ 0, 1, 2, 3, 4, 5 }, group)) |name, issues| {
+    for (picked, try parallel.map(i, usize, []tasks.Issue, picked, group)) |n, issues| {
+        const name = queries[n].group;
         for (issues) |issue| {
             if (issue.id.len == 0 or issue.status.len == 0) return i.r.fail("invalid: missing ledger issue ID or status", .{});
             const owner = tasks.owner(issue.id, owners);
@@ -105,20 +113,23 @@ fn ledger(i: Instance) !Ledger {
     std.mem.sort(Task, rows.items, {}, before);
     return .{ .owners = owners, .rows = rows.items };
 }
-const Part = enum { ledger, workers, manager };
-const Seen = union(Part) { ledger: Ledger, workers: []runs.Listed, manager: Liveness };
+const Part = enum { ledger, every_closed, workers, manager };
+const Seen = union(enum) { ledger: Ledger, workers: []runs.Listed, manager: Liveness };
 fn part(i: Instance, which: Part) !Seen {
     return switch (which) {
-        .ledger => .{ .ledger = try ledger(i) },
+        .ledger => .{ .ledger = try ledger(i, &recent) },
+        .every_closed => .{ .ledger = try ledger(i, &every) },
         // A cockpit poll must not enqueue alerts or update launch receipts.
         .workers => .{ .workers = try runs.observeRecords(i, try runs.loadAll(i), true) },
         .manager => .{ .manager = try live(i, {}) },
     };
 }
-pub fn run(i: Instance) !Overview {
+// The overview holds every task that is not closed and the 50 tasks that
+// closed last. A lookup of one task by ID asks for every closed task instead.
+pub fn run(i: Instance, every_closed: bool) !Overview {
     const a = i.r.a;
     // Beads, the worker panes and the manager pane do not depend on each other.
-    const seen = try parallel.map(i, Part, Seen, &.{ .ledger, .workers, .manager }, part);
+    const seen = try parallel.map(i, Part, Seen, &.{ if (every_closed) .every_closed else .ledger, .workers, .manager }, part);
     const owners = seen[0].ledger.owners;
     const rows = seen[0].ledger.rows;
     var warnings: std.array_list.Managed(Str) = .init(a);

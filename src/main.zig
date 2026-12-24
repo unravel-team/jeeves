@@ -134,7 +134,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
             if (options.revision.len != 0) return writeJSON(out, try task.reply(i, options.id, options.revision));
             if (options.id.len != 0) return writeJSON(out, try task.detail(i, options.id));
             if (options.project.len != 0 or options.task.len != 0 or options.needs_you) {
-                const all = try @import("overview.zig").run(i);
+                const all = try @import("overview.zig").run(i, options.task.len != 0);
                 const picked = try @import("overview.zig").only(i, all, options.project, options.task, options.needs_you);
                 if (options.json) try std.json.Stringify.value(.{ .status = "ok", .schema = 1, .tasks = picked.tasks, .workers = picked.workers }, .{}, out) else try out.writeAll(try @import("views.zig").decisionTable(i, picked.tasks, options.width));
                 if (options.json) try out.writeByte('\n');
@@ -196,7 +196,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
                 try writeJSON(out, .{ .status = "ok", .schema = 1, .result = "acknowledged", .id = options.id });
             },
         },
-        .overview => try writeJSON(out, try @import("overview.zig").run(i)),
+        .overview => try writeJSON(out, try @import("overview.zig").run(i, false)),
         .artifacts, .artifact => try @import("artifacts.zig").run(i, options, out),
         .deputy => try writeJSON(out, try @import("deputies.zig").appoint(i, options.name, options.epics, options.projects)),
         .release => try writeJSON(out, try @import("deputies.zig").release(i, options.name)),

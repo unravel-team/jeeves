@@ -71,10 +71,17 @@ elif "jeeves:needs-you" in args: key = "needs"
 elif "jeeves:needs-review" in args: key = "review"
 elif "jeeves:inbox" in args: key = "inbox"
 elif "jeeves:track" in args: sys.exit("unexpected legacy queue query")
+elif "closed" in args: key = "closed"
 elif "--deferred" in args: key = "inventory"
 elif "--limit" in args: key = "all_active"
 else: key = "active"
 value = data.get(key, data.get("active", []) if key == "all_active" else [])
+# As br does, list leaves out closed issues unless the status asks for them.
+if key == "inventory": value = [t for t in value if t.get("status") != "closed"]
+if key == "closed":
+    value = [t for t in data.get("inventory", []) if t.get("status") == "closed"]
+    if "--sort" in args: value.sort(key=lambda t: t.get(args[args.index("--sort")+1], ""), reverse=True)
+    value = value[:int(args[args.index("--limit")+1]) or None]
 print(json.dumps({"issues": value} if key == "inbox" else value))
 '''
 
@@ -3257,9 +3264,31 @@ os.execv(real, [real]+sys.argv[1:])
 """)
         br.chmod(0o755)
         view = self.read_json("overview")
-        self.assertEqual(6, len(list(marks.iterdir())))
+        self.assertEqual(7, len(list(marks.iterdir())))
         self.assertEqual(["p.1", "a", "q", "later"], [t["id"] for t in view["tasks"]])
         self.assertEqual(["needs-you", "needs-review", "active"], view["tasks"][0]["groups"])
+
+    def test_overview_holds_only_the_newest_closed_tasks(self):
+        self.config.update(terminal=dict(backend="rex"), tools=dict(rex=str(self.root / "offline")))
+        self.save_config()
+        stamp = lambda n: f"2026-01-01T00:{n // 60:02}:{n % 60:02}Z"
+        closed = [issue(f"old.{n:03}", status="closed", labels=["project:alpha"], updated_at=stamp(n)) for n in range(120)]
+        kept = [issue("now.1", status="in_progress"), issue("now.2", status="open"), issue("now.3", status="blocked"),
+                issue("now.4", status="deferred"), issue("now.5", status="open", labels=["jeeves:needs-you"])]
+        self.seed(needs=[kept[4]], active=[kept[0]], inventory=closed[:60] + kept + closed[60:])
+        view = self.read_json("overview")
+        rows = {t["id"]: t for t in view["tasks"]}
+        # Every task that is not closed stays. Of 120 closed tasks, only the 50 that closed last stay.
+        self.assertEqual({t["id"] for t in kept} | {f"old.{n:03}" for n in range(70, 120)}, set(rows))
+        self.assertEqual(["inventory"], rows["old.119"]["groups"])
+        # Ten times as many closed tasks do not make the answer larger.
+        more = [issue(f"older.{n:04}", status="closed", updated_at="2025-01-01T00:00:00Z") for n in range(1200)]
+        self.seed(needs=[kept[4]], active=[kept[0]], inventory=more + closed + kept)
+        self.assertEqual(set(rows), {t["id"] for t in self.read_json("overview")["tasks"]})
+        # A lookup of one task by ID still finds a task that closed long ago.
+        self.seed(needs=[kept[4]], active=[kept[0]], inventory=closed + kept)
+        self.assertEqual(["old.003"], [t["id"] for t in self.read_json("tasks", "--task", "old.003")["tasks"]])
+        self.assertEqual(50, len(self.read_json("tasks", "--project", "alpha")["tasks"]))
 
     def test_overview_without_terminal(self):
         self.config.update(terminal=dict(backend="rex"), tools=dict(rex=str(self.root / "offline")))

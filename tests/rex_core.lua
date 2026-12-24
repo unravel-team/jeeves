@@ -314,7 +314,7 @@ for i,state in ipairs({'dormant','working','needs_review','suspect','failed','tr
   local id='issue-'..i
   work.tasks[i]={id=id,project='demo',title='Check '..i,status='in_progress',groups={'active'}}
   work.workers[i]={name='agent'..i,agent='pi',role='worker',task_id=id,attention_state=state,
-    progress_age=180,suspect='',live='running',backend='rex',host_id='local',session_id='s',block_id='b'..i}
+    progress_age=i*30,suspect='',live='running',backend='rex',host_id='local',session_id='s',block_id='b'..i}
 end
 table.insert(work.workers,{name='old',task_id='closed',attention_state='failed',live='gone'})
 table.insert(work.tasks,{id='closed',title='Done',status='closed',groups={'needs-you'}})
@@ -337,9 +337,19 @@ end
 key('<')
 local focus=key('J'); assert(focus.worker.block_id=='b6'); result(focus,{})
 
+key('a'); key('G')
+local last=grid(101,17)
+assert(last:find('Done[^\n]+OFFLINE') and last:find('Check 2[^\n]+1m ████····'))
+result(key('g'),nil)
+local stale=grid(101,17)
+assert(stale:find('Check 2[^\n]+STALE') and not stale:find('█'))
+
 local catalog={projects={{project='empty',unread=0},{project='single',unread=1},{project='urgent',decisions=2,needs_you=1}}}
 result(key('1'),catalog)
 assert(m.list[1].project=='urgent' and #m.list==2)
+local projects,project_spans=grid(101,17)
+assert(projects:find('urgent[^\n]+NEEDS YOU%s+0 ········') and projects:find('single[^\n]+UNREAD%s+1 ████████'))
+assert(project_spans[3][2].style=='hot' and project_spans[4][2].style~='hot')
 local open_files=key('f'); assert(open_files and open_files.view=='research' and open_files.project=='urgent')
 result(open_files,{research={}}); result(key('q'),catalog)
 key('a'); assert(#m.list==3)

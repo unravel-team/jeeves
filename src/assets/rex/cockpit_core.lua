@@ -1237,8 +1237,11 @@ function detail(m,x)
       rows[#rows+1]='Foreground: '..(x.program or '')
     end
     if x.path~='' then rows[#rows+1]='Path: '..x.path end
-    local action=cleanup(x)
-    rows[#rows+1]=action and '\nx  '..cleanup_label(x,action) or blocked(x)
+    local action=eligible(m,x)
+    if action then
+      if x.reason and x.reason~='' then rows[#rows+1]=x.reason end
+      rows[#rows+1]='\nx  '..cleanup_label(x,action)
+    else rows[#rows+1]=blocked(x) end
     return table.concat(rows,'\n')
   end
   if x.kind then return body(x) end
@@ -1308,6 +1311,12 @@ local function help(m)
   local rows={'# Jeeves cockpit / '..({projects='Projects',decisions='Unread',research='Files',reports='Report entries',
     tasks='Work',['local-changes']='Local Changes',housekeeping='Housekeeping'})[m.view]}
   local function add(s) rows[#rows+1]=s end
+  if m.view=='tasks' then
+    add('Q = queue rank (lower first) | 3m = 3 minutes since progress')
+    add('v cycle groups | i technical details')
+    if x and x.worker and x.worker.live=='running' then add('Enter/J jump to live Rex pane') end
+    if x and x.task then add('r reply in Beads | e edit | s save and notify coordinator') end
+  end
   if markable[m.view] then
     add('m mark + advance | u unmark + advance | U clear all | t invert')
     add('* a mark eligible | * ! clear | Esc cancel prefix')
@@ -1316,7 +1325,9 @@ local function help(m)
   end
   if x then
     if m.view=='projects' then add('Enter project reports | f files | o project shell')
-    elseif m.view=='tasks' and x.worker then add('Enter/J jump to live Rex pane')
+    elseif m.view=='tasks' then
+      if x.coordinator_row then add('o coordinator shell')
+      elseif x.worker or (x.project and x.rank==4) then add('o open evidence') end
     elseif x.source then add('Enter/o open file | B browse export directory')
     else add('Enter switch panes') end
     if x.repo then
@@ -1325,16 +1336,15 @@ local function help(m)
     elseif x.safe_actions then
       if can_shell(x) then add('o open shell in workspace or repository') end
       add('x review cleanup | y confirm | any other key cancels')
-    elseif x.groups and not x.coordinator_row and #workers(m,x)>0 then add('w select worker | J focus worker | o worker evidence')
+    elseif m.view~='tasks' and x.groups and not x.coordinator_row and #workers(m,x)>0 then add('w select worker | J focus worker | o worker evidence')
     elseif x.kind and not x.safe_actions then
       add('o project shell | f files | r reply | Enter review | e edit | s send')
       add('Others can see and submit drafts. Never type secrets.')
     end
   end
   if m.view=='tasks' then
-    add('v cycle All Active / Needs You / Running / In Review | i technical details')
+    add('Groups: All Active / Needs You / Running / In Review')
     add('x close and clear attention labels | live workers are skipped')
-    add('r reply in Beads | e edit | s save and notify coordinator')
     add('Others can see and submit drafts. Never type secrets.')
   end
   if scopes[m.view] then add('a toggle all / '..scopes[m.view]:lower()..' | g refresh') end
@@ -1446,12 +1456,60 @@ local function viewport(top,pos,total,page)
   local context = math.min(2,math.floor((page-1)/2))
   return math.max(0,math.min(total-page,math.max(pos-page+context,math.min(top,pos-1-context))))
 end
+local function comparison(m,x)
+  if m.view=='projects' then
+    local need=(x.needs_you or 0)>0
+    return need and 'NEEDS YOU' or 'UNREAD',need and 'hot' or 'footer',x.unread or 0
+  elseif m.view=='local-changes' then
+    if x.error~='' then return 'CHECK FAILED','hot' end
+    return 'UNPUSHED','footer',x.ahead_count
+  elseif m.view=='housekeeping' then
+    local status=x.protected and 'PROTECTED' or words(x.status):upper()
+    if m.stale then return status,'hot',nil,'STALE' end
+    if eligible(m,x) then return status,'heading',nil,'x review' end
+    return status,'attention',nil,'no safe action'
+  end
+  local w=x.worker
+  local badge='Q'..x.priority..' '..words(x.attention):upper()
+  local tone=(x.rank or 6)<=3 and 'hot' or 'footer'
+  if m.stale then return badge,tone,nil,'STALE' end
+  if not w then return badge,tone,nil,'no worker' end
+  if w.live~='running' then return badge,tone,nil,w.live=='unknown' and 'UNKNOWN' or 'OFFLINE' end
+  if not w.progress_age then return badge,tone,nil,x.coordinator_row and 'coordinator' or 'age unknown' end
+  return badge,tone,math.floor(w.progress_age/60)
+end
+
+-- Work in display order, after filtering and scrolling. Only list rows spend
+-- cells on comparison; details, prompts and the key sheet keep the full width.
+local function compare_rows(m,result,count,width,measure)
+  local metrics,peak={},0
+  for n=1,count do
+    local x=m.display[m.top+n].item
+    local label,tone,value,note=comparison(m,x)
+    metrics[n]={label=label,tone=tone,value=value,note=note}
+    peak=math.max(peak,value or 0)
+  end
+  for n,v in ipairs(metrics) do
+    local row=result[#result-count+n]
+    local label,cells=clip(v.label,15,measure)
+    row[#row+1]={text=' '..label..' ',style=v.tone}
+    local tail=string.rep(' ',15-cells)
+    if v.value then
+      local size=peak>0 and math.floor(8*v.value/peak+0.5) or 0
+      local number=tostring(v.value)..(m.view=='tasks' and 'm' or '')
+      tail=tail..string.rep(' ',math.max(0,7-#number))..number..' '
+      if #number<=7 then tail=tail..('█'):rep(size)..('·'):rep(8-size) end
+    else tail=tail..v.note end
+    row[#row+1]={text=clip(tail,width-cells-2,measure),style=m.top+n==m.pos and 'heading' or 'divider'}
+  end
+end
 local function project_rows(m,width,measure,add)
   local counts='Needs You Unread Decisions'
   local col=math.max(1,math.floor((width-#counts-3)*0.45))
   local function row(label,stats,news,style)
     local name,n=clip(label,col,measure)
-    add(name..string.rep(' ',col-n+1)..stats..'  '..news,style)
+    local text,cells=clip(name..string.rep(' ',col-n+1)..stats..'  '..news,width,measure)
+    add(text..string.rep(' ',width-cells),style)
   end
   row('  Project',counts,"What's new",'heading')
   m.page=math.max(1,m.page-1)
@@ -1464,7 +1522,7 @@ local function project_rows(m,width,measure,add)
     else add('','text') end
   end
 end
-function M.rows(m,width,height)
+function M.rows(m,width,height,compact)
   if width<1 or height<1 then return {} end
   local result,measure = {},m.opts.width or fallback_width
   local function add(s,style)
@@ -1521,9 +1579,12 @@ function M.rows(m,width,height)
     list=math.min(#display+(projects and 1 or 0),math.max(1,math.floor(available*0.4+0.5)))
     details=available-list
   end
+  local compare=not compact and split and scopes[m.view] and width>=101 and height>=17
+  local column=33
+  local left=compare and width-column or width
   if projects and list>=2 then
     m.page=list
-    project_rows(m,width,measure,add)
+    project_rows(m,left,measure,add)
     list=m.page
   elseif list>0 then
     m.top=viewport(m.top or 0,(m.positions or {})[m.pos] or 1,#display,list)
@@ -1545,17 +1606,24 @@ function M.rows(m,width,height)
           m.section=='unread' and 'All caught up — press v for Read or f for Files' or
           m.section=='log' and 'No Read entries. Press v for all entries.' or 'No report entries'
       end
-      local text,cells = clip(label,width,measure)
-      if width>3 and measure(clean(label))>width then
-        text,cells=clip(label,width-3,measure)
+      local text,cells = clip(label,left,measure)
+      if left>3 and measure(clean(label))>left then
+        text,cells=clip(label,left-3,measure)
         text,cells=text..'...',cells+3
       end
-      add(text..string.rep(' ',width-cells),style)
+      add(text..string.rep(' ',left-cells),style)
     end
   end
   if split then
     local focus=m.reader and ' Details ' or ' List '
-    add(focus..string.rep('─',math.max(0,width-#focus)),'divider')
+    local legend=''
+    if compare then
+      compare_rows(m,result,list,column,measure)
+      legend=({projects=' Unread reports',tasks=' Queue rank / min since progress',
+        ['local-changes']=' Unpushed commits',housekeeping=' Status / cleanup review'})[m.view]..' '
+      legend=legend..string.rep('─',column-#legend)
+    end
+    add(focus..string.rep('─',math.max(0,left-#focus))..legend,'divider')
   end
   m.page=(m.reader or not browsing) and details or list
   local body_rows = details>0 and lines(screen(m),width,measure) or {}

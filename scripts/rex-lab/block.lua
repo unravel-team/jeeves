@@ -81,7 +81,7 @@ return function(rex,core)
       local commands={'1-5     Switch board','j / k   Move or scroll','Tab     List / details','Space   Freeze / play simulated queue','i       Task / worker details','?       Return to the board','Read only. Production actions are disabled.'}
       for i,line in ipairs(commands) do put(3,4+i,line,i==1 and 'heading' or 'muted') end
     else
-      local rows=core.rows(m,width,h-4)
+      local rows=core.rows(m,width,h-4,true)
       -- Replace the production action hints. This block never executes effects.
       put(1,5,('%s   %d / %d   ·   %s'):format(names[n],m.pos,#m.list,m.reader and 'Details' or 'List'),'heading')
       for i=2,#rows-1 do

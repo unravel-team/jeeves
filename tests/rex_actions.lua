@@ -36,7 +36,7 @@ local queued
 local attempts,decline={},{}
 local clients={{client_id='app'}}
 local agent={name='reader',role='worker',task_id='job.1',agent='pi',backend='rex',
-  live='running',attention_state='needs_you',phase='attached',pid=42,model='example',
+  live='running',attention_state='needs_you',progress_age=187,phase='attached',pid=42,model='example',
   coordinator='Operator',cwd='/tmp/demo path',host_id='h',session_id='other',window_id='work',block_id='agent'}
 local function snapshot()
   return {session_id='s',active_window_id='window:w',windows={{window_id='window:w',focused_block_id=active,label=tab_label,layers={{blocks=blocks}}},extra}}
@@ -287,6 +287,9 @@ local function dispatch(view,cmd,project)
   return definition.methods.show.run(self,{session_id='s',host_id='h',command=cmd,view=view,
     decisions=cmd=='unread',needs_you=false,commits=false,project=project or ''})
 end
+frame.width,frame.height=101,17
+assert(draw():find('Demo[^\n]+UNREAD%s+0 '))
+frame.width,frame.height=100,20
 dispatch('reports','projects','missing')
 assert(draw():find('Project not found') and not draw():find('All caught up'))
 keys('backspace','shift+m'); assert(draw():find('Archived 1 entry'))
@@ -475,6 +478,9 @@ for n=2,20 do
 end
 dispatch('local-changes','local-changes')
 assert(draw():find('Ship it') and draw():find('file | 1 +',1,true))
+frame.width=101
+assert(draw():find('Ship it[^\n]+UNPUSHED%s+1 ████████'))
+frame.width=100
 split=nil
 keys('p'); assert(not split)
 keys('shift+p'); assert(draw():find('jj git push') and draw():find('/tmp/demo path',1,true))
@@ -535,7 +541,10 @@ assert(draw():find('Done: close tab') and draw():find('No cleanup candidates'))
 responses.housekeeping.items={
   {id='window:w',kind='tab',summary='Me',status='idle',path='',safe_actions={'close-tab'}},
   {id='s',kind='session',summary='Here',status='empty',path='',safe_actions={'kill-session'}}}
+frame.width=101
 keys('g','m'); assert(draw():find('Protected: current or unknown board window'))
+assert(draw():find('PROTECTED%s+no safe action') and not draw():find('x review'))
+frame.width=100
 keys('n','m'); assert(draw():find('Protected: current session'))
 keys('shift+8','a','x'); assert(not draw():find('marked') and not draw():find('y confirm'))
 local workspace={id='/tmp/demo path',path='/tmp/demo path',kind='workspace',summary='demo',
@@ -593,8 +602,17 @@ responses.detail={task={id='job.1',title='Review',description='Read the [notes](
     {text='Launch receipt: block:uuid'}, {text='Attempt-2 launch receipt: pid'}}},revision=rev,coordinator='Operator'}
 responses.saved={coordinator='Operator',result='saved',notification='queued'}
 dispatch('work','tasks')
-frame.height=32
+frame.width,frame.height=101,17
+assert(draw():find('Review[^\n]+Q0 NEEDS YOU%s+3m ████████'))
+keys('shift+/')
+assert(draw():find('queue rank') and draw():find('Enter/J jump') and draw():find('r reply in Beads'))
+keys('shift+/')
+assert(draw():find('Q0 NEEDS YOU'))
+frame.height=16
+assert(not draw():find('Q0 NEEDS YOU') and draw():find('Live tab ready'))
+frame.width,frame.height=100,32
 local task=draw()
+assert(not task:find('Q0 NEEDS YOU'))
 assert(task:find('Live tab ready') and task:find('Tests passed') < task:find('Read the'))
 assert(not task:find('Launch') and not task:find('uuid') and not task:find('Rex:') and not task:find('Directory:'))
 keys('i')

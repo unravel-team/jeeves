@@ -279,6 +279,7 @@ local styles = {
   bullet=rex.tui.style{fg='#74bdb2',bold=true},link=rex.tui.style{fg='#69e0ef',underline=true},
   attention=rex.tui.style{fg='#eac46d'},blocked=rex.tui.style{fg='#fa8888'},
   divider=rex.tui.style{fg='#74bdb2'},selected=rex.tui.style{fg='#172532',bg='#99dcec',bold=true},
+  hot=rex.tui.style{fg='#301b28',bg='#ffad91',bold=true},
   footer=rex.tui.style{fg='#a2c4e8'},notice=rex.tui.style{fg='#ffc673',bold=true},
 }
 local keys = {left='Left',right='Right',space=' ',['shift+/']='?',

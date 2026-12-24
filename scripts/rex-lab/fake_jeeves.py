@@ -142,13 +142,16 @@ def repositories():
         path = HOME + "/src/" + r["name"]
         commits = [{"id": "%07x" % (0xabc1230 + n), "subject": r["subject"] if n == 0 else "chore: tidy step %d" % n}
                    for n in range(min(r["ahead"], 4))]
-        push = {"remote": "", "bookmark": "", "commit": "", "move": False, "count": 0,
+        push = {"remote": "", "url": "", "bookmark": "", "ref": "", "commit": "", "local_commit": "", "remote_commit": "",
+                "head": "", "move": False, "count": 0,
                 "reason": "Nothing to push." if r["ahead"] == 0 else "No remote. Press o to add one."}
+        tip, base = "abc1230".ljust(40, "0"), "abc1200".ljust(40, "0")
+        plan = {"remote": "origin", "url": "git@example.invalid:demo/%s.git" % r["name"], "bookmark": "main",
+                "ref": "refs/heads/main", "commit": tip, "remote_commit": base, "reason": ""}
         if r["name"] == "atlas":
-            push = {"remote": "origin", "bookmark": "main", "commit": "abc1230".ljust(40, "0"), "move": True,
-                    "count": 2, "reason": ""}
+            push = dict(plan, local_commit=base, head="@-", move=True, count=2)
         if r["name"] == "harbor":
-            push = {"remote": "origin/main", "bookmark": "main", "commit": "", "move": False, "count": 1, "reason": ""}
+            push = dict(plan, local_commit=tip, head="HEAD", move=False, count=1)
         out.append({"repo": path, "path": path, "vcs": r["vcs"], "ahead_count": r["ahead"], "commits": commits,
                     "error": "", "remote": r["name"] != "lumen", "push": push})
     return out

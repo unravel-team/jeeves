@@ -6,11 +6,16 @@ const vcs = @import("vcs.zig");
 const inventory = @import("inventory.zig");
 const Str = []const u8;
 pub const Commit = struct { change_id: Str, commit_id: Str, description: Str, bookmark: Str, id: []const u8, date: []const u8, subject: []const u8, bookmarks: [][]const u8 };
-/// What the board runs for a push. A reason means that it refuses, and says why.
-/// jj: `jj bookmark set BOOKMARK -r COMMIT` when move is set, then
-/// `jj git push --remote REMOTE --bookmark BOOKMARK`. Git: `git push`, where
-/// remote names the upstream branch.
-pub const Push = struct { remote: Str = "", bookmark: Str = "", commit: Str = "", move: bool = false, count: usize = 0, reason: Str = "Nothing to push." };
+/// The exact push that the board asks the operator to approve. A reason means
+/// that the board refuses, and says why. The split repeats every check on this
+/// plan before it changes anything.
+/// - remote, url: the remote name and its one URL. For Git, the push URL.
+/// - bookmark, ref: the local bookmark or branch, and the ref on the remote.
+/// - commit: the full ID of the newest commit to send.
+/// - local_commit, remote_commit: where the bookmark and the remote ref are now.
+/// - head: the revision that must still be `commit`: `@-`, `HEAD` or none.
+/// - move: jj only. Move the bookmark from local_commit to commit first.
+pub const Push = struct { remote: Str = "", url: Str = "", bookmark: Str = "", ref: Str = "", commit: Str = "", local_commit: Str = "", remote_commit: Str = "", head: Str = "", move: bool = false, count: usize = 0, reason: Str = "Nothing to push." };
 pub const Row = struct { path: Str, vcs: Str = "", ahead_count: usize = 0, repo: []const u8, @"error": []const u8 = "", remote: bool = false, commits: []Commit = &.{}, push: Push = .{} };
 fn addReferences(i: Instance, tree: []const u8, text: []const u8, roots: *std.StringHashMap(void)) !void {
     var lines = std.mem.splitScalar(u8, text, '\n');
@@ -81,17 +86,40 @@ fn refuse(i: Instance, comptime format: Str, args: anytype) !Push {
 fn field(parts: *std.mem.SplitIterator(u8, .scalar)) Str {
     return std.mem.trim(u8, parts.next() orelse "", " \r\n");
 }
+fn gitTry(i: Instance, repo: Str, args: []const Str) Str {
+    const text = vcs.gitRead(i, repo, args) catch {
+        i.r.diagnostic = null;
+        return "";
+    };
+    return std.mem.trim(u8, text, " \t\r\n");
+}
+fn plain(name: Str) bool {
+    for (name) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, "._/+-", c) == null) return false;
+    return name.len > 0 and name[0] != '-';
+}
+/// The one URL that a push to this remote reaches. Git applies pushurl and pushInsteadOf here.
+/// For a repository with no .jj directory only.
+fn pushUrl(i: Instance, repo: Str, remote: Str) ?Str {
+    const url = gitTry(i, repo, &.{ "remote", "get-url", "--push", "--all", remote });
+    for (url) |c| if (std.ascii.isControl(c)) return null;
+    return if (url.len == 0) null else url;
+}
 /// Move the nearest bookmark to the last finished change and push it. The
 /// plan names commits by ID, so the split pushes what the review showed.
 fn jjPlan(i: Instance, repo: Str, remotes: Str) !Push {
     var remote: Str = "";
+    var url: Str = "";
     var count: usize = 0;
     var names = std.mem.tokenizeScalar(u8, remotes, '\n');
     while (names.next()) |line| : (count += 1) {
-        const name = line[0 .. std.mem.indexOfScalar(u8, line, ' ') orelse line.len];
-        if (count == 0 or std.mem.eql(u8, name, "origin")) remote = name;
+        const end = std.mem.indexOfScalar(u8, line, ' ') orelse line.len;
+        if (count == 0 or std.mem.eql(u8, line[0..end], "origin")) {
+            remote = line[0..end];
+            url = std.mem.trim(u8, line[end..], " \t\r");
+        }
     }
     if (count > 1 and !std.mem.eql(u8, remote, "origin")) return refuse(i, "Several remotes and none is named origin. Press o to push by hand.", .{});
+    if (!plain(remote)) return refuse(i, "Remote {s} has an unusual name. Press o to push by hand.", .{remote});
     var at = std.mem.splitScalar(u8, try jjRead(i, repo, &.{ "log", "--no-graph", "-r", "@", "-T", "empty ++ \"\\t\" ++ if(description, \"d\", \"\") ++ \"\\t\" ++ commit_id ++ \"\\t\" ++ parents.map(|p| p.commit_id()).join(\",\") ++ \"\\n\"" }), '\t');
     const empty = std.mem.eql(u8, field(&at), "true");
     const described = field(&at).len > 0;
@@ -108,7 +136,7 @@ fn jjPlan(i: Instance, repo: Str, remotes: Str) !Push {
         return refuse(i, "Several bookmarks are nearest to {s}: {s}. Press o to push the one you want.", .{ where, list });
     }
     // jj reads a bookmark argument as a pattern. Keep to names with one meaning.
-    for (nearest) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, "._/+-", c) == null) return refuse(i, "Bookmark {s} has an unusual name. Press o to push by hand.", .{nearest});
+    if (!plain(nearest)) return refuse(i, "Bookmark {s} has an unusual name. Press o to push by hand.", .{nearest});
     var local: Str = "";
     var pushed: ?Str = null;
     var refs = std.mem.tokenizeScalar(u8, try jjRead(i, repo, &.{ "bookmark", "list", "--all-remotes", nearest, "-T", "name ++ \"\\t\" ++ remote ++ \"\\t\" ++ tracked ++ \"\\t\" ++ if(normal_target, normal_target.commit_id()) ++ \"\\n\"" }), '\n');
@@ -131,23 +159,34 @@ fn jjPlan(i: Instance, repo: Str, remotes: Str) !Push {
     }
     if (!forward) return refuse(i, "Bookmark {s} and {s}@{s} diverged. Press o, fetch and resolve.", .{ nearest, nearest, remote });
     if (sent == 0) return refuse(i, "Bookmark {s} at {s} is already on {s}. The local commits are on other heads. Press o to push them.", .{ nearest, where, remote });
-    return .{ .remote = remote, .bookmark = nearest, .commit = target, .move = !std.mem.eql(u8, local, target), .count = sent, .reason = "" };
+    // The split reads the remote ref with a fetch. A fetch cannot read a separate push URL.
+    if (std.mem.indexOf(u8, url, " (push: ") != null) return refuse(i, "Remote {s} has a separate push URL. Press o to push by hand.", .{remote});
+    for (url) |c| if (std.ascii.isControl(c)) return refuse(i, "Remote {s} has an unusual URL. Press o to push by hand.", .{remote});
+    if (url.len == 0) return refuse(i, "Remote {s} has no URL. Press o to push by hand.", .{remote});
+    return .{ .remote = remote, .url = url, .bookmark = nearest, .ref = try std.mem.concat(i.r.a, u8, &.{ "refs/heads/", nearest }), .commit = target, .local_commit = local, .remote_commit = there, .head = if (finished) "@-" else "", .move = !std.mem.eql(u8, local, target), .count = sent, .reason = "" };
 }
-fn gitTry(i: Instance, repo: Str, args: []const Str) Str {
-    const text = vcs.gitRead(i, repo, args) catch {
-        i.r.diagnostic = null;
-        return "";
-    };
-    return std.mem.trim(u8, text, " \t\r\n");
-}
+/// Push the current branch to its upstream, and only there. The plan names the
+/// remote and both refs, so no push configuration can widen it.
 fn gitPlan(i: Instance, repo: Str) !Push {
     const branch = gitTry(i, repo, &.{ "symbolic-ref", "--short", "-q", "HEAD" });
     if (branch.len == 0) return refuse(i, "HEAD is not on a branch. Press o to push by hand.", .{});
-    const upstream = gitTry(i, repo, &.{ "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}" });
-    if (upstream.len == 0) return refuse(i, "Branch {s} has no upstream. Press o and run git push -u.", .{branch});
-    const count = std.fmt.parseInt(usize, gitTry(i, repo, &.{ "rev-list", "--count", "@{upstream}..HEAD" }), 10) catch 0;
+    var up = std.mem.splitScalar(u8, gitTry(i, repo, &.{ "for-each-ref", "--format=%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream)", try std.mem.concat(i.r.a, u8, &.{ "refs/heads/", branch }) }), '\t');
+    const remote = field(&up);
+    const ref = field(&up);
+    const tracking = field(&up);
+    if (remote.len == 0 or tracking.len == 0 or !std.mem.startsWith(u8, ref, "refs/heads/")) return refuse(i, "Branch {s} has no upstream. Press o and run git push -u.", .{branch});
+    if (!plain(remote) or std.mem.indexOfAny(u8, tracking, "\r\n") != null) return refuse(i, "Branch {s} has an unusual upstream. Press o to push by hand.", .{branch});
+    const there = gitTry(i, repo, &.{ "rev-parse", "-q", "--verify", try std.mem.concat(i.r.a, u8, &.{ tracking, "^{commit}" }) });
+    const head = gitTry(i, repo, &.{ "rev-parse", "-q", "--verify", "HEAD^{commit}" });
+    const upstream = try std.mem.concat(i.r.a, u8, &.{ remote, "/", ref["refs/heads/".len..] });
+    if (there.len == 0 or head.len == 0) return refuse(i, "Branch {s} has no upstream commit on {s}. Press o and fetch.", .{ branch, upstream });
+    const count = std.fmt.parseInt(usize, gitTry(i, repo, &.{ "rev-list", "--count", try std.mem.concat(i.r.a, u8, &.{ there, "..", head }) }), 10) catch 0;
     if (count == 0) return refuse(i, "Branch {s} has nothing new for {s}. The local commits are on other branches. Press o to push them.", .{ branch, upstream });
-    return .{ .remote = upstream, .bookmark = branch, .commit = gitTry(i, repo, &.{ "rev-parse", "HEAD" }), .count = count, .reason = "" };
+    // The push is never a force. Refuse a branch that does not contain its upstream.
+    const behind = std.fmt.parseInt(usize, gitTry(i, repo, &.{ "rev-list", "--count", try std.mem.concat(i.r.a, u8, &.{ head, "..", there }) }), 10) catch 1;
+    if (behind != 0) return refuse(i, "Branch {s} and {s} diverged. Press o, fetch and resolve.", .{ branch, upstream });
+    const url = pushUrl(i, repo, remote) orelse return refuse(i, "Remote {s} has no single push URL. Press o to push by hand.", .{remote});
+    return .{ .remote = remote, .url = url, .bookmark = branch, .ref = ref, .commit = head, .local_commit = head, .remote_commit = there, .head = "HEAD", .count = count, .reason = "" };
 }
 fn plan(i: Instance, row: *Row, remotes: Str) !Push {
     if (!row.remote) return refuse(i, "No remote. Press o to add one.", .{});
@@ -166,6 +205,9 @@ fn scan(i: Instance, row: *Row) !void {
         const eligible = "::(working_copies() | bookmarks()) ~ empty() ~ root()";
         const rev = if (row.remote) eligible ++ " ~ ::(remote_bookmarks() | remote_tags())" else eligible;
         output = try jjRead(i, repo, &.{ "log", "--no-graph", "-r", rev, "-T", "commit_id ++ \"\\t\" ++ change_id ++ \"\\t\" ++ committer.timestamp().format(\"%Y-%m-%d\") ++ \"\\t\" ++ if(description, description.first_line(), \"(no description)\") ++ \"\\t\" ++ local_bookmarks.map(|b| b.name()).join(\",\") ++ \"\\n\"" });
+    } else if (vcs.exists(i, try i.r.path(&.{ repo, ".jj" }))) {
+        // Git commands are for repositories with no .jj directory.
+        return i.r.fail("jj repository, but the jj tool is unavailable", .{});
     } else if (vcs.exists(i, try i.r.path(&.{ repo, ".git" }))) {
         row.vcs = "git";
         row.remote = std.mem.trim(u8, try vcs.gitRead(i, repo, &.{"remote"}), " \t\r\n").len > 0;

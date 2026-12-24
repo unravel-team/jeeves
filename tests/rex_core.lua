@@ -468,46 +468,112 @@ assert(grid(100):find('Archived 14 closed%-task entries'))
 local path='/tmp/one repo; echo test'
 local repo={repo=path,path=path,vcs='jj',remote=true,ahead_count=3,
   error='',commits={{id='bbbbbbbb',subject='Local change'}},
-  push={remote='origin',bookmark='main',commit=('c'):rep(40),move=true,count=1,reason=''}}
+  push={remote='origin',url='/remotes/demo.git',bookmark='main',ref='refs/heads/main',commit=('c'):rep(40),local_commit=('b'):rep(40),remote_commit=('a'):rep(40),head='@-',move=true,count=1,reason=''}}
+local git_push={remote='origin',url='/remotes/demo.git',bookmark='main',ref='refs/heads/main',commit=('c'):rep(40),local_commit=('c'):rep(40),remote_commit=('a'):rep(40),head='HEAD',move=false,count=3,reason=''}
 local diff=result(key('3'),{['local-changes']={repo}})
 assert(diff.type=='diff' and diff.path==path)
 core.reduce(m,{type='result',seq=diff.seq,ok=true,summary='sample | 2 ++'})
-assert(grid(120,20):find('sample | 2 ++',1,true))
+assert(grid(120,30):find('sample | 2 ++',1,true))
 -- The details show the plan: the bookmark to move, the remote and what stays local.
 local plan='jj bookmark set main -r cccccccc && jj git push --remote origin --bookmark main'
-assert(grid(160,20):find('Push (P): 1 commit to main@origin',1,true) and grid(160,20):find(plan,1,true) and
-  grid(160,20):find('2 other local commits stay local.',1,true))
+-- The whole approved scope, with full commit IDs.
+local scope={'repository: '..path..' (jj)','remote: origin -> /remotes/demo.git','destination: refs/heads/main',
+  'commit to push: '..('c'):rep(40)..' (1 commit after the remote ref)',
+  'local bookmark main: '..('b'):rep(40)..' (moves to the commit to push)','remote ref now: '..('a'):rep(40)}
+local function shows(text,lines)
+  for _,line in ipairs(lines) do assert(text:find(line,1,true),line) end
+  return true
+end
+assert(grid(160,30):find('Push (P): 1 commit to main@origin',1,true) and grid(160,30):find(plan,1,true) and
+  grid(160,30):find('2 other local commits stay local.',1,true) and shows(grid(160,30),scope))
 key('/'); key('p'); key('o'); key('Enter')
 assert(grid(100):find('[project: one repo; echo test]',1,true))
 key('/'); key('/')
 key('p'); assert(grid(80):find('P push') and not key('y'))
 key('P'); assert(grid(30,3):find('Enlarge')); assert(not key('y'))
-key('P'); assert(grid(160):find(path..': 1 commit to main@origin',1,true) and grid(160):find(plan,1,true) and
-  grid(160):find('Push 1 commit to main@origin in one repo; echo test? [y/N]',1,true))
+key('P'); assert(grid(160,20):find(path..': 1 commit to main@origin',1,true) and
+  grid(160,20):find('after the same checks: '..plan,1,true) and shows(grid(160,20),scope) and
+  grid(160,20):find('Push 1 commit to main@origin in one repo; echo test? [y/N]',1,true))
+-- A short pane hides part of the scope. y waits until the operator scrolls to its end.
+key('n'); key('P'); assert(grid(160,5):find('Down to review',1,true) and not key('y'))
+key('P'); grid(160,20)
 assert(not core.rpc(m,'show',{view='work'}))
 assert(not key('4') and not key('y'))
-key('P'); grid(160)
+key('P'); grid(160,20)
 local push=key('y')
 assert(push.type=='terminal' and push.target==path and not key('y'))
 local job=push.pushes[1]
-assert(job.action=='jj' and job.remote=='origin' and job.bookmark=='main' and job.commit==('c'):rep(40))
--- An open split is not a push. Only the report of the split says that it worked.
-assert(not core.rpc(m,'pushed',{done=1,code=0}))
-assert(not result(push,{}) and grid(100):find('Push running in the split. Nothing is pushed until it finishes.',1,true))
-for _,bad in ipairs({{done=0,code=0},{done=1,code=1},{done=2,code=0},{done=1},{done='1',code=0},{done=0.5,code=1}}) do
-  assert(not core.rpc(m,'pushed',bad) and m.pushed)
+assert(job.action=='jj' and job.remote=='origin' and job.url=='/remotes/demo.git' and job.bookmark=='main' and
+  job.ref=='refs/heads/main' and job.commit==('c'):rep(40) and job.local_commit==('b'):rep(40) and
+  job.remote_commit==('a'):rep(40) and job.head=='@-' and job.move==true)
+local op=push.op
+assert(math.type(op)=='integer' and op>0)
+local function report(done,code,extra)
+  local args={op=op,done=done,current=0,code=code,stage=code==0 and 0 or 2}
+  for k,v in pairs(extra or {}) do args[k]=v end
+  return args
 end
-local ack,reload=core.rpc(m,'pushed',{done=1,code=0})
-assert(ack.accepted and reload.type=='load' and not core.rpc(m,'pushed',{done=1,code=0}))
+-- An open split is not a push. Only the report of the split says that it worked.
+assert(not core.rpc(m,'pushed',report(1,0)))
+assert(not result(push,{}) and grid(100):find('Push running in the split. Nothing is pushed until it finishes.',1,true))
+for _,bad in ipairs({report(0,0),report(1,1),report(2,0),report(1,0,{stage=1}),report(0,1,{stage=0}),report(0,1,{stage=5}),
+    report(1,0,{current=2}),{op=op,done=1,code=0},{done=1,current=0,code=0,stage=0},report('1',0),report(0.5,1),
+    report(1,0,{extra=1}),report(1,0,{op=op+1}),report(1,0,{op=op-1}),report(1,0,{op=0})}) do
+  local ack,why=core.rpc(m,'pushed',bad)
+  assert(not ack and m.pushed and m.pushed.op==op,why)
+end
+assert(select(2,core.rpc(m,'pushed',report(1,0,{op=op+1})))=='stale push result')
+local ack,reload=core.rpc(m,'pushed',report(1,0))
+-- A second copy of the same report arrives after the batch closed. It changes nothing.
+assert(ack.accepted and reload.type=='load' and select(2,core.rpc(m,'pushed',report(1,0)))=='stale push result')
 result(reload,{['local-changes']={repo}})
-assert(grid(100):find('Pushed 1 commit to main@origin in one repo; echo test.',1,true))
-key('P'); grid(160); push=key('y')
+assert(grid(140):find('Pushed 1 commit to main@origin in one repo; echo test. refs/heads/main on origin holds cccccccc.',1,true))
+key('P'); grid(160,20); push=key('y')
 core.reduce(m,{type='result',ok=false,seq=push.seq,reason='No split.'})
 assert(grid(100):find('Nothing pushed. No split.',1,true) and not m.pushed)
-key('P'); grid(160); result(key('y'),{})
-ack,reload=core.rpc(m,'pushed',{done=0,code=1})
-result(reload,{['local-changes']={repo}})
-assert(grid(100):find('Push failed in one repo; echo test (exit 1). Read the split. Nothing pushed.',1,true))
+local function batch()
+  key('P'); grid(160,20)
+  local fx=key('y')
+  assert(fx.op~=op)
+  op=fx.op
+  result(fx,{})
+  return fx
+end
+local function outcome(args,text)
+  local _,again=core.rpc(m,'pushed',args)
+  result(again,{['local-changes']={repo}})
+  assert(grid(200):find(text,1,true),grid(200))
+end
+batch()
+outcome(report(0,1),'Push failed in one repo; echo test (exit 1). Nothing pushed there. Read the split.')
+-- A refusal changes nothing. A failure after the bookmark moved says that the bookmark stays moved.
+batch()
+outcome(report(0,1,{stage=1}),'Push refused in one repo; echo test: the repository or the remote changed after the review. Nothing pushed there. Read the split.')
+batch()
+outcome(report(0,9,{stage=3}),'Push failed in one repo; echo test (exit 9) after bookmark main moved to cccccccc. The bookmark stays there. Nothing reached origin. Read the split.')
+batch()
+outcome(report(0,1,{stage=4}),'Push not verified in one repo; echo test: refs/heads/main on origin does not hold cccccccc. Read the split.')
+-- The remote already holds the commit. The board does not claim a push.
+batch()
+outcome(report(1,0,{current=1}),'Nothing pushed in one repo; echo test: refs/heads/main on origin already holds cccccccc.')
+assert(not grid(200):find('Pushed',1,true))
+-- A report of an earlier split arrives late, after a newer batch started. The newer batch keeps its state.
+local earlier=op
+batch()
+for _,late in ipairs({{op=earlier,done=1,current=0,code=0,stage=0},{op=earlier,done=0,current=0,code=1,stage=3}}) do
+  local refused,why=core.rpc(m,'pushed',late)
+  assert(not refused and why=='stale push result' and m.pushed.op==op and
+    grid(100):find('Push running in the split. Nothing is pushed until it finishes.',1,true))
+end
+outcome(report(1,0),'Pushed 1 commit to main@origin in one repo; echo test.')
+assert(not core.rpc(m,'pushed',{op=earlier,done=1,current=0,code=0,stage=0}) and not m.pushed)
+-- A second batch starts before the first split reports. Only the second can report.
+key('P'); grid(160,20); local first=key('y'); result(first,{})
+key('P'); grid(160,20); local second=key('y'); result(second,{})
+assert(first.op~=second.op and m.pushed.op==second.op)
+assert(select(2,core.rpc(m,'pushed',{op=first.op,done=1,current=0,code=0,stage=0}))=='stale push result' and m.pushed.op==second.op)
+op=second.op
+outcome(report(0,1),'Push failed in one repo; echo test (exit 1). Nothing pushed there. Read the split.')
 result(key('o'),{}); assert(grid(100):find('Shell opened. Press g after you finish.',1,true))
 -- A repository that has no safe plan says why, in the details and on P, x and m.
 repo.push={remote='',bookmark='',commit='',move=false,count=0,reason='Several bookmarks are nearest to @-: a, b.'}
@@ -516,10 +582,27 @@ assert(grid(160,20):find('Cannot push: Several bookmarks are nearest to @-: a, b
 for _,k in ipairs({'P','x','m'}) do
   assert(not key(k) and m.mode=='list' and grid(160):find('Cannot push: Several bookmarks are nearest',1,true))
 end
-repo.vcs,repo.push='git',{remote='origin/main',bookmark='main',commit='',move=false,count=3,reason=''}
+-- A plan that lacks one fact of the scope is no plan. An older jeeves sends such a plan.
+for _,missing in ipairs({'url','ref','commit','local_commit','remote_commit'}) do
+  repo.push={}
+  for k,v in pairs(git_push) do repo.push[k]=v end
+  repo.push[missing]=missing=='commit' and '' or nil
+  result(key('g'),{['local-changes']={repo}})
+  assert(not key('P') and grid(160):find('Cannot push: the push plan is not complete. Press g to refresh.',1,true),missing)
+end
+repo.vcs,repo.push='git',git_push
 result(key('g'),{['local-changes']={repo}})
-key('P'); assert(grid(160):find('3 commits from main to origin/main',1,true) and grid(160):find('  git push',1,true) and
-  not grid(160):find('jj git push'))
+local command='git push --no-follow-tags --recurse-submodules=no --force-with-lease=refs/heads/main:aaaaaaaa origin cccccccc:refs/heads/main'
+key('P'); assert(grid(160,20):find('3 commits from main to origin/main',1,true) and grid(160,20):find(command,1,true) and
+  grid(160,20):find('local branch main: '..('c'):rep(40),1,true) and not grid(160,20):find('moves to',1,true) and
+  not grid(160,20):find('jj git push'))
+push=key('y')
+job=push.pushes[1]
+-- A Git job keeps the commit, although no bookmark moves.
+assert(job.action=='git' and job.commit==('c'):rep(40) and job.local_commit==job.commit and job.head=='HEAD' and job.move==false)
+result(push,{})
+op=push.op
+outcome(report(1,0),'Pushed 3 commits from main to origin/main in one repo; echo test.')
 key('n')
 result(key('r'),{['local-changes']={}})
 local _,empty=grid(100)
@@ -692,7 +775,7 @@ local repos={}
 for _,n in ipairs({0,1,5}) do
   local dir='/tmp/r'..n
   table.insert(repos,{path=dir,repo=dir,vcs='git',ahead_count=n,commits={},error='',diff='done',
-    push={remote='origin/main',bookmark='main',commit='',move=false,count=n,reason=''}})
+    push={remote='origin',url='/remotes/demo.git',bookmark='main',ref='refs/heads/main',commit=('c'):rep(40),local_commit=('c'):rep(40),remote_commit=('a'):rep(40),head='HEAD',move=false,count=n,reason=''}})
 end
 inventory('3',{['local-changes']=repos},'Ahead',{'/tmp/r5','/tmp/r1'},3)
 
@@ -824,17 +907,22 @@ do
   for _,r in ipairs(repos) do r.remote=true end
   result(key('3'),{['local-changes']=repos})
   key('m'); key('m'); key('x')
-  local review=grid(100)
+  local review=grid(100,40)
   assert(review:find('/tmp/r5') and review:find('/tmp/r1') and not review:find('/tmp/r0'))
   fx=key('y')
   assert(fx.type=='terminal' and #fx.pushes==2)
   assert(not result(fx,{}) and not grid(100):find('marked'))
   -- The second repository failed. The board names it and counts the first.
-  local _,again=core.rpc(m,'pushed',{done=1,code=128})
+  local _,again=core.rpc(m,'pushed',{op=fx.op,done=1,current=0,code=128,stage=2})
   result(again,{['local-changes']=repos})
-  assert(grid(120):find('Push failed in r1 (exit 128). Read the split. 1 of 2 pushed.',1,true))
-  key('*'); key('a'); key('x'); grid(100); result(key('y'),{})
-  _,again=core.rpc(m,'pushed',{done=2,code=0})
+  assert(grid(160):find('Push failed in r1 (exit 128). Nothing pushed there. Read the split. 1 of 2 pushed.',1,true))
+  -- One of two repositories was already current. The board counts only the real push.
+  key('*'); key('a'); key('x'); grid(100,40); fx=key('y'); result(fx,{})
+  _,again=core.rpc(m,'pushed',{op=fx.op,done=2,current=1,code=0,stage=0})
+  result(again,{['local-changes']=repos})
+  assert(grid(160):find('Pushed 1 repository. 1 was already current.',1,true))
+  key('*'); key('a'); key('x'); grid(100,40); fx=key('y'); result(fx,{})
+  _,again=core.rpc(m,'pushed',{op=fx.op,done=2,current=0,code=0,stage=0})
   result(again,{['local-changes']={}})
   assert(grid(100):find('Pushed 2 repositories.',1,true) and grid(100):find('No local%-only commits'))
 end
@@ -853,7 +941,7 @@ do
     {key='3',view='local-changes',field='repo',row=function(n,name)
       local dir='/src/org/'..name..'/'..name..'.root'
       return {path=dir,repo=dir,vcs='git',remote=true,ahead_count=1,commits={},error='',
-        push={remote='origin/main',bookmark='main',commit='',move=false,count=1,reason=''}} end},
+    push={remote='origin',url='/remotes/demo.git',bookmark='main',ref='refs/heads/main',commit=('c'):rep(40),local_commit=('c'):rep(40),remote_commit=('a'):rep(40),head='HEAD',move=false,count=1,reason=''}} end},
     {key='4',view='housekeeping',field='session',row=function(n,name)
       return {kind='tab',status='idle',path='/tmp/'..name,id='window:'..n,summary='',session=name,
         program='fish',reason='',safe_actions={'close-tab'}} end},

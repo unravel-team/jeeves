@@ -465,6 +465,19 @@ For example, use that shell to push a specific bookmark instead of the tip.
 
 `jeeves local-changes --json` plans the push of each repository in its `push` object.
 The details show the plan, or the reason why the board cannot push.
+A plan names the whole scope of one push:
+
+| Field | Meaning |
+|---|---|
+| `remote`, `url` | The remote name and its one URL. |
+| `bookmark`, `ref` | The local bookmark or branch, and the ref on the remote, for example `refs/heads/main`. |
+| `commit` | The full ID of the newest commit to push. |
+| `local_commit` | The commit of the local bookmark or branch now. |
+| `remote_commit` | The commit of the remote ref, as the repository saw it last. |
+| `head` | The revision that must still be `commit`: `@-`, `HEAD`, or empty. |
+| `move`, `count` | Whether the bookmark moves to `commit` first, and the number of commits to push. |
+
+The push sends the commits after `remote_commit`, up to `commit`. Both IDs are fixed, so the set of commits is fixed.
 
 For a jj repository, the plan uses the nearest bookmark on or behind `@-`.
 The remote is the only one, or `origin` if there are several.
@@ -473,25 +486,71 @@ If `@` is empty and has no description, the plan moves the bookmark to `@-` and 
     jj bookmark set main -r 0a1b2c3d && jj git push --remote origin --bookmark main
 
 If `@` holds unfinished work, the board pushes a bookmark that is already ahead of the remote
-and does not move it. For a Git repository, the plan is `git push` on the current branch.
+and does not move it. A jj repository runs jj commands only, in the plan and in the split.
+Git commands run only in a repository that has no `.jj` directory.
+
+For a Git repository, the plan pushes the current branch to its upstream branch, and only there.
+The command names the remote, the commit and the ref:
+
+    git push --no-follow-tags --recurse-submodules=no --force-with-lease=refs/heads/main:1f2e3d4c origin 0a1b2c3d:refs/heads/main
+
+Git configuration such as `push.default`, `pushRemote` or `push.followTags` cannot add a branch, a tag or a remote.
+The lease is not a force. It makes the remote accept the push only if its ref is still at the reviewed commit.
+The pushed commit contains that commit, so the push can only move the ref forward.
 
 The board refuses a repository in each of these cases. `P`, `x` and `m` then show the reason.
 
 - There is no remote, or several remotes and none is named `origin`.
+- A Git remote has no push URL, or more than one. A jj remote has a separate push URL.
 - No bookmark is on or behind `@-`, or several bookmarks are equally near.
 - The nearest bookmark is not tracked on the remote, is in conflict, or diverged from the remote.
 - `@` holds unfinished work and no bookmark is ahead of the remote.
 - The commits are on other heads, for example in another workspace.
-- A Git checkout is not on a branch, or the branch has no upstream.
+- A Git checkout is not on a branch, the branch has no upstream, or the branch diverged from its upstream.
 
-Press `x` or `P` to review the repository, the remote, the bookmark, the commit count and the commands.
-Press `y` to run them in order in one focused split. The split shows each command and its output.
-A commit ID fixes the bookmark target, so the split pushes what the review showed.
-The split then reports to the board with the `rex` command.
-On success, Rex closes the split and the board shows `Pushed 1 commit to main@origin in atlas.root.`
-At the first failure, the split stops, shows the exit status and opens your login shell there.
-The board shows `Push failed in NAME (exit 1). Read the split.` Exit the shell to close the split.
-A failed push can leave the bookmark moved in the local repository. The next push then sends it.
+Press `x` or `P` to review the push. For each repository, the review shows the path, the remote name and URL,
+the destination ref, the full ID of the commit to push, the commit of the local bookmark or branch,
+the commit of the remote ref, and the commands. If the review is longer than the pane, scroll to its end.
+Press `y` to run the pushes in order in one focused split. The split shows each command and its output.
+
+Before the split moves a bookmark or pushes, it reads the repository and the remote again. It refuses the repository if:
+
+- the remote name no longer has the reviewed URL,
+- the bookmark or branch is not at the reviewed commit, or the upstream of a Git branch changed,
+- `@-` or `HEAD` is no longer the commit to push,
+- the remote ref is not at the reviewed commit.
+
+Git reads the remote ref from the URL with `git ls-remote`. jj can read a remote ref only with a fetch.
+After the local checks pass, the split runs `jj git fetch --remote origin --branch main` for the one bookmark.
+The fetch pushes nothing. If the remote moved, the fetch brings that state into the repository, as a fetch by hand does.
+
+After a refusal, nothing is pushed and the split moved no bookmark.
+The split never moves a bookmark back, and never pushes a commit that the review did not show.
+Press `g` to plan again. If the remote already holds the commit, the split runs no push for that repository.
+After each push, the split reads the ref from the remote again, in the same way, to make sure that it holds the commit.
+
+A small interval remains between the last jj check and `jj git push`, because jj cannot push a fixed commit ID.
+`jj git push` itself refuses the push if the remote ref moved.
+If another process moves the local bookmark in that interval, the read after the push finds the difference
+and the board reports `Push not verified`.
+
+The split then reports to the board with the `rex` command. Each split has an operation number.
+The board accepts one report, and only with the number of its newest split.
+A report from an earlier split, or a second copy of a report, changes nothing.
+The board shows one of these results:
+
+| Result | Meaning |
+|---|---|
+| `Pushed 1 commit to main@origin in atlas.root. refs/heads/main on origin holds 0a1b2c3d.` | The push ran and the remote holds the commit. Rex closes the split. |
+| `Nothing pushed in NAME: refs/heads/main on origin already holds 0a1b2c3d.` | The remote already held the commit. No push ran. In a Git repository, fetch to update the local view. |
+| `Push refused in NAME: the repository or the remote changed after the review.` | A check failed. Nothing is pushed and no bookmark moved. |
+| `Push failed in NAME (exit 1). Nothing pushed there.` | A command failed before the bookmark moved. |
+| `Push failed in NAME (exit 1) after bookmark main moved to 0a1b2c3d.` | The bookmark moved in the local repository, but the remote did not take the push. The bookmark stays there, and the next plan pushes it without a move. |
+| `Push not verified in NAME: refs/heads/main on origin does not hold 0a1b2c3d.` | The command ended, but the remote does not show the commit. Read the split. |
+
+For several repositories, the board counts the pushes and the repositories that were already current.
+At the first refusal or failure, the split stops, shows the reason and opens your login shell there.
+Exit the shell to close the split.
 The board refreshes after the report. If `rex` is not on the PATH of the login shell,
 no report arrives. Press `g` after the split finishes to see what remains.
 

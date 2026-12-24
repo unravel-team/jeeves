@@ -358,45 +358,134 @@ exec less -R "$1"
     if kind=='external' then api.external(file)
     else api.view(ctx,file,kind,true) end
   end
-  function api.terminal(ctx,path,pushes)
+  function api.terminal(ctx,path,pushes,op)
     assert(path:sub(1,1)=='/' and not path:find('%c'),'Invalid terminal directory')
     local options={cwd=path}
     if pushes then
       -- Only positional arguments carry data. Never evaluate a repository name.
       -- Keep Rex's login shell enabled so /bin/sh inherits the user's PATH.
-      -- The first two arguments name the board. The rest is five per repository:
-      -- path, jj or git, remote, bookmark, and the commit to move the bookmark to.
+      -- The first three arguments name the board and the batch. The rest is the
+      -- approved plan, eleven per repository: path, jj or git, remote, remote URL,
+      -- bookmark, remote ref, commit to push, bookmark commit, remote ref commit,
+      -- the revision that must still be the commit, and 1 to move the bookmark.
+      -- The script checks the whole plan again before it changes anything.
       options.command={'/bin/sh','-c',[[
-session=$1 board=$2 pushed=0
-shift 2
+session=$1 board=$2 op=$3 pushed=0 current=0
+shift 3
 report() {
   command -v rex >/dev/null 2>&1 && rex --autostart=false api call block.method \
-    "{\"session_id\":\"$session\",\"block_id\":\"$board\",\"method\":\"pushed\",\"args\":{\"done\":$pushed,\"code\":$1}}" >/dev/null 2>&1
+    "{\"session_id\":\"$session\",\"block_id\":\"$board\",\"method\":\"pushed\",\"args\":{\"op\":$op,\"done\":$pushed,\"current\":$current,\"code\":$1,\"stage\":$2}}" >/dev/null 2>&1
 }
 run() { printf '$ %s\n' "$*"; "$@"; }
+# stop STAGE CODE MESSAGE. Stages: 1 refused before any push, 2 failed with no
+# push, 3 failed after the bookmark moved, 4 the remote does not hold the commit.
+stop() {
+  printf '%s\nStopping here. Opening a shell.\n' "$3" >&2
+  report "$2" "$1"
+  exec "${SHELL:-/bin/zsh}" -l
+}
+refuse() { stop 1 1 "Refused: $1 Nothing pushed here. Press g on the board to plan again."; }
+# jj repositories use jj commands only. Git commands are for repositories with no .jj directory.
+jjid() { jj --ignore-working-copy log --no-graph -r "$1" -T 'commit_id ++ "\n"'; }
+jjurl() {
+  jj --ignore-working-copy git remote list | while read -r known rest; do [ "$known" != "$remote" ] || printf '%s' "$rest"; done
+}
+# jj reads a remote ref only with a fetch, here of the one bookmark.
+jjfetch() {
+  run jj git fetch --remote "$remote" --branch "$name" || return 1
+  there=$(jjid "remote_bookmarks(exact:\"$name\", exact:\"$remote\")")
+}
+# Git reads the ref from the approved URL itself, not from a local copy.
+gitread() {
+  there=
+  listed=$(git ls-remote -- "$url" "$ref") || return 1
+  there=$(printf '%s\n' "$listed" | while read -r id known; do [ "$known" != "$ref" ] || printf '%s' "$id"; done)
+  return 0
+}
+current() {
+  [ "$there" = "$commit" ] || return 1
+  printf 'Already current: %s on %s holds %s. Nothing to push.\n' "$ref" "$remote" "$commit"
+  pushed=$((pushed+1)) current=$((current+1))
+}
 while [ "$#" -gt 0 ]; do
-  printf '\n=== %s ===\n' "$1"
-  cd "$1" && if [ "$2" = jj ]; then
-    { [ -z "$5" ] || run jj bookmark set "$4" -r "$5"; } && run jj git push --remote "$3" --bookmark "$4"
-  else run git push; fi
-  code=$?
-  if [ "$code" -ne 0 ]; then
-    printf 'Push failed (exit %s). Stopping here. Opening a shell.\n' "$code" >&2
-    report "$code"
-    exec "${SHELL:-/bin/zsh}" -l
+  path=$1 vcs=$2 remote=$3 url=$4 name=$5 ref=$6 commit=$7 mine=$8 theirs=$9
+  shift 9
+  head=$1 move=$2
+  shift 2
+  printf '\n=== %s ===\n' "$path"
+  cd "$path" || refuse "Cannot enter $path."
+  moved=2
+  if [ "$vcs" = jj ]; then
+    [ "$(jjurl)" = "$url" ] || refuse "Remote $remote no longer points to $url."
+    [ "$(jjid "bookmarks(exact:\"$name\")")" = "$mine" ] || refuse "Bookmark $name is no longer at $mine."
+    [ -z "$head" ] || [ "$(jjid "$head")" = "$commit" ] || refuse "$head is no longer $commit."
+    [ "$(jjid "remote_bookmarks(exact:\"$name\", exact:\"$remote\")")" = "$theirs" ] ||
+      refuse "$name@$remote is no longer at $theirs."
+    # The local state matches the review. Now read the remote. The fetch pushes nothing.
+    jjfetch || stop 2 1 "Push failed: jj cannot fetch $name from $remote. Nothing pushed."
+    current && continue
+    [ "$there" = "$theirs" ] ||
+      refuse "$ref on $remote is at ${there:-no single commit}, not at $theirs as reviewed. The fetch brought that state here."
+    if [ -n "$move" ]; then
+      # No --allow-backwards: jj itself refuses to move the bookmark back or sideways.
+      run jj bookmark set "$name" -r "$commit" || stop 2 "$?" "Push failed: jj did not move bookmark $name. Nothing pushed."
+      moved=3
+    fi
+    [ "$(jjid "bookmarks(exact:\"$name\")")" = "$commit" ] ||
+      stop "$moved" 1 "Push failed: bookmark $name is not at $commit. Nothing pushed."
+    # jj pushes with a lease on the remote ref that it last saw, which is the reviewed one.
+    run jj git push --remote "$remote" --bookmark "$name"
+    code=$?
+  else
+    [ ! -e .jj ] || refuse "This is a jj repository. Git commands do not run here."
+    [ "$(git remote get-url --push --all "$remote" 2>/dev/null)" = "$url" ] ||
+      refuse "Remote $remote no longer pushes to $url."
+    gitread || refuse "Cannot read $ref from $url."
+    current && continue
+    [ "$there" = "$theirs" ] || refuse "$ref on $remote is at ${there:-no commit}, not at $theirs as reviewed."
+    [ "$(git symbolic-ref -q HEAD)" = "refs/heads/$name" ] || refuse "HEAD is no longer on branch $name."
+    [ "$(git rev-parse -q --verify 'HEAD^{commit}')" = "$commit" ] || refuse "HEAD is no longer $commit."
+    [ "$(git for-each-ref --format='%(upstream:remotename) %(upstream:remoteref)' "refs/heads/$name")" = "$remote $ref" ] ||
+      refuse "The upstream of $name is no longer $ref on $remote."
+    tracking=$(git for-each-ref --format='%(upstream)' "refs/heads/$name")
+    [ -n "$tracking" ] && [ "$(git rev-parse -q --verify "$tracking^{commit}")" = "$theirs" ] ||
+      refuse "The local copy of $ref on $remote is no longer at $theirs."
+    git merge-base --is-ancestor "$theirs" "$commit" || refuse "$commit does not contain $theirs."
+    # One commit to one ref on one remote. The lease holds the remote ref at the reviewed
+    # commit, which the pushed commit contains, so this can only be a fast-forward.
+    run git push --no-follow-tags --recurse-submodules=no "--force-with-lease=$ref:$theirs" "$remote" "$commit:$ref"
+    code=$?
   fi
+  if [ "$code" -ne 0 ]; then
+    if [ "$moved" = 3 ]; then
+      stop 3 "$code" "Push failed (exit $code). Bookmark $name moved to $commit here, but $remote did not take it."
+    fi
+    stop 2 "$code" "Push failed (exit $code). Nothing pushed here."
+  fi
+  # Read the ref from the remote again. Only the remote can say that it holds the commit.
+  if [ "$vcs" = jj ]; then jjfetch; else gitread; fi && [ "$there" = "$commit" ] ||
+    stop 4 1 "Not verified: $ref on $remote is at ${there:-an unknown commit}, not at $commit."
+  printf 'Verified: %s on %s holds %s.\n' "$ref" "$remote" "$commit"
   pushed=$((pushed+1))
-  shift 5
 done
 # A missing rex command must not turn a finished push into a failure.
-report 0 || true
-]],'jeeves-push',ctx.session_id,ctx.block_id}
-      local function word(value) return type(value)=='string' and not value:find('%c') end
+report 0 0 || true
+]],'jeeves-push',ctx.session_id,ctx.block_id,string.format('%d',op)}
+      local function word(value) return type(value)=='string' and value~='' and not value:find('%c') end
+      local function id(value) return type(value)=='string' and #value>=40 and not value:find('%X') end
+      local function plain(value) return word(value) and not value:find('[^%w._/+-]') and value:sub(1,1)~='-' end
       assert(ctx.session_id:match('^[%w:_.-]+$') and ctx.block_id:match('^[%w:_.-]+$'),'Invalid board')
+      assert(type(op)=='number' and op%1==0 and op>=0,'Invalid push operation')
       for _,job in ipairs(pushes) do
-        assert(job.target:sub(1,1)=='/' and word(job.target) and (job.action=='jj' or job.action=='git') and
-          word(job.remote) and word(job.bookmark) and word(job.commit) and job.commit:match('^%x*$'),'Invalid push')
-        for _,value in ipairs({job.target,job.action,job.remote,job.bookmark,job.commit}) do
+        local jj=job.action=='jj'
+        assert(job.target:sub(1,1)=='/' and word(job.target) and (jj or job.action=='git') and
+          plain(job.remote) and word(job.url) and word(job.bookmark) and (plain(job.bookmark) or not jj) and
+          word(job.ref) and job.ref:find('^refs/heads/.') and
+          id(job.commit) and id(job.local_commit) and id(job.remote_commit) and job.commit~=job.remote_commit and
+          (job.head==(jj and '@-' or 'HEAD') or (jj and job.head=='')) and type(job.move)=='boolean' and
+          (job.move and jj or job.local_commit==job.commit),'Invalid push')
+        for _,value in ipairs({job.target,job.action,job.remote,job.url,job.bookmark,job.ref,job.commit,
+            job.local_commit,job.remote_commit,job.head,job.move and '1' or ''}) do
           table.insert(options.command,value)
         end
       end

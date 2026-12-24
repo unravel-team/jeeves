@@ -20,7 +20,7 @@ local responses = {
   report={document={},unread={},log={}},
   ['local-changes']={repositories={{repo='/tmp/demo path',path='/tmp/demo path',vcs='jj',ahead_count=1,
     commits={{id='abcdef01',subject='Ship it'}},error='',remote=true,
-    push={remote='origin',bookmark='main',commit=('c'):rep(40),move=true,count=1,reason=''}}}},
+    push={remote='origin',url='/remotes/demo.git',bookmark='main',ref='refs/heads/main',commit=('c'):rep(40),local_commit=('b'):rep(40),remote_commit=('a'):rep(40),head='@-',move=true,count=1,reason=''}}}},
   diff={path='/tmp/demo path',summary='file | 1 +'},
   housekeeping={errors={},items={{kind='tab',summary='Done',status='idle',path='',id='tab:1',safe_actions={'close-tab'}}}},
   act={action='close-tab',target='tab:1'},
@@ -580,46 +580,121 @@ keys('o'); assert(not terminal())
 focus,split='one',nil
 keys('shift+p'); draw(); keys('y')
 local command=terminal()
-assert(command[1]=='/bin/sh' and command[2]=='-c' and command[5]=='s' and command[6]=='one')
-assert(command[7]=='/tmp/demo path' and command[8]=='jj' and command[9]=='origin' and command[10]=='main' and
-  command[11]==('c'):rep(40) and #command==11)
-assert(not command[3]:find('/tmp/demo path',1,true))
-local stub=assert(io.open(home..'/jj','w'))
-stub:write('#!/bin/sh\necho "login jj $*"\n')
-stub:close()
-assert(os.execute('chmod +x '..quote(home..'/jj')))
-local trial={table.unpack(command)}
-trial[7]=home
-local pushed=login(split.layout.block.options,home,trial)
-assert(pushed:find('login jj bookmark set main -r '..('c'):rep(40)..'\n',1,true) and
-  pushed:match('login jj git push %-%-remote origin %-%-bookmark main\n$'),pushed)
+local c40,b40,a40=('c'):rep(40),('b'):rep(40),('a'):rep(40)
+-- The board, the batch number, then eleven arguments: the whole reviewed plan.
+local op=command[7]
+assert(command[1]=='/bin/sh' and command[2]=='-c' and command[5]=='s' and command[6]=='one' and op:match('^%d+$'))
+local plan={'/tmp/demo path','jj','origin','/remotes/demo.git','main','refs/heads/main',c40,b40,a40,'@-','1'}
+for n,value in ipairs(plan) do assert(command[7+n]==value,n) end
+assert(#command==18 and not command[3]:find('/tmp/demo path',1,true))
 assert(draw():find('Push running in the split. Nothing is pushed until it finishes.',1,true))
--- The split ends with a report to the board. Stand in for the rex command.
-local rex_stub=assert(io.open(home..'/rex','w'))
-rex_stub:write('#!/bin/sh\necho "$@" >'..quote(home..'/report')..'\n')
-rex_stub:close()
-assert(os.execute('chmod +x '..quote(home..'/rex')))
-login(split.layout.block.options,home,trial)
-local sent=assert(io.open(home..'/report')):read('a')
-assert(sent=='--autostart=false api call block.method {"session_id":"s","block_id":"one","method":"pushed","args":{"done":1,"code":0}}\n',sent)
+-- Stand in for jj, git and rex on the login PATH. State files say where the refs are.
+local function tool(name,body)
+  local file=assert(io.open(home..'/'..name,'w'))
+  file:write('#!/bin/sh\n'..body)
+  file:close()
+  assert(os.execute('chmod +x '..quote(home..'/'..name)))
+end
+local function state(name,value)
+  if not value then
+    local file=io.open(home..'/'..name)
+    local text=file and file:read('a') or ''
+    if file then file:close() end
+    return text
+  end
+  local file=assert(io.open(home..'/'..name,'w'))
+  file:write(value)
+  file:close()
+end
+-- remote is the ref on the remote. tracked is the copy that jj holds. A fetch brings them together.
+tool('jj',([[
+home=%s
+[ "$1" != --ignore-working-copy ] || shift
+case "$1 $2" in
+  'git remote') echo 'upstream /remotes/other.git'; echo 'origin /remotes/demo.git' ;;
+  'git fetch') cat "$home/remote" >"$home/tracked" ;;
+  'log --no-graph') case "$4" in
+      remote_bookmarks*) cat "$home/tracked" ;;
+      bookmarks*) cat "$home/bookmark" ;;
+      *) cat "$home/parent" ;;
+    esac ;;
+  'bookmark set') echo "$5" >"$home/bookmark" ;;
+  'git push') [ ! -e "$home/reject" ] || exit 9
+    [ -e "$home/silent" ] || { cat "$home/bookmark" >"$home/remote"; cat "$home/bookmark" >"$home/tracked"; } ;;
+esac
+]]):format(quote(home)))
+-- A jj repository runs jj commands only. Any git command leaves a mark.
+tool('git','echo "$@" >>'..quote(home..'/git-called')..'\n')
+tool('rex','echo "$@" >>'..quote(home..'/report')..'\n')
+local trial={table.unpack(command)}
+trial[8]=home
+local function attempt(bookmark,parent,remote)
+  state('bookmark',bookmark..'\n'); state('parent',parent..'\n'); state('remote',remote..'\n'); state('tracked',a40..'\n')
+  os.remove(home..'/report')
+  local output=login(split.layout.block.options,home,trial)
+  return output,state('report')
+end
+local function sent(done,current,code,stage)
+  return ('--autostart=false api call block.method {"session_id":"s","block_id":"one","method":"pushed",'..
+    '"args":{"op":%s,"done":%d,"current":%d,"code":%d,"stage":%d}}\n'):format(op,done,current,code,stage)
+end
+local fetch='$ jj git fetch --remote origin --branch main\n'
+-- The reviewed state holds: jj reads the remote, the bookmark moves, jj pushes, and the remote confirms the commit.
+local output,report=attempt(b40,c40,a40)
+assert(output:find(fetch..'$ jj bookmark set main -r '..c40..'\n$ jj git push --remote origin --bookmark main\n'..fetch..
+  'Verified: refs/heads/main on origin holds '..c40..'.\n',1,true),output)
+assert(report==sent(1,0,0,0) and state('bookmark')==c40..'\n' and state('remote')==c40..'\n',report)
+-- The board takes this report once. A second copy, or the report of another batch, changes nothing.
+local function deliver(number,done,current,code,stage)
+  return pcall(definition.methods.pushed.run,self,{op=number,done=done,current=current,code=code,stage=stage})
+end
+local number=math.tointeger(tonumber(op))
+local taken,why=deliver(number+1,1,0,0,0)
+assert(not taken and tostring(why):find('stale push result',1,true))
+assert(deliver(number,1,0,0,0) and draw():find('Pushed 1 commit to main@origin in demo path.',1,true))
+taken,why=deliver(number,1,0,0,0)
+assert(not taken and tostring(why):find('stale push result',1,true) and draw():find('Pushed 1 commit',1,true))
+-- The remote already holds the commit: the fetch shows it, and neither the move nor the push runs.
+output,report=attempt(b40,c40,c40)
+assert(output:find(fetch..'Already current: refs/heads/main on origin holds '..c40,1,true) and
+  not output:find('$ jj bookmark',1,true) and not output:find('$ jj git push',1,true) and
+  report==sent(1,1,0,0) and state('bookmark')==b40..'\n',output)
+-- Stale state after the review: the bookmark stays and nothing is pushed. Local checks run before the fetch.
+for _,case in ipairs({{a40,c40,a40,'Bookmark main is no longer at '..b40},{b40,b40,a40,'@- is no longer '..c40},
+    {b40,c40,b40,'refs/heads/main on origin is at '..b40..', not at '..a40..' as reviewed.',true}}) do
+  output,report=attempt(case[1],case[2],case[3])
+  assert(output:find('Refused: '..case[4],1,true) and not output:find('$ jj bookmark',1,true) and
+    not output:find('$ jj git push',1,true) and (output:find(fetch,1,true)~=nil)==(case[5]==true) and output:find('\n-l\n',1,true) and
+    report==sent(0,0,1,1) and state('bookmark')==case[1]..'\n' and state('remote')==case[3]..'\n',output)
+end
+-- The remote rejects the push after the bookmark moved. The report keeps the two apart.
+state('reject','')
+output,report=attempt(b40,c40,a40)
+assert(output:find('Push failed (exit 9). Bookmark main moved to '..c40..' here, but origin did not take it.',1,true) and
+  report==sent(0,0,9,3) and state('bookmark')==c40..'\n' and state('remote')==a40..'\n',output)
+os.remove(home..'/reject')
+-- jj reports success but the remote does not hold the commit. Only the fetch after the push can tell.
+state('silent','')
+output,report=attempt(b40,c40,a40)
+assert(output:find('Not verified: refs/heads/main on origin is at '..a40..', not at '..c40..'.',1,true) and report==sent(0,0,1,4),output)
+assert(state('git-called')=='')
+-- A missing rex command does not turn a finished push into a failure.
 os.remove(home..'/rex')
--- Run only with shell functions standing in for both VCS programs.
-local report=home..'/failed'
-local script="'"..('rex() { echo "$5" >"$REPORT"; }; jj() { echo jj-test; }; git() { return 7; }; '..command[3]):gsub("'","'\\''").."'"
-local pipe=assert(io.popen('REPORT='..quote(report)..' SHELL=/bin/echo /bin/sh -c '..script..
-  ' test s one /tmp jj origin main "" /tmp git origin/main main "" /tmp jj origin main "" 2>&1'))
-local output=pipe:read('*a')
-assert(pipe:close() and output:find('jj%-test.-Push failed %(exit 7%).-\n%-l\n'))
-assert(assert(io.open(report)):read('a'):find('"args":{"done":1,"code":7}',1,true))
-assert(not output:find('jj%-test.-jj%-test'))
+for _,name in ipairs({'jj','git','bookmark','parent','remote','tracked','silent','report'}) do os.remove(home..'/'..name) end
+-- The bridge refuses a job that lacks any part of the reviewed plan.
 responses['local-changes'].repositories[2]={repo='other',path='/tmp/a; echo never',vcs='git',
   ahead_count=1,commits={},error='',remote=true,
-  push={remote='origin/main',bookmark='main',commit='',move=false,count=1,reason=''}}
+  push={remote='origin',url='/remotes/demo.git',bookmark='main',ref='refs/heads/main',commit=('c'):rep(40),local_commit=('c'):rep(40),remote_commit=('a'):rep(40),head='HEAD',move=false,count=1,reason=''}}
 keys('g','shift+8','a','x')
-assert(draw():find('/tmp/a; echo never: 1 commit from main to origin/main',1,true))
+-- The review of two plans is longer than the pane. The board offers y only at its end.
+local review=draw()
+assert(not review:find('y confirm',1,true) and review:find('Down to review',1,true))
+for _=1,3 do keys('pagedown'); review=review..draw() end
+assert(review:find('/tmp/a; echo never: 1 commit from main to origin/main',1,true) and draw():find('y confirm',1,true))
 keys('y')
 command=terminal()
-assert(command[12]=='/tmp/a; echo never' and command[13]=='git' and #command==16 and not command[3]:find('never'))
+assert(command[19]=='/tmp/a; echo never' and command[20]=='git' and command[26]==c40 and command[28]=='HEAD' and
+  command[29]=='' and #command==29 and not command[3]:find('never') and command[7]~=op)
 responses['local-changes'].repositories={}
 keys('r'); assert(draw():find('No local%-only commits'))
 keys('4','x'); assert(draw():find('close%-tab') and draw():find('tab:1'))

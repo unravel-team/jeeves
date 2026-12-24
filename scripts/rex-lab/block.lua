@@ -24,7 +24,8 @@ return function(rex,core)
       local commits={}
       for j=1,7-i do commits[j]={id=('c%07d'):format(i*10+j),subject=titles[i+j-1]} end
       data['local-changes'][i]={repo=path,path=path,vcs='jj',remote=true,error='',ahead_count=#commits,commits=commits,diff='src/index.zig | 4 ++--',
-        push={remote='origin',bookmark='main',commit=('a'):rep(40),move=true,count=#commits,reason=#commits>0 and '' or 'Nothing to push.'}}
+        push={remote='origin',url='/remotes/demo.git',bookmark='main',ref='refs/heads/main',commit=('c'):rep(40),local_commit=('b'):rep(40),
+          remote_commit=('a'):rep(40),head='@-',move=true,count=#commits,reason=#commits>0 and '' or 'Nothing to push.'}}
       local clean=i%2==1
       data.housekeeping[i]={id=path,path=path,summary=name,repository=name,kind='workspace',status=clean and 'landed' or 'dirty',
         reason=clean and 'Changes merged' or 'Uncommitted edits',safe_actions=clean and {'trash-workspace'} or {}}

@@ -169,7 +169,7 @@ local function execute(ctx,host,fx)
       assert(fx.project:match('^[%w_.-]+$') and fx.project~='..' and fx.project~='.', 'Invalid project')
       path=home..'/projects/'..fx.project
     end
-    api.terminal(ctx,path,fx.pushes)
+    api.terminal(ctx,path,fx.pushes,fx.op)
     return {}
   end
   if fx.type=='archive' then
@@ -349,7 +349,7 @@ rex.block_type{
     if handled then act(self,replay,row,e.client_id); self:redraw() end
   end},
   methods={summary=method('summary',{}),refresh=method('refresh',{}),
-    pushed=method('pushed',{done='integer',code='integer'}),
+    pushed=method('pushed',{op='integer',done='integer',current='integer',code='integer',stage='integer'}),
     show=method('show',{client_id='string?',view='string',command='string?',session_id='string?',host_id='string?',
       project='string?',decisions='boolean?',needs_you='boolean?',commits='boolean?',
       task='string?',entry='string?',target='string?',key='string?'})},

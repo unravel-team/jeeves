@@ -318,18 +318,45 @@ local function workers(m,x)
   return list
 end
 local markable={tasks=true,projects=true,reports=true,decisions=true,housekeeping=true,['local-changes']=true}
+local function commit_id(value) return type(value)=='string' and #value>=40 and not value:find('%X') end
+-- A plan is complete only when it names the remote, both refs and all three commits.
+local function planned(p)
+  return type(p)=='table' and p.reason=='' and p.remote~='' and p.bookmark~='' and
+    type(p.url)=='string' and p.url~='' and type(p.ref)=='string' and p.ref:find('^refs/heads/.') and
+    commit_id(p.commit) and commit_id(p.local_commit) and commit_id(p.remote_commit) and
+    (p.move or p.local_commit==p.commit) and p.commit~=p.remote_commit
+end
 local function can_push(x)
   return x and x.repo and x.ahead_count>0 and x.remote and x.error=='' and (x.vcs=='jj' or x.vcs=='git') and
-    x.push and x.push.reason==''
+    planned(x.push)
 end
--- The inventory plans each push. The review shows that plan, and the split runs it.
+local function no_plan(x)
+  return x.push and x.push.reason~='' and x.push.reason or 'the push plan is not complete. Press g to refresh.'
+end
+-- The inventory plans each push. The review shows that plan, and the split runs it
+-- only while the repository and the remote still match it.
 local function push_plan(x)
   local p=x.push
   local commits=p.count..(p.count==1 and ' commit' or ' commits')
-  if x.vcs=='git' then return commits..' from '..p.bookmark..' to '..p.remote,'git push' end
+  if x.vcs=='git' then
+    return commits..' from '..p.bookmark..' to '..p.remote..'/'..p.ref:sub(12),
+      'git push --no-follow-tags --recurse-submodules=no --force-with-lease='..p.ref..':'..p.remote_commit:sub(1,8)..
+      ' '..p.remote..' '..p.commit:sub(1,8)..':'..p.ref
+  end
   return commits..' to '..p.bookmark..'@'..p.remote,
     (p.move and 'jj bookmark set '..p.bookmark..' -r '..p.commit:sub(1,8)..' && ' or '')..
     'jj git push --remote '..p.remote..' --bookmark '..p.bookmark
+end
+-- Every fact that the operator approves, with full commit IDs.
+local function push_scope(x)
+  local p=x.push
+  local name=(x.vcs=='git' and 'branch ' or 'bookmark ')..p.bookmark
+  return {'repository: '..x.path..' ('..x.vcs..')',
+    'remote: '..p.remote..' -> '..p.url,
+    'destination: '..p.ref,
+    'commit to push: '..p.commit..' ('..p.count..(p.count==1 and ' commit' or ' commits')..' after the remote ref)',
+    'local '..name..': '..p.local_commit..(p.move and ' (moves to the commit to push)' or ''),
+    'remote ref now: '..p.remote_commit}
 end
 local function cleanup(x)
   if not x or not x.safe_actions or #x.safe_actions~=1 or x.protected then return end
@@ -609,7 +636,8 @@ local function complete(m,e)
     local jobs=m.pushing
     m.pushing=nil
     if jobs and e.ok then
-      -- The split reports the outcome with the pushed method.
+      -- The split reports the outcome with the pushed method. Only the
+      -- operation number of this batch can report it.
       m.marks,m.pushed={},jobs
       m.notice='Push running in the split. Nothing is pushed until it finishes.'
     elseif jobs then m.notice='Nothing pushed. '..(e.reason or 'Cannot open the push split.')
@@ -906,6 +934,13 @@ local function filter_key(m,k,text,project)
   end
   return applied(m)
 end
+-- A number that names one push batch. The clock keeps it apart from the
+-- batches of an earlier board in the same pane.
+local function operation(m)
+  m.operations=(m.operations or 0)+1
+  local ok,now=pcall(function() return os.time() end)
+  return (ok and math.floor(now) or 0)%1000000*1000+m.operations%1000
+end
 local function modal(m,k,text)
   if m.mode=='links' then
     if k=='Enter' then return open_link(m,m.links[m.choice]) end
@@ -920,7 +955,12 @@ local function modal(m,k,text)
       return
     end
     if k=='y' and not m.stale and m.visible then
-      m.pushing=m.confirm.pushes
+      local jobs=m.confirm.pushes
+      if jobs then
+        -- Each batch has its own number. A report with another number changes nothing.
+        m.pushing={op=operation(m),jobs=jobs}
+        m.confirm.op=m.pushing.op
+      end
       return execute(m,m.confirm)
     end
     m.confirm,m.mode=nil,'list'
@@ -1005,7 +1045,7 @@ local function blocked_mark(m,x)
   if x.repo then
     if x.error~='' then return 'Cannot push: the repository check failed.' end
     if x.ahead_count==0 then return 'Nothing to push.' end
-    return 'Cannot push: '..(x.push and x.push.reason or 'no push plan. Press g to refresh.')
+    return 'Cannot push: '..no_plan(x)
   end
   if x.groups then return 'Select an open Beads task.' end
   return m.view=='projects' and 'No unread reports.' or 'Already read.'
@@ -1055,10 +1095,14 @@ local function job_for(m,x)
   elseif x.repo then
     local what,how=push_plan(x)
     job.type,job.name='terminal',basename(x)
-    job.remote,job.bookmark,job.commit=x.push.remote,x.push.bookmark,x.push.move and x.push.commit or ''
-    job.label=x.path..': '..what..'\n  '..how
+    local p=x.push
+    job.remote,job.url,job.bookmark,job.ref=p.remote,p.url,p.bookmark,p.ref
+    job.commit,job.local_commit,job.remote_commit=p.commit,p.local_commit,p.remote_commit
+    job.head,job.move=p.head or '',p.move and true or false
+    job.label=x.path..': '..what..'\n  '..table.concat(push_scope(x),'\n  ')..'\n  after the same checks: '..how
     job.question='Push '..what..' in '..job.name..'?'
-    job.done='Pushed '..what..' in '..job.name..'.'
+    job.done='Pushed '..what..' in '..job.name..'. '..p.ref..' on '..p.remote..' holds '..p.commit:sub(1,8)..'.'
+    job.current='Nothing pushed in '..job.name..': '..p.ref..' on '..p.remote..' already holds '..p.commit:sub(1,8)..'.'
     job.category='push repositories'
   else
     job.type='act'
@@ -1267,15 +1311,39 @@ end
 function M.rpc(m,method,args)
   if type(args) ~= 'table' then return nil,'object required' end
   if method=='pushed' then
-    -- Two counters from the push split: finished repositories and the exit status.
-    local jobs,done,code=m.pushed,args.done,args.code
-    if not jobs or type(done)~='number' or type(code)~='number' or done%1~=0 or code%1~=0 or done<0 or code<0 or code>255 or
-       done>#jobs or (code==0)~=(done==#jobs) then return nil,'invalid push result' end
+    -- Six counters from the push split. op names the batch. done counts the
+    -- repositories that finished, and current those that needed no push.
+    -- stage says where the next one stopped: 1 refused before any push,
+    -- 2 failed with no push, 3 failed after the bookmark moved, 4 not verified.
+    local batch=m.pushed
+    for _,name in ipairs({'op','done','current','code','stage'}) do
+      local n=args[name]
+      if type(n)~='number' or n%1~=0 or n<0 then return nil,'invalid push result' end
+    end
+    for name in pairs(args) do
+      if not ({op=true,done=true,current=true,code=true,stage=true})[name] then return nil,'invalid push result' end
+    end
+    -- A late or repeated report belongs to another batch. It changes nothing.
+    if not batch or args.op~=batch.op then return nil,'stale push result' end
+    local jobs,done,current,code,stage=batch.jobs,args.done,args.current,args.code,args.stage
+    if code>255 or stage>4 or current>done or done>#jobs or (code==0)~=(done==#jobs) or (code==0)~=(stage==0) then
+      return nil,'invalid push result'
+    end
     m.pushed=nil
-    local notice=#jobs==1 and jobs[1].done or 'Pushed '..#jobs..' repositories.'
-    if code~=0 then
-      notice='Push failed in '..jobs[done+1].name..' (exit '..code..'). Read the split.'..
-        (#jobs>1 and ' '..done..' of '..#jobs..' pushed.' or ' Nothing pushed.')
+    local sent=done-current
+    local notice
+    if code==0 and #jobs==1 then notice=current==1 and jobs[1].current or jobs[1].done
+    elseif code==0 then
+      notice=(sent==0 and 'Nothing pushed.' or 'Pushed '..sent..(sent==1 and ' repository.' or ' repositories.'))..
+        (current>0 and ' '..current..(current==1 and ' was' or ' were')..' already current.' or '')
+    else
+      local job=jobs[done+1]
+      notice=stage==1 and 'Push refused in '..job.name..': the repository or the remote changed after the review. Nothing pushed there.' or
+        stage==2 and 'Push failed in '..job.name..' (exit '..code..'). Nothing pushed there.' or
+        stage==3 and 'Push failed in '..job.name..' (exit '..code..') after bookmark '..job.bookmark..' moved to '..
+          job.commit:sub(1,8)..'. The bookmark stays there. Nothing reached '..job.remote..'.' or
+        'Push not verified in '..job.name..': '..job.ref..' on '..job.remote..' does not hold '..job.commit:sub(1,8)..'.'
+      notice=notice..' Read the split.'..(#jobs>1 and ' '..sent..' of '..#jobs..' pushed.' or '')
     end
     if m.prefix or m.pending or m.saved or m.mode~='list' or m.view~='local-changes' then
       m.notice=notice
@@ -1418,10 +1486,11 @@ function detail(m,x)
     elseif can_push(x) then
       local what,how=push_plan(x)
       rows[#rows+1]='Push (P): '..what
+      for _,line in ipairs(push_scope(x)) do rows[#rows+1]=line end
       rows[#rows+1]=how
       if x.push.count<x.ahead_count then rows[#rows+1]=(x.ahead_count-x.push.count)..' other local commits stay local.' end
     elseif not x.remote then rows[#rows+1]='No remote configured'
-    elseif x.push and x.ahead_count>0 then rows[#rows+1]='Cannot push: '..x.push.reason end
+    elseif x.push and x.ahead_count>0 then rows[#rows+1]='Cannot push: '..no_plan(x) end
     for _,c in ipairs(x.commits) do rows[#rows+1]=c.id..'  '..c.subject end
     rows[#rows+1]='\n# Recent changes\n'..(x.diff or 'Not available')
     return table.concat(rows,'\n')

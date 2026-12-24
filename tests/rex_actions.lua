@@ -42,6 +42,7 @@ local agent={name='reader',role='worker',task_id='job.1',agent='pi',backend='rex
   live='running',attention_state='needs_you',progress_age=187,phase='attached',pid=42,model='example',
   coordinator='Operator',cwd='/tmp/demo path',host_id='h',session_id='other',window_id='work',block_id='agent'}
 local function snapshot()
+  if not blocks then return {session_id='s'} end
   return {session_id='s',active_window_id='window:w',windows={{window_id='window:w',focused_block_id=active,label=tab_label,layers={{blocks=blocks}}},extra}}
 end
 local function browser(block)
@@ -257,6 +258,12 @@ attempts={}
 assert(actions.jeeves_tasks_board(shortcut))
 assert(queued and queued.session_id=='s' and queued.window_id=='new-tab' and #attempts==0)
 assert(new_windows==before_shortcut+1 and focus=='new' and window.layout.block.options.source_block_id=='shell')
+queued=nil
+-- Rex can report a session with no windows and no focused block.
+blocks=nil
+assert(actions.jeeves_tasks_board({session_id='s',origin='key'}))
+assert(queued and queued.session_id=='s' and queued.window_id=='new-tab' and #attempts==0)
+assert(new_windows==before_shortcut+2 and focus=='new' and not window.layout.block.options.source_block_id)
 queued=nil
 blocks={caller}
 assert(actions.jeeves_open({session_id='s',client_id='desk',block_id='shell'}))

@@ -37,7 +37,7 @@ local function open(ctx,view,command,decisions,return_to_board)
   local options = {client_id=ctx.client_id,session_id=ctx.session_id,host_id=host,view=view,command=command,
     project='',decisions=decisions or false,needs_you=false,commits=false,dedicated=true}
   local terminals=api.blocks(source,host,'com.superlogical.terminal','com.superlogical.terminal.shell')
-  for _,win in ipairs(source.windows) do
+  for _,win in ipairs(source.windows or {}) do
     local id=ctx.block_id or (win.window_id==source.active_window_id and win.focused_block_id)
     if id and terminals[id]==win.window_id then
       options.source_session_id,options.source_window_id,options.source_block_id=ctx.session_id,win.window_id,id

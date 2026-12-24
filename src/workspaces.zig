@@ -13,7 +13,7 @@ pub fn put(i: Instance, row: *V, key: []const u8, v: anytype) !void {
     try row.object.put(i.r.a, key, try value(i, v));
 }
 fn refs(i: Instance, row: *V, path: []const u8, keep: []const u8, all: []inventory.Issue, cwds: []const []const u8) !void {
-    try put(i, row, "open_beads", try inventory.references(i, all, &.{path}, true, false));
+    try put(i, row, "open_beads", try inventory.references(i, all, null, &.{path}, true));
     try put(i, row, "kept_by_jeeves_config", std.mem.indexOf(u8, keep, path) != null);
     var used = false;
     for (cwds) |cwd| {

@@ -37,25 +37,35 @@ pub fn issues(i: Instance) ![]Issue {
     }
     return result.items;
 }
-pub fn references(i: Instance, all: []Issue, needles: []const []const u8, open_only: bool, strip_source: bool) ![]Issue {
-    var result: std.array_list.Managed(Issue) = .init(i.r.a);
-    for (all) |item| {
-        if (open_only and std.mem.eql(u8, item.status, "closed")) continue;
-        var text = item.text;
-        if (strip_source) {
-            var b: std.Io.Writer.Allocating = .init(i.r.a);
-            var p: usize = 0;
-            while (p < text.len) {
-                if (std.mem.startsWith(u8, text[p..], "From rex_session: ") or std.mem.startsWith(u8, text[p..], "From rex_block: ")) {
-                    while (p < text.len and text[p] != '\\' and text[p] != '"' and text[p] != '\r' and text[p] != '\n') : (p += 1) {}
-                } else {
-                    try b.writer.writeByte(text[p]);
-                    p += 1;
-                }
+/// Issue text without the pane IDs that an intake records about its own source.
+/// Those IDs name where a request came from, not what the task still uses.
+pub fn withoutSource(i: Instance, all: []Issue) ![][]const u8 {
+    const texts = try i.r.a.alloc([]const u8, all.len);
+    for (all, texts) |item, *dest| {
+        const text = item.text;
+        dest.* = text;
+        if (std.mem.indexOf(u8, text, "From rex_") == null) continue;
+        var b: std.Io.Writer.Allocating = .init(i.r.a);
+        var p: usize = 0;
+        while (p < text.len) {
+            if (std.mem.startsWith(u8, text[p..], "From rex_session: ") or std.mem.startsWith(u8, text[p..], "From rex_block: ")) {
+                while (p < text.len and text[p] != '\\' and text[p] != '"' and text[p] != '\r' and text[p] != '\n') : (p += 1) {}
+            } else {
+                try b.writer.writeByte(text[p]);
+                p += 1;
             }
-            text = b.written();
         }
-        for (needles) |n| if ((!strip_source or n.len > 8) and std.mem.indexOf(u8, text, n) != null) {
+        dest.* = b.written();
+    }
+    return texts;
+}
+/// `stripped` holds withoutSource for every issue. Short needles match too much there.
+pub fn references(i: Instance, all: []Issue, stripped: ?[]const []const u8, needles: []const []const u8, open_only: bool) ![]Issue {
+    var result: std.array_list.Managed(Issue) = .init(i.r.a);
+    for (all, 0..) |item, n| {
+        if (open_only and std.mem.eql(u8, item.status, "closed")) continue;
+        const text = if (stripped) |texts| texts[n] else item.text;
+        for (needles) |needle| if ((stripped == null or needle.len > 8) and std.mem.indexOf(u8, text, needle) != null) {
             var row = item;
             row.description = "";
             try result.append(row);
@@ -87,6 +97,8 @@ fn tabs(i: Instance, scope: Scope, all: []Issue, errors: *std.array_list.Managed
     }.less);
     const current = terminal.current();
     const worker_receipts = try @import("workers.zig").loadAll(i);
+    // Strip once. The ledger can hold megabytes, and every tab searches it.
+    const stripped = try withoutSource(i, all);
     for (listing) |s| {
         if (scope == .session and !std.mem.eql(u8, scope.session, s.session_id)) continue;
         const detail = terminal.snapshot(s.session_id) catch |err| {
@@ -141,7 +153,7 @@ fn tabs(i: Instance, scope: Scope, all: []Issue, errors: *std.array_list.Managed
                 } else std.mem.eql(u8, program, "login");
                 try blocks.append(.{ .creator_name = b.creator_name, .flavor = b.flavor, .host_id = b.host_id, .availability = b.availability, .probe = if (message.len != 0) .failed else probe, .block_id = b.block_id, .own = own, .program = program, .idle_shell = message.len == 0 and idle, .cwd = if (message.len == 0) p.foreground.cwd else "", .args = args, .title = title, .@"error" = message });
             };
-            try windows.append(.{ .label = w.label, .window_id = w.window_id, .blocks = blocks.items, .beads = try references(i, all, needles.items, false, true), .protected = protected });
+            try windows.append(.{ .label = w.label, .window_id = w.window_id, .blocks = blocks.items, .beads = try references(i, all, stripped, needles.items, false), .protected = protected });
         }
         if (scope == .tab and windows.items.len == 0) continue;
         try result.append(.{ .session = s.label, .session_id = s.session_id, .windows = windows.items, .empty = detail.windows.len == 0 and ((terminal.listedBlocks(s.session_id) catch |err| {

@@ -179,7 +179,7 @@ fn refresh(i: Instance, dry_run: bool, blocked: bool) !Live {
     // Pin both mutations to the local socket selected by the Rex CLI.
     const endpoint = host.probe(false) catch |err| {
         _ = r.takeDiagnostic(err);
-        return .{ .reason = "no local Rex server reachable or rex unavailable" };
+        return .{ .reason = "no local Rex server reachable or rex unavailable. Rex loads the cockpit when it next starts" };
     };
     if (!std.mem.startsWith(u8, endpoint, "unix://")) return .{ .reason = "no local Rex server selected" };
     host.owned.server = endpoint;

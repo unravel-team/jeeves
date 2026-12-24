@@ -180,7 +180,10 @@ pub fn run(r: *Runtime, options: Options, out: *std.Io.Writer) !void {
     if (!options.json and selected == null and options.dry_run) try out.print("Would create Jeeves home: {s}\n", .{i.root});
     try @import("rex_assets.zig").setup(i, options.dry_run, options.json, out);
     if (options.dry_run or options.json or selected != null) return;
-    try out.print("Created Jeeves home: {s}\nSource root: {s}\n", .{ i.root, i.config.repositories.root });
+    const source = i.config.repositories.root;
+    const source_found = if (std.Io.Dir.cwd().statFile(r.io, source, .{})) |_| true else |_| false;
+    try out.print("Created Jeeves home: {s}\nSource root: {s}{s}\n", .{ i.root, source, if (source_found) "" else " (not found yet)" });
+    if (!source_found) try out.writeAll("  Jeeves finds your repositories under the source root. Create it, or set repositories.root in config/jeeves.json.\n");
     var buffer: [1024]u8 = undefined;
     var stderr = std.Io.File.Writer.initStreaming(.stderr(), r.io, &buffer);
     {
@@ -197,7 +200,21 @@ pub fn run(r: *Runtime, options: Options, out: *std.Io.Writer) !void {
             try stderr.interface.print("Warning: tool not found: {s}\n", .{program});
     }
     try stderr.interface.flush();
-    try out.print("Editable files: AGENTS.md, prompts/manager.md, config/jeeves.json, projects/INDEX.md\nBefore starting the manager, run:\n  jeeves doctor --home {s}\n  jeeves skill setup\n", .{try template.shellQuote(r, i.root)});
+    const home = try template.shellQuote(r, i.root);
+    const manager = agents.selected(i.config.agents.manager);
+    try out.print(
+        \\Editable files: AGENTS.md, prompts/manager.md, config/jeeves.json, projects/INDEX.md
+        \\Agents: every role uses {s} with model {s} at thinking {s}. To change this, add an agents section to config/jeeves.json.
+        \\Next steps:
+        \\  1. jeeves doctor --home {s}
+        \\     Check the tools and the new home. Fix each required item that is missing.
+        \\  2. jeeves skill setup
+        \\     Install the Jeeves guides for your agents.
+        \\  3. jeeves start --home {s}
+        \\     Start the manager in a Rex tab. Then run jeeves tasks to see the boards.
+        \\In the Rex app, turn on Remote Control in Settings. A board command then selects its new tab.
+        \\
+    , .{ manager.program, manager.model.?, manager.thinking.?, home, home });
     try out.flush();
     if (!options.login) return;
     var confirmed = options.yes;

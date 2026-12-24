@@ -1199,7 +1199,18 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     for ([_][]const u8{ instructions, deputy_instructions }) |protocol| {
         for ([_][]const u8{ "`stall-or-drift`: inspect", "`over-engineering`: within the approved scope", "`under-specified-major-call`", "projects/<project>/decisions.md", "park only that task with `jeeves:needs-you`" }) |rule| try contains(protocol, rule);
         // Decision boards: one filtered tab for each decision, opened by the coordinator only.
-        for ([_][]const u8{ " for a decision\n\nWhen you need ", "unread <project> --needs-you --task <id> --open --home", "tasks --task <id> --open --home", "tasks --project <project> --needs-you --open --home", "`NEEDS YOU:` entry that names the full Beads ID", "Each decision gets its own tab", "run one command for each decision. Add `--background`", "Never open an unfiltered `unread` or `tasks` board", "Workers never open boards", "open a decision board for the operator" }) |rule| try contains(protocol, rule);
+        for ([_][]const u8{
+            " for a decision\n\nWhen you need ",                            "unread <project> --needs-you --task <id> --open --home",           "tasks --task <id> --open --home",                   "tasks --project <project> --needs-you --open --home", "`NEEDS YOU:` entry that names the full Beads ID", "Each decision gets its own tab",       "run one command for each decision. Add `--background`", "Never open an unfiltered `unread` or `tasks` board", "Workers never open boards", "open a decision board for the operator",
+            // One entry in one tab, and a board reply that marks its entry read.
+            "note <project> --open --home",                                 "prints its `Entry ID` and opens a tab that shows only that entry", "unread <project> --entry <entry-id> --open --home", "so it needs no `--decisions`",                        "do not write the entry again",                    "That reply also marks the entry read",
+            "`Jeeves: demo · decision 0123abcd`",
+            "An entry that gets a reply or moves to ## Log gets a new ID.",
+        }) |rule| try contains(protocol, rule);
+    }
+    // Only the main manager reviews receipts, so only its prompt explains where a replied entry is.
+    for ([_][]const u8{ "A reply from a board marks its unread entry read in the same update.", "Find it under `log` in", "Do not move the entry back to ## Unread." }) |rule| {
+        try contains(instructions, rule);
+        if (std.mem.indexOf(u8, deputy_instructions, rule) != null) return error.DeputyReviewsReceipts;
     }
     try contains(deputy_instructions, "Do not send update notes to the main manager.");
     try h.write("state/progress.json", "[{\"id\":\"work.1\",\"last_change\":0}]");

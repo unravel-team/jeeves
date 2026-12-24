@@ -338,11 +338,12 @@ Enable Remote Control for automatic tab selection. Press `q` at the top level to
 The tab title follows the view while the board is the only block and you keep the default title.
 
 To see one decision only, add a filter. `jeeves unread PROJECT --needs-you --task ID` shows the unread entries that name one Bead ID.
+`jeeves unread PROJECT --entry ID` shows one progress update or one decision. `jeeves note` prints that ID, and `jeeves note PROJECT --open` writes an entry and opens its tab in one command.
 `jeeves tasks --task ID` shows one task. `jeeves tasks --project PROJECT --needs-you` shows the tasks of one project that wait for you.
 A project name and a task ID match in full: `demo` never shows `demo-tools`, and `3qm.33` never shows `3qm.331`.
-A filtered board gets its own tab, for example `Jeeves: demo · demo-3qm.331`. The same command focuses that tab again. Other decision tabs and the general boards stay open.
+A filtered board gets its own tab, for example `Jeeves: demo · demo-3qm.331` or `Jeeves: demo · decision 0123abcd`. The same command focuses that tab again. Other decision tabs and the general boards stay open.
 The manager and its deputies open these tabs when they need your decision. They add `--open`, which opens the board from a shell that is not a terminal and prints the tab title. `--background` does the same without taking focus.
-Press `r` on the row, type your answer and press Enter.
+Press `r` on the row, type your answer and press Enter. A reply to an unread report entry also marks it read.
 
 Each main list starts with
 work that needs attention. Press `a` to show all rows or restore the
@@ -436,15 +437,17 @@ Use a session you trust. Key presses do not prove who sent a reply.
 - On a single unread entry, `x` moves it to Log and updates the index immediately.
   On Projects, `x` reads all unread entries for the selected projects.
 - To reply to a report or decision, press r. Enter sends immediately. Esc cancels.
+  A reply to an unread entry marks it read. The entry and your reply move to Log, and the index count drops.
+  The board says “Reply saved and marked read. Manager review pending.” A tab that shows one entry then tells you to press `q`.
 - If the report changed, the board keeps your draft. Press R to reload.
   Check the entry, then press r to reopen your reply. If the entry disappeared, copy the
   draft before leaving. A plugin reload discards drafts.
 - If the outcome is unclear, check the report and `jeeves report pending --json`
   before retrying.
 
-“Saved for manager review (pending)” means Jeeves added
+“Manager review pending” means that Jeeves added
 `> <operator> (via another agent):` context to the report and saved a durable
-receipt in `operator-replies`. It does not mean the manager read it. Replies
+receipt in `operator-replies`. It does not mean that the manager got the reply or read it. Replies
 do not grant approval, send terminal input or create version control commits.
 
 To disconnect the cockpit, remove its bindings, include and plugin declaration
@@ -1140,7 +1143,10 @@ JEEVES_HOME=/absolute/example-home jeeves unread example --decisions --needs-you
 ```
 
 Note reads entry text from stdin. It adds today's local date and places the entry
-first in Unread. Use --decision to write decisions.md. Existing Log text stays
+first in Unread. It prints `Added to projects/<project>/<kind>.md` and `Entry ID: <id>`.
+With --json it prints `project`, `kind`, `path`, `entry_id` and `revision`.
+With --open it also opens a Rex tab that shows only the new entry. --background does that without taking focus.
+If the tab cannot open, the entry stays saved and the error gives the command that opens it. Use --decision to write decisions.md. Existing Log text stays
 unchanged. An entry that already starts with a dated bullet gets only one date.
 The command updates unread counts and moves the project's index row first.
 An optional --whats-new summary goes before the previous summary. Existing extra
@@ -1153,7 +1159,11 @@ folders follow in name order. Unread prints progress entries in that order.
 Use --decisions to include decisions and --needs-you to select entries that
 contain 'needs you', regardless of letter case. An optional project limits the
 view. Use --task ID to select the entries that name one Bead ID, with or without
-its project prefix. Use --entry ID to select one entry by the id from `unread --json`.
+its project prefix. Use --entry ID to select one unread entry by the ID from `note` or `unread --json`.
+--entry looks in progress.md and decisions.md, so it needs no --decisions and no project.
+With --open, the tab is named `Jeeves: <project> · progress <id start>` or `Jeeves: <project> · decision <id start>`.
+An ID that matches no unread entry prints a reason, and --open fails without a tab.
+An entry ID covers the text and the section. A reply or a move to Log gives the entry a new ID.
 `jeeves projects [PROJECT]` accepts --task and --needs-you too and then prints the same entries as `unread --decisions`.
 `jeeves tasks` accepts --project, --task and --needs-you. Its filtered --json output has `tasks` and `workers`, as `overview --json` does. An empty report set prints 'Nothing unread.' Reports are not task authority.
 
@@ -1184,16 +1194,21 @@ jeeves report reply example progress --entry ID --if-revision REV --stdin --json
 jeeves report mark-read example progress --entry ID --if-revision REV --json
 ```
 
-These are separate actions. After either action, use the new entry ID and
+After either action, use the new entry ID and
 revision. Mark-read moves one unread entry and its replies to the top of Log.
 It updates the counts without moving the index row. Reply accepts 1–8192
-bytes of nonblank UTF-8. It quotes each line and keeps the entry in place.
+bytes of nonblank UTF-8 and quotes each line below the entry.
+A reply to an unread entry also marks it read: the entry and the reply move to the top of Log
+in the same update, and the counts change as for mark-read. The result has `marked_read: true`,
+the new `entry_id`, and `remaining`, the number of entries still unread in that file.
+A reply to an entry in Log keeps the entry in place and has `marked_read: false`.
+The board uses the same command, so a reply from a Rex tab and a reply from a shell do the same.
 SSH sends the text on stdin. If the connection breaks, reload the report
 before you decide whether to send again. Neither action commits files,
 approves a request, updates a task or sends terminal input.
 
-Saved does not mean seen. The main manager checks `jeeves report pending --json`
-at startup and on each `operator-replies` hint. Review the current file and
+Saved does not mean seen, and marked read does not mean seen by the manager. The main manager checks `jeeves report pending --json`
+at startup and on each `operator-replies` hint. Each receipt names the entry where it now is, in Log, with the reply text. Review the current file and
 diff with the project owner. Then use `jeeves report ack ID --json` with the
 receipt ID, not the entry ID. Acknowledgment means review, not approval.
 

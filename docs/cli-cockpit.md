@@ -92,7 +92,8 @@ A filter narrows a board to the rows of one decision:
 | Command | Board |
 | --- | --- |
 | `jeeves unread demo --needs-you --task demo-3qm.331` | Unread entries of `demo` that name the task and need you. |
-| `jeeves unread demo --entry ID` | One unread entry, by the `id` from `jeeves unread demo --json`. |
+| `jeeves unread demo --entry ID` | One unread progress update or decision, by the ID from `jeeves note` or `jeeves unread demo --json`. |
+| `jeeves note demo --open` | The entry that the command writes from stdin, in the same tab as `unread demo --entry ID`. |
 | `jeeves projects demo --task demo-3qm.331` | The same entries as `unread demo --decisions --task demo-3qm.331`. |
 | `jeeves tasks --task demo-3qm.331` | Work with the filter `[task: demo-3qm.331]`. It also shows a parked task. |
 | `jeeves tasks --project demo --needs-you` | Work with the filter `[project: demo]` and the Needs You group. |
@@ -104,6 +105,12 @@ On Work, the filters appear in the header. Press `/ u` or `/ /` to widen the vie
 
 A command with `--task` or `--entry`, a `tasks --project` command and an `unread PROJECT --needs-you` command each get a decision tab.
 The tab title names the decision, for example `Jeeves: demo · demo-3qm.331`, `Jeeves: Tasks · demo-3qm.331` or `Jeeves: demo · needs you`.
+
+`--entry` selects one entry, so each entry gets its own tab. Jeeves finds the entry before the tab opens.
+It looks in `progress.md` and `decisions.md` of the project, or of all projects when the command names none. `--decisions` is not needed.
+The title has the project, the kind and the first eight characters of the ID: `Jeeves: demo · progress 0123abcd` or `Jeeves: demo · decision 89abcdef`.
+The header of the board shows `One progress update` or `One decision`. The row is selected, so `r` and Enter send a reply at once.
+If no unread entry has the ID, `--open` fails with a reason and opens no tab. On a terminal the command prints the same reason.
 Before it opens a tab, Jeeves asks each board in the session for its `summary`. A board answers with its `target` while it still shows that launch.
 If a target equals the new title, Jeeves calls the board's `show` method with the new options and focuses that tab.
 Other decision tabs and the general boards never match, so they stay as they are. A board that you moved to another view no longer matches, and Jeeves opens a new tab.
@@ -112,6 +119,12 @@ A manager or deputy opens a decision tab from its tool shell with `--open`:
 
     jeeves unread demo --needs-you --task demo-3qm.331 --open
     jeeves tasks --task demo-3qm.331 --open
+    printf '%s\n' 'NEEDS YOU: choose a port for demo-3qm.331.' | jeeves note demo --decision --open
+    jeeves unread demo --entry 89abcdef... --open
+
+`note` prints `Added to projects/demo/decisions.md` and `Entry ID: <id>`. `note --json` prints the same facts as JSON.
+`note --open` then prints `Opened` and the tab title. If the tab cannot open, the entry stays saved.
+The error then gives the `unread --entry` command, so the manager does not write the entry twice.
 
 For several decisions, it runs one command for each decision and adds `--background` to all but one.
 Workers and reviewers never open boards. They send the question to their coordinator.
@@ -278,6 +291,15 @@ To print one frame of a decision board, pass the block options as JSON:
 
     scripts/rex-lab/live.py shot --summary --launch '{"command":"tasks","task":"lab-101","target":"Jeeves: Tasks · lab-101"}'
 
+To see one report entry in its own tab, take a lab entry ID and pass it as `entry`:
+
+    ID=$(scripts/rex-lab/fake_jeeves.py unread harbor --decisions | python3 -c 'import json,sys; print(json.load(sys.stdin)["entries"][0]["id"])')
+    scripts/rex-lab/live.py shot --view reports --launch '{"command":"unread","project":"harbor","decisions":true,"entry":"'$ID'","target":"Jeeves: harbor · progress '${ID:0:8}'"}'
+
+Add `--keys 'r o k <enter>'` to send the reply `ok` and see the confirmation. Add `--keys 'x'` to mark the entry read without a reply.
+The lab keeps both changes in its own state file, so the entry leaves the Unread lists as it does in a Jeeves home.
+`make test` runs these two captures when `rex` and `lua` are on PATH.
+
 A Rex server without an app draws the dark value of each color. To see the light values, fix the theme of one capture.
 The HTML format writes a page with the background of that theme:
 
@@ -346,6 +368,12 @@ On Reports and Unread, `x` moves a single unread entry to Log immediately.
 For multiple entries, confirm once. Each move checks the file revision and updates `projects/INDEX.md`.
 If a write fails, Jeeves skips later entries in that file. Press `g` and review before retrying.
 Press `r` to reply. Enter sends immediately. Esc or a blank reply cancels.
+A reply to an unread entry also marks it read. In one update, Jeeves appends the reply, moves the entry and the reply to the top of Log,
+lowers the count in `projects/INDEX.md` and saves the reply receipt for the manager.
+The board says `Reply saved and marked read. Manager review pending.` and the entry leaves the Unread list.
+The receipt is saved, not delivered. The manager reads it at its next `report pending` check.
+A tab that shows one entry then shows `Reply saved and marked read. Press q to close this tab.`
+A reply to an entry in Log moves nothing, and the board says `Reply saved. Manager review pending.`
 If the entry changed, press `g` to reload. Check the entry, then press `r` to reopen your draft.
 Attached clients can see and submit drafts. Never type secrets.
 

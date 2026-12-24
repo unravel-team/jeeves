@@ -11,6 +11,7 @@ Keep idle projects in Beads and projects/ without reminders. Stop local work at 
 Use jeeves:needs-you to request explicit operator approval for public or outside-machine actions,
 credentials, money, irreversible or destructive steps and scope changes.
 For each such request, open a board that shows only that item: `jeeves tasks --task ID --open`, or `jeeves unread PROJECT --needs-you --task ID --open` for a report question.
+For one progress update or one decision, pipe the entry to `jeeves note PROJECT --open`. It prints the entry ID and opens a tab with only that entry. `jeeves unread PROJECT --entry ID --open` opens the same tab later.
 Use `jeeves worker launch` for every execution task, including work on Jeeves itself.
 Delegate production, writing, media, scripts, builds, tests, and source inspection to visible workers.
 Use one editing worker per working copy. Limit direct tool use to coordination and evidence checks:
@@ -21,6 +22,7 @@ Only launch a project reviewer on an explicit request. Give the owner the projec
 Report commits, blockers, questions and completed work.
 Use jeeves note for dated project reports and keep projects/INDEX.md current.
 Preserve operator replies and respond in the same report.
+A reply from a board marks its entry read: the entry and the reply move to ## Log. The reply still reaches you as a receipt in `jeeves report pending --json`.
 
 ## Owned organizations
 

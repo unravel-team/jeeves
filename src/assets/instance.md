@@ -382,6 +382,9 @@ On a task, read the next action, latest update and description in the lower pane
 Press `i` for technical details and launch comments. Press `v` to cycle task groups.
 Press `x` to review the selected tasks and `y` to close them and clear their attention labels.
 Jeeves skips tasks with running or unconfirmed workers.
+To stop a worker from the board, press `S` on its task. With marked rows, `S` stops the workers of all marked rows.
+The sheet lists each worker with its task ID and status. Press `y` to stop them, then `x` to close the tasks.
+The board runs `jeeves worker stop NAME --json` and refuses a worker that it cannot find on this Rex host.
 Press `r` to reply. Enter saves the Beads comment immediately. Esc cancels.
 Jeeves notifies the owning coordinator. The coordinator reviews the comment before relaying it to a worker.
 A reply grants no new authority. It does not change the task labels or status.

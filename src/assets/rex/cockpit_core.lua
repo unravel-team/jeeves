@@ -543,8 +543,13 @@ local function run_next(m,b)
   end
   m.batch=nil
   local notice=('%d succeeded, %d failed, %d skipped'):format(b.ok,b.failed,b.skipped)
+  -- A stopped worker leaves its task open and marked, so x can close it next.
+  if b.stop then
+    notice=b.reason and ('Stopped %d of %d workers'):format(b.ok,#b.jobs) or
+      'Stopped '..b.ok..' workers. The marks stay: press x to close the tasks.'
+  end
   if b.reason then
-    notice=#b.jobs==1 and b.jobs[1].type=='resolve' and b.reason or notice..': '..b.reason
+    notice=#b.jobs==1 and (b.jobs[1].type=='resolve' or b.stop) and b.reason or notice..': '..b.reason
     if b.more then notice=notice..' | '..b.more..' more failed: select a row to read its error' end
   elseif #b.jobs==1 then notice=b.jobs[1].done end
   m.saved={notice=notice,pos=m.pos,reader=m.reader,id=current(m) and current(m).id}
@@ -593,15 +598,15 @@ local function complete(m,e)
       b.skipped=b.skipped+1
       b.reason=b.reason or 'Skipped '..job.target..': '..e.reason
     elseif e.ok then
-      m.marks[job.mark]=nil
-      m.failures[job.mark]=nil
+      if job.type~='stop' then m.marks[job.mark]=nil end
+      if job.mark then m.failures[job.mark]=nil end
       b.ok=b.ok+1
     else
       b.failed=b.failed+1
       local reason=e.reason or 'Check outcome before retrying.'
       -- One notice line cannot hold every failure. Keep each reason with its row.
-      if job.type=='act' then
-        m.failures[job.mark]=reason
+      if job.type=='act' or job.type=='stop' then
+        if job.mark then m.failures[job.mark]=reason end
         reason=job.name..': '..reason
         if b.reason then b.more=(b.more or 0)+1 end
       end
@@ -1148,7 +1153,8 @@ local function job_for(m,x)
   if action=='resolve' then
     job.type,job.category='resolve','close tasks'
     job.title,job.updated_at,job.coordinator,job.revision=x.title,x.updated_at,x.coordinator,x.revision
-    job.label=x.id..' · '..(x.project or 'No project')..' · '..x.title
+    job.label=x.id..' · '..(x.project or 'No project')..' · '..x.title..
+      (x.worker and x.worker.live=='running' and ' · live worker: x skips this task, S stops the worker' or '')
     job.question='Close '..x.id..' and clear attention labels?'
     job.progress='Closing '..x.id
     job.done='Closed '..x.id
@@ -1230,6 +1236,56 @@ local function confirm(m,x)
   if first.type=='resolve' then return prepare(m,fx) end
   m.mode,m.confirm,m.visible,m.offset='confirm',fx,false,0
 end
+-- The board stops only a worker that this Rex host runs and can verify.
+-- jeeves worker stop checks the receipt, the pane and the process again.
+local unstoppable={unknown='cannot verify its tab',dormant='dormant, resume it first',resuming='resuming',
+  unconfirmed='launch not confirmed',unattached='launch not confirmed'}
+local function stop_block(m,w)
+  local name=w.name or ''
+  if name=='' or name:find('%c') or clean(name)~=name or name:sub(1,1)=='-' then return 'unsafe worker name' end
+  if unstoppable[w.live] then return unstoppable[w.live] end
+  if w.backend~='rex' or w.host_id~=m.opts.host then return 'not on this Rex host' end
+end
+local function stop(m,x)
+  if m.stale then m.notice='Refresh with g first.'; return end
+  local n,found=marked(m),0
+  local jobs,labels,skipped,seen,ids,bare={},{},{},{},{},0
+  for _,row in ipairs(m.list) do
+    local id=mark_key(m,row)
+    if (n==0 and row==x) or (n>0 and id and m.marks[id]) then
+      if id and not ids[id] then ids[id],found=true,found+1 end
+      local w=not row.coordinator_row and row.worker
+      if not w then bare=bare+1
+      elseif not seen[w] then
+        seen[w]=true
+        local label=tostring(w.name)..' · '..row.id..' · '..((row.attention or row.status or 'unknown'):gsub('_',' '))
+        local why=stop_block(m,w)
+        if why then skipped[#skipped+1]='Skipped '..label..': '..why
+        else
+          jobs[#jobs+1]={type='stop',name=w.name,target=row.id,mark=id,progress='Stopping '..w.name,
+            done='Stopped '..w.name..'.'..(id and ' Press x to close '..row.id..'.' or '')}
+          labels[#labels+1]=label
+        end
+      end
+    end
+  end
+  if n>0 and found~=n then m.notice='Selection changed. Refresh with g.'; return end
+  if #jobs==0 then
+    m.notice=skipped[1] or (n>0 and 'No worker on the marked rows.') or (not x and 'Select a row first.') or
+      (x.coordinator_row and 'Stop a coordinator with jeeves stop, not from the board.') or 'No worker on this row.'
+    return
+  end
+  local fx={jobs=jobs,index=0,revisions={},ok=0,failed=0,skipped=0,stop=true}
+  fx.question=#jobs==1 and 'Stop worker '..jobs[1].name..' and close its tab?' or
+    'Stop '..#jobs..' workers and close their tabs?'
+  local summary=#jobs..(#jobs==1 and ' worker' or ' workers')..' selected'
+  if bare>0 then summary=summary..' ('..bare..(bare==1 and ' row has' or ' rows have')..' no worker)' end
+  table.insert(labels,1,summary..': worker · task · status')
+  for _,line in ipairs(skipped) do labels[#labels+1]=line end
+  labels[#labels+1]='Each task stays open. Press x afterwards to close it.'
+  fx.review=table.concat(labels,'\n')
+  m.mode,m.confirm,m.visible,m.offset='confirm',fx,false,0
+end
 function M.reduce(m,e)
   if e.type == 'result' then return complete(m,e) end
   local k = e.key or ''
@@ -1275,6 +1331,7 @@ function M.reduce(m,e)
     if k=='m' or k=='u' or k=='U' or k=='t' then return mark(m,k=='t' and 'toggle' or k) end
     if k=='x' or (k=='P' and m.view=='local-changes') then return confirm(m,x) end
   end
+  if m.view=='tasks' and k=='S' then return stop(m,x) end
   if m.view=='tasks' and k=='Enter' then k='J' end
   if m.view=='tasks' and x then
     if k=='i' then m.technical,m.scroll=not m.technical,0; return end
@@ -1626,12 +1683,16 @@ function detail(m,x)
   if not m.technical then
     local prompt
     if x.worker and x.worker.live=='running' then
-      prompt='Live tab ready: Enter to jump · r to reply · stop worker before x'
+      prompt='Live tab ready: Enter to jump · r to reply · S to stop worker, then x to close'
     elseif x.status=='closed' then prompt='Closed: r to comment'
     elseif x.rank==1 then prompt='Waiting on you: r to answer and wake coordinator · x to resolve'
     elseif x.rank==4 then prompt='Ready for review: '..(x.project and 'o for evidence · ' or '')..'r to comment · x to accept and close'
     else prompt='r to reply · x to close task' end
+    -- A worker whose tab or process is gone still holds a receipt. S clears it.
+    if x.worker and x.worker.live~='running' and x.status~='closed' then prompt=prompt..' · S to stop worker' end
     rows[2]=prompt..' · i for technical details'
+    local failure=m.failures[mark_key(m,x)]
+    if failure then rows[#rows+1]='Stop failed: '..failure end
     local update=latest_update(comments)
     if update then
       rows[#rows+1]=x.rank==1 and '# What is needed' or '# Latest update'
@@ -1681,6 +1742,7 @@ local function help(m)
     add('v cycle groups | i technical details')
     if x and x.worker and x.worker.live=='running' then add('Enter/J jump to live Rex pane') end
     if x and x.task then add('r reply in Beads | Enter sends and notifies | Esc cancels') end
+    add('S stop worker and close its tab: marked rows or current row | y confirm')
   end
   if markable[m.view] then
     add('m mark + advance | u unmark + advance | U clear all | t invert')
@@ -1709,7 +1771,7 @@ local function help(m)
   end
   if m.view=='tasks' then
     add('Groups: All Active / Needs You / Running / In Review')
-    add('x close and clear attention labels | live workers are skipped')
+    add('x close and clear attention labels | a task with a live worker is skipped: stop it with S first')
     add('Others can see and submit drafts. Never type secrets.')
   end
   if scopes[m.view] then add('a toggle all / '..scopes[m.view]:lower()..' | g refresh') end
@@ -1841,6 +1903,7 @@ local function footer(m,width,progress)
     offer('c closed')
   elseif m.view=='tasks' then
     if x and x.worker then offer('Enter/J jump') end
+    if marked(m)>0 or (x and x.worker and not x.coordinator_row) then offer('S stop') end
     if x and x.task then offer('r reply (Enter sends)') end
     if x and x.worker then offer(x.coordinator_row and 'o shell' or 'o evidence') end
     offer('v group'); offer('i details')

@@ -38,6 +38,7 @@ local shortcut={session_id='s',client_id='desk',block_id='shell',origin='key'}
 local queued
 local marks_read
 local attempts,decline={},{}
+local stops,stop_refused={},false
 local clients={{client_id='app'}}
 local agent={name='reader',role='worker',task_id='job.1',agent='pi',backend='rex',
   live='running',attention_state='needs_you',progress_age=187,phase='attached',pid=42,model='example',
@@ -180,6 +181,17 @@ rex = {
     commands[#commands+1]=argv[2]
     if failure then return failure end
     if argv[2]=='unread' then unread_argv=table.concat(argv,' ',2,#argv-2) end
+    if argv[2]=='worker' then
+      assert(#argv==7 and table.concat(argv,' ',3,5)=='stop reader --json' and options.timeout==60 and not options.stdin)
+      stops[#stops+1]=argv[4]
+      if stop_refused then
+        responses.refused={status='runtime_error',message='worker foreground changed; refusing signal'}
+        return {ok=false,code=1,stdout='refused'}
+      end
+      responses.stopped={name=argv[4],phase='stopped',tab_closed=true}
+      responses.overview.workers={}
+      return {ok=true,code=0,stdout='stopped'}
+    end
     if argv[2]=='tasks' then
       assert(argv[4]=='job.1')
       if argv[3]=='close' then
@@ -898,6 +910,21 @@ keys('y'); assert(draw():find('Working 1/1') and #writes==sent)
 hold=false
 local resume=step; step=nil; resume(self)
 assert(draw():find('Skipped job.1: live worker') and #writes==sent+1)
+-- S stops the worker of the marked task. A refusal from jeeves keeps its reason and the worker.
+keys('shift+s')
+local sheet=draw()
+assert(sheet:find('Stop worker reader and close its tab') and sheet:find('reader · job.1 · needs you',1,true) and #stops==0)
+keys('n'); assert(#stops==0)
+stop_refused=true
+keys('shift+s'); draw(); keys('y')
+assert(#stops==1 and draw():find('reader: worker foreground changed; refusing signal',1,true) and draw():find('⚙ reader',1,true))
+stop_refused=false
+keys('shift+s'); draw(); keys('y')
+assert(#stops==2 and draw():find('Stopped reader. Press x to close job.1.',1,true) and not draw():find('⚙ reader',1,true) and
+  draw():find('1 marked'))
+keys('shift+s'); assert(#stops==2 and draw():find('No worker on the marked rows'))
+responses.overview.workers={agent}
+keys('g')
 keys('shift+u','p')
 sent=#writes
 keys('r')

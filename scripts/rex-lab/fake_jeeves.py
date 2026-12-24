@@ -24,7 +24,7 @@ def load():
         with open(STATE, encoding="utf-8") as handle:
             return json.load(handle)
     except (OSError, ValueError):
-        return {"closed": [], "cleaned": [], "read": [], "gone": [], "refused": []}
+        return {"closed": [], "cleaned": [], "read": [], "gone": [], "refused": [], "stopped": []}
 
 
 def save(state):
@@ -37,11 +37,20 @@ def reply(**fields):
     sys.exit(0)
 
 
+def host():
+    # live.py records the host of the private server. Without it, no worker is on the board's host.
+    try:
+        with open(os.path.join(HOME, "lab-host"), encoding="utf-8") as handle:
+            return handle.read()
+    except OSError:
+        return "lab"
+
+
 def worker(name, task, state, live="running", agent="pi", age=20, suspect=""):
     return {"name": name, "role": "worker", "task_id": task, "agent": agent, "backend": "rex",
             "live": live, "attention_state": state, "phase": "attached", "pid": 4200 + len(name),
             "model": "example-model", "coordinator": "Jeeves", "cwd": HOME + "/src/" + name,
-            "host_id": "lab", "session_id": "session:lab", "window_id": "window:lab",
+            "host_id": "elsewhere" if name == "pi-lumen-preview" else host(), "session_id": "session:lab", "window_id": "window:lab",
             "block_id": "block:" + name, "suspect": suspect, "progress_age": age}
 
 
@@ -90,6 +99,7 @@ def overview():
     ]
     if phase >= 2:
         workers.append(worker("claude-quill-help", "lab-121", "needs_review", live="stopped", agent="claude"))
+    workers = [w for w in workers if w["name"] not in state.get("stopped", [])]
     manager = dict(worker("Jeeves", "", "working"), role="manager")
     del manager["task_id"]
     return {"tasks": tasks, "workers": workers, "warnings": [], "observed_at": "now",
@@ -209,6 +219,14 @@ def main():
         state["closed"].append(cmd[2])
         save(state)
         reply(id=cmd[2], result="closed")
+    if name == "worker" and cmd[1] == "stop":
+        # As in Jeeves, a changed foreground process refuses the stop. The lab refuses this worker every time.
+        if cmd[2] == "pi-atlas-upload":
+            print(json.dumps({"status": "runtime_error", "message": "worker foreground changed; refusing signal"}))
+            sys.exit(1)
+        state["stopped"] = state.get("stopped", []) + [cmd[2]]
+        save(state)
+        reply(name=cmd[2], phase="stopped", tab_closed=True, note="Terminated the worker and removed its receipt.")
     if name == "tasks" and cmd[1] == "reply":
         reply(result="saved", notification="queued", coordinator="Jeeves", entry_id=cmd[2])
     if name == "local-changes" and len(cmd) > 1 and cmd[1] == "diff":

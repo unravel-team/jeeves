@@ -2324,6 +2324,50 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.assertIn('Copied details to clipboard.', frame)
         self.assertIn('Shipped the first cut', probe['clipboard'])
 
+    @unittest.skipUnless(shutil.which('rex') and shutil.which('lua'), 'The private Rex lab needs rex and lua')
+    def test_rex_private_lab_stop_workers(self):
+        """The real cockpit on a private Rex server: S stops the worker of a row, or the workers of the marked rows."""
+        short = tempfile.mkdtemp(prefix='jl-', dir='/tmp')
+        self.addCleanup(shutil.rmtree, short, ignore_errors=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('JEEVES_', 'REX_'))}
+        env.update(TMPDIR=short, HOME=short)
+        def shot(keys):
+            done = subprocess.run([sys.executable, 'scripts/rex-lab/live.py', 'shot', '--view', 'work', '--size', '150x34',
+                                   '--settle', '1', '--keys', keys],
+                                  cwd=ROOT, env=env, capture_output=True, text=True, timeout=90)
+            self.assertEqual(0, done.returncode, done.stderr)
+            return re.sub(r'\x1b\[[0-9;:]*m', '', done.stdout)
+        # The sheet names the worker, its task and its state before anything stops.
+        frame = shot('S')
+        for text in ('Stop worker pi-atlas-import and close its tab? [y/N]', '1 worker selected: worker · task · status',
+                     'pi-atlas-import · lab-101 · needs you', 'Each task stays open. Press x afterwards to close it.'):
+            self.assertIn(text, frame)
+        # Any key but y cancels. The worker stays on its card.
+        frame = shot('S <wait:1> n')
+        self.assertIn('⚙ pi-atlas-import', frame)
+        self.assertNotIn('Stopped', frame)
+        frame = shot('S <wait:1> y <wait:3>')
+        self.assertIn('Stopped pi-atlas-import. Press x to close lab-101.', frame)
+        self.assertNotIn('⚙ pi-atlas-import', frame)
+        # Marked rows: the sheet counts the rows with no worker and refuses a worker on another host.
+        frame = shot('* a S')
+        self.assertRegex(frame, r'Stop [45] workers and close their tabs\? \[y/N\]')
+        self.assertRegex(frame, r'[45] workers selected \([56] rows have no worker\)')
+        for text in ('pi-atlas-search · lab-110 · working', 'claude-harbor-tides · lab-111 · working', 'pi-atlas-upload · lab-130 · ',
+                     ': not on this Rex host'):
+            self.assertIn(text, frame)
+        self.assertRegex(frame, r'Skipped pi-lumen-preview · lab-112 · \w+: not on this Rex host')
+        # One worker refuses. The others stop, the reason stays on the board, and the marks stay for x.
+        frame = shot('* a S <wait:1> y <wait:4>')
+        self.assertRegex(frame, r'Stopped [34] of [45] workers: pi-atlas-upload: worker foreground changed; refusing signal')
+        self.assertIn('11 marked', frame)
+        for name in ('pi-atlas-search', 'claude-harbor-tides', 'pi-atlas-import'):
+            self.assertNotIn('⚙ ' + name, frame)
+        frame = shot('* a S <wait:1> y <wait:4> x')
+        self.assertIn('close tasks: 11', frame)
+        self.assertIn('lab-130 · atlas · Flaky upload test on slow disks · live worker: x skips this task, S stops the worker', frame)
+        self.assertNotIn('lab-110 · atlas · Search index rebuild after schema change · live', frame)
+
     def test_installed_skills_are_neutral_and_preserve_edits(self):
         target = self.root / "skills"
         self.run_cli("skill", "setup", "--target", str(target))
@@ -4250,6 +4294,10 @@ sys.stdin.readline()
             refused("alpha", "named for another worker")
             result = subprocess.run([BINARY, "worker", "stop", "beta"], env=self.env, capture_output=True, timeout=15)
             self.assertEqual((1, b"jeeves: no recorded worker named beta\n"), (result.returncode, result.stderr))
+            # The cockpit asks for JSON. The refusal then arrives on stdout, with the reason.
+            result = subprocess.run([BINARY, "worker", "stop", "beta", "--json"], env=self.env, capture_output=True, timeout=15)
+            self.assertEqual((1, dict(status="runtime_error", message="no recorded worker named beta"), b""),
+                             (result.returncode, json.loads(result.stdout), result.stderr))
         self.assertEqual([], os.listdir(runs))
 
         # A complete modern receipt and an old receipt with no claim still work.
@@ -4266,7 +4314,8 @@ sys.stdin.readline()
         result = subprocess.run([BINARY, "worker", "resume", "old"], env=self.env, capture_output=True, timeout=15)
         self.assertEqual((1, b"jeeves: unknown owner or remote host; inspect the worker receipt and pane\n"), (result.returncode, result.stderr))
         self.assertEqual(old, json.loads((runs / "old.json").read_text()))
-        self.assertEqual("cleared", json.loads(self.run_cli("worker", "stop", "old"))["phase"])
+        cleared = json.loads(self.run_cli("worker", "stop", "old", "--json"))
+        self.assertEqual(("ok", 1, "old", "cleared"), tuple(cleared[k] for k in ("status", "schema", "name", "phase")))
         self.assertEqual(["review.json"], os.listdir(runs))
 
     @unittest.skipUnless(shutil.which("jj") and shutil.which("git") and os.geteuid() != 0, "requires jj, git and a non-root user")

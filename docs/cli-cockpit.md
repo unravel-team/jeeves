@@ -148,6 +148,35 @@ To resolve the current task, press `x`. For several tasks, mark them first with 
 Review the list and press `y` once. Jeeves skips live or unconfirmed workers.
 The local operator can close tasks for the manager or a deputy.
 The board runs `jeeves tasks close ID --if-revision HASH --json` for each task.
+
+### Stop a worker, then close its task
+
+A worker that finished its task keeps its tab and its launch receipt until someone stops it.
+Jeeves does not close a task while its worker is live. Stop the worker first.
+
+1. Select the task row and press `S`. For several tasks, mark each row with `m` first, then press `S`.
+2. Read the sheet. It lists each worker with its task ID and task status, for example `atlas-review · demo-12 · needs review`.
+   The first line counts the workers and the marked rows that have no worker.
+   A line that starts with `Skipped` names a worker that the board refuses to stop, with the reason.
+3. Press `y` to stop the listed workers. Any other key cancels.
+4. Press `x`, then `y`, to close the tasks. The marks stay after the stop, so `x` acts on the same rows.
+
+If you press `y` in step 3, a worker with the status `working` loses its unfinished turn. Read the status column first.
+
+For each worker, the board runs `jeeves worker stop NAME --json`. The command ends the agent process,
+closes its tab and removes its receipt. The task stays open. The header shows `Working 2/5: Stopping NAME`
+and the board repaints between workers. One stop can wait up to 30 seconds for the agent to exit.
+
+The board refuses a worker in each of these cases:
+
+- Jeeves cannot find the tab of the worker on this Rex host.
+- Another Rex host or another terminal runs the worker.
+- The worker is dormant, resuming or not yet confirmed.
+
+`jeeves worker stop` then checks the receipt, the pane and the process again, and refuses a worker that changed.
+The footer shows the result, for example `Stopped 3 of 4 workers: atlas-review: worker foreground changed; refusing signal`.
+Select a failed row to read its reason under `Stop failed`. The board refreshes after the last worker.
+`S` never stops the manager or a deputy. Use `jeeves stop` for the manager.
 It checks the task and owner against `jeeves tasks detail ID --json` before closing.
 Beads enforces its close policy. After closure, Jeeves removes `jeeves:needs-you`
 and `jeeves:needs-review`. Other labels stay in place.
@@ -401,6 +430,7 @@ The header shows the total.
 | `t` | Invert marks on eligible rows in the filtered list. |
 | `* a` | Mark all eligible rows in the filtered list. Esc or `q` cancels the prefix. |
 | `x` | Execute on marked rows. With no marks, use the current row. |
+| `S` | On Work only: stop the workers of the marked rows. With no marks, use the current row. The marks stay. |
 
 Projects with unread reports, unread entries and repositories with unpushed commits support marks.
 A push requires a remote, a successful inventory and a push plan. Files has no bulk action.

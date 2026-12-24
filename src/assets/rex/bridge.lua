@@ -116,7 +116,9 @@ return function(rex,home,exe,tool_dirs)
     for _,a in ipairs(argv) do cmd[#cmd+1]=a end
     cmd[#cmd+1]='--home'
     cmd[#cmd+1]=home
-    local timeout = (argv[1]=='tasks' or argv[1]=='local-changes' or argv[1]=='housekeeping' or argv[1]=='overview' or argv[1]=='read') and 60 or 5
+    -- worker stop waits for the agent to exit, up to the restart timeout.
+    local timeout = (argv[1]=='tasks' or argv[1]=='local-changes' or argv[1]=='housekeeping' or argv[1]=='overview' or
+      argv[1]=='read' or argv[1]=='worker') and 60 or 5
     local env
     if tool_dirs and tool_dirs~='' then
       env={PATH=tool_dirs..':'..(os.getenv('PATH') or '/usr/bin:/bin')}
@@ -125,7 +127,7 @@ return function(rex,home,exe,tool_dirs)
     local command = 'Jeeves '..argv[1]
     if result and result.timed_out then error(command..' timed out after '..timeout..'s',0) end
     if result and result.code==1 and ((argv[1]=='housekeeping' and argv[2]=='act') or
-       (argv[1]=='tasks' and argv[2]=='close')) then
+       (argv[1]=='tasks' and argv[2]=='close') or (argv[1]=='worker' and argv[2]=='stop')) then
       local ok,failure=pcall(rex.json.decode,result.stdout)
       if ok and failure and failure.status=='runtime_error' and type(failure.message)=='string' then
         error(failure.message,0)

@@ -350,6 +350,8 @@ fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Option
             .stop => {
                 if (eql(u8, f.key, "keep-tab")) {
                     o.keep_tab = try parseBool(r, .worker, f.key, f.value);
+                } else if (eql(u8, f.key, "json")) {
+                    o.json = try parseBool(r, .worker, f.key, f.value);
                 } else return flagError(r, .worker, "unknown flag --{s}", .{f.key});
             },
         }

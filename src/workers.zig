@@ -115,6 +115,8 @@ pub const Listed = struct {
 };
 
 pub const StopResult = struct {
+    status: []const u8 = "ok",
+    schema: u8 = 1,
     name: []const u8,
     phase: []const u8,
     pid: i32 = 0,

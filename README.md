@@ -60,6 +60,7 @@ Left and Right move between the lanes, Up and Down move in a lane, and `z` chang
 Press `i` for technical details or `v` to cycle through task groups.
 To close one task, press `x`. To close several, mark them with `m` first.
 Review the list and press `y`. Jeeves skips tasks with live workers.
+To stop a finished worker, press `S` on its task, read the list and press `y`. Marked rows stop together.
 Press Enter or `J` to jump to a live worker, manager or deputy.
 To jump to another Rex session, enable **Remote Control** in the Rex app’s **Settings**
 on each Mac where you use the boards.

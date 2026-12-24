@@ -738,6 +738,105 @@ do
   checked(result(reload,{tasks={todo.tasks[2]},workers={}}),2)
   assert(grid(120,24):find('1 succeeded, 1 failed') and grid(120,24):find('1 marked'))
 end
+do
+  -- S stops the worker of the current row, or every worker of the marked rows.
+  local fleet={tasks={},workers={}}
+  for n,group in ipairs({'needs-you','needs-review','active','active','active'}) do
+    fleet.tasks[n]={id='job'..n,title='Job '..n,coordinator='Lead',project='demo',groups={group},status='open'}
+  end
+  fleet.coordinators={{name='Lead',role='manager',agent='pi',model='example',live='running',phase='running',pid=1,cwd='/tmp'}}
+  local function worker(n,host)
+    return {task_id='job'..n,name='wk'..n,agent='pi',role='worker',live='running',backend='rex',host_id=host or 'local',
+      attention_state='working',session_id='s',window_id='w',block_id='b'..n}
+  end
+  local function settle(fx)
+    while fx and fx.type=='task' do
+      fx=core.reduce(m,{type='result',seq=fx.seq,ok=true,coordinator='Lead',revision='rev',
+        task={id=fx.id,title='Job '..fx.id:sub(-1),comments={}}})
+    end
+    return fx
+  end
+  local function pick(field,value)
+    for n,x in ipairs(m.list) do
+      if x[field]==value then return settle(core.select(m,n)) end
+    end
+    error('no row '..value)
+  end
+  local function load_fleet(fx,...)
+    fleet.workers={...}
+    return settle(result(fx,fleet))
+  end
+  load_fleet(key('2'),worker(1),worker(2),worker(3,'far'),worker(4))
+  assert(m.list[1].id=='job1' and grid(140,30):find('S to stop worker, then x to close') and grid(140,12):find('S stop'))
+  key('?'); assert(grid(140,40):find('S stop worker and close its tab: marked rows or current row')); key('?')
+  -- The sheet names the worker, the task and the state. Only y stops it.
+  assert(not key('S'))
+  local sheet=grid(100,12)
+  assert(sheet:find('Stop worker wk1 and close its tab? [y/N]',1,true) and sheet:find('1 worker selected: worker · task · status',1,true) and
+    sheet:find('wk1 · job1 · needs you',1,true) and sheet:find('Each task stays open') and sheet:find('y confirm'))
+  assert(not key('Enter') and m.mode=='list')
+  key('S'); grid(100,12)
+  local one=key('y')
+  assert(one.type=='stop' and one.name=='wk1' and one.target=='job1' and grid(100,12):find('Working 1/1: Stopping wk1'))
+  assert(not key('S') and not key('y'))
+  load_fleet(result(one,{}),worker(2),worker(3,'far'),worker(4))
+  assert(grid(120,12):find('Stopped wk1. Press x to close job1.',1,true) and m.list[m.pos].id=='job1' and not m.list[m.pos].worker)
+  assert(not key('S') and grid(100,12):find('No worker on this row'))
+  pick('key','coordinator:Lead')
+  assert(not key('S') and grid(100,12):find('Stop a coordinator with jeeves stop'))
+  pick('id','job3')
+  assert(not key('S') and grid(120,12):find('Skipped wk3 · job3 · working: not on this Rex host',1,true))
+  -- Marked rows: two workers stop, two rows have none, and another host keeps its worker.
+  key('*'); settle(key('a'))
+  assert(grid(100,12):find('5 marked') and not key('S'))
+  sheet=grid(110,14)
+  assert(sheet:find('Stop 2 workers and close their tabs? [y/N]',1,true) and sheet:find('2 workers selected (2 rows have no worker)',1,true) and
+    sheet:find('wk2 · job2 · needs review',1,true) and sheet:find('wk4 · job4 · working',1,true) and
+    sheet:find('Skipped wk3 · job3 · working: not on this Rex host',1,true) and not sheet:find('wk1'))
+  local first=key('y')
+  assert(first.name=='wk2' and grid(100,12):find('Working 1/2: Stopping wk2'))
+  local second=core.reduce(m,{type='result',seq=first.seq,ok=false,reason='worker foreground changed; refusing signal'})
+  assert(second.name=='wk4' and grid(100,12):find('Working 2/2: Stopping wk4'))
+  load_fleet(result(second,{}),worker(2),worker(3,'far'))
+  assert(grid(140,12):find('Stopped 1 of 2 workers: wk2: worker foreground changed; refusing signal',1,true) and grid(140,12):find('5 marked'))
+  pick('id','job2')
+  assert(grid(140,30):find('Stop failed: worker foreground changed; refusing signal',1,true))
+  -- A second S stops the worker that remained. The marks stay, so x then closes the tasks.
+  key('S'); assert(grid(110,14):find('Stop worker wk2 and close its tab'))
+  load_fleet(result(key('y'),{}),worker(3,'far'))
+  assert(grid(140,30):find('Stopped wk2. Press x to close job2.',1,true) and not grid(140,30):find('Stop failed') and grid(140,12):find('5 marked'))
+  assert(not key('S') and grid(140,12):find('Skipped wk3',1,true))
+  assert(not settle(key('x')))
+  sheet=grid(140,16)
+  assert(sheet:find('close tasks: 5') and sheet:find('job3 · demo · Job 3 · live worker: x skips this task, S stops the worker',1,true) and
+    not sheet:find('job2 · demo · Job 2 · live',1,true))
+  key('n')
+  -- Two stops that both pass. The notice names the next key.
+  load_fleet(key('g'),worker(1),worker(2),worker(3,'far'))
+  key('S'); grid(110,14)
+  load_fleet(result(result(key('y'),{}),{}),worker(3,'far'))
+  assert(grid(140,12):find('Stopped 2 workers. The marks stay: press x to close the tasks.',1,true))
+  -- A filter drops the marks of the rows that it hides. S never acts on a hidden row.
+  key('/'); key('k'); key('3'); settle(key('Enter'))
+  assert(grid(140,12):find('1 marked') and not key('S') and grid(140,12):find('Skipped wk3',1,true))
+  key('/'); settle(key('/')); key('U')
+  -- Stale rows and unverified workers are never stopped.
+  load_fleet(key('g'),worker(1))
+  fleet.workers[1].live='unknown'
+  load_fleet(key('g'),fleet.workers[1])
+  assert(not key('S') and grid(140,12):find('Skipped wk1 · job1 · needs you: cannot verify its tab',1,true))
+  fleet.workers[1].live,fleet.workers[1].name='pane-gone','--keep-tab'
+  load_fleet(key('g'),fleet.workers[1])
+  assert(grid(140,30):find('S to stop worker · i for technical details',1,true))
+  assert(not key('S') and grid(140,12):find('unsafe worker name'))
+  fleet.workers[1].name='wk1'
+  load_fleet(key('g'),fleet.workers[1])
+  key('S'); assert(grid(110,14):find('wk1 · job1 · needs you',1,true)); key('n')
+  result(key('g'),nil)
+  assert(not key('S') and grid(140,12):find('Refresh with g first'))
+  fleet.coordinators={}
+  load_fleet(key('g'))
+end
 local crowded={tasks={},workers={},health={manager='running',deputies=1,running=1,unknown=0}}
 for n=1,12 do
   local id='t-'..n

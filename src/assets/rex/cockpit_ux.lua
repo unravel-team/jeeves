@@ -205,6 +205,9 @@ local function commands(m)
     if view=='tasks' then
       if x.worker then add('Jump to the live worker pane',{'J'},'Enter') end
       if x.task then add('Reply to the coordinator',{'r'}) end
+      if ui.marked(m)>0 or (x.worker and not x.coordinator_row) then
+        add('Stop worker: marked rows or current row',{'S'})
+      end
       add('Toggle technical details',{'i'})
     end
     if x.repo then

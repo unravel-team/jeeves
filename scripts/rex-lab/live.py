@@ -115,6 +115,10 @@ class Lab:
             time.sleep(0.2)
         self.session = json.loads(self.call("new", "lab", "--json"))["session_id"]
         host = json.loads(self.call("api", "call", "server.status"))["host_id"]
+        if not self.home:
+            # The fake puts its workers on this host. The board stops a worker only on its own host.
+            with open(os.path.join(self.root, "lab-host"), "w", encoding="utf-8") as handle:
+                handle.write(host)
         options = dict({"session_id": self.session, "host_id": host, "view": view}, **(launch or {}))
         created = json.loads(self.call("block", "new", "-s", self.session, FLAVOR, json.dumps(options), "--json"))
         self.block = created["block_ids"][0]

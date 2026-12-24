@@ -158,6 +158,11 @@ local function execute(ctx,host,fx)
     assert(r.id==fx.target and (r.result=='closed' or (r.result=='skipped' and r.reason)),'Unexpected close receipt')
     return r
   end
+  if fx.type=='stop' then
+    local r=api.run({'worker','stop',fx.name,'--json'})
+    assert(r.name==fx.name and (r.phase=='stopped' or r.phase=='cleared'),'Unexpected stop receipt')
+    return {}
+  end
   if fx.type=='diff' then
     local diff=api.run({'local-changes','diff',fx.path,'--json'})
     assert(diff.path==fx.path,'Repository changed. Refresh with R.')

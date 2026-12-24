@@ -442,7 +442,9 @@ do
   for y=6,12 do detail[#detail+1]=texts[y]:match('│(.*)$') end
   assert(detail[1]:find('^ quill · A long task title') and detail[2]:find('^ %S') and not detail[1]:find('t1'))
   assert(detail[3]:find('^  NEEDS YOU  t1  ⚙ gamma  Q0 · 0m since progress'))
-  assert(detail[4]:find('Live tab ready: Enter to jump · r to reply') and styled({rows[9]},'key')==' Enter')
+  assert(detail[4]:find('Live tab ready: Enter to jump · r to reply · S to stop') and styled({rows[9]},'key')==' Enter')
+  local stop = ux.search(m,'Stop worker')[1]
+  assert(stop.label=='Stop worker: marked rows or current row' and stop.item.keys[1]=='S')
   assert(detail[6]:find('^%s*$') and detail[7]:find('^ What is needed') and screen:find('NEEDS YOU: pick one') and
     not screen:find('Launch receipt'))
   key('i')

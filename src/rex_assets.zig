@@ -160,7 +160,14 @@ fn prepare(i: Instance, write: bool) !Report {
     var b: Bundle = .{ .assets = undefined, .contents = undefined, .receipt = undefined };
     inline for (names, 0..) |name, n| {
         const source = @embedFile("assets/rex/" ++ name);
-        b.contents[n] = if (eq(u8, name, "actions.lua") or eq(u8, name, "cockpit_plugin.lua")) try std.mem.concat(r.a, u8, &.{ header, source }) else source;
+        // The presentation layer travels inside the plugin file. A fifth
+        // managed file would make every existing installation a conflict.
+        b.contents[n] = if (eq(u8, name, "cockpit_plugin.lua"))
+            try std.mem.concat(r.a, u8, &.{ header, "local load_ux = function()\n", @embedFile("assets/rex/cockpit_ux.lua"), "end\n", source })
+        else if (eq(u8, name, "actions.lua"))
+            try std.mem.concat(r.a, u8, &.{ header, source })
+        else
+            source;
         const hash = try safe.digest(r, b.contents[n]);
         b.assets[n] = .{ .name = name, .sha256 = hash };
         b.receipt[n] = .{ .name = name, .sha256 = hash };

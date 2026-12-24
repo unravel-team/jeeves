@@ -1,6 +1,8 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 local core = dofile(dir..'/cockpit_core.lua')
+-- jeeves init places cockpit_ux.lua above this line as load_ux.
+local ux = load_ux()(core)
 -- Rex cannot suspend inside pcall. Yield I/O to the callback, so resume
 -- catches validation errors without leaving the model permanently busy.
 local api = dofile(dir..'/bridge.lua')({
@@ -263,6 +265,13 @@ local function poll(self)
   apply(self,core.reduce(m,{type='poll'}))
   self:after(m.stale and 60 or 10,poll)
 end
+-- A palette command or a click replays ordinary keys. Only the last key of
+-- a command can start an effect, so the core guards every action as usual.
+local function act(self,replay,row,client_id)
+  local m=self.cache.model
+  for _,k in ipairs(replay or {}) do apply(self,core.reduce(m,{key=k}),client_id) end
+  if row then apply(self,core.select(m,row),client_id) end
+end
 local function method(name,args)
   return {description='Jeeves '..name,args=args,run=function(self,values)
     local response,fx = core.rpc(self.cache.model,name,values)
@@ -273,15 +282,8 @@ local function method(name,args)
     return response
   end}
 end
-local styles = {
-  heading=rex.tui.style{bold=true,fg='#82e2ed'},quote=rex.tui.style{fg='#88bbff'},
-  code=rex.tui.style{fg='#c5a8ff'},bold=rex.tui.style{bold=true},italic=rex.tui.style{italic=true},
-  bullet=rex.tui.style{fg='#74bdb2',bold=true},link=rex.tui.style{fg='#69e0ef',underline=true},
-  attention=rex.tui.style{fg='#eac46d'},blocked=rex.tui.style{fg='#fa8888'},
-  divider=rex.tui.style{fg='#74bdb2'},selected=rex.tui.style{fg='#172532',bg='#99dcec',bold=true},
-  hot=rex.tui.style{fg='#301b28',bg='#ffad91',bold=true},
-  footer=rex.tui.style{fg='#a2c4e8'},notice=rex.tui.style{fg='#ffc673',bold=true},
-}
+local styles = {}
+for name,spec in pairs(ux.styles()) do styles[name]=rex.tui.style(spec) end
 local keys = {left='Left',right='Right',space=' ',['shift+/']='?',
   ['shift+8']='*',['shift+1']='!',['shift+,']='<',['shift+.']='>',esc='Escape',up='Up',down='Down',enter='Enter',tab='Tab',['shift+tab']='Shift+Tab',
   pageup='PageUp',pagedown='PageDown',backspace='Backspace'}
@@ -307,12 +309,18 @@ rex.block_type{
       end
     end)
     self:after(10,poll)
+    -- Motion runs only while something moves: a load, a flash or a live worker.
+    if self.every then
+      self:every(0.12,function(block)
+        if block.cache.model==m and block.cache.drawn and ux.tick(m) then block:redraw() end
+      end)
+    end
   end,
   draw=function(self,frame)
     local m = self.cache.model
     if not m then return end
     self.cache.drawn=frame.width>0 and frame.height>0
-    for n,row in ipairs(core.rows(m,frame.width,frame.height)) do
+    for n,row in ipairs(ux.rows(m,frame.width,frame.height)) do
       local col = 1
       for _,span in ipairs(row) do
         local style = styles[span.style]
@@ -324,9 +332,17 @@ rex.block_type{
     local shifted=e.key:match('^shift%+([a-z])$')
     local text=e.text and e.text~='' and e.text or nil
     local k=keys[e.key] or text or (shifted and shifted:upper()) or e.key
-    apply(self,core.reduce(self.cache.model,{key=k,text=text}),e.client_id)
+    local m=self.cache.model
+    local handled,replay,row=ux.key(m,k,text)
+    if handled then act(self,replay,row,e.client_id)
+    else apply(self,core.reduce(m,{key=k,text=text}),e.client_id) end
     self:redraw()
   end,
+  on={mouse=function(self,e)
+    if e.kind~='press' or e.button~='left' then return end
+    local handled,replay,row=ux.click(self.cache.model,e.x,e.y)
+    if handled then act(self,replay,row,e.client_id); self:redraw() end
+  end},
   methods={summary=method('summary',{}),refresh=method('refresh',{}),
     show=method('show',{client_id='string?',view='string',command='string?',session_id='string?',host_id='string?',
       project='string?',decisions='boolean?',needs_you='boolean?',commits='boolean?'})},

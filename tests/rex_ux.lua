@@ -1,0 +1,244 @@
+-- SPDX-License-Identifier: GPL-3.0-or-later
+-- Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+-- Contracts of the presentation layer. No Rex process: the model comes from
+-- core.reduce, as in the plugin, and the grid is checked span by span.
+local core = dofile('src/assets/rex/cockpit_core.lua')
+local ux = dofile('src/assets/rex/cockpit_ux.lua')(core)
+local styles = ux.styles()
+local function cells(s)
+  local _,count = s:gsub('[^\128-\191]','')
+  return count
+end
+local m,load
+local function start(view)
+  m,load = core.init({launch={view=view},host='local',session='s',width=cells})
+end
+local function result(fx,data,extra)
+  local e = {type='result',ok=data~=nil,seq=fx.seq,data=data,at='12:00'}
+  for k,v in pairs(extra or {}) do e[k]=v end
+  return core.reduce(m,e)
+end
+-- Every frame must fill the grid exactly and use only declared styles.
+local function grid(width,height)
+  local rows = ux.rows(m,width,height)
+  assert(#rows==height,'rows '..#rows..' for height '..height)
+  local texts = {}
+  for y,row in ipairs(rows) do
+    local parts,n = {},0
+    for _,span in ipairs(row) do
+      assert(width<72 or height<12 or styles[span.style],'unknown style '..tostring(span.style))
+      parts[#parts+1]=span.text
+      n=n+cells(span.text)
+    end
+    assert(n<=width,'row '..y..' has '..n..' cells for width '..width)
+    texts[y]=table.concat(parts)
+  end
+  return table.concat(texts,'\n'),rows,texts
+end
+local function styled(rows,name)
+  for _,row in ipairs(rows) do
+    for _,span in ipairs(row) do if span.style==name then return span.text end end
+  end
+end
+local function key(k,text)
+  local handled,replay,row = ux.key(m,k,text)
+  if not handled then return core.reduce(m,{key=k,text=text}) end
+  local fx
+  for _,name in ipairs(replay or {}) do fx=core.reduce(m,{key=name}) end
+  if row then fx=core.select(m,row) end
+  return fx,true
+end
+
+local function worker(name,task,state,age)
+  return {name=name,task_id=task,role='worker',agent='pi',backend='rex',live='running',progress_age=age,
+    attention_state=state,host_id='local',session_id='s',window_id='w',block_id=name,suspect=''}
+end
+local function overview(failed)
+  local tasks = {}
+  for n=1,14 do
+    tasks[n]={id='t'..n,title='Task '..n..(n==3 and ' \27[31mred\27[0m' or ''),project=n%2==0 and 'atlas' or 'quill',
+      groups={n<=2 and 'needs-you' or n<=4 and 'needs-review' or n<=9 and 'active' or 'ready'},status='open'}
+  end
+  return {tasks=tasks,workers={worker('alpha','t5','working',120),
+      worker('beta','t6',failed and 'failed' or 'working',600),worker('gamma','t1','needs_you',30)},
+    health={manager='running',running=3,deputies=4,unknown=0},coordinators={},
+    projects={{project='atlas',title='Atlas',unread=2,decisions=1,needs_you=1}}}
+end
+
+-- Work: tabs, group control, telemetry cards, pills and the live pulse.
+start('work')
+assert(grid(120,30):find('Loading...'))
+result(load,overview())
+local screen,rows,texts = grid(140,30)
+assert(texts[1]:find('JEEVES') and texts[1]:find('2 Work  2 ') and texts[1]:find('live 12:00'))
+assert(styled(rows,'tab_on')=='Work ' and styled(rows,'badge')==' 1 ' and texts[1]:find('1 Reports  1 '))
+assert(texts[2]:find('All 14') and texts[2]:find('Needs you 2') and texts[2]:find('Running 3') and
+  texts[2]:find('In review 2') and styled(rows,'chip_on')==' All 14 ')
+assert(texts[3]:find('FLEET') and texts[3]:find('NEEDS YOU') and texts[3]:find('IN REVIEW'))
+assert(texts[4]:find('3/4 ▰') and styled(rows,'card_need'):find('NEEDS YOU'))
+assert(texts[5]:find(' WORK ') and texts[5]:find(' DETAILS ') and styled(rows,'pane_on')==' WORK ')
+-- The comparison column of the core stays. The badge takes the row's tone.
+assert(texts[5]:find('Queue rank / min since progress') and texts[6]:find('●') and texts[6]:find('⚙ gamma') and
+  texts[6]:find('Q0 NEEDS YOU%s+0m ········') and texts[6]:find('│') and styled(rows,'need/hot')==' Q0 NEEDS YOU ')
+assert(screen:find('Task 6[^\n]+Q5 WORKING%s+10m ████████') and screen:find('Task 5[^\n]+Q5 WORKING%s+2m ██······') and
+  screen:find('Task 2[^\n]+Q1 NEEDS YOU%s+no worker') and styled(rows,'run')==' Q5 WORKING ')
+-- Below the comparison size, the state is a pill at the start of the row.
+local narrow = grid(100,30)
+assert(narrow:find(' NEEDS YOU  ● quill  Task 1') and not narrow:find('Q0') and narrow:find('  REVIEW  '))
+screen,rows,texts = grid(140,30)
+assert(screen:find('Task 3 red') and not screen:find('\27'),'control sequences reach the grid')
+-- A new selection flashes, including the first one after a load.
+assert(styled(rows,'need/hot') and styled(rows,'run') and styled(rows,'review') and styled(rows,'ready'))
+assert(texts[30]:find('q quit%s*$') and styled({rows[30]},'accent')=='n/p')
+-- Each poll adds one sample. The failed card lights up when a worker fails.
+assert(#m.ux.history[2]==1 and styled(rows,'card_idle'):find('FAILED'))
+result(core.reduce(m,{type='poll'}),overview(true))
+_,rows = grid(140,30)
+assert(#m.ux.history[2]==2 and m.ux.history[2][2]==1 and styled(rows,'card_fail'):find('FAILED'))
+assert(styled(rows,'fail')==' Q3 FAILED ')
+-- A narrow grid uses one telemetry strip. A tiny grid is the plain core view.
+_,_,texts = grid(90,24)
+assert(texts[3]:find('Manager') and texts[3]:find('Deputies') and texts[3]:find('needs you') and
+  texts[1]:find('3 Local ') and not texts[1]:find('Local Changes'))
+local plain = core.rows(m,60,10)
+local small = ux.rows(m,60,10)
+assert(#small==#plain and small[1][1].text==plain[1][1].text and small[1][1].style=='heading')
+-- The plain view has no palette, so its keys must reach the core.
+assert(not ux.key(m,':') and not ux.key(m,'z') and not ux.click(m,1,1))
+
+-- Motion: the timer redraws for a selection flash, then only for the pulse.
+grid(140,30)
+key('j')
+_,rows = grid(140,30)
+assert(styled(rows,'need/hot') and m.pos==2)
+for _=1,3 do assert(ux.tick(m)) end
+local quiet = 0
+for _=1,8 do if not ux.tick(m) then quiet=quiet+1 end end
+assert(quiet==6,'a live worker pulses on every fourth tick')
+screen,rows = grid(140,30)
+assert(styled(rows,'need/sel') and not styled(rows,'need/hot'))
+-- With a timer, bars grow in after each refresh and then stay full.
+result(core.reduce(m,{type='poll'}),overview(true))
+m.at='12:01'
+assert(grid(140,30):find('Task 6[^\n]+10m ········'))
+ux.tick(m); ux.tick(m)
+assert(grid(140,30):find('Task 6[^\n]+10m ████····'))
+ux.tick(m); ux.tick(m); ux.tick(m)
+assert(grid(140,30):find('Task 6[^\n]+10m ████████'))
+m.pending,m.progress = 'load','Refreshing work...'
+_,rows,texts = grid(140,30)
+assert(ux.tick(m) and texts[1]:find('syncing') and texts[2]:find('Refreshing work...') and styled(rows,'busy'))
+m.pending,m.progress = nil,nil
+
+-- Layouts: z cycles, stacked puts details below, the board groups by state.
+assert(select(2,key('z')) and m.ux.layout==2)
+key('z')
+_,rows,texts = grid(140,30)
+assert(texts[5]:find(' WORK ') and not texts[5]:find('DETAILS') and screen:find('DETAILS'))
+key('z')
+screen,rows,texts = grid(150,34)
+assert(texts[2]:find('z board') and texts[5]:find('NEEDS YOU 2') and texts[5]:find('ATTENTION 1') and
+  texts[5]:find('IN REVIEW 2') and texts[5]:find('WORKING 1') and texts[5]:find('QUEUE 8  %+3 more'))
+assert(texts[6]:find('Task 1') and texts[7]:find('⚙ gamma') and screen:find(' DETAILS '))
+-- A click on a card selects that row. A click on a tab switches the board.
+local handled,replay,row = ux.click(m,35,6)
+assert(handled and not replay and m.list[row].id=='t6','click selects the failed task card')
+core.select(m,row)
+assert(m.list[m.pos].id=='t6')
+handled,replay = ux.click(m,40,1)
+assert(handled and replay[1]=='3')
+assert(not ux.click(m,1,34))
+key('z')
+assert(m.ux.layout==1)
+
+-- Command palette: fuzzy commands and rows, replayed as ordinary keys.
+local score,at = ux.fuzzy('gw','Go to Work')
+assert(score and at[1]==1 and at[2]==7 and not ux.fuzzy('xyz','Go to Work'))
+assert(ux.fuzzy('ref','Refresh')>ux.fuzzy('ref','Reply to the fresh entry'))
+assert(select(2,key(':')) and m.ux.palette)
+screen,rows,texts = grid(120,30)
+assert(texts[2]:find('Command palette') and texts[3]:find('›') and texts[3]:find('matches'))
+for _,c in ipairs({'g','o','h','o'}) do key(c,c) end
+assert(m.view=='tasks' and m.ux.palette.query=='goho','typing must not reach the board')
+_,rows,texts = grid(120,30)
+assert(texts[4]:find('▸ Go to Housekeeping') and styled(rows,'match/sel')=='Go' and texts[3]:find('1 match ') and styled(rows,'keycap')==' 4 ')
+key('Backspace'); key('Backspace'); key('Backspace'); key('Backspace')
+for _,c in ipairs({'t','a','s','k',' ','1','2'}) do key(c,c) end
+assert(m.ux.palette.items[1].row and texts[4])
+local fx = key('Enter')
+assert(not m.ux.palette and m.list[m.pos].id=='t12' and fx==nil)
+key('ctrl+k')
+for _,c in ipairs({'l','o','c','a','l'}) do key(c,c) end
+m.pending='task'
+key('Enter')
+assert(m.ux.palette and m.ux.palette.message:find('Busy') and m.view=='tasks')
+m.pending=nil
+fx = key('Enter')
+assert(not m.ux.palette and m.view=='local-changes' and fx.type=='load' and fx.view=='local-changes')
+key(':'); key('Escape')
+assert(not m.ux.palette)
+
+-- Local changes and housekeeping rows. Confirmation stays in the core.
+result(fx,{['local-changes']={
+  {repo='/r/atlas',path='/r/atlas',vcs='jj',ahead_count=3,commits={{id='a1',subject='Ship it'}},error='',remote=true},
+  {repo='/r/quill',path='/r/quill',vcs='git',ahead_count=1,commits={{id='b1',subject='Fix it'}},error='',remote=false}}})
+if m.pending then result({seq=m.seq},{},{summary='file | 1 +'}) end
+screen,rows,texts = grid(100,20)
+assert(texts[4]:find('atlas') and texts[4]:find('▮▮▮ %+3') and texts[4]:find('Ship it') and
+  texts[5]:find('no remote') and texts[1]:find('3 Local Changes  2 '))
+grid(120,20)
+for _=1,5 do ux.tick(m) end
+screen,rows,texts = grid(120,20)
+assert(texts[3]:find('Unpushed commits') and texts[4]:find('Ship it[^\n]+UNPUSHED%s+3 ████████') and
+  texts[5]:find('no remote[^\n]+UNPUSHED%s+1 ███·····') and not screen:find('▮') and styled(rows,'need/sel')==' UNPUSHED ')
+fx = key('4')
+result(fx,{housekeeping={
+  {kind='tab',summary='Done',status='idle',path='',id='tab:1',safe_actions={'close-tab'},reason=''},
+  {kind='workspace',summary='x',status='dirty',path='/w/x',id='/w/x',repository='/r',safe_actions={},
+    reason='uncommitted edits'}}})
+core.reduce(m,{key='a'})
+screen,rows,texts = grid(100,20)
+assert(texts[4]:find('TAB') and texts[4]:find('idle') and texts[4]:find('x close tab') and
+  texts[5]:find('WORKSPACE') and texts[5]:find('dirty'))
+screen,rows,texts = grid(120,20)
+assert(texts[3]:find('Status / cleanup review') and texts[4]:find('TAB%s+Done%s+IDLE%s+x review') and
+  texts[5]:find('WORKSPACE%s+x%s+DIRTY%s+no safe action') and not screen:find('x close tab'))
+key('x')
+screen,rows,texts = grid(120,20)
+assert(m.mode=='confirm' and texts[2]:find('Confirm') and screen:find('Close this tab: Done%?') and
+  screen:find('y confirm') and m.visible)
+grid(72,12)
+assert(m.visible)
+key('n')
+assert(m.mode=='list')
+-- A notice is the last row, verbatim, as a toast.
+key('j'); key('m')
+screen,rows,texts = grid(120,20)
+assert(texts[20]:find('Protected: uncommitted edits') and styled({rows[20]},'toast_hot'))
+for _=1,6 do ux.tick(m) end
+_,rows = grid(120,20)
+assert(styled({rows[20]},'toast') and not styled({rows[20]},'toast_hot'))
+
+-- Projects: aligned pills, an empty state, and help inside a frame.
+start('reports')
+result(load,{projects={{project='atlas',title='Atlas search',unread=4,decisions=1,needs_you=2,news='Index **done**'},
+  {project='quill',unread=1,decisions=0,needs_you=0}}})
+screen,rows,texts = grid(120,20)
+assert(texts[3]:find('Unread reports') and texts[4]:find('Atlas search atlas%s+! 2%s+◆ 1%s+Index done%s+NEEDS YOU%s+4 ████████') and
+  texts[5]:find('quill%s+UNREAD%s+1 ██······') and not screen:find('● 4'))
+screen,rows,texts = grid(100,20)
+assert(texts[4]:find('Atlas search atlas%s+! 2%s+● 4%s+◆ 1%s+Index done') and texts[5]:find('quill%s+● 1 '))
+assert(cells(texts[4]:sub(1,texts[4]:find('! 2')))==cells(texts[5]:sub(1,texts[5]:find('● 1'))),'pills start in one column')
+assert(texts[1]:find('1 Reports  2 ') and styled(rows,'badge')==' 2 ')
+key('/'); key('z','z'); key('z','z')
+screen,rows,texts = grid(100,20)
+assert(m.filter=='zz' and screen:find('No rows match zz') and texts[2]:find('/ zz') and m.ux.layout==1)
+key('Escape')
+key('?')
+screen,rows,texts = grid(120,20)
+assert(texts[2]:find('╭─ Help') and screen:find('Jeeves cockpit / Projects') and texts[20]:find('╰─ : command palette'))
+key('q')
+assert(m.mode=='list')
+for _,size in ipairs({{72,12},{80,24},{100,20},{120,30},{160,50},{220,60}}) do
+  for _,k in ipairs({'z','z','z','z',':','Escape'}) do key(k); grid(size[1],size[2]) end
+end

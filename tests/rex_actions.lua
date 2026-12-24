@@ -272,7 +272,7 @@ local frame={width=100,height=20,print=function(_,x,y,text)
   return x+width(text)
 end}
 definition.draw(self,frame)
-assert(count==before and rows[3]:find('Demo') and rows[3]:find('New note'))
+assert(count==before and rows[4]:find('Demo') and rows[4]:find('New note'))
 function self:input(prompt)
   return prompt.text..'details'
 end

@@ -1274,8 +1274,11 @@ function M.reduce(m,e)
   elseif k=='Right' or k=='l' then m.reader,m.scroll=x~=nil,0
   elseif k=='Enter' or k=='Tab' or k=='Shift+Tab' then m.reader,m.scroll=x and not m.reader,0
   elseif move(k,0,1) then
-    if m.reader then m.scroll=math.max(0,move(k,m.scroll,m.page or 1))
-    else select_row(m,math.max(1,move(k,m.pos,m.page or 1))); return preview(m) end
+    local to=math.max(1,math.min(#m.list,move(k,m.pos,m.page or 1)))
+    -- A list that cannot move in this direction passes the key to the
+    -- details. A board with one row then scrolls with no change of focus.
+    if m.reader or to==m.pos then m.scroll=math.max(0,move(k,m.scroll,m.page or 1))
+    else select_row(m,to); return preview(m) end
   elseif not ({m=true,r=true,o=true,B=true,J=true,w=true})[k] then return
   elseif m.stale then m.notice='Stale data. Refresh with R before acting.'
   elseif not x then m.notice='Select a row first.'
@@ -1643,6 +1646,7 @@ local function help(m)
   add('L open link | multiple links: Up/Down, Enter open, Esc cancel')
   add('# Move around')
   add('n/j/Down next | p/k/Up previous | </> first/last')
+  add('In details, and at the end of the list, the same keys scroll the details')
   add('Space/PageDown next page | b/PageUp previous page')
   add('/ p pick a project: type, Up/Down/Tab, Enter | exact name only')
   add('/ k or / n keyword | Enter apply | Esc cancel')

@@ -1163,3 +1163,64 @@ do
   key('Tab'); core.select(m,2)
   assert(m.pos==2 and not m.reader)
 end
+-- n and p scroll the details in every focus where the list cannot move: in
+-- the details pane, and on a list at its first or last row.
+do
+  local long={}
+  for n=1,40 do long[n]='line '..n end
+  local function entry(id) return {project='demo',id=id,revision='one',kind='progress',section='unread',text=table.concat(long,'\n')} end
+  -- The list row shows the first line as its title. The next match is the top of the details.
+  local function top() return grid(60,12):match('line %d+.-line (%d+)') end
+  -- One row, as on a decision board: the focus stays on the list and the details scroll.
+  m,load=core.init(opts); result(load,snapshot(entry('a')))
+  assert(#m.list==1 and not m.reader and top()=='1')
+  for _,pair in ipairs({{'n','p'},{'j','k'},{'Down','Up'}}) do
+    key(pair[1]); key(pair[1]); assert(top()=='3' and not m.reader and m.pos==1,pair[1])
+    key(pair[2]); assert(top()=='2'); key(pair[2]); key(pair[2]); assert(top()=='1' and m.scroll==0,pair[2])
+  end
+  key('>'); assert(tonumber(top())>30); key('<'); assert(top()=='1')
+  key(' '); assert(tonumber(top())>1); key('b'); assert(top()=='1')
+  -- Two rows: n moves to the last row first, then scrolls its details. p returns to the first row.
+  local two=snapshot(entry('a')); two.decisions[2]=entry('b')
+  result(key('R'),two)
+  assert(#m.list==2 and m.pos==1)
+  key('p'); assert(m.pos==1 and m.scroll==0)
+  key('n'); assert(m.pos==2 and m.scroll==0)
+  key('n'); key('n'); assert(m.pos==2 and m.scroll==2 and not m.reader)
+  key('p'); assert(m.pos==1 and m.scroll==0)
+  -- In the details pane the same keys scroll and the row stays.
+  key('Tab'); assert(m.reader)
+  key('n'); key('n'); key('n'); key('p'); grid(60,12); assert(m.pos==1 and m.scroll==2)
+  -- The keys keep their other meanings: a filter keyword, a project filter, a sheet.
+  key('Tab'); key('/'); key('n'); assert(m.mode=='filter' and m.editing and m.scroll==0)
+  key('Escape'); key('?'); key('n'); assert(m.mode=='help' and m.scroll==1); key('q')
+end
+-- Every board scrolls its details with n and p.
+do
+  local text={}
+  for n=1,40 do text[n]='row '..n end
+  text=table.concat(text,'\n')
+  local boards={
+    {{view='local-changes'},{['local-changes']={{repo='/tmp/demo',path='/tmp/demo',vcs='git',ahead_count=1,remote=true,error='',
+      commits={{id='abcdef01',subject='Ship it'}},push={remote='origin',bookmark='main',count=1,reason=''},diff=text}}}},
+    {{view='housekeeping'},{housekeeping={{kind='tab',summary='Done',status='idle',path='',id='tab:1',session='s',
+      program='zsh',reason=text,safe_actions={'close-tab'}}}}},
+    {{view='work'},{workers={},tasks={{id='t-1',title='First',groups={'needs-you'},status='open',
+      task={id='t-1',title='First',description=text,comments={}}}}}},
+    {{view='reports',command='unread',decisions=true},{projects={{project='demo',unread=1}},
+      decisions={{project='demo',id='a',revision='one',kind='progress',section='unread',text=text}}}},
+  }
+  for _,board in ipairs(boards) do
+    m,load=core.init({launch=board[1],host='local',session='s'})
+    result(load,board[2])
+    if m.pending then core.reduce(m,{type='result',ok=false,seq=m.seq}) end
+    m.notice=''
+    for _,focus in ipairs({'list','details'}) do
+      if focus=='details' then key('Tab'); assert(m.reader) end
+      grid(60,12)
+      key('n'); key('n'); key('n'); grid(60,12); assert(m.scroll==3 and m.pos==1,board[1].view..' '..focus)
+      key('p'); grid(60,12); assert(m.scroll==2,board[1].view..' '..focus)
+      key('<')
+    end
+  end
+end

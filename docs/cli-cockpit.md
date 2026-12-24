@@ -197,7 +197,7 @@ On a grid of 72 by 12 cells or more, the board uses the layout in
 
 | Key | Action |
 | --- | --- |
-| `n`, `j`, Down / `p`, `k`, Up | Next / previous row or detail line |
+| `n`, `j`, Down / `p`, `k`, Up | Next / previous row. In the details, and on a list that cannot move, next / previous detail line. |
 | `<` / `>` or `G` | First / last |
 | Space, PageDown / `b`, PageUp | Next / previous page |
 | `L` | Open a link in the selected entry. For multiple links, use Up or Down, then Enter. Esc cancels. |
@@ -225,6 +225,15 @@ workspaces, busy tabs or clean repositories in their respective views.
 
 In a text field, letters are literal. Esc cancels input. After a failed save,
 `q` or Esc asks whether to discard the draft. Press `y` to discard or `n` to keep it.
+
+## Scroll the details
+
+Tab moves focus to the details. There, `n`, `j` and Down scroll down, and `p`, `k` and Up scroll up.
+Space, PageDown, `b`, PageUp, `<` and `>` scroll by a page or to an end.
+
+The same keys scroll the details from the list when the list cannot move in that direction.
+A board with one row, such as a decision board, then scrolls with no change of focus.
+On a longer list, `n` on the last row scrolls the details of that row, and `p` selects the previous row.
 
 ## Filter by project, then by keyword
 

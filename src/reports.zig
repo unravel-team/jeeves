@@ -490,6 +490,10 @@ fn locate(r: *Runtime, view: Report, id: Str) !Selection {
 }
 pub fn change(i: Instance, o: @import("cli.zig").Options, body: ?Str) !Str {
     const r = i.r;
+    // The manager follows a reply receipt as an operator instruction. A worker must not record one.
+    if (body != null) for (@import("worker_intercom.zig").keys) |key| {
+        if (r.env.get(key)) |value| if (value.len != 0) return r.fail("report replies require an operator or manager session, not a worker", .{});
+    };
     const held = try store.lock(i);
     defer held.close(r.io);
     const path = try pathFor(i, o.project, o.kind);

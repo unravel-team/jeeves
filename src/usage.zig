@@ -4,6 +4,14 @@ const Command = @import("cli.zig").Command;
 const std = @import("std");
 const Palette = @import("color.zig").Palette;
 
+const decision_help =
+    \\--task ID keeps only the rows for one Bead ID. A short ID such as 3qm.33 never matches 3qm.331.
+    \\--open opens the Rex board from a script or an agent, where stdout is not a terminal.
+    \\--background opens the board without taking focus.
+    \\A filtered board gets its own tab. The same filter focuses that tab again.
+    \\
+;
+
 // Help lists separate the command and description with two or more spaces.
 // Command-specific usage also has inline flags inside optional groups.
 pub fn write(out: *std.Io.Writer, color: Palette, help: []const u8) !void {
@@ -56,8 +64,8 @@ pub fn forCommand(command: Command) []const u8 {
         .stop => "Usage: jeeves [--home PATH] stop\n",
         .restart => "Usage: jeeves [--home PATH] restart\n",
         .activity => "Usage: jeeves [--home PATH] activity [--json]\n",
-        .status => "Usage: jeeves [--home PATH] status [--plain | --json] [--width N]\n",
-        .tasks => "Usage: jeeves [--home PATH] tasks [--plain | --json] [--width N]\n  tasks detail ID --json\n  tasks reply ID --if-revision HASH --stdin --json\n",
+        .status => "Usage: jeeves [--home PATH] status [--plain | --json | --open | --background] [--width N]\n",
+        .tasks => "Usage: jeeves [--home PATH] tasks [--project PROJECT] [--task ID] [--needs-you] [--plain | --json | --open | --background] [--width N]\n  tasks detail ID --json\n  tasks reply ID --if-revision HASH --stdin --json\n" ++ decision_help,
         .watch => "Usage: jeeves [--home PATH] watch [--interval SECONDS] [--checks N] [--watchdog-interval SECONDS]\n",
         .events => "Usage: jeeves [--home PATH] events [--follow | --wait] [--poll SECONDS] [--no-projects]\n",
         .intercom => "Usage: jeeves [--home PATH] intercom <list|send|ask|reply> [--to PEER] [--id MSG_ID] [--text TEXT|-] [--no-wake] [--json]\n",
@@ -72,15 +80,15 @@ pub fn forCommand(command: Command) []const u8 {
         .intake => "Usage: jeeves [--home PATH] intake [--drop] [--title TEXT] [--brief TEXT|-] [--words TEXT] [--project PATH|--no-project]\n",
         .new => "Usage: jeeves [--home PATH] new [TOPIC] [--project PATH|--no-project]\n",
         .note => "Usage: jeeves [--home PATH] note PROJECT [--decision] [--title TEXT] [--whats-new TEXT]\n",
-        .projects => "Usage: jeeves [--home PATH] projects [PROJECT] [--plain | --json]\n",
+        .projects => "Usage: jeeves [--home PATH] projects [PROJECT] [--task ID] [--needs-you] [--plain | --json | --open | --background]\nWith --task or --needs-you, projects lists the matching unread entries, as unread --decisions does.\n" ++ decision_help,
         .report => "Usage: jeeves report PROJECT progress|decisions --json\n       jeeves report mark-read PROJECT KIND --entry ID --if-revision REV --json\n       jeeves report reply PROJECT KIND --entry ID --if-revision REV --stdin --json\n       jeeves report pending --json\n       jeeves report ack ID --json\n",
         .overview => "Usage: jeeves overview --json\n",
         .artifacts => "Usage: jeeves artifacts PROJECT [--worker NAME] --json\n",
         .artifact => "Usage: jeeves artifact PROJECT ID --if-revision REV [--offset N] --json\n",
         .read => "Usage: jeeves [--home PATH] read PROJECT [--decisions | --all] [--json]\n       jeeves read --closed [--dry-run] [--project PROJECT] [--decisions | --all] [--json]\nMark unread progress read. --decisions selects only decisions. --all selects both.\n",
-        .unread => "Usage: jeeves [--home PATH] unread [PROJECT] [--decisions] [--needs-you] [--plain | --json]\n",
-        .housekeeping => "Usage: jeeves [--home PATH] housekeeping [--plain | --json]\n       jeeves housekeeping act --kind close-tab|kill-session|trash-workspace|forget-workspace --target ID --yes [--expect landed|forgotten] [--json]\n",
-        .@"local-changes" => "Usage: jeeves [--home PATH] local-changes [--plain | --json] [--commits]\n       jeeves local-changes diff PATH --json\n",
+        .unread => "Usage: jeeves [--home PATH] unread [PROJECT] [--decisions] [--needs-you] [--task ID] [--entry ID] [--plain | --json | --open | --background]\n--entry selects one entry by the id that unread --json prints.\n" ++ decision_help,
+        .housekeeping => "Usage: jeeves [--home PATH] housekeeping [--plain | --json | --open | --background]\n       jeeves housekeeping act --kind close-tab|kill-session|trash-workspace|forget-workspace --target ID --yes [--expect landed|forgotten] [--json]\n",
+        .@"local-changes" => "Usage: jeeves [--home PATH] local-changes [--plain | --json | --open | --background] [--commits]\n       jeeves local-changes diff PATH --json\n",
         .plugin => "Usage: jeeves plugin {install SOURCE [--sha256 HEX] | update ID | uninstall ID | list [--available] | status [ID] | enable ID | disable ID} [--scope user|project|local] [--json]\n       jeeves plugin marketplace {add SOURCE | list | update MARKET | remove MARKET}\n       jeeves plugin {validate PATH | link DIR | gc | upgrade ID SOURCE [--sha256 HEX]}\n       jeeves [--home PATH] plugin run ID VERB [ARG ...]\n       jeeves --home PATH plugin schedule {enable|disable} ID [--json]\n       A manual check can launch a declared worker without enabling background checks.\n       jeeves --home PATH plugin resolve ID RUN_KEY {launched|abandoned} [--json]\n",
         .skill => "Usage: jeeves skill show NAME (including jeeves-pi) | {show|setup|status|remove} ID/NAME | {setup|status|remove} [--project | --target PATH]\n",
         .prompt => "Usage: jeeves [--home PATH] prompt show worker-brief | reviewer-brief | ID/NAME\n",

@@ -12,6 +12,8 @@ test {
     _ = workers;
     _ = @import("table.zig");
     _ = @import("plugin_archive.zig");
+    _ = reports;
+    _ = @import("cockpit.zig");
 }
 const version = @import("build_options").version;
 
@@ -102,7 +104,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
         else => {},
     }
     const i = try instance.resolve(r, options.home);
-    if (@import("cockpit.zig").open(i, options)) return;
+    if (try @import("cockpit.zig").open(i, options, out)) return;
     const explicit_width = options.width != 0;
     if (!explicit_width) options.width = @import("terminal.zig").stdoutWidth();
     if ((options.command == .tasks or options.command == .status or (options.command == .worker and options.worker_action == .list)) and !options.json and options.width < 11) {
@@ -122,7 +124,12 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
             if (options.task_close) return writeJSON(out, try task.close(i, options.id, options.revision));
             if (options.revision.len != 0) return writeJSON(out, try task.reply(i, options.id, options.revision));
             if (options.id.len != 0) return writeJSON(out, try task.detail(i, options.id));
-            if (options.json) {
+            if (options.project.len != 0 or options.task.len != 0 or options.needs_you) {
+                const all = try @import("overview.zig").run(i);
+                const picked = try @import("overview.zig").only(i, all, options.project, options.task, options.needs_you);
+                if (options.json) try std.json.Stringify.value(.{ .status = "ok", .schema = 1, .tasks = picked.tasks, .workers = picked.workers }, .{}, out) else try out.writeAll(try @import("views.zig").decisionTable(i, picked.tasks, options.width));
+                if (options.json) try out.writeByte('\n');
+            } else if (options.json) {
                 const result = try tasks.query(i);
                 try std.json.Stringify.value(.{ .status = "ok", .ready = result.ready, .active = result.active, .inbox = result.inbox, .workers = try @import("overview.zig").activeWorkers(i, result.active) }, .{ .emit_null_optional_fields = false }, out);
                 try out.writeByte('\n');
@@ -160,8 +167,8 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
             try out.writeAll(try reports.note(i, options.project, text, options.note));
         },
         .read => try out.writeAll(try reports.archive(i, options)),
-        .unread => try out.writeAll(try reports.unread(i, options.project, options.decisions, options.needs_you, options.json)),
-        .projects => try out.writeAll(if (options.project.len == 0) try reports.projects(i, options.json) else try reports.unread(i, options.project, true, false, options.json)),
+        .unread => try out.writeAll(try reports.unread(i, options.project, options.decisions, .{ .needs_you = options.needs_you, .task = options.task, .entry = options.entry }, options.json)),
+        .projects => try out.writeAll(if (options.project.len == 0 and !options.needs_you and options.task.len == 0) try reports.projects(i, options.json) else try reports.unread(i, options.project, true, .{ .needs_you = options.needs_you, .task = options.task }, options.json)),
         .report => switch (options.report_action) {
             .read => try writeJSON(out, try reports.report(i, options.project, options.kind)),
             .mark, .reply => try out.writeAll(try reports.change(i, options, if (options.report_action == .reply) try @import("operator_replies.zig").input(r) else null)),

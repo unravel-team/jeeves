@@ -5,7 +5,7 @@ const Str = []const u8;
 const Instance = @import("instance.zig").Instance;
 const eql = std.mem.eql;
 const tasks = @import("tasks.zig");
-const Task = struct { id: Str, coordinator: Str, title: Str, status: Str, assignee: Str, owner: Str, project: ?Str, labels: []const Str, groups: []const Str, updated_at: ?Str };
+pub const Task = struct { id: Str, coordinator: Str, title: Str, status: Str, assignee: Str, owner: Str, project: ?Str, labels: []const Str, groups: []const Str, updated_at: ?Str };
 const progress = @import("progress.zig");
 const Worker = struct { agent_session_id: Str, cwd: Str, pid: ?i32, model: Str, attached: bool, generation: u64, resumable: bool, progress_age: f64, suspect: Str, attention_state: Str, name: Str, task_id: Str, role: @import("workers.zig").Role, agent: Str, coordinator: Str, read_only: bool, phase: Str, live: Str, backend: Str, host_id: ?Str, session_id: Str, window_id: Str, block_id: Str };
 const Health = struct { manager: Str, deputies: usize = 0, running: usize = 0, unknown: usize = 0 };
@@ -93,6 +93,20 @@ pub fn run(i: Instance) !Overview {
     var coordinators: Coordinators = .init(a);
     const status = try health(i, owners, &coordinators);
     return .{ .health = status, .coordinators = coordinators.items, .observed_at = try @import("util").rfc3339.formatTime(i.r, @intFromFloat(i.r.now())), .tasks = rows.items, .workers = workers, .warnings = warnings.items };
+}
+// The rows of one decision. A project is an exact project:NAME label, and a
+// task is one whole Bead ID or its suffix after the project prefix.
+pub fn only(i: Instance, all: Overview, project_name: Str, task: Str, needs_you: bool) !struct { tasks: []Task, workers: []Worker } {
+    var rows: std.array_list.Managed(Task) = .init(i.r.a);
+    var workers: std.array_list.Managed(Worker) = .init(i.r.a);
+    for (all.tasks) |t| {
+        if (project_name.len != 0 and (t.project == null or !eql(u8, t.project.?, project_name))) continue;
+        if (task.len != 0 and !eql(u8, t.id, task) and !(std.mem.endsWith(u8, t.id, task) and t.id.len > task.len and t.id[t.id.len - task.len - 1] == '-' and std.mem.indexOfScalar(u8, task, '-') == null)) continue;
+        if (needs_you and !eql(u8, t.groups[0], "needs-you")) continue;
+        try rows.append(t);
+        for (all.workers) |w| if (eql(u8, w.task_id, t.id)) try workers.append(w);
+    }
+    return .{ .tasks = rows.items, .workers = workers.items };
 }
 pub fn activeWorkers(i: Instance, active: []tasks.Issue) ![]Worker {
     var warnings: std.array_list.Managed(Str) = .init(i.r.a);

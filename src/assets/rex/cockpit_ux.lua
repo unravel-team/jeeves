@@ -264,7 +264,7 @@ function U.tick(m)
   local u = state(m)
   u.tick,u.ticking = u.tick+1,true
   if m.pending or m.progress or u.tick<=u.flash or u.tick<=u.toast or u.tick<=u.grow then return true end
-  return (u.pulse or u.palette) and u.tick%4==0 or false
+  return (u.pulse or u.palette or m.mode=='pick') and u.tick%4==0 or false
 end
 
 local function badge(m,id)
@@ -672,18 +672,21 @@ local function footer_row(m,u,width,measure,progress)
   return b.done()
 end
 
+-- One sheet draws the command palette and the project picker of the core.
 local function palette_rows(m,u,width,measure,max_rows)
-  local p = u.palette
+  local picker = not u.palette and ui.picker(m)
+  local p = u.palette or picker
   local inner = width-4
   local shown = math.max(1,math.min(max_rows-3,8))
   local first = math.max(0,math.min(#p.items-shown,p.choice-shown))
   local rows = {}
-  local head = '╭─ Command palette '
+  local head = picker and '╭─ Filter by project ' or '╭─ Command palette '
   rows[1]=builder(width,measure).add(head,'box_title')
     .add(string.rep('─',width-measure(head)-1)..'╮','box').done()
   local caret = u.tick%8<4 and '▏' or ' '
   local input = builder(width-2,measure).add('│ ','box').add('› ','accent').add(p.query..caret,'bold')
     .right(p.message or (#p.items..(#p.items==1 and ' match' or ' matches')),'dim').done()
+  local empty = picker and '  No project matches' or '  No command or row matches'
   input[#input+1]={text=' │',style='box'}
   rows[2]=input
   for n=1,shown do
@@ -694,14 +697,21 @@ local function palette_rows(m,u,width,measure,max_rows)
       local suffix = on and '/sel' or ''
       b.add(on and '▸ ' or '  ','accent'..suffix)
       if hit.row then b.add('row  ','faint'..suffix) end
-      highlight(b,hit.label,hit.at,'match'..suffix,'text'..suffix)
-      local hint = hit.item and hit.item.hint or 'go'
+      if picker then
+        -- The typed text is a plain substring of the name.
+        local from = p.query~='' and hit.key:find(p.query,1,true)
+        local at = {}
+        if from then for i=from,from+#p.query-1 do at[#at+1]=i end end
+        highlight(b,hit.name,at,'match'..suffix,'text'..suffix)
+      else highlight(b,hit.label,hit.at,'match'..suffix,'text'..suffix) end
+      local hint = picker and hit.count..(hit.count==1 and ' row' or ' rows') or hit.item and hit.item.hint or 'go'
       if b.n+#hint+4<=width-2 then b.pad(width-#hint-4,'text'..suffix).add(' '..hint..' ','keycap') end
       b.pad(width-2,'text'..suffix)
-    elseif n==1 then b.add('  No command or row matches','dim') end
+    elseif n==1 then b.add(empty,'dim') end
     rows[#rows+1]=b.pad(width-2).add(' │','box').done()
   end
-  local hints = ' ↑↓ choose · Enter run · Esc close '
+  local hints = picker and ' type to narrow · ↑↓ Tab choose · Enter apply · Esc cancel ' or
+    ' ↑↓ choose · Enter run · Esc close '
   rows[#rows+1]=builder(width,measure).add('╰─','box').add(hints,'dim')
     .add(string.rep('─',math.max(0,width-measure(hints)-3))..'╯','box').done()
   return rows,inner
@@ -744,7 +754,7 @@ function U.rows(m,width,height)
     if m.notice~='' then u.toast=u.tick+5 end
   end
   local rows = {tab_row(m,u,width,measure,1)}
-  local browsing = m.mode=='list' or m.mode=='filter'
+  local browsing = m.mode=='list' or m.mode=='filter' or m.mode=='pick'
   if not browsing then
     modal(m,u,width,height,measure,rows)
     return rows
@@ -821,7 +831,7 @@ function U.rows(m,width,height)
     end
   end
   rows[#rows+1]=footer_row(m,u,width,measure,progress)
-  if u.palette then
+  if u.palette or m.mode=='pick' then
     local overlay = palette_rows(m,u,width,measure,height-2)
     for n,row in ipairs(overlay) do rows[1+n]=row end
   end

@@ -188,7 +188,29 @@ pub fn report(i: Instance, folder: Str, kind: Str) !Report {
     const bytes = (try safe.document(i, try pathFor(i, folder, kind))) orelse return i.r.fail("unavailable: report not found", .{});
     return parse(i, folder, kind, bytes, false);
 }
-pub fn unread(i: Instance, project: Str, decisions: bool, needs: bool, json: bool) !Str {
+pub const Only = struct { needs_you: bool = false, task: Str = "", entry: Str = "" };
+fn shortId(id: Str) Str {
+    return id[if (std.mem.lastIndexOfScalar(u8, id, '-')) |at| at + 1 else 0..];
+}
+// A Bead ID is a whole token. The project prefix can be absent on either side,
+// so 3qm.331 matches demo-3qm.331. A longer or shorter ID never matches.
+pub fn mentions(text: Str, id: Str) bool {
+    if (id.len == 0) return false;
+    var tokens: Tokens = .{ .text = text };
+    while (tokens.next()) |token| {
+        if (eql(u8, token, id) or eql(u8, token, shortId(id)) or eql(u8, shortId(token), id)) return true;
+    }
+    return false;
+}
+test mentions {
+    const t = std.testing;
+    const text = "- **2026-12-24** NEEDS YOU: approve `demo-3qm.331`. See (demo-9zz.4), work--3qm.7 and demo-3qm.33.1.";
+    for ([_]Str{ "demo-3qm.331", "3qm.331", "demo-9zz.4", "9zz.4", "3qm.7", "demo-3qm.33.1" }) |id| try t.expect(mentions(text, id));
+    for ([_]Str{ "3qm.33", "demo-3qm.33", "demo-3qm", "qm.331", "other-3qm.331", "3qm.3311", "9zz", "" }) |id| try t.expect(!mentions(text, id));
+    try t.expect(mentions("closed 3qm.331.", "demo-3qm.331"));
+}
+pub fn unread(i: Instance, project: Str, decisions: bool, only: Only, json: bool) !Str {
+    const needs = only.needs_you;
     const held = try store.lock(i);
     defer held.close(i.r.io);
     var result = List.init(i.r.a);
@@ -197,7 +219,7 @@ pub fn unread(i: Instance, project: Str, decisions: bool, needs: bool, json: boo
         for ((&[_]Str{ "progress", "decisions" })[0..if (decisions) 2 else 1]) |kind| {
             var selected = List.init(i.r.a);
             const parsed = try parse(i, folder, kind, try readReport(i, folder, kind), false);
-            for (parsed.unread) |entry| if (!needs or entry.needs_you) {
+            for (parsed.unread) |entry| if ((!needs or entry.needs_you) and (only.task.len == 0 or mentions(entry.text, only.task)) and (only.entry.len == 0 or eql(u8, entry.id, only.entry))) {
                 if (json) {
                     try all.append(entry);
                 } else {
@@ -352,15 +374,29 @@ fn hasOperatorReply(operator: Str, text: Str) bool {
     }
     return false;
 }
+// Words that can be a Bead ID: letters, digits and single '-', '.' or '_' inside.
+const Tokens = struct {
+    text: Str,
+    at: usize = 0,
+    fn next(t: *Tokens) ?Str {
+        const text = t.text;
+        var start = t.at;
+        while (t.at <= text.len) {
+            const n = t.at;
+            t.at += 1;
+            const double_dash = n < text.len and text[n] == '-' and n > start and text[n - 1] == '-';
+            if (!double_dash and n < text.len and (std.ascii.isAlphanumeric(text[n]) or std.mem.indexOfScalar(u8, "-._", text[n]) != null)) continue;
+            const token = trim(u8, text[start..n], ".-_");
+            start = n + 1;
+            if (token.len != 0) return token;
+        }
+        return null;
+    }
+};
 fn allClosed(ids: Ledger, text: Str) bool {
     var found = false;
-    var start: usize = 0;
-    for (0..text.len + 1) |n| {
-        const double_dash = n < text.len and text[n] == '-' and n > start and text[n - 1] == '-';
-        if (!double_dash and n < text.len and (std.ascii.isAlphanumeric(text[n]) or std.mem.indexOfScalar(u8, "-._", text[n]) != null)) continue;
-        const token = trim(u8, text[start..n], ".-_");
-        start = n + 1;
-        if (token.len == 0) continue;
+    var tokens: Tokens = .{ .text = text };
+    while (tokens.next()) |token| {
         if (ids.get(token)) |closed| {
             if (!closed) return false;
             found = true;

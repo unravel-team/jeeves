@@ -74,6 +74,28 @@ pub fn tasksTable(i: Instance, width: usize) ![]const u8 {
     return output.written();
 }
 
+pub fn decisionTable(i: Instance, items: []const @import("overview.zig").Task, width: usize) ![]const u8 {
+    const a = i.r.a;
+    var output: std.Io.Writer.Allocating = .init(a);
+    if (items.len == 0) {
+        try output.writer.print("{f}\n", .{i.r.color.paint(.green, "No matching tasks.")});
+        return output.written();
+    }
+    var rows: std.array_list.Managed([]const []const u8) = .init(a);
+    for (items) |item| {
+        const row = try a.alloc([]const u8, 5);
+        row[0] = try table.cell(a, item.id);
+        row[1] = try table.cell(a, item.title);
+        row[2] = try table.cell(a, item.coordinator);
+        row[3] = try table.cell(a, item.project orelse "-");
+        row[4] = try table.cell(a, try std.mem.join(a, "\n", item.groups));
+        if (@max(table.columns(row[0]), table.columns(row[2]), table.columns(row[3])) + 4 > width) return i.r.fail("cannot fit an unbroken task ID or owner or project in {d} columns; widen the terminal or use --json", .{width});
+        try rows.append(row);
+    }
+    try table.render(a, &.{ "ID", "TITLE", "OWNER", "PROJECT", "STATE" }, rows.items, width, 1, &.{ 0, 2, 3, 4 }, i.r.color, &.{ .cyan, .plain, .cyan, .cyan, .yellow }, &output.writer);
+    return output.written();
+}
+
 pub fn statusTable(i: Instance, status: @import("start.zig").Status, width: usize) ![]const u8 {
     const a = i.r.a;
     var rows: std.array_list.Managed([]const []const u8) = .init(a);

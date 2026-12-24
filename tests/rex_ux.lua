@@ -178,6 +178,44 @@ assert(not m.ux.palette and m.view=='local-changes' and fx.type=='load' and fx.v
 key(':'); key('Escape')
 assert(not m.ux.palette)
 
+-- Project picker: / p opens a sheet over the board. Typing narrows the sheet,
+-- Tab and the arrows choose, Enter applies the exact name, Esc cancels.
+do
+  local back = m
+  start('work'); result(load,overview())
+  local total = #m.list
+  key('/'); key('p','p')
+  screen,rows,texts = grid(120,30)
+  assert(m.mode=='pick' and texts[2]:find('Filter by project') and texts[3]:find('2 matches'))
+  assert(texts[4]:find('▸ atlas') and texts[4]:find('7 rows') and texts[5]:find('quill'))
+  assert(screen:find('type to narrow') and screen:find('Enter apply') and #m.list==total)
+  key('q','q')
+  _,rows,texts = grid(120,30)
+  assert(m.mode=='pick' and texts[3]:find('› q') and texts[3]:find('1 match ') and texts[4]:find('▸ quill') and
+    styled(rows,'match/sel')=='q' and #m.list==total,'typing must narrow the sheet only')
+  key('Backspace'); key('Down'); key('Tab')
+  assert(m.picker.items[m.picker.choice].name=='quill')
+  key('Shift+Tab'); assert(m.picker.items[m.picker.choice].name=='atlas')
+  key('Down'); key('Up'); assert(m.picker.items[m.picker.choice].name=='atlas')
+  key('Escape'); assert(m.mode=='list' and #m.filters==0 and #m.list==total)
+  key('/'); key('p','p'); key('Down'); key('Enter')
+  screen = grid(120,30)
+  assert(m.mode=='list' and screen:find('[project: quill]',1,true))
+  for _,x in ipairs(m.list) do assert(x.project=='quill') end
+  -- The palette offers every project, also under an active project filter.
+  key(':'); for _,c in ipairs({'a','t','l','a','s'}) do key(c,c) end
+  assert(m.ux.palette.items[1].label=='Filter project: atlas')
+  key('Enter')
+  for _,x in ipairs(m.list) do assert(x.project=='atlas') end
+  assert(#m.filters==1 and #m.list>0)
+  -- A narrow split draws the same sheet as plain rows.
+  key('/'); key('p','p')
+  screen = grid(60,10)
+  assert(screen:find('Project: _  (2 matches)',1,true) and screen:find('> atlas (',1,true))
+  key('Escape')
+  m = back
+end
+
 -- Local changes and housekeeping rows. Confirmation stays in the core.
 result(fx,{['local-changes']={
   {repo='/r/atlas',path='/r/atlas',vcs='jj',ahead_count=3,commits={{id='a1',subject='Ship it'}},error='',remote=true},

@@ -589,6 +589,100 @@ class CLI(unittest.TestCase):
         self.assertEqual("second", calls["client.perform"]["client_id"])
         self.assertEqual("new-board", calls["session.focus_block"]["block_id"])
 
+        # A filtered launch gets its own tab title. Unfiltered launches keep the board names.
+        entry = "ab" * 32
+        dedicated = [
+            ("unread", ["demo", "--needs-you", "--task", "demo-3qm.331"], "demo · demo-3qm.331",
+             dict(command="unread", project="demo", needs_you=True, task="demo-3qm.331", entry="")),
+            ("unread", ["--task", "3qm.33"], "Unread · 3qm.33", dict(command="unread", project="", task="3qm.33")),
+            ("unread", ["demo", "--entry", entry], "demo · entry abababab", dict(command="unread", entry=entry, task="")),
+            ("unread", ["demo", "--needs-you"], "demo · needs you", dict(command="unread", needs_you=True, task="")),
+            ("projects", ["demo", "--task", "demo-3qm.331"], "demo · demo-3qm.331",
+             dict(command="unread", view="reports", decisions=True, project="demo", task="demo-3qm.331")),
+            ("projects", ["demo", "--needs-you"], "demo · needs you", dict(command="unread", decisions=True, needs_you=True)),
+            ("tasks", ["--task", "demo-pwfw.185"], "Tasks · demo-pwfw.185", dict(command="tasks", view="work", task="demo-pwfw.185")),
+            ("tasks", ["--project", "demo"], "Tasks · demo", dict(command="tasks", project="demo", needs_you=False)),
+            ("tasks", ["--project", "demo-harness", "--needs-you"], "Tasks · demo-harness · needs you",
+             dict(project="demo-harness", needs_you=True)),
+        ]
+        labels = set()
+        for command, args, name, expected in dedicated:
+            with self.subTest(command=command, args=args):
+                calls = invoke(*args, command=command)
+                window = calls["session.new_window"]
+                label = "Jeeves: " + name
+                labels.add(label)
+                self.assertEqual((label, label), (window["window_label"], window["layout"]["block"]["label"]))
+                options = window["layout"]["block"]["options"]
+                self.assertEqual(label, options["target"])
+                self.assertEqual(expected, {k: options[k] for k in expected})
+                # The plain board is a different decision. It answers, but it is not reused.
+                self.assertEqual("summary", calls["block.method"]["method"])
+        self.assertEqual(len(dedicated) - 2, len(labels))
+        for command, args, name in (("unread", ["--needs-you"], "Unread"), ("tasks", ["--needs-you"], "Tasks"),
+                                    ("unread", ["demo", "--decisions"], "Unread")):
+            calls = invoke(*args, command=command)
+            self.assertEqual("Jeeves: " + name, calls["session.new_window"]["window_label"])
+            self.assertEqual("", calls["session.new_window"]["layout"]["block"]["options"]["target"])
+            self.assertNotIn("block.method", calls)
+
+        # The same decision focuses its open tab. Another decision opens a new one.
+        other = dict(block_id="other", creator_name=creator, flavor=creator+".board")
+        state["sessions"]["s"]["windows"].append(dict(window_id="w2", layers=[dict(blocks=[other])]))
+        state["boards"] = dict(board=dict(summary=dict(view="work")),
+                               other=dict(summary=dict(view="reports", target="Jeeves: demo · demo-3qm.331"),
+                                          show=dict(view="reports")))
+        calls = invoke("demo", "--needs-you", "--task", "demo-3qm.331", command="unread")
+        self.assertNotIn("session.new_window", calls)
+        self.assertEqual(dict(session_id="s", block_id="other", method="show", args=dict(
+            view="reports", command="unread", project="demo", decisions=False, needs_you=True, commits=False,
+            task="demo-3qm.331", entry="", target="Jeeves: demo · demo-3qm.331")), calls["block.method"])
+        self.assertEqual(dict(session_id="s", block_id="other"), calls["session.focus_block"])
+        self.assertEqual("w2", calls["client.perform"]["args"]["window_id"])
+        for args in (["demo", "--task", "demo-3qm.33"], ["demo-int", "--task", "demo-3qm.331"], ["demo"]):
+            calls = invoke(*args, command="unread")
+            self.assertEqual("new-board", calls["session.focus_block"]["block_id"], args)
+        # A board that is busy refuses the new selection. It still gets the focus.
+        del state["boards"]["other"]["show"]
+        calls = invoke("demo", "--task", "demo-3qm.331", command="unread")
+        self.assertNotIn("session.new_window", calls)
+        self.assertEqual("other", calls["session.focus_block"]["block_id"])
+
+        # An agent has no terminal on stdout. --open still opens the board and says so.
+        def piped(*args, code=0):
+            path.write_text(json.dumps(state))
+            result = subprocess.run([BINARY, *args], capture_output=True, env=self.env, timeout=10)
+            self.assertEqual(code, result.returncode, result.stderr)
+            calls = {c[-2]: json.loads(c[-1]) for c in json.loads(path.read_text()).get("calls", []) if "api" in c}
+            return result.stdout.decode(), result.stderr.decode(), calls
+        out, _, calls = piped("tasks", "--json")
+        self.assertNotIn("session.new_window", calls)
+        out, _, calls = piped("tasks", "--task", "demo-pwfw.185", "--open")
+        self.assertEqual("Opened Jeeves: Tasks · demo-pwfw.185\n", out)
+        self.assertTrue(calls["session.new_window"]["focus"])
+        self.assertIn("session.focus_block", calls)
+        out, _, calls = piped("unread", "demo", "--task", "demo-3qm.331", "--open")
+        self.assertEqual("Focused Jeeves: demo · demo-3qm.331\n", out)
+        out, _, calls = piped("unread", "demo", "--task", "demo-9zz.4", "--background")
+        self.assertEqual("Opened Jeeves: demo · demo-9zz.4\n", out)
+        self.assertFalse(calls["session.new_window"]["focus"])
+        self.assertNotIn("session.focus_block", calls)
+        self.assertNotIn("client.perform", calls)
+        out, _, calls = piped("unread", "demo", "--task", "demo-3qm.331", "--background")
+        self.assertEqual(("Focused Jeeves: demo · demo-3qm.331\n", False), (out, "session.focus_block" in calls))
+        out, _, calls = piped("projects", "--open")
+        self.assertEqual("Opened Jeeves: Projects\n", out)
+        state["creators"] = []
+        out, err, calls = piped("tasks", "--task", "demo-pwfw.185", "--open", code=1)
+        self.assertEqual(("", True), (out, "jeeves doctor" in err))
+        self.env.pop("REX_BLOCK")
+        out, err, calls = piped("tasks", "--open", code=1)
+        self.assertEqual(("", True, {}), (out, "REX_BLOCK" in err, calls))
+        for args in (("tasks", "--open", "--json"), ("unread", "--background", "--plain"), ("tasks", "--task", "a b"),
+                     ("tasks", "--task", "-x"), ("tasks", "--task"), ("unread", "--entry", "abc"), ("tasks", "--entry", entry),
+                     ("tasks", "--project", "Bad_Name"), ("projects", "--entry", entry), ("housekeeping", "--task", "a")):
+            self.assertEqual({}, piped(*args, code=2)[2], args)
+
     def test_local_changes_inspection_only(self):
         (self.root/"src").mkdir()
         (self.home/".git").mkdir()
@@ -2298,6 +2392,100 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         index.unlink()
         self.assertIsNone(self.read_json("projects")["index"])
         self.assertEqual("usage_error", self.read_json("report", "../a", "progress", code=2)["status"])
+
+    def test_decision_filters(self):
+        """One decision: --task is a whole Bead ID and --project is a whole name, in plain text and JSON."""
+        self.runtime_fixture()
+        root = self.home / "projects"
+        table = "| Project | Unread | News |\n|---|---|---|\n"
+        for name in ("alpha", "alpha-int"):
+            (root / name).mkdir(parents=True)
+            table += f"| {name} | [progress]({name}/progress.md), [decisions]({name}/decisions.md) | News |\n"
+            (root / name / "decisions.md").write_text("# Decisions\n## Unread\n"
+                "* **Call** Use the small option for `demo-3qm.331`.\n## Log\n")
+        (root / "INDEX.md").write_text(table)
+        (root / "alpha/progress.md").write_text("# Alpha: progress\n## Unread\n\n"
+            "- **A** NEEDS YOU: approve demo-3qm.331.\n  Reply here.\n\n"
+            "- **B** NEEDS YOU: approve (demo-3qm.33), then demo-3qm.33.1.\n\n"
+            "- **C** Shipped 3qm.331 and work--9zz.4.\n\n"
+            "- **D** Older note about demo-3qm.3 and x3qm.331.\n\n## Log\n\n* **Old** demo-3qm.331 text\n")
+        (root / "alpha-int/progress.md").write_text("# Alpha int: progress\n## Unread\n\n"
+            "- **E** NEEDS YOU: demo-3qm.331 also here.\n\n## Log\n")
+
+        def names(*args):
+            return [e["project"] + ":" + e["text"].split("**")[1] for e in self.read_json(*args)["entries"]]
+        self.assertEqual(["alpha:A", "alpha:C", "alpha-int:E"], names("unread", "--task", "demo-3qm.331"))
+        self.assertEqual(["alpha:A", "alpha:C", "alpha-int:E"], names("unread", "--task", "3qm.331"))
+        self.assertEqual(["alpha:B"], names("unread", "--task", "demo-3qm.33"))
+        self.assertEqual(["alpha:B"], names("unread", "--task", "3qm.33.1"))
+        self.assertEqual(["alpha:C"], names("unread", "--task", "9zz.4"))
+        for miss in ("3qm", "qm.331", "demo-3qm", "other-9zz.44", "3qm.3311", "x3qm.33"):
+            self.assertEqual([], names("unread", "--task", miss), miss)
+        # A project is the whole folder name. alpha never includes alpha-int.
+        self.assertEqual(["alpha:A", "alpha:C"], names("unread", "alpha", "--task", "demo-3qm.331"))
+        self.assertEqual(["alpha-int:E"], names("unread", "alpha-int", "--task", "demo-3qm.331"))
+        self.assertEqual(["alpha:A"], names("unread", "alpha", "--needs-you", "--task", "demo-3qm.331"))
+        self.assertEqual(["alpha:A", "alpha:C", "alpha:Call"], names("unread", "alpha", "--decisions", "--task", "demo-3qm.331"))
+        self.assertEqual(names("unread", "alpha", "--decisions", "--task", "demo-3qm.331"), names("projects", "alpha", "--task", "demo-3qm.331"))
+        self.assertEqual(["alpha:A", "alpha:B"], names("projects", "alpha", "--needs-you"))
+        self.assertEqual(["alpha:A", "alpha:B", "alpha-int:E"], names("projects", "--needs-you"))
+        self.assertEqual("runtime_error", self.read_json("unread", "alph", "--task", "demo-3qm.331", code=1)["status"])
+        chosen = self.read_json("unread", "alpha")["entries"][1]
+        self.assertEqual([chosen], self.read_json("unread", "--entry", chosen["id"])["entries"])
+        self.assertEqual([chosen], self.read_json("unread", "alpha", "--needs-you", "--entry", chosen["id"])["entries"])
+        self.assertEqual([], self.read_json("unread", "alpha-int", "--entry", chosen["id"])["entries"])
+        self.assertEqual([], self.read_json("unread", "--entry", "0" * 64)["entries"])
+        self.assertEqual([], self.read_json("unread", "--task", "3qm.33", "--entry", self.read_json("unread", "alpha")["entries"][0]["id"])["entries"])
+        plain = self.run_cli("unread", "alpha", "--needs-you", "--task", "demo-3qm.331", "--plain").decode()
+        self.assertEqual("## alpha / progress.md\n\n- **A** NEEDS YOU: approve demo-3qm.331.\n  Reply here.\n", plain)
+        self.assertEqual(plain, self.run_cli("unread", "alpha", "--needs-you", "--task", "demo-3qm.331").decode())
+        self.assertEqual(b"Nothing unread.\n", self.run_cli("unread", "--task", "3qm.3311", "--plain"))
+        plain = self.run_cli("projects", "alpha-int", "--task", "3qm.331", "--plain").decode()
+        self.assertEqual(["## alpha-int / progress.md", "## alpha-int / decisions.md"], [l for l in plain.splitlines() if l.startswith("##")])
+        self.assertIn(b"PROJECT", self.run_cli("projects", "--plain"))
+
+        tasks = [issue("demo-3qm.33", status="open", labels=["project:alpha", "jeeves:needs-you"]),
+                 issue("demo-3qm.331", status="in_progress", labels=["project:alpha"]),
+                 issue("demo-9zz.4", status="in_progress", labels=["project:alpha-int", "jeeves:needs-you"]),
+                 issue("demo-9zz.5", status="deferred", labels=["project:alpha"]),
+                 issue("loose", status="open")]
+        self.seed(needs=[tasks[0], tasks[2]], active=[tasks[1], tasks[2]], inventory=tasks, ready=[tasks[4]])
+        runs = self.state / "workers/runs"
+        runs.mkdir(parents=True)
+        (runs / "w.json").write_text(json.dumps(dict(name="w", task_id="demo-3qm.331", block_id="b",
+            agent=dict(program="pi"), terminal=dict(backend="rex", server="unix://offline"))))
+
+        def ids(*args):
+            view = self.read_json("tasks", *args)
+            self.assertEqual({"status", "schema", "tasks", "workers"}, set(view))
+            for w in view["workers"]:
+                self.assertIn(w["task_id"], [t["id"] for t in view["tasks"]])
+            return [t["id"] for t in view["tasks"]]
+        self.assertEqual(["demo-3qm.33", "demo-3qm.331", "demo-9zz.5"], ids("--project", "alpha"))
+        self.assertEqual(["demo-9zz.4"], ids("--project", "alpha-int"))
+        self.assertEqual([], ids("--project", "alph"))
+        self.assertEqual(["demo-3qm.33", "demo-9zz.4"], ids("--needs-you"))
+        self.assertEqual(["demo-3qm.33"], ids("--project", "alpha", "--needs-you"))
+        self.assertEqual(["demo-3qm.331"], ids("--task", "demo-3qm.331"))
+        self.assertEqual(["demo-3qm.33"], ids("--task", "demo-3qm.33"))
+        self.assertEqual(["demo-3qm.33"], ids("--task", "3qm.33"))
+        self.assertEqual(["demo-9zz.5"], ids("--task", "9zz.5"))
+        for miss in ("3qm", "qm.33", "demo-3qm", "3qm.3", "other-3qm.33", "m.33"):
+            self.assertEqual([], ids("--task", miss), miss)
+        self.assertEqual([], ids("--task", "demo-3qm.331", "--needs-you"))
+        self.assertEqual([], ids("--task", "demo-3qm.331", "--project", "alpha-int"))
+        self.assertEqual(["w"], [w["name"] for w in self.read_json("tasks", "--task", "demo-3qm.331")["workers"]])
+        self.assertEqual({"status", "ready", "active", "inbox", "workers"}, set(json.loads(self.run_cli("tasks", "--json"))))
+        plain = self.run_cli("tasks", "--project", "alpha", "--needs-you", "--plain", "--width", "100").decode()
+        self.assertEqual(["ID", "TITLE", "OWNER", "PROJECT", "STATE"], plain.splitlines()[0].split())
+        self.assertEqual(1, plain.count("demo-"))
+        self.assertIn("demo-3qm.33 ", plain)
+        self.assertIn("needs-you", plain)
+        self.assertEqual("No matching tasks.\n", self.run_cli("tasks", "--task", "3qm.3", "--width", "100").decode())
+        for command in ("tasks", "unread", "projects"):
+            usage = self.run_cli(command, "--help").decode()
+            for flag in ("--task ID", "--needs-you", "--open", "--background"):
+                self.assertIn(flag, usage, command)
 
     def test_overview_without_terminal(self):
         self.config.update(terminal=dict(backend="rex"), tools=dict(rex=str(self.root / "offline")))

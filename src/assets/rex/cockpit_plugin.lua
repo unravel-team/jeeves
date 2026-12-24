@@ -75,6 +75,8 @@ local function load(fx,ctx,view)
     if fx.project then push(argv,fx.project) end
     if fx.decisions then push(argv,'--decisions') end
     if fx.needs_you then push(argv,'--needs-you') end
+    if fx.task then push(argv,'--task'); push(argv,fx.task) end
+    if fx.entry then push(argv,'--entry'); push(argv,fx.entry) end
     push(argv,'--json')
     data.decisions=api.run(argv).entries
   end
@@ -106,7 +108,7 @@ end
 local function relabel(ctx,view,fx)
   if not view.windows then return end
   local cache=ctx.cache
-  local label=api.title(fx.view,fx.project)
+  local label=fx.label or api.title(fx.view,fx.project)
   local window=api.blocks(view,ctx.host_id,'org.jeeves.cockpit','org.jeeves.cockpit.board')[ctx.block_id]
   if not window then return end
   if cache.label~=label then
@@ -290,7 +292,8 @@ local keys = {left='Left',right='Right',space=' ',['shift+/']='?',
   ['shift+8']='*',['shift+1']='!',['shift+,']='<',['shift+.']='>',esc='Escape',up='Up',down='Down',enter='Enter',tab='Tab',['shift+tab']='Shift+Tab',
   pageup='PageUp',pagedown='PageDown',backspace='Backspace'}
 local options = {source_session_id='string?',source_window_id='string?',source_block_id='string?',client_id='string?',session_id='string',host_id='string',view='string?',command='string?',project='string?',
-  decisions='boolean?',needs_you='boolean?',commits='boolean?',dedicated='boolean?'}
+  decisions='boolean?',needs_you='boolean?',commits='boolean?',dedicated='boolean?',
+  task='string?',entry='string?',target='string?'}
 rex.block_type{
   name='org.jeeves.cockpit.board',title='Jeeves Cockpit',
   options=options,
@@ -300,7 +303,7 @@ rex.block_type{
     self.cache.model=m
     self.cache.source=self.options
     self.cache.client_id=self.options.client_id
-    self.cache.label=api.title(fx.view,fx.project)
+    self.cache.label=fx.label or api.title(fx.view,fx.project)
     if self.options.dedicated then self.cache.window_label=self.cache.label end
     apply(self,fx)
     self:redraw()
@@ -347,5 +350,6 @@ rex.block_type{
   end},
   methods={summary=method('summary',{}),refresh=method('refresh',{}),
     show=method('show',{client_id='string?',view='string',command='string?',session_id='string?',host_id='string?',
-      project='string?',decisions='boolean?',needs_you='boolean?',commits='boolean?'})},
+      project='string?',decisions='boolean?',needs_you='boolean?',commits='boolean?',
+      task='string?',entry='string?',target='string?'})},
 }

@@ -86,7 +86,13 @@ elif command == "api":
         assert window["label"] == params["label"] and params["label"].strip()
         window["layers"][0]["blocks"][0]["label"] = params["label"]
         out = {}
-    elif method in ("block.method", "session.focus_block", "session.set_window_label"):
+    elif method == "block.method":
+        # A board answers summary with its decision title. An unknown block fails.
+        out = s.get("boards", {}).get(params["block_id"], {}).get(params["method"])
+        if out is None:
+            path.write_text(json.dumps(s))
+            sys.exit("synthetic method refusal")
+    elif method in ("session.focus_block", "session.set_window_label"):
         out = {}
     elif method == "session.view":
         sid = params["session_id"]

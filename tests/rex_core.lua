@@ -238,8 +238,9 @@ key('j'); assert(grid(80):find('> Sample 2 '))
 key('k')
 key('PageDown'); assert(grid(80):find('> Sample 3 '))
 key('G'); assert(grid(80):find('> Sample 47 '))
-key('<'); key('/'); key('p'); key('P'); key('4'); key('6'); assert(grid(80):find('> Sample 46 '))
-key('Escape'); key('?')
+key('<'); key('/'); key('p'); key('P'); key('4'); key('6')
+assert(grid(80):find('Project: p46_  (1 match)',1,true) and grid(80):find('> p46 (1)',1,true))
+key('Escape'); assert(#m.filters==0 and m.mode=='list'); key('?')
 local response,fx=core.rpc(m,'show',{view='reports',command='unread',needs_you=true,project='demo'})
 assert(response and fx.project=='demo' and fx.needs_you); result(fx,many)
 key('/'); response,fx=core.rpc(m,'show',{view='reports',command='unread',project=''})
@@ -299,23 +300,105 @@ result(key('q'),many)
 assert(grid(80):find('project: demo') and grid(80):find('> Sample 1 '))
 assert(key('q').type=='close')
 
--- Exact project beats a longer name and a title hit. Refresh keeps both filters.
+-- A project filter is the whole name. The picker lists the projects of the
+-- board with row counts, narrows as you type and applies only what you choose.
 do
   local tasks={workers={},tasks={}}
-  for i,name in ipairs({'demo','demo','demo-tools','other'}) do
+  local names={'demo','demo','demo-tools','other','trestle','trestle-int','rem','rem-zig'}
+  for i,name in ipairs(names) do
     tasks.tasks[i]={id='job-'..i,project=name,title=i==2 and 'Docs' or 'Demo fix',status='open',groups={'active'}}
   end
   result(key('2'),tasks)
   key('/'); assert(grid(60):find('p project')); key('Escape')
-  key('/'); key('p'); key('D'); key('e'); key('Enter')
-  assert(grid(80):find('Type more'))
-  key('m'); key('o'); key('Enter')
-  assert(#m.list==2)
+  local function picked() local t={}; for _,c in ipairs(m.picker.items) do t[#t+1]=c.name..':'..c.count end; return table.concat(t,' ') end
+  local function kept() local t={}; for _,x in ipairs(m.list) do t[#t+1]=x.project end; return table.concat(t,' ') end
+  key('/'); key('p')
+  assert(m.mode=='pick' and picked()=='demo:2 demo-tools:1 other:1 rem:1 rem-zig:1 trestle:1 trestle-int:1')
+  local sheet=grid(80,12)
+  assert(sheet:find('Project: _  (7 matches)',1,true) and sheet:find('> demo (2)',1,true) and
+    sheet:find('  trestle-int (1)',1,true) and sheet:find('Enter apply',1,true) and #m.list==8)
+  -- Typing narrows the sheet, not the board. A prefix sorts before a substring.
+  key('E'); assert(picked()=='demo:2 demo-tools:1 other:1 rem:1 rem-zig:1 trestle:1 trestle-int:1')
+  key('m'); assert(picked()=='demo:2 demo-tools:1 rem:1 rem-zig:1' and m.picker.choice==1 and #m.list==8)
+  key('Backspace'); key('Backspace'); key('r'); key('e')
+  assert(picked()=='rem:1 rem-zig:1 trestle:1 trestle-int:1')
+  key('Down'); key('Tab'); assert(m.picker.items[m.picker.choice].name=='trestle')
+  key('Tab'); key('Tab'); key('Shift+Tab'); key('Up'); assert(m.picker.items[m.picker.choice].name=='rem-zig')
+  assert(grid(80,12):find('> rem-zig (1)',1,true))
+  -- Esc changes nothing.
+  key('Escape'); assert(m.mode=='list' and #m.filters==0 and #m.list==8 and not m.picker)
+  -- Enter keeps the chosen project only, never a longer name.
+  for _,case in ipairs({{'demo',2},{'trestle',1},{'rem',1}}) do
+    key('/'); key('p')
+    for c in case[1]:gmatch('.') do key(c) end
+    key('Enter')
+    assert(m.mode=='list' and #m.list==case[2] and #m.filters==1,case[1])
+    for _,x in ipairs(m.list) do assert(x.project==case[1]) end
+    assert(grid(80):find(case[2]..'/8 [project: '..case[1]..']',1,true))
+  end
+  -- A second pick replaces the first and still offers every project.
+  key('/'); key('p'); assert(#m.picker.items==7)
+  for c in ('trestle-'):gmatch('.') do key(c) end
+  key('Enter'); assert(kept()=='trestle-int' and #m.filters==1)
+  key('/'); key('p'); key('z'); key('z'); key('Enter')
+  assert(m.mode=='pick' and grid(80):find('No matching project') and kept()=='trestle-int')
+  key('Escape'); assert(kept()=='trestle-int')
+  -- The palette command applies an exact name too.
+  core.reduce(m,{key='/'}); core.reduce(m,{key='p',project='demo'})
+  assert(kept()=='demo demo' and #m.filters==1)
+  -- A keyword stacks on the exact project. A refresh keeps both.
   key('/'); key('k'); key('F'); key('i'); key('x'); key('Enter')
+  assert(kept()=='demo' and m.list[1].id=='job-1')
+  tasks.tasks[9]={id='job-9',project='demo-tools',title='Demo fix',status='open',groups={'active'}}
+  tasks.tasks[10]={id='job-10',project='demo',title='Second fix',status='open',groups={'active'}}
   result(key('g'),tasks)
-  assert(grid(80):find('1/4 [project: demo] [keyword: fix]',1,true) and m.list[1].id=='job-1')
-  key('/'); key('Backspace'); assert(#m.list==2)
-  key('/'); key('u'); assert(#m.list==4)
+  assert(grid(80):find('2/10 [project: demo] [keyword: fix]',1,true) and kept()=='demo demo')
+  -- The sheet counts rows under the keyword and ignores the project filter.
+  key('/'); key('p'); assert(picked()=='demo:2 demo-tools:2 other:1 rem:1 rem-zig:1 trestle:1 trestle-int:1')
+  key('Escape')
+  key('/'); key('Backspace'); assert(#m.list==3 and m.filters[1].kind=='project')
+  key('/'); key('u'); assert(#m.list==10)
+  tasks.tasks[9],tasks.tasks[10]=nil,nil
+  for i=5,8 do tasks.tasks[i]=nil end
+  result(key('g'),tasks)
+end
+
+-- A decision launch opens Work on one task or one project and nothing else.
+do
+  local saved=m
+  local board={workers={},tasks={
+    {id='demo-3qm.33',project='demo',title='Short',status='open',groups={'needs-you'}},
+    {id='demo-3qm.331',project='demo',title='Long',status='deferred',groups={'inventory'}},
+    {id='demo-9zz.1',project='demo-harness',title='Other',status='open',groups={'needs-you'}},
+    {id='demo-9zz.2',project='demo',title='Active',status='in_progress',groups={'active'}}}}
+  local function open(args)
+    local fx
+    m,fx=core.init({host='local',session='s',launch=args})
+    result(fx,board)
+    local ids={}
+    for _,x in ipairs(m.list) do ids[#ids+1]=x.id end
+    return table.concat(ids,' '),fx
+  end
+  local ids,fx=open({view='work',command='tasks',task='demo-3qm.331',target='Jeeves: Tasks · demo-3qm.331'})
+  assert(ids=='demo-3qm.331' and fx.label=='Jeeves: Tasks · demo-3qm.331')
+  assert(grid(100):find('1/4 [task: demo-3qm.331]',1,true))
+  assert(core.rpc(m,'summary',{}).target=='Jeeves: Tasks · demo-3qm.331')
+  assert(open({view='work',command='tasks',task='demo-3qm.33'})=='demo-3qm.33')
+  assert(open({view='work',command='tasks',task='3qm.33'})=='demo-3qm.33')
+  assert(open({view='work',command='tasks',task='qm.33'})=='')
+  assert(open({view='work',command='tasks',project='demo'})=='demo-3qm.33 demo-9zz.2')
+  assert(grid(100):find('2/3 [project: demo]',1,true))
+  assert(open({view='work',command='tasks',project='demo',needs_you=true})=='demo-3qm.33' and m.group==2)
+  assert(grid(100):find('1/2 [project: demo] [group: needs you]',1,true))
+  assert(open({view='work',command='tasks',needs_you=true})=='demo-3qm.33 demo-9zz.1')
+  assert(not core.rpc(m,'summary',{}).target)
+  -- Widen the board, or leave it: the tab is no longer that decision.
+  ids,fx=open({view='work',command='tasks',project='demo',task='demo-9zz.2',target='Jeeves: Tasks · demo-9zz.2'})
+  assert(ids=='demo-9zz.2')
+  key('/'); key('/'); assert(#m.list==4)
+  assert(result(key('g'),board)==nil and core.rpc(m,'summary',{}).target)
+  fx=key('3'); assert(not fx.label and not core.rpc(m,'summary',{}).target)
+  m=saved
 end
 
 -- Rows follow attention, not worker order. A jump selects that worker directly.
@@ -664,4 +747,78 @@ do
   assert(fx.type=='terminal' and #fx.pushes==2)
   result(result(fx,{}),{['local-changes']={}})
   assert(grid(100):find('No local%-only commits'))
+end
+
+-- Every board keeps only the chosen project. A name that starts the same,
+-- such as jeeves-harness for jeeves, is another project.
+do
+  local pairs_of={{'jeeves','jeeves-harness'},{'trestle','trestle-int'},{'rem','rem-zig'}}
+  local names={}
+  for _,pair in ipairs(pairs_of) do names[#names+1]=pair[2]; names[#names+1]=pair[1] end
+  local boards={
+    {key='1',view='projects',field='project',row=function(n,name) return {project=name,unread=1} end},
+    {key='D',view='decisions',field='project',row=function(n,name) return note(n,name) end},
+    {key='2',view='tasks',field='project',row=function(n,name)
+      return {id='job-'..n,project=name,title='Fix '..name,status='open',groups={'active'}} end},
+    {key='3',view='local-changes',field='repo',row=function(n,name)
+      local dir='/src/org/'..name..'/'..name..'.root'
+      return {path=dir,repo=dir,vcs='git',remote=true,ahead_count=1,commits={},error=''} end},
+    {key='4',view='housekeeping',field='session',row=function(n,name)
+      return {kind='tab',status='idle',path='/tmp/'..name,id='window:'..n,summary='',session=name,
+        program='fish',reason='',safe_actions={'close-tab'}} end},
+  }
+  m,load=core.init({host='local',session='s'})
+  result(load,{projects={}})
+  -- Local Changes loads a diff preview for the selected row. Answer it.
+  local function settle(fx)
+    while fx and fx.type=='diff' do fx=core.reduce(m,{type='result',ok=true,seq=fx.seq,summary='none'}) end
+  end
+  for _,board in ipairs(boards) do
+    local data={workers={},projects={}}
+    data[board.view]={}
+    for n,name in ipairs(names) do
+      data[board.view][n]=board.row(n,name)
+      data[board.view][#names+n]=board.row(#names+n,name)
+    end
+    if board.view=='projects' then for n=#names+1,2*#names do data.projects[n]=nil end end
+    local per=board.view=='projects' and 1 or 2
+    settle(result(key(board.key),data))
+    assert(m.view==board.view and #m.list==per*#names,board.view)
+    for _,pair in ipairs(pairs_of) do
+      for _,name in ipairs(pair) do
+        key('/'); key('p')
+        assert(#m.picker.items==#names,board.view)
+        for c in name:gmatch('.') do key(c) end
+        -- The short name sorts first, so Enter never takes the longer one.
+        assert(m.picker.items[1].name==name and m.picker.items[1].count==per,board.view..' '..name)
+        settle(key('Enter'))
+        assert(#m.list==per and #m.filters==1,board.view..' '..name)
+        for _,x in ipairs(m.list) do
+          local value=x[board.field]
+          assert(value==name or value=='/src/org/'..name..'/'..name..'.root',board.view..' kept '..tostring(value))
+        end
+      end
+    end
+    key('/'); settle(key('/')); assert(#m.list==per*#names)
+    if board.view=='decisions' then result(key('q'),{projects={}}) end
+  end
+  -- A decision launch with a project uses the same whole-name rule.
+  local fx
+  m,fx=core.init({host='local',session='s',launch={view='work',command='tasks',project='jeeves'}})
+  local data={workers={},tasks={}}
+  for n,name in ipairs(names) do data.tasks[n]=boards[3].row(n,name) end
+  result(fx,data)
+  assert(#m.list==1 and m.list[1].project=='jeeves' and grid(100):find('1/6 [project: jeeves]',1,true))
+  -- The reports launch keeps its entries by exact folder name too.
+  m,fx=core.init({host='local',session='s',launch={view='reports',command='unread',project='rem',
+    task='rem-1.2',target='Jeeves: rem · rem-1.2',needs_you=true}})
+  assert(fx.view=='decisions' and fx.project=='rem' and fx.task=='rem-1.2' and fx.needs_you and
+    fx.label=='Jeeves: rem · rem-1.2')
+  result(fx,{projects={},decisions={note(1,'rem'),note(2,'rem-zig')}})
+  assert(#m.list==1 and m.list[1].project=='rem' and grid(100):find('Needs you · rem-1.2',1,true))
+  local again=key('g'); assert(again.task=='rem-1.2' and again.label==fx.label)
+  result(again,{projects={},decisions={note(1,'rem')}})
+  -- D from another board is the plain unread view, without the launch filter.
+  result(key('2'),data)
+  local plain=key('D'); assert(plain.view=='decisions' and not plain.task and not plain.label)
 end

@@ -2,6 +2,7 @@
 -- Copyright (C) 2026 Unravel.tech, Vedang Manerikar
 -- Exercise the exact include printed by setup. No Rex process or network.
 local include,wrapper,exe,home = arg[1],arg[2],arg[3],arg[4]
+local unread_argv
 local actions,blocks = {},{}
 local ctx = {session_id='s',host_id='h'}
 local rev,later = string.rep('abcdef01',8),string.rep('12345678',8)
@@ -174,6 +175,7 @@ rex = {
     count=count+1
     commands[#commands+1]=argv[2]
     if failure then return failure end
+    if argv[2]=='unread' then unread_argv=table.concat(argv,' ',2,#argv-2) end
     if argv[2]=='tasks' then
       assert(argv[4]=='job.1')
       if argv[3]=='close' then
@@ -307,6 +309,28 @@ keys('backspace'); assert(draw()==drilled)
 keys('backspace'); assert(draw():find('Demo'))
 assert(dispatch('reports','unread').view=='reports' and paints>1 and draw():find('Read "this"'))
 assert(block_label=='Jeeves: Unread' and tab_label==block_label)
+-- A decision launch passes its filter to the CLI and keeps its own tab title.
+-- Leaving the launch view returns the tab to the ordinary names.
+do
+  local target='Jeeves: demo · demo-3qm.331'
+  local shown=definition.methods.show.run(self,{session_id='s',host_id='h',command='unread',view='reports',
+    decisions=true,needs_you=true,commits=false,project='demo',task='demo-3qm.331',
+    entry=string.rep('a',64),target=target})
+  assert(shown.view=='reports' and block_label==target and tab_label==target)
+  assert(unread_argv=='unread demo --decisions --needs-you --task demo-3qm.331 --entry '..string.rep('a',64)..' --json')
+  assert(definition.methods.summary.run(self,{}).target==target)
+  keys('R'); assert(block_label==target and unread_argv:find('--task demo-3qm.331',1,true))
+  for _,bad in ipairs({{task='a b'},{task='-x'},{entry='zz'},{target='Tasks'},{target='Jeeves: a\27[31m'}}) do
+    local args={session_id='s',host_id='h',command='unread',view='reports',project='demo'}
+    for k,v in pairs(bad) do args[k]=v end
+    assert(not pcall(definition.methods.show.run,self,args))
+  end
+  assert(block_label==target)
+  keys('backspace'); assert(block_label=='Jeeves: Projects' and tab_label==block_label)
+  assert(not definition.methods.summary.run(self,{}).target)
+  dispatch('reports','unread')
+  assert(block_label=='Jeeves: Unread' and unread_argv=='unread --decisions --json')
+end
 do
   local entry=responses.unread.entries[1]
   local original=entry.text

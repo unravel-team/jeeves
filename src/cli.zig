@@ -83,6 +83,11 @@ pub const Options = struct {
     closed: bool = false,
     all: bool = false,
     needs_you: bool = false,
+    // One decision: a Bead ID, a report entry ID, and how to open its board.
+    task: []const u8 = "",
+    entry: []const u8 = "",
+    open: bool = false,
+    background: bool = false,
     // Deputies
     name: []const u8 = "",
     epics: []const []const u8 = &.{},
@@ -105,6 +110,13 @@ pub const Options = struct {
         };
     }
 };
+
+// A Bead ID or its short suffix. It travels to Rex as a filter and a tab title.
+pub fn validTask(id: []const u8) bool {
+    if (id.len == 0 or id.len > 96 or !std.ascii.isAlphanumeric(id[0]) or !std.ascii.isAlphanumeric(id[id.len - 1])) return false;
+    for (id) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, "._-", c) == null) return false;
+    return std.mem.indexOf(u8, id, "--") == null;
+}
 
 pub fn flagError(r: *Runtime, command: Command, comptime format: []const u8, args: anytype) error{ Usage, OutOfMemory } {
     const message = try std.fmt.allocPrint(r.a, format, args);
@@ -642,6 +654,17 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
             o.plain = true;
             continue;
         }
+        if (o.view() != null and (eql(u8, f.key, "open") or eql(u8, f.key, "background"))) {
+            if (eql(u8, f.key, "open")) o.open = try parseBool(r, o.command, f.key, f.value) else o.background = try parseBool(r, o.command, f.key, f.value);
+            continue;
+        }
+        if ((o.command == .tasks or o.command == .unread or o.command == .projects) and (eql(u8, f.key, "task") or eql(u8, f.key, "needs-you"))) {
+            if (eql(u8, f.key, "task")) {
+                o.task = try needValue(r, o.command, rest, &n, f.key, f.value);
+                if (!validTask(o.task)) return flagError(r, o.command, "invalid task ID for --task: {s}", .{try std.json.Stringify.valueAlloc(r.a, o.task, .{})});
+            } else o.needs_you = try parseBool(r, o.command, f.key, f.value);
+            continue;
+        }
         switch (o.command) {
             .doctor, .activity, .projects, .housekeeping => {
                 if (!eql(u8, f.key, "json")) return flagError(r, o.command, "unknown flag --{s}", .{f.key});
@@ -655,6 +678,9 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
                     const parsed = std.fmt.parseInt(i64, v, 0) catch return flagError(r, o.command, "invalid integer for --width: {s}", .{v});
                     if (parsed < 0) return r.usage("width must not be negative", .{});
                     o.width = @intCast(parsed);
+                } else if (o.command == .tasks and eql(u8, f.key, "project")) {
+                    o.project = try needValue(r, o.command, rest, &n, f.key, f.value);
+                    try reports.validFolder(r, o.project);
                 } else return flagError(r, o.command, "unknown flag --{s}", .{f.key});
             },
             .@"local-changes" => {
@@ -709,8 +735,10 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
                     o.json = try parseBool(r, o.command, f.key, f.value);
                 } else if (eql(u8, f.key, "decisions")) {
                     o.decisions = try parseBool(r, o.command, f.key, f.value);
-                } else if (eql(u8, f.key, "needs-you")) {
-                    o.needs_you = try parseBool(r, o.command, f.key, f.value);
+                } else if (eql(u8, f.key, "entry")) {
+                    o.entry = try needValue(r, o.command, rest, &n, f.key, f.value);
+                    if (o.entry.len != 64) return flagError(r, o.command, "invalid entry ID for --entry; copy the id from unread --json", .{});
+                    for (o.entry) |c| if (!std.ascii.isDigit(c) and (c < 'a' or c > 'f')) return flagError(r, o.command, "invalid entry ID for --entry; copy the id from unread --json", .{});
                 } else return flagError(r, o.command, "unknown flag --{s}", .{f.key});
             },
             .restart => {
@@ -730,6 +758,8 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
         }
     }
     if (o.json and o.plain) return r.usage("choose --json or --plain", .{});
+    if (o.background) o.open = true;
+    if (o.open and (o.json or o.plain)) return r.usage("--open and --background open a Rex board; drop --json or --plain", .{});
     if (o.command == .events and o.follow and o.wait) return r.usage("--follow and --wait are mutually exclusive", .{});
     if (o.command == .note and o.project.len == 0) return r.usage("note requires a project folder", .{});
     return o;

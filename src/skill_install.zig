@@ -198,6 +198,8 @@ fn location(r: *Runtime, action: Action, base: []const u8, rel: []const u8, lega
             const canonical = try Place.init(r, try r.path(&.{ base, ".agents/skills" }), name);
             if (try kind(r, try r.path(&.{ base, ".agents" })) != .directory or try kind(r, try r.path(&.{ base, ".agents/skills" })) != .directory or try canonical.inspect(r, null) != .installed) state = .unmanaged;
         }
+        // An old loader location with nothing in it needs no line.
+        if (legacy and state == .missing and action == .status) continue;
         if (action == .status or state == .unmanaged) {
             const label = if (legacy) try std.fmt.allocPrint(r.a, "legacy {s}", .{@tagName(state)}) else @tagName(state);
             try report(out, label, p.path);

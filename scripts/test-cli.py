@@ -1831,6 +1831,13 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.assertIn("ok home configuration: valid configuration",
                       subprocess.run([BINARY, "doctor"], env=env, cwd=home, capture_output=True, timeout=30).stdout.decode())
 
+        # The guides install for the default agent, and status lists installed files only.
+        out, err = run("skill", "setup")
+        self.assertEqual("", err)
+        self.assertIn(f"created: {login}/.claude/skills/tell-jeeves/SKILL.md", out)
+        listed = run("skill", "status")[0].splitlines()
+        self.assertTrue(listed and all(line.startswith("installed: ") for line in listed), listed)
+
         # 5. Rex is not open yet: status says so in plain words.
         _, err = run("status", code=1)
         self.assertIn("jeeves: Rex is not running or not reachable. Open the Rex app, then run this command again.", err)

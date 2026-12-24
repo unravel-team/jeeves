@@ -336,6 +336,14 @@ and `jeeves init` to repair them after a local build.
 In a local Rex terminal, each board command opens a new tab with keyboard focus.
 Enable Remote Control for automatic tab selection. Press `q` at the top level to close the board and return to your original pane.
 The tab title follows the view while the board is the only block and you keep the default title.
+
+To see one decision only, add a filter. `jeeves unread PROJECT --needs-you --task ID` shows the unread entries that name one Bead ID.
+`jeeves tasks --task ID` shows one task. `jeeves tasks --project PROJECT --needs-you` shows the tasks of one project that wait for you.
+A project name and a task ID match in full: `demo` never shows `demo-tools`, and `3qm.33` never shows `3qm.331`.
+A filtered board gets its own tab, for example `Jeeves: demo · demo-3qm.331`. The same command focuses that tab again. Other decision tabs and the general boards stay open.
+The manager and its deputies open these tabs when they need your decision. They add `--open`, which opens the board from a shell that is not a terminal and prints the tab title. `--background` does the same without taking focus.
+Press `r` on the row, type your answer and press Enter.
+
 Each main list starts with
 work that needs attention. Press `a` to show all rows or restore the
 default. Use `--plain` for terminal output. Press 1–4 to switch views:
@@ -390,7 +398,9 @@ For pushes, press `g` after the split finishes. A successful push can leave loca
 
 Use `n`/`p`, `j`/`k` or arrows to move. Use `<`/`>` for the first or last
 row and Space/`b` to page. Press Tab or Shift+Tab to switch panes and Enter to open
-the selection. Use `/ p` to filter by project and `/ k` to add a keyword.
+the selection. Use `/ p` to pick a project and `/ k` to add a keyword.
+The project list shows each project on the board with its row count. Type to narrow it,
+choose with Up, Down or Tab and press Enter. Esc cancels. The filter keeps that exact project only.
 Press `/ u` to remove the last filter or `/ /` to clear all filters.
 Use `g` to refresh and `?` for help.
 Press `q` to go back one level or close the board at the root.
@@ -1142,7 +1152,10 @@ Projects lists progress, decision, and needs-you counts in index order. Unlisted
 folders follow in name order. Unread prints progress entries in that order.
 Use --decisions to include decisions and --needs-you to select entries that
 contain 'needs you', regardless of letter case. An optional project limits the
-view. An empty report set prints 'Nothing unread.' Reports are not task authority.
+view. Use --task ID to select the entries that name one Bead ID, with or without
+its project prefix. Use --entry ID to select one entry by the id from `unread --json`.
+`jeeves projects [PROJECT]` accepts --task and --needs-you too and then prints the same entries as `unread --decisions`.
+`jeeves tasks` accepts --project, --task and --needs-you. Its filtered --json output has `tasks` and `workers`, as `overview --json` does. An empty report set prints 'Nothing unread.' Reports are not task authority.
 
 To reply, save a line below an entry, for example `> Morgan: Please explain the
 trade-off.` Use the configured operator.name instead of Morgan. A reply relayed

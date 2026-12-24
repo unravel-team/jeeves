@@ -27,7 +27,13 @@ It never starts Rex or guesses a tab
 from another client's focus. Use --plain for text or --json for automation.
 If dispatch fails, the command prints its normal text.
 
-Each CLI board command opens a new tab. It never reuses an open board.
+An agent's shell has no terminal on stdout, so a board command prints text there.
+Add `--open` to open the board anyway. The command prints `Opened` or `Focused` and the tab title.
+If the board cannot open, the command fails with the reason and prints no table.
+`--background` implies `--open`, sets `focus=false` and skips the focus and selection calls.
+
+Each unfiltered CLI board command opens a new tab. It never reuses an open board.
+A filtered command opens a decision tab, as [One decision in one tab](#one-decision-in-one-tab) describes.
 Jeeves calls `session.new_window` with `focus=true`, a `window_label` such as
 `Jeeves: Projects` and one `org.jeeves.cockpit.board` block. It then calls
 `session.focus_block` with the new block ID for keyboard input.
@@ -40,15 +46,16 @@ last block, Rex closes the tab. The original shell stays open.
 
 The block receives these options:
 
-    {client_id, session_id, host_id, command, view, project, decisions, needs_you, commits, dedicated, source_session_id, source_window_id, source_block_id}
+    {client_id, session_id, host_id, command, view, project, decisions, needs_you, commits, dedicated, source_session_id, source_window_id, source_block_id, task, entry, target}
 
 The first six fields are strings. An empty project means all projects.
 The four fields after `project` are booleans. The optional source IDs are strings. Jeeves sets `dedicated` to true.
+`task`, `entry` and `target` are strings. They are empty for an unfiltered board. `target` is the decision tab title.
 The command determines the view:
 
 | Key | View | Commands |
 | --- | --- | --- |
-| 1 | Reports | `projects` lists projects. `projects NAME` opens unread entries and decisions for one project. `unread` respects `--decisions` and `--needs-you`. |
+| 1 | Reports | `projects` lists projects. `projects NAME` opens unread entries and decisions for one project. `unread` respects `--decisions`, `--needs-you`, `--task` and `--entry`. |
 | 2 | Work | `tasks` and `status` show coordinator health and workers in order of urgency. Press Enter or `J` to jump to a live worker, deputy or manager. |
 | 3 | Local Changes | `local-changes` lists local commits and shows recent file statistics. `--commits` puts focus on the details. |
 | 4 | Housekeeping | `housekeeping` shows idle tabs, empty sessions and workspace candidates. |
@@ -58,6 +65,37 @@ return to an open Work board. The block title follows the view, for example
 `Jeeves: Projects` or `Jeeves: demo`. The tab title follows it while the board
 is the only block and you keep the default title.
 If Rex has not drawn a frame, the board requests a 100 by 24 grid. A connected client supplies its own dimensions.
+
+## One decision in one tab
+
+A filter narrows a board to the rows of one decision:
+
+| Command | Board |
+| --- | --- |
+| `jeeves unread demo --needs-you --task demo-3qm.331` | Unread entries of `demo` that name the task and need you. |
+| `jeeves unread demo --entry ID` | One unread entry, by the `id` from `jeeves unread demo --json`. |
+| `jeeves projects demo --task demo-3qm.331` | The same entries as `unread demo --decisions --task demo-3qm.331`. |
+| `jeeves tasks --task demo-3qm.331` | Work with the filter `[task: demo-3qm.331]`. It also shows a parked task. |
+| `jeeves tasks --project demo --needs-you` | Work with the filter `[project: demo]` and the Needs You group. |
+
+`--task` matches a whole Bead ID. The project prefix is optional on both sides, so `3qm.331` finds `demo-3qm.331`.
+`3qm.33` never finds `3qm.331`. `--project` matches the whole `project:NAME` label, so `demo` never finds `demo-tools`.
+`--plain` and `--json` apply the same filters. Filtered `tasks --json` prints `tasks` and `workers` in the `overview --json` shape.
+On Work, the filters appear in the header. Press `/ u` or `/ /` to widen the view.
+
+A command with `--task` or `--entry`, a `tasks --project` command and an `unread PROJECT --needs-you` command each get a decision tab.
+The tab title names the decision, for example `Jeeves: demo · demo-3qm.331`, `Jeeves: Tasks · demo-3qm.331` or `Jeeves: demo · needs you`.
+Before it opens a tab, Jeeves asks each board in the session for its `summary`. A board answers with its `target` while it still shows that launch.
+If a target equals the new title, Jeeves calls the board's `show` method with the new options and focuses that tab.
+Other decision tabs and the general boards never match, so they stay as they are. A board that you moved to another view no longer matches, and Jeeves opens a new tab.
+
+A manager or deputy opens a decision tab from its tool shell with `--open`:
+
+    jeeves unread demo --needs-you --task demo-3qm.331 --open
+    jeeves tasks --task demo-3qm.331 --open
+
+For several decisions, it runs one command for each decision and adds `--background` to all but one.
+Workers and reviewers never open boards. They send the question to their coordinator.
 
 ## Work with tasks
 
@@ -127,7 +165,7 @@ On a grid of 72 by 12 cells or more, the board uses the layout in
 | Tab or Shift+Tab | Switch between the list and details. Up and Down move in that pane. |
 | Enter | Open a project, report or file. Jump to an agent. On other rows, switch panes. |
 | `l`, Right / `h`, Left, Backspace | Enter a project, report or detail / go back |
-| `/ p` | Filter by project. Type a name or a unique prefix, then press Enter. |
+| `/ p` | Pick a project. Type to narrow the list, choose with Up, Down or Tab, then press Enter. |
 | `/ k` or `/ n` | Add a keyword to the current filters. Enter applies it. |
 | `/ Backspace` or `/ u` | Remove the last filter. |
 | `/ /` | Clear all filters. |
@@ -150,17 +188,20 @@ In a text field, letters are literal. Esc cancels input. After a failed save,
 ## Filter by project, then by keyword
 
 Press `/` to see the filter keys. Esc cancels the prefix or the current edit.
+Press `/ p` to open the project list. It shows each project on the board with its row count.
+Type to narrow the list. A name that starts with your text comes first. Up, Down, Tab and Shift+Tab move the choice.
+Enter applies the chosen project. Esc closes the list and changes nothing.
 For example, press `/ p`, type `demo`, then press Enter. Press `/ k`, type
 `fix`, then press Enter. If two of twelve rows match both filters, the header shows
 `2/12 [project: demo] [keyword: fix]`.
 Press `g` to refresh without losing the filters. Add another keyword to narrow the list again.
 
-Project names ignore case. An exact name takes priority over a longer name.
-If several names share a prefix, type more letters. On Local Changes and
-workspace rows, use the repository name without the `.root` suffix.
-For tabs and sessions in Housekeeping, use the session name.
-On a wide board, press `:` or Ctrl+K and choose `Filter project: demo` to
-select a visible project directly.
+A project filter keeps the whole name only: `demo` never keeps `demo-tools`.
+A second `/ p` replaces the project and keeps the keywords. The list counts rows under those keywords.
+On Local Changes and workspace rows, the project is the repository name without the `.root` suffix.
+For tabs and sessions in Housekeeping, it is the session name.
+On a wide board, the list opens as a sheet over the board. You can also press `:` or Ctrl+K and choose `Filter project: demo`.
+A smaller grid shows the same list as plain rows.
 
 ## Read the board at a glance
 
@@ -204,6 +245,9 @@ after a selection or a notice, and for the pulse of a running agent.
 To try the cockpit of a source checkout without your Rex configuration or Jeeves home, run
 `scripts/rex-lab/live.py`. It starts a private Rex server in a temporary directory, loads the
 cockpit Lua files of the checkout, and answers with synthetic data. Ctrl+C ends it and removes the directory.
+To print one frame of a decision board, pass the block options as JSON:
+
+    scripts/rex-lab/live.py shot --summary --launch '{"command":"tasks","task":"lab-101","target":"Jeeves: Tasks · lab-101"}'
 
 ## Mark rows and execute
 

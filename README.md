@@ -94,9 +94,21 @@ and restarts the loaded cockpit plugin. No file changes are necessary.
 
 Press `r` on a task to draft a Beads comment.
 Press Enter to save it and notify the coordinator. Esc cancels.
+
+To see one decision only, add a filter to the command:
+
+    jeeves unread demo --needs-you --task demo-3qm.331
+    jeeves tasks --task demo-3qm.331
+    jeeves tasks --project demo --needs-you
+
+`--task` keeps the rows that name that Bead ID. `--project` keeps one project. Both match the whole name, so `3qm.33` never shows `3qm.331`.
+A filtered board gets its own tab, for example `Jeeves: demo · demo-3qm.331`. The same command focuses that tab again, and other tabs stay as they are.
+The manager opens these tabs for you with `--open` when it needs a decision. `--background` opens the tab without taking focus.
+The same filters work with `--plain` and `--json`.
 See [task replies and the return shortcut](docs/cli-cockpit.md#work-with-tasks).
 
-Use `n`/`p` or arrows to move, Tab or Shift+Tab to switch panes and `/ p` to filter by project.
+Use `n`/`p` or arrows to move, Tab or Shift+Tab to switch panes and `/ p` to pick a project from a list.
+The list shows each project on the board with its row count. Type to narrow it, choose with Up, Down or Tab, and press Enter. The filter keeps that exact project only.
 Use `/ k` to add a keyword, `/ u` to undo the last filter and `/ /` to clear all filters.
 Press `g` to refresh, `L` to open a link and `?` for keys.
 Press `q` to go back or close the board. Use `o` to inspect a file or open a shell.

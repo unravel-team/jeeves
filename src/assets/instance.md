@@ -372,7 +372,7 @@ On a task, read the next action, latest update and description in the lower pane
 Press `i` for technical details and launch comments. Press `v` to cycle task groups.
 Press `x` to review the selected tasks and `y` to close them and clear their attention labels.
 Jeeves skips tasks with running or unconfirmed workers.
-Press `r` to reply and Enter to review. Press `e` to edit or `s` to save a Beads comment.
+Press `r` to reply. Enter saves the Beads comment immediately. Esc cancels.
 Jeeves notifies the owning coordinator. The coordinator reviews the comment before relaying it to a worker.
 A reply grants no new authority. It does not change the task labels or status.
 If notification fails after the save, contact the coordinator. Do not post the comment again.
@@ -423,10 +423,9 @@ Use a session you trust. Key presses do not prove who sent a reply.
 
 - On a single unread entry, `x` moves it to Log and updates the index immediately.
   On Projects, `x` reads all unread entries for the selected projects.
-- To reply to a report or decision, press r. Type one line and press Enter
-  to review it. Press e to edit, s to send once or Escape to cancel.
+- To reply to a report or decision, press r. Enter sends immediately. Esc cancels.
 - If the report changed, the board keeps your draft. Press R to reload.
-  Check the entry again before sending. If the entry disappeared, copy the
+  Check the entry, then press r to reopen your reply. If the entry disappeared, copy the
   draft before leaving. A plugin reload discards drafts.
 - If the outcome is unclear, check the report and `jeeves report pending --json`
   before retrying.

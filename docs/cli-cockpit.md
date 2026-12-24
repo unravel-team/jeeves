@@ -101,9 +101,9 @@ and allow Remote Control. If a jump fails, read the footer and press `g` to refr
 Within a session, `session.focus_block` also selects the containing window.
 
 On a task, press `r` to draft a reply. Never enter secrets in a shared session.
-Press Enter to review the task ID, coordinator and text. Press `e` to edit or `s` to send.
+Press Enter to send immediately. Esc or a blank reply cancels.
 Jeeves checks the task and its owner again before it posts a local Beads comment.
-If either changed, refresh and review the draft again.
+If either changed, press `g` to reload. Check the task, then press `r` to reopen your draft.
 The coordinator gets a `task-reply` event and decides what to relay to the worker.
 The reply grants no authority and changes no labels or status.
 If the comment was saved but the wake failed, contact the coordinator instead of posting again.
@@ -141,9 +141,8 @@ starts with unpushed repositories, most commits first. Housekeeping puts
 safe actions before blocked workspaces. Use `a` to inspect retained
 workspaces, busy tabs or clean repositories in their respective views.
 
-In a text field, letters are literal. Esc cancels input. In reply review,
-`q` or Esc asks whether to discard the draft. Press `y` to discard or
-`n` to keep it.
+In a text field, letters are literal. Esc cancels input. After a failed save,
+`q` or Esc asks whether to discard the draft. Press `y` to discard or `n` to keep it.
 
 ## Read the board at a glance
 
@@ -246,7 +245,8 @@ Press `D` for unread entries and decisions. On Projects, `x` reads all reports f
 On Reports and Unread, `x` moves a single unread entry to Log immediately.
 For multiple entries, confirm once. Each move checks the file revision and updates `projects/INDEX.md`.
 If a write fails, Jeeves skips later entries in that file. Press `g` and review before retrying.
-Press `r` to reply, Enter to review, `e` to edit or `s` to send.
+Press `r` to reply. Enter sends immediately. Esc or a blank reply cancels.
+If the entry changed, press `g` to reload. Check the entry, then press `r` to reopen your draft.
 Attached clients can see and submit drafts. Never type secrets.
 
 Press `f` on a project or in Reports to browse Files. Press `q` to return

@@ -409,11 +409,7 @@ local function input(m)
   m.mode,m.scroll = 'edit',0
   return issue(m,{type='input',draft=m.draft})
 end
-local function send(m,op)
-  local x = m.target
-  m.mode = 'sending'
-  return issue(m,{type='write',argv=command(x,op),stdin=m.draft,host=m.target_host})
-end
+
 local function run_next(m,b)
   m.batch=b
   while b.index<#b.jobs do
@@ -496,8 +492,8 @@ local function complete(m,e)
     end
     x.task,x.revision=e.task,e.revision
     if m.mode=='conflict' and x.id==m.target.id then
-      m.target,m.mode,m.scroll=x,'review',0
-      m.notice='Review the current task and coordinator before sending.'
+      m.target,m.mode,m.scroll=x,'retry',0
+      m.notice='Check the task and coordinator. r reopens your reply.'
     end
     return
   end
@@ -542,15 +538,16 @@ local function complete(m,e)
     return refresh(m)
   end
   if op == 'input' then
-    if not e.draft or not e.draft:find('%S') then
-      if m.draft~='' then m.mode='review' else cancel(m) end
-      if e.reason then
+    if not e.ok or not e.draft or not e.draft:find('%S') then
+      cancel(m)
+      if e.reason and e.reason~='cancelled' and e.reason~='canceled' then
         m.notice=e.reason=='no_client' and 'Connect a Rex client to reply.' or 'Reply unavailable: '..words(tostring(e.reason))
       end
       return
     end
-    m.mode,m.draft,m.scroll = 'review',e.draft:gsub('[\r\n]+',' '),0
-    return
+    m.draft=e.draft:gsub('[\r\n]+',' ')
+    m.mode='sending'
+    return issue(m,{type='write',argv=command(m.target,'reply'),stdin=m.draft,host=m.target_host})
   end
   if not e.ok then
     m.stale,m.notice = true,e.reason or 'Refresh with R before acting.'
@@ -567,7 +564,7 @@ local function complete(m,e)
   end
   if op == 'write' then
     cancel(m)
-    local notice='Saved for manager review (pending)'
+    local notice='Reply saved. Manager review pending.'
     if e.coordinator then
       notice=e.notification=='queued' and 'Reply saved. Wake queued for '..e.coordinator or
         'Saved in Beads. Wake failed. Contact '..e.coordinator..' without reposting.'
@@ -636,8 +633,8 @@ local function complete(m,e)
       return
     end
     if x and x.id == m.target.id and x.project == m.target.project and x.kind == m.target.kind then
-      m.target,m.mode,m.scroll = x,'review',0
-      m.notice = 'Check the refreshed entry. Review again before sending.'
+      m.target,m.mode,m.scroll = x,'retry',0
+      m.notice = 'Check the refreshed entry. r reopens your reply.'
     else m.notice = 'Entry missing. Copy your draft before leaving.' end
   end
   return preview(m)
@@ -786,9 +783,8 @@ local function modal(m,k,text)
     else m.filter=typed(m.filter,k,text); rebuild(m,false) end
     return
   end
-  if m.mode=='review' then
-    if k=='s' and not m.stale then return send(m,'reply') end
-    if k=='e' then return input(m) end
+  if m.mode=='retry' then
+    if k=='r' and not m.stale then return input(m) end
   elseif m.mode=='conflict' and (k=='R' or k=='g') then return refresh(m,'manual') end
   m.scroll = math.max(0,move(k,m.scroll,m.page or 1) or m.scroll)
 end
@@ -1315,7 +1311,7 @@ local function help(m)
     add('Q = queue rank (lower first) | 3m = 3 minutes since progress')
     add('v cycle groups | i technical details')
     if x and x.worker and x.worker.live=='running' then add('Enter/J jump to live Rex pane') end
-    if x and x.task then add('r reply in Beads | e edit | s save and notify coordinator') end
+    if x and x.task then add('r reply in Beads | Enter sends and notifies | Esc cancels') end
   end
   if markable[m.view] then
     add('m mark + advance | u unmark + advance | U clear all | t invert')
@@ -1338,7 +1334,7 @@ local function help(m)
       add('x review cleanup | y confirm | any other key cancels')
     elseif m.view~='tasks' and x.groups and not x.coordinator_row and #workers(m,x)>0 then add('w select worker | J focus worker | o worker evidence')
     elseif x.kind and not x.safe_actions then
-      add('o project shell | f files | r reply | Enter review | e edit | s send')
+      add('o project shell | f files | r reply | Enter sends | Esc cancels')
       add('Others can see and submit drafts. Never type secrets.')
     end
   end
@@ -1368,7 +1364,7 @@ local function screen(m)
   if m.mode=='help' then return help(m) end
   if m.mode=='list' or m.mode=='filter' then return detail(m,current(m)) end
   local hint = ({edit='Shared grid: never type secrets or credentials.',
-    review='s sends once. e edits. q or Escape to cancel.',conflict='Check outcome. R reloads.',
+    retry='Check before retrying. r reopens your reply.',conflict='Check outcome. R reloads.',
     discard='Discard your reply? y / n',sending='Sending...'})[m.mode]
   local target=m.target.task and ('Beads comment on '..m.target.id..' | Notify '..m.target.coordinator)
     or m.target.project..' / '..m.target.kind
@@ -1394,7 +1390,7 @@ local function header(m,width,measure)
   local status = m.pending=='load' and 'Loading...' or m.stale and 'STALE' or
     'refreshed '..((m.at or ''):match('%d%d:%d%d') or '--:--')
   local filter = (m.mode=='filter' or m.filter~='') and ' | filter: '..m.filter..(m.mode=='filter' and '_' or '') or ''
-  local focus = ({help='Help',confirm='Confirm',review='Reply',discard='Discard reply',filter='Filter'})[m.mode]
+  local focus = ({help='Help',confirm='Confirm',retry='Reply',discard='Discard reply',filter='Filter'})[m.mode]
     or (m.reader and 'Reader' or 'List')
   local left = view..' '..m.pos..'/'..#m.list
   if marked(m)>0 then left=left..' | '..marked(m)..' marked' end
@@ -1410,7 +1406,7 @@ end
 local function footer(m,width,progress)
   if m.notice~='' then return m.notice,'notice' end
   local hint = ({help='n/p scroll  </> ends  q/Esc/? back',filter='Type to filter  Enter apply  Esc cancel',
-    review='s send  e edit  n/p scroll  q/Esc cancel',discard='Discard reply? y discard  n keep',
+    retry='r reopen  n/p scroll  q/Esc discard',discard='Discard reply? y discard  n keep',
     conflict='R reload  n/p scroll  q/Esc cancel',
     edit='Shared session: never type secrets or credentials.',sending='Sending...'})[m.mode]
   if hint then
@@ -1435,7 +1431,7 @@ local function footer(m,width,progress)
     offer('c closed')
   elseif m.view=='tasks' then
     if x and x.worker then offer('Enter/J jump') end
-    if x and x.task then offer('r reply') end
+    if x and x.task then offer('r reply (Enter sends)') end
     if x and x.worker then offer(x.coordinator_row and 'o shell' or 'o evidence') end
     offer('v group'); offer('i details')
   elseif m.view=='local-changes' then
@@ -1446,7 +1442,7 @@ local function footer(m,width,progress)
   elseif x and x.source then offer('Enter open'); offer('B folder')
   elseif x and x.groups and #workers(m,x)>0 then offer('w worker'); offer('J jump')
   elseif x and x.kind and not x.safe_actions then
-    offer('r reply')
+    offer('r reply (Enter sends)')
     if m.view=='reports' then offer('v view') end
     offer('f files')
   elseif m.view=='reports' then offer('v view'); offer('f files')

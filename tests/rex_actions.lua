@@ -337,14 +337,16 @@ local input=self.input
 self.input=function() return nil,'no_client' end
 keys('r'); assert(draw():find('Connect a Rex client'))
 self.input=input
-keys('r','e','s','s','m','x')
+keys('r')
+assert(#writes==1 and draw():find('Reply saved'))
+keys('m','x')
 assert(#writes==2 and not next(self.state))
 assert(writes[1].cmd=='report reply demo decisions --entry note --if-revision rev --stdin --json')
-assert(writes[1].stdin=='detailsdetails')
+assert(writes[1].stdin=='details')
 assert(writes[2].cmd=='report mark-read demo decisions --entry note --if-revision rev --json' and not writes[2].stdin)
+self.input=function() blocks={}; return 'lost placement' end
 keys('r')
-blocks={}
-keys('s')
+self.input=input
 assert(#writes==2 and definition.methods.summary.run(self,{}).stale)
 blocks={board('one')}
 commands={}
@@ -636,8 +638,7 @@ assert(draw():find('Skipped job.1: live worker') and #writes==sent+1)
 keys('shift+u','p')
 sent=#writes
 keys('r')
-assert(draw():find('Your reply') and #writes==sent)
-keys('s')
+assert(writes[sent+1]=='details')
 assert(#writes==sent+1 and draw():find('Wake queued for Operator'))
 keys('n','enter')
 assert(focus=='live' and not draw():find('PID 123'))

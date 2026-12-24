@@ -93,7 +93,7 @@ This shortcut avoids conflicts with the `ctrl+j` picker. Save your drafts and ru
 and restarts the loaded cockpit plugin. No file changes are necessary.
 
 Press `r` on a task to draft a Beads comment.
-Review the comment and press `s` to save it and notify the coordinator.
+Press Enter to save it and notify the coordinator. Esc cancels.
 See [task replies and the return shortcut](docs/cli-cockpit.md#work-with-tasks).
 
 Use `n`/`p` or arrows to move, Tab or Shift+Tab to switch panes and `/` to filter.
@@ -122,7 +122,7 @@ or `less -R`. Press `q` to return. PNG, JPEG, WebP and GIF open in the Rex
 file viewer. For HTML, SVG, PDFs or other unsupported files,
 only `y` opens the OS default app. Any other key cancels.
 With no marks, press `x` to read the current entry. Press `r` to
-reply, Enter to review, then `s` to send. Use `e` to edit or Esc to cancel.
+reply. Enter sends immediately. Esc cancels.
 
 **Never type secrets or credentials in a shared Rex session.** Rex displays
 `self:input` on the block grid. Attached clients can see and submit your draft.

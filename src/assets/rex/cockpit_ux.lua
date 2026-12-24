@@ -698,7 +698,7 @@ end
 -- Modes that ask or confirm stay in core.rows, inside a frame. The core
 -- computes whether the whole confirmation is visible from the inner size.
 local function modal(m,u,width,height,measure,rows)
-  local title = ({help='Help',confirm='Confirm',links='Links',review='Reply',edit='Reply',conflict='Conflict',
+  local title = ({help='Help',confirm='Confirm',links='Links',retry='Reply',edit='Reply',conflict='Conflict',
     discard='Discard reply',sending='Sending'})[m.mode] or 'Jeeves'
   local head = '╭─ '..title..' '
   rows[#rows+1]=builder(width,measure).add(head,'box_title')

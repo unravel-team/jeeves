@@ -240,7 +240,7 @@ local function apply(self,fx,client_id,painted)
     painted=false
     local ok,result
     if fx.type=='input' then
-      local draft,why = self:input{title='Shared reply: no secrets. Enter to review, Esc to cancel',text=fx.draft}
+      local draft,why = self:input{title='Shared reply: no secrets. Enter to send, Esc to cancel',text=fx.draft}
       ok,result = not why,{draft=draft,reason=why}
     else
       local co = coroutine.create(execute)

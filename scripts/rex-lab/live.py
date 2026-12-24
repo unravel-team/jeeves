@@ -15,6 +15,9 @@ the operator, the running Rex server, or a Jeeves home.
                               one frame as a page, in the light colors
   live.py check               run rex config check on the lab configuration, then
                               load the cockpit plugin on the private server
+  live.py shot --view local-changes --jeeves zig-out/bin/jeeves --home /tmp/lab/home --keys "P y <wait:5>"
+                              push from a real Jeeves home. Use a home whose repositories are
+                              test fixtures with local remotes: y runs a real push
   live.py shot --launch '{"command":"tasks","task":"lab-101","target":"Jeeves: Tasks · lab-101"}'
                               open a decision board, as jeeves tasks --task lab-101 does
 """
@@ -48,7 +51,10 @@ def lua(text):
 
 
 class Lab:
-    def __init__(self):
+    def __init__(self, jeeves=None, home=None):
+        # The fake answers by default. A real binary needs a home, and the reverse.
+        self.jeeves = os.path.abspath(jeeves) if jeeves else os.path.join(HERE, "fake_jeeves.py")
+        self.home = os.path.abspath(home) if home else None
         self.rex = shutil.which("rex")
         if not self.rex:
             sys.exit("rex is not on PATH. The lab needs the Rex command-line tool.")
@@ -82,7 +88,7 @@ class Lab:
             plugin = fixed
         # The same file that jeeves init assembles, with lab paths in the header.
         header = "local dir,home,exe,tool_dirs = %s,%s,%s,%s\n" % (
-            lua(ASSETS), lua(self.root), lua(os.path.join(HERE, "fake_jeeves.py")), lua(""))
+            lua(ASSETS), lua(self.home or self.root), lua(self.jeeves), lua(""))
         with open(os.path.join(config, "jeeves_cockpit.lua"), "w", encoding="utf-8") as handle:
             handle.write(header + "local load_ux = function()\n" + ux + "end\n" + plugin)
         with open(os.path.join(config, "init.lua"), "w", encoding="utf-8") as handle:
@@ -241,10 +247,14 @@ def main():
                         help="auto keeps the light and dark pairs. light or dark fixes one set for a capture")
     parser.add_argument("--settle", type=float, default=1.0, help="seconds to wait before the capture")
     parser.add_argument("--launch", default="{}", help="JSON with more block options: command, project, task, entry, target, needs_you")
+    parser.add_argument("--jeeves", help="a real jeeves binary in place of fake_jeeves.py. Needs --home")
+    parser.add_argument("--home", help="the Jeeves home that the real binary reads")
     parser.add_argument("--summary", action="store_true", help="for shot: print the summary of the board after the frame")
     args = parser.parse_args()
     columns, rows = (int(n) for n in args.size.split("x"))
-    lab = Lab()
+    if bool(args.jeeves) != bool(args.home):
+        sys.exit("Give --jeeves and --home together.")
+    lab = Lab(args.jeeves, args.home)
     try:
         if args.mode == "check":
             # The file check needs no server. The server then loads the plugin.

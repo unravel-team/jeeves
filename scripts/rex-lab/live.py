@@ -145,11 +145,6 @@ class Lab:
         elif len(char) == 1 and char.isprintable():
             self.key(char, char)
 
-    def click(self, column, row):
-        """Press the left button on a cell. The wire counts cells from zero."""
-        payload = {"x": column - 1, "y": row - 1, "button": "left", "action": "press"}
-        self.api("block.event", dict(self.target(), event={"type": "mouse", "payload": payload}))
-
     def frame(self, fmt="vt"):
         return self.call("capture", "-s", self.session, "-b", self.block, "--format=" + fmt, check=False)
 
@@ -164,7 +159,7 @@ class Lab:
 
 
 def tokens(text):
-    """Split 'j j : w o r k <enter> <click:40,1> <wait:2>' into steps."""
+    """Split 'j j : w o r k <enter> <wait:2>' into steps."""
     names = {"<enter>": "\r", "<esc>": "\x1b", "<tab>": "\t", "<up>": "\x1b[A", "<down>": "\x1b[B",
              "<right>": "\x1b[C", "<left>": "\x1b[D", "<shift+tab>": "\x1b[Z",
              "<space>": " ", "<backspace>": "\x7f", "<ctrl+k>": "\x0b"}
@@ -175,9 +170,6 @@ def shot(lab, args):
     for token in tokens(args.keys):
         if token.startswith("<wait:"):
             time.sleep(float(token[6:-1]))
-        elif token.startswith("<click:"):
-            column, row = token[7:-1].split(",")
-            lab.click(int(column), int(row))
         else:
             lab.press(token)
             time.sleep(0.15)
@@ -192,7 +184,7 @@ def shot(lab, args):
     sys.stdout.write(frame)
     if args.clipboard:
         # The text that the board last copied, as the server holds it for a client,
-        # and whether the block asks the app for mouse events in place of a text selection.
+        # and whether the block asks the app for mouse events. A drag selects text only while it does not.
         # The read fails when the board copied nothing.
         held = json.loads(lab.call("api", "call", "block.method", json.dumps(
             dict(lab.target(), method="clipboard_read", args={})), check=False) or "{}")
@@ -252,7 +244,7 @@ def main():
     parser.add_argument("mode", nargs="?", default="mirror", choices=["mirror", "shot", "check"])
     parser.add_argument("--view", default="work", choices=["reports", "work", "local-changes", "housekeeping"])
     parser.add_argument("--size", default="140x40", help="columns x rows for shot (default 140x40)")
-    parser.add_argument("--keys", default="", help="steps for shot: keys, <enter>, <esc>, <click:COLUMN,ROW>, <wait:SECONDS>")
+    parser.add_argument("--keys", default="", help="steps for shot: keys, <enter>, <esc>, <wait:SECONDS>")
     parser.add_argument("--format", default="text", choices=["text", "vt", "html"])
     parser.add_argument("--theme", default="auto", choices=["auto", "light", "dark"],
                         help="auto keeps the light and dark pairs. light or dark fixes one set for a capture")

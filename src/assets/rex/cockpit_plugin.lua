@@ -272,7 +272,7 @@ local function poll(self)
   apply(self,core.reduce(m,{type='poll'}))
   self:after(m.stale and 60 or 10,poll)
 end
--- A palette command or a click replays ordinary keys. Only the last key of
+-- A palette command replays ordinary keys. Only the last key of
 -- a command can start an effect, so the core guards every action as usual.
 local function act(self,replay,row,client_id)
   local m=self.cache.model
@@ -348,11 +348,8 @@ rex.block_type{
     else apply(self,core.reduce(m,{key=k,text=text}),e.client_id) end
     self:redraw()
   end,
-  on={mouse=function(self,e)
-    if e.kind~='press' or e.button~='left' then return end
-    local handled,replay,row=ux.click(self.cache.model,e.x,e.y)
-    if handled then act(self,replay,row,e.client_id); self:redraw() end
-  end},
+  -- No mouse handler: a handler makes Rex track the mouse for the whole
+  -- block, and a drag then never selects text.
   methods={summary=method('summary',{}),refresh=method('refresh',{}),
     pushed=method('pushed',{op='integer',done='integer',current='integer',code='integer',stage='integer',moved='integer'}),
     show=method('show',{client_id='string?',view='string',command='string?',session_id='string?',host_id='string?',

@@ -15,7 +15,7 @@ local TABS = {{'1','Reports','reports'},{'2','Work','work'},{'3','Local Changes'
   {'4','Housekeeping','housekeeping'}}
 local HISTORY = 24
 local function state(m)
-  if not m.ux then m.ux={tick=0,flash=0,toast=0,grow=0,layout=1,history={},hits={}} end
+  if not m.ux then m.ux={tick=0,flash=0,toast=0,grow=0,layout=1,history={}} end
   return m.ux
 end
 -- What a layout choice draws on this view and grid: board, side or stacked.
@@ -313,14 +313,6 @@ function U.key(m,k,text)
   end
   return false
 end
-function U.click(m,x,y)
-  local u = state(m)
-  if u.palette or u.plain or m.mode~='list' or m.prefix or busy(m) then return false end
-  for _,hit in ipairs(u.hits) do
-    if y==hit.y and x>=hit.x1 and x<=hit.x2 then return true,hit.keys,hit.row end
-  end
-  return false
-end
 -- The plugin calls this on a short timer. True means a frame changed.
 function U.tick(m)
   local u = state(m)
@@ -349,7 +341,7 @@ local function badge(m,id)
   end
   return n,'badge_calm'
 end
-local function tab_row(m,u,width,measure,y)
+local function tab_row(m,u,width,measure)
   local b = builder(width,measure)
   local status,style
   if m.pending=='load' or m.progress then status,style = SPIN[u.tick%#SPIN+1]..' syncing','busy'
@@ -360,12 +352,10 @@ local function tab_row(m,u,width,measure,y)
   local short = width<96
   for _,tab in ipairs(TABS) do
     local on = tab[3]==active
-    local from = b.n+1
     b.add(' '..tab[1]..' ',on and 'tab_key_on' or 'tab_key')
     b.add((short and tab[2]:match('^%S+') or tab[2])..' ',on and 'tab_on' or 'tab')
     local n,tone = badge(m,tab[3])
     if n>0 then b.add(' '..n..' ',tone) end
-    u.hits[#u.hits+1]={y=y,x1=from,x2=b.n,keys={tab[1]}}
     b.add(' ')
   end
   b.right(status..' ',style)
@@ -612,7 +602,7 @@ local function column_of(x)
   return 5
 end
 U.lane,U.lanes = column_of,#COLUMNS
-local function board_pane(m,u,width,height,measure,y)
+local function board_pane(m,u,width,height,measure)
   local columns,used = {},{}
   for n,x in ipairs(m.list) do
     local c = column_of(x)
@@ -655,7 +645,6 @@ local function board_pane(m,u,width,height,measure,y)
           note and ALARM[note] and 'fail_fg' or 'dim')
         local suffix = selected and (u.tick<u.flash and '/hot' or '/sel') or '/card'
         put(line,variant(head.done(),suffix)); put(line+1,variant(meta.done(),suffix))
-        for d=0,1 do u.hits[#u.hits+1]={y=y+line+d-1,x1=(i-1)*cell+1,x2=(i-1)*cell+w-1,row=n} end
       else put(line,head.done()); put(line+1,meta.done()) end
       put(line,{{text=' ',style='text'}}); put(line+1,{{text=' ',style='text'}})
       put(line+2,builder(w,measure).done())
@@ -688,7 +677,7 @@ local function pane_title(label,focused,width,measure,legend)
 end
 -- The keys that act on the details, at the right end of the pane title.
 local function details_hint(m) return m.reader and 'n/p scroll  C copy' or 'C copy' end
-local function list_pane(m,u,width,height,measure,y)
+local function list_pane(m,u,width,height,measure)
   local rows,display = {},m.display or {}
   m.top=ui.viewport(m.top or 0,(m.positions or {})[m.pos] or 1,#display,height)
   u.peak=0
@@ -703,7 +692,6 @@ local function list_pane(m,u,width,height,measure,y)
     local x = display[m.top+n]
     if x and x.item then
       rows[n]=item_row(m,u,x.item,width-1,measure,x.index==m.pos)
-      u.hits[#u.hits+1]={y=y+n-1,x1=u.left+1,x2=u.left+width,row=x.index}
     elseif x then rows[n]=builder(width-1,measure).add(x.label,x.style).done()
     else rows[n]=builder(width-1,measure).done() end
   end
@@ -936,7 +924,7 @@ local function modal(m,u,width,height,measure,rows)
     for _,span in ipairs(spans) do b.add(span.text,span.style) end
     rows[#rows+1]=b.pad(width-2).add(' │','box').done()
   end
-  local tail = m.mode=='help' and ' : command palette · z layout · click a tab or a row ' or ''
+  local tail = m.mode=='help' and ' : command palette · z layout · C copy · drag selects text ' or ''
   rows[#rows+1]=builder(width,measure).add('╰─','box').add(tail,'dim')
     .add(string.rep('─',math.max(0,width-measure(tail)-3))..'╯','box').done()
 end
@@ -949,7 +937,7 @@ function U.rows(m,width,height)
     u.palette,m.lanes = nil,false
     return core.rows(m,width,height)
   end
-  u.hits,u.pulse,u.left,u.name_cells,u.compare,u.peak = {},false,0,nil,false,0
+  u.pulse,u.name_cells,u.compare,u.peak = false,nil,false,0
   sample(m,u)
   local key = m.view..'\0'..m.pos
   if u.selected and u.selected~=key then u.flash=u.tick+3 end
@@ -958,7 +946,7 @@ function U.rows(m,width,height)
     u.notice=m.notice
     if m.notice~='' then u.toast=u.tick+5 end
   end
-  local rows = {tab_row(m,u,width,measure,1)}
+  local rows = {tab_row(m,u,width,measure)}
   local browsing = m.mode=='list' or m.mode=='filter' or m.mode=='pick'
   if not browsing then
     modal(m,u,width,height,measure,rows)
@@ -995,7 +983,7 @@ function U.rows(m,width,height)
       local board_rows = math.max(4,math.floor(available*0.6))
       local detail_rows = available-board_rows
       local page
-      for _,row in ipairs(board_pane(m,u,width,board_rows,measure,#rows+1)) do rows[#rows+1]=row end
+      for _,row in ipairs(board_pane(m,u,width,board_rows,measure)) do rows[#rows+1]=row end
       page=m.page
       rows[#rows+1]=pane_title('DETAILS',m.reader,width,measure,details_hint(m))
       local details,total = detail_pane(m,u,width,detail_rows,measure)
@@ -1007,18 +995,16 @@ function U.rows(m,width,height)
         math.max(38,math.min(72,math.floor(width*0.44)))
       local right = width-left-1
       local page = body-1
-      local list = list_pane(m,u,left,page,measure,#rows+2)
+      local list = list_pane(m,u,left,page,measure)
       local details,total = detail_pane(m,u,right,page,measure)
       local head = pane_title(list_label,not m.reader,left,measure,legend)
       head[#head+1]={text='┬',style='rule_off'}
       for _,span in ipairs(pane_title('DETAILS',m.reader,right,measure,details_hint(m))) do head[#head+1]=span end
-      u.hits[#u.hits+1]={y=#rows+1,x1=left+2,x2=width,keys={'Tab'}}
       rows[#rows+1]=head
       for n=1,page do
         local row = list[n]
         row[#row+1]={text='│',style='rule_off'}
         for _,span in ipairs(details[n]) do row[#row+1]=span end
-        if not m.reader then u.hits[#u.hits+1]={y=#rows+1,x1=left+2,x2=width,keys={'Tab'}} end
         rows[#rows+1]=row
       end
       m.page=math.max(1,page)
@@ -1028,7 +1014,7 @@ function U.rows(m,width,height)
       local list_rows = math.max(1,math.min(#(m.display or {}),math.floor(available*0.45+0.5)))
       local detail_rows = available-list_rows
       rows[#rows+1]=pane_title(list_label,not m.reader,width,measure,legend)
-      for _,row in ipairs(list_pane(m,u,width,list_rows,measure,#rows+1)) do rows[#rows+1]=row end
+      for _,row in ipairs(list_pane(m,u,width,list_rows,measure)) do rows[#rows+1]=row end
       rows[#rows+1]=pane_title('DETAILS',m.reader,width,measure,details_hint(m))
       local details,total = detail_pane(m,u,width,detail_rows,measure)
       for _,row in ipairs(details) do rows[#rows+1]=row end

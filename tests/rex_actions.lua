@@ -385,6 +385,8 @@ tab_label='My shell'
 keys('1'); assert(block_label=='Jeeves: Projects' and tab_label=='My shell')
 dispatch('reports','unread')
 assert(tab_label=='My shell')
+-- A mouse handler makes Rex track the mouse, and a drag then selects no text.
+assert(not definition.on)
 -- C copies with the clipboard call of the block. No Jeeves command and no shell sees the text.
 do
   local copied,ran={},count

@@ -107,9 +107,7 @@ key('Shift+Tab'); assert(at('t2'))
 key('Tab'); key('Left'); assert(at('t2'))
 key('Tab'); key('Right'); assert(m.reader and m.list[m.pos].id=='t2')
 key('Tab'); assert(at('t2'))
--- A click on a card and the up and down keys work as before.
-local hit,_,card = ux.click(m,40,6)
-assert(hit and m.list[card].id=='t3')
+-- The up and down keys work as before.
 key('k'); assert(at('t1'))
 -- The key sheet names the lane keys while the board shows.
 key('?')
@@ -195,7 +193,7 @@ local plain = core.rows(m,60,10)
 local small = ux.rows(m,60,10)
 assert(#small==#plain and small[1][1].text==plain[1][1].text and small[1][1].style=='heading')
 -- The plain view has no palette, so its keys must reach the core.
-assert(not ux.key(m,':') and not ux.key(m,'z') and not ux.click(m,1,1))
+assert(not ux.key(m,':') and not ux.key(m,'z'))
 
 -- Motion: the timer redraws for a selection flash, then only for the pulse.
 grid(140,30)
@@ -230,14 +228,10 @@ screen,rows,texts = grid(150,34)
 assert(m.ux.layout==1 and texts[2]:find('z auto') and texts[5]:find('NEEDS YOU 2') and texts[5]:find('ATTENTION 1') and
   texts[5]:find('IN REVIEW 2') and texts[5]:find('WORKING 1') and texts[5]:find('QUEUE 8  %+3 more'))
 assert(texts[6]:find('Task 1') and texts[7]:find('⚙ gamma') and screen:find(' DETAILS '))
--- A click on a card selects that row. A click on a tab switches the board.
-local handled,replay,row = ux.click(m,35,6)
-assert(handled and not replay and m.list[row].id=='t6','click selects the failed task card')
-core.select(m,row)
+-- The board has no mouse handling, so Rex keeps a drag for its own text selection.
+assert(not ux.click and not m.ux.hits)
+for n,x in ipairs(m.list) do if x.id=='t6' then core.select(m,n) end end
 assert(m.list[m.pos].id=='t6')
-handled,replay = ux.click(m,40,1)
-assert(handled and replay[1]=='3')
-assert(not ux.click(m,1,34))
 -- The palette command and z share one cycle.
 key(':'); for _,c in ipairs({'l','a','y','o','u','t'}) do key(c,c) end
 assert(grid(150,34):find('Layout: cycle auto / board / side by side / stacked'))
@@ -511,8 +505,8 @@ do
       screen:find('│ > 1 command: jeeves read atlas --all',1,true) and styled(rows,'selected'):find('^> 1 command') and
       screen:find('│   2 command: make test',1,true) and screen:find('│   3 link: https://example.org/guide',1,true) and
       screen:find('│   4 ID: t1',1,true) and screen:find('│   5 details: # Task 1',1,true),screen)
-    -- The palette, the layout key and a click wait for the sheet to close.
-    assert(not ux.key(m,':') and not ux.key(m,'z') and not ux.click(m,10,1) and m.mode=='copy')
+    -- The palette and the layout key wait for the sheet to close.
+    assert(not ux.key(m,':') and not ux.key(m,'z') and m.mode=='copy')
     key('n')
     local fx = key('Enter')
     assert(fx.type=='copy' and fx.text=='make test' and m.mode=='list' and m.reader and m.scroll==1,size[3])

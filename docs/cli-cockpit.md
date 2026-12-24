@@ -260,10 +260,10 @@ A Rex app applies such a write on the machine that shows the board, not on the m
 No shell and no `pbcopy` process sees the text. Control characters never reach the clipboard.
 The tests read the copy back from a private Rex server with no app. They do not prove the paste in a Rex app.
 
-A drag with the mouse does not select text on the board. The board asks Rex for mouse events, so a click can
-select a tab, a row or a pane. Rex then sends each drag to the board and does not start a text selection.
-Rex preview.2 turns mouse events on for the whole life of a block type and has no call to turn them off,
-so the board keeps the click and gives `C` for the copy.
+You can also drag with the mouse to select text on the board, as in a terminal. The board asks Rex for no mouse
+events. A block that asks for them gets every drag, and Rex preview.2 then starts no text selection for the whole
+life of the block. For this reason a click does not select a tab, a row or a pane. Use the keys.
+The tests show on a private Rex server that mouse tracking is off. They do not prove the selection in a Rex app.
 
 ## Filter by project, then by keyword
 
@@ -339,9 +339,6 @@ To go back one level from the board, press `q`, Esc or Backspace.
 the details, then the list above the details, then the Kanban board again. On a smaller Work pane, `z` also offers
 the Kanban board. On the other boards, `z` switches between side by side and stacked.
 
-A Rex app that sends mouse events can select with a click. Click a tab to switch boards,
-a row or a card to select it, or the details pane to move focus there.
-
 Motion needs no setting. The board redraws on a timer only during a load, for half a second
 after a selection or a notice, and for the pulse of a running agent.
 
@@ -353,7 +350,7 @@ To print one frame of a decision board, pass the block options as JSON:
     scripts/rex-lab/live.py shot --summary --launch '{"command":"tasks","task":"lab-101","target":"Jeeves: Tasks · lab-101"}'
 
 To see what a copy puts on the clipboard, add `--clipboard`. The last line is JSON with the text that the private
-server holds, and with `mouse_tracking`, which is true while the block asks Rex for mouse events:
+server holds, and with `mouse_tracking`, which is false while a drag can select text:
 
     scripts/rex-lab/live.py shot --view local-changes --keys 'j C 1' --clipboard
 

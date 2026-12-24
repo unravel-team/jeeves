@@ -2250,8 +2250,8 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
             self.assertIn(text, frame)
         self.assertNotIn('Option B', frame)
         self.assertNotIn('n/p scroll', frame)
-        # The block asks Rex for mouse events, so a drag is not a text selection. Nothing is copied yet.
-        self.assertEqual({'clipboard': None, 'mouse_tracking': True}, probe)
+        # The block asks Rex for no mouse events, so a drag stays a text selection of the app. Nothing is copied yet.
+        self.assertEqual({'clipboard': None, 'mouse_tracking': False}, probe)
         for down in ('n n n', 'j j j', '<down> <down> <down>'):
             frame, _ = shot(down, launch=decision)
             self.assertIn('Option B', frame, down)

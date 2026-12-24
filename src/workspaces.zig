@@ -258,21 +258,36 @@ fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bo
         try result.append(row);
     }
 }
+const Shared = struct { tree: Str, target: ?Str, keep: Str, all: []inventory.Issue, cwds: []const Str };
+const Unit = struct { root: Str, legacy_layout: bool, shared: *const Shared };
+const Found = struct { rows: []V, errors: []Str };
+fn unit(i: Instance, u: Unit) !Found {
+    var errors: std.array_list.Managed(Str) = .init(i.r.a);
+    var rows: std.array_list.Managed(V) = .init(i.r.a);
+    try repository(i, u.shared.tree, u.root, u.legacy_layout, u.shared.target, u.shared.keep, u.shared.all, u.shared.cwds, &errors, &rows);
+    return .{ .rows = rows.items, .errors = errors.items };
+}
 pub fn run(i: Instance, tree: []const u8, all: []inventory.Issue, cwds: []const []const u8, errors: *std.array_list.Managed([]const u8), target: ?Str) ![]V {
     var keep: std.Io.Writer.Allocating = .init(i.r.a);
     for ([_][]const u8{ "jobs", "config", "prompts", "launchagents" }) |dir| try keepWalk(i, try i.r.path(&.{ i.root, dir }), &keep.writer);
-    var result: std.array_list.Managed(V) = .init(i.r.a);
+    const shared: Shared = .{ .tree = tree, .target = target, .keep = keep.written(), .all = all, .cwds = cwds };
+    var units: std.array_list.Managed(Unit) = .init(i.r.a);
     for (try vcs.directories(i, tree)) |org| {
         const op = (try vcs.canonicalDir(i, tree, try i.r.path(&.{ tree, org }))) orelse continue;
-        if (try vcs.primaryCheckout(i, op)) {
-            try repository(i, tree, op, false, target, keep.written(), all, cwds, errors, &result);
-        }
+        if (try vcs.primaryCheckout(i, op)) try units.append(.{ .root = op, .legacy_layout = false, .shared = &shared });
         for (try vcs.directories(i, op)) |name| {
             const np = (try vcs.canonicalDir(i, tree, try i.r.path(&.{ op, name }))) orelse continue;
-            if (try vcs.primaryCheckout(i, np)) try repository(i, tree, np, false, target, keep.written(), all, cwds, errors, &result);
+            if (try vcs.primaryCheckout(i, np)) try units.append(.{ .root = np, .legacy_layout = false, .shared = &shared });
             const root = (try vcs.canonicalDir(i, tree, try i.r.path(&.{ np, try std.mem.concat(i.r.a, u8, &.{ name, ".root" }) }))) orelse continue;
-            try repository(i, tree, root, true, target, keep.written(), all, cwds, errors, &result);
+            try units.append(.{ .root = root, .legacy_layout = true, .shared = &shared });
         }
+    }
+    // jj status records a snapshot. Each unit is one repository, and its
+    // workspaces stay in one task, so no two tasks write to the same store.
+    var result: std.array_list.Managed(V) = .init(i.r.a);
+    for (try @import("parallel.zig").map(i, Unit, Found, units.items, unit)) |found| {
+        try result.appendSlice(found.rows);
+        try errors.appendSlice(found.errors);
     }
     return result.items;
 }

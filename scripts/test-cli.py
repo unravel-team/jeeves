@@ -917,6 +917,52 @@ elif "log" in sys.argv:
         (self.home / ".beads/issues.jsonl").write_text(json.dumps(issue("plain", status="open", description=str(workspace))) + "\n")
         return workspace
 
+    def test_housekeeping_probes_workspaces_together_and_snapshots_in_turn(self):
+        shutil.rmtree(self.housekeeping_fixture())
+        tree = self.root / "src"
+        layout = dict(other=["o0", "o1"], project=["w0", "w1", "w2", "w3", "w4", "w5"])
+        for name, leaves in layout.items():
+            (tree / "org" / name / f"{name}.root/.jj").mkdir(parents=True, exist_ok=True)
+            for leaf in leaves: (tree / "org" / name / f"{name}.{leaf}/.jj").mkdir(parents=True)
+        marks = self.root / "marks"
+        marks.mkdir()
+        jj = self.root / "tools/jj"
+        # status fails if another status runs in the same repository.
+        # Each log waits for a second log. A serial probe never satisfies it.
+        jj.write_text(f"""#!{sys.executable}
+import json, os, sys, time
+from pathlib import Path
+a = sys.argv
+at = Path(a[a.index("-R")+1])
+name = at.parent.name
+if "workspace" in a:
+    print(f"default\\t{{at}}")
+    for leaf in json.loads({json.dumps(json.dumps(layout))})[name]: print(f"{{leaf}}\\t{{at.parent}}/{{name}}.{{leaf}}")
+elif "status" in a:
+    try: os.close(os.open(at.parent/"snapshot.lock", os.O_CREAT | os.O_EXCL))
+    except FileExistsError: sys.exit("two snapshots in one repository")
+    time.sleep(0.05)
+    os.unlink(at.parent/"snapshot.lock")
+    print("The working copy has no changes")
+elif "log" in a:
+    marks = Path({str(marks)!r})
+    (marks/at.name).touch()
+    deadline = time.time()+10
+    while len(list(marks.iterdir())) < 2:
+        if time.time() > deadline: sys.exit("no concurrent probe")
+        time.sleep(0.01)
+    print("abc change in "+at.name)
+elif "file" in a: pass
+else: raise AssertionError(a)
+""")
+        result = self.read_json("housekeeping")
+        self.assertEqual([], result["errors"])
+        expected = [f"{name}.{leaf}" for name, leaves in layout.items() for leaf in leaves]
+        self.assertEqual(expected, [Path(w["path"]).name for w in result["workspaces"]])
+        for w in result["workspaces"]:
+            self.assertEqual((True, ["abc change in "+Path(w["path"]).name], False), (w["clean"], w["unlanded_commits"], w["in_use_by_tab"]), w)
+        self.assertEqual("in_use_by_tab", list(result["workspaces"][0])[-1])
+
     def test_housekeeping_preserves_empty_commit_description_space(self):
         self.housekeeping_fixture()
         result = json.loads(self.run_cli("housekeeping", "--json"))

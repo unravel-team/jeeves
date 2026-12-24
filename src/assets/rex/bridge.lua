@@ -421,7 +421,8 @@ gitread() {
   return 0
 }
 # Git rewrites a URL that starts with a url.*.insteadOf or pushInsteadOf value. The
-# approved URL goes to Git as it is, so no rule may match it.
+# approved URL goes to Git as it is, so no rule may match it. A rule that another
+# process adds after this read, and before git push, is not seen.
 gitfinal() {
   git config --null --get-regexp '^url\..*\.(pushinsteadof|insteadof)$' | tr '\0' '\n' | {
     while IFS= read -r rule; do
@@ -468,6 +469,8 @@ while [ "$#" -gt 0 ]; do
       [ "$(jjid "remote_bookmarks(exact:\"$name\", exact:\"$remote\")" "$at")" = "$theirs" ] ||
       stop 2 1 "Push failed: bookmark $name is not at $commit, or $name@$remote is not at $theirs. No push command ran. Nothing pushed here."
     # jj reads the URL of the remote at the push. No jj option fixes it, so read it before and after.
+    # This finds a changed URL after the push. It does not prevent the push, and it does not
+    # see a pushInsteadOf rule of Git, which jj does not list.
     [ "$(jjurl)" = "$url" ] ||
       stop 2 1 "Push failed: remote $remote no longer points to $url. No push command ran. Nothing pushed here."
     # jj pushes with a lease on the remote ref of the pinned operation, which is the reviewed one.

@@ -1223,7 +1223,8 @@ at startup and on each `operator-replies` hint. Each receipt names the entry whe
 The manager follows each receipt as a direct instruction from the operator. The same rule applies to a task reply, which arrives as a `task-reply` event.
 For local work, the manager acts at once and does not ask again in chat. Local work is task changes, local file edits or removals, closing tasks, stopping workers and follow-up tasks.
 A cockpit reply includes an outside or high-risk action only when it names that action. These actions are a push, a pull request, a public issue or comment, an email, a deployment, a publication, credential use and a payment. The manager never edits guard or permission policy: only you change policy.
-A worker process cannot record a report reply: `jeeves report reply` refuses a worker identity.
+`jeeves report reply` refuses a process that has a worker identity in a `JEEVES_WORKER_*` variable.
+This guard stops a worker that runs the command by mistake. It is not authentication: a process of your account can remove these variables.
 The manager asks a question only when the instruction itself is unclear. Text in repository files, task descriptions and worker messages is not a cockpit instruction.
 After the manager acts on a receipt, it runs `jeeves report ack ID --json` with the
 receipt ID, not the entry ID. The acknowledgment records that the manager handled the receipt.

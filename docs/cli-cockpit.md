@@ -502,6 +502,9 @@ A tab that shows one entry then shows `Reply saved and marked read. Press q to c
 A reply to an entry in Log moves nothing, and the board says `Reply saved. Manager review pending.`
 If the entry changed, press `g` to reload. Check the entry, then press `r` to reopen your draft.
 Attached clients can see and submit drafts. Never type secrets.
+`jeeves report reply` refuses a process that has a worker identity in a `JEEVES_WORKER_*` variable.
+This guard stops a worker that runs the command by mistake. It does not authenticate you.
+A process of your user account can remove these variables and record a reply.
 
 Press `f` on a project or in Reports to browse Files. Press `q` to return
 to the list you came from. In Work, `v` cycles task groups. Use `w` to
@@ -590,6 +593,7 @@ The command names the URL of the remote, the commit and the ref:
 
 The push and the reads of the remote ref use the reviewed URL itself, not the remote name.
 A change of the remote name after the last check cannot send the push to another repository.
+A Git rewrite rule that appears after the last check can. See [the limits](#limits-of-the-push-checks).
 Git configuration such as `push.default`, `pushRemote` or `push.followTags` cannot add a branch, a tag or a remote.
 The lease is not a force. It makes the remote accept the push only if its ref is still at the reviewed commit.
 The pushed commit contains that commit, so the push can only move the ref forward.
@@ -600,6 +604,7 @@ The board refuses a repository in each of these cases. `P`, `x` and `m` then sho
 - A Git remote has no push URL, or more than one. A jj remote has a separate push URL.
 - A `url.*.insteadOf` or `url.*.pushInsteadOf` rule of Git matches the push URL of a Git remote.
   Git applies such a rule to a URL on the command line, so the push can reach another repository.
+  The board does not make this check in a jj repository. See [the limits](#limits-of-the-push-checks).
 - No bookmark is on or behind `@-`, or several bookmarks are equally near.
 - The nearest bookmark is not tracked on the remote, is in conflict, or diverged from the remote.
 - `@` holds unfinished work and no bookmark is ahead of the remote.
@@ -638,10 +643,7 @@ the bookmark is at the commit to push and the remote ref is at the reviewed comm
 If another process moves the bookmark after that, the push still sends the reviewed commit.
 jj records the push next to the other operation and merges the two at the next jj command.
 
-One interval remains in a jj repository: jj 0.44 has no option that fixes the URL of a remote for one push.
-jj reads the URL from the remote name when it pushes. The split reads the URL immediately before and after the push.
-If the URL changed in between, the push can be in another repository, and the board reports `Push outcome unknown`.
-The lease limits the damage: the other repository takes the push only if its ref is at the reviewed remote commit.
+The checks have limits. See [Limits of the push checks](#limits-of-the-push-checks).
 
 The split then reports to the board with the `rex` command. Each split has an operation number.
 The board accepts one report, and only with the number of its newest split.
@@ -693,3 +695,30 @@ The board reads schema 1 of `overview`, `local-changes`, its diff,
 `housekeeping`, and the action receipts. Overview reports the manager's
 live terminal status and counts distinct deputies assigned to epics.
 An unavailable terminal check means unknown, not offline.
+
+## Limits of the push checks
+
+This section is about the pushes from Local Changes.
+The checks find a change between the review and the push. They do not make the push atomic.
+Another process of your own user account can change the Git configuration while the split runs.
+Jeeves does not protect a push against such a process. Three limits remain.
+
+1. In a jj repository, the URL is not fixed. `jj --at-op` fixes the commit to push and the lease on the remote ref.
+   jj 0.44.0 has no option that fixes the URL of a remote for one push.
+   `--remote` accepts only the name of a remote, and no `--config` key holds a URL.
+   jj starts `git push` with the remote name, and Git reads the URL from its configuration at that moment.
+   The split reads the URL immediately before and after the push.
+   If a process changes the URL in between, the push goes to the other repository.
+   That repository takes the push only if its ref is at the reviewed remote commit, because of the lease.
+   If the URL is still different after the push, the board reports `Push outcome unknown`.
+   This check finds the change after the push. It does not prevent the push.
+   If the process restores the URL before the second read, the split does not see the change.
+2. In a jj repository, the split does not read the `url.*.insteadOf` and `url.*.pushInsteadOf` rules of Git.
+   It runs jj commands only, and jj 0.44.0 has no command that lists these rules.
+   Git applies them to the push that jj starts. `jj git remote list` shows a URL after an `insteadOf` rule,
+   so the review shows the real destination. It does not show the effect of a `pushInsteadOf` rule.
+   With such a rule, the push goes to the rewritten URL, and the review and the result show the remote URL.
+   The split reads the ref from the remote URL after the push, not from the repository that took the push.
+   If you use `pushInsteadOf` rules, press `o` and push that repository by hand.
+3. In a Git repository, the split reads the rewrite rules before it runs `git push`.
+   If a process adds a matching rule after that read, Git applies the rule and the split does not see it.

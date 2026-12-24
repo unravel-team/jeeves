@@ -118,6 +118,8 @@ Projects and unread entries become read. In Local Changes, the review shows the 
 the destination ref, the full commit IDs and the commands. Press `y` to run them in one push split.
 The split checks the repository and the remote again, and refuses a push that no longer matches the review.
 After every push command, the split reads the ref from the remote again. The board then shows what the remote holds.
+These checks do not make the push atomic. Another process of your account that rewrites a remote URL or a Git rewrite rule
+during the push can redirect it. See [the limits of the push checks](docs/cli-cockpit.md#limits-of-the-push-checks).
 Here `P` also reviews pushes. Lowercase `p` always moves up.
 In Reports, press `M` to read a project or `c` to archive closed-task progress.
 
@@ -138,6 +140,8 @@ Replies add `> <operator> (via another agent):` context to the report and a
 durable receipt in `operator-replies`. The manager follows each receipt as your instruction
 for local work and does not ask again in chat. A reply includes a push or another outside action only when it names that action.
 Replies do not send input to a terminal or create a version control commit.
+`jeeves report reply` refuses a process with a worker identity in a `JEEVES_WORKER_*` variable. This guard stops accidental use.
+It does not authenticate you: a process of your account can remove these variables.
 
 See [Rex setup and removal](src/assets/instance.md#rex-cockpit).
 

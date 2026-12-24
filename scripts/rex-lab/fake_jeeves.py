@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Unravel.tech, Vedang Manerikar
+"""Answer the cockpit's Jeeves commands with synthetic data.
+
+The lab points the cockpit plugin at this file instead of a real jeeves
+binary. Nothing here reads or changes a Jeeves home. Write commands return
+a success receipt and change only the lab state file beside the socket.
+"""
+import json
+import os
+import sys
+import time
+
+ARGS = sys.argv[1:]
+HOME = ARGS[ARGS.index("--home") + 1] if "--home" in ARGS else "."
+STATE = os.path.join(HOME, "lab-state.json")
+REV = "0123456789abcdef" * 4
+
+
+def load():
+    try:
+        with open(STATE, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return {"closed": [], "cleaned": [], "read": []}
+
+
+def save(state):
+    with open(STATE, "w", encoding="utf-8") as handle:
+        json.dump(state, handle)
+
+
+def reply(**fields):
+    print(json.dumps(dict(fields, status="ok", schema=1)))
+    sys.exit(0)
+
+
+def worker(name, task, state, live="running", agent="pi", age=20, suspect=""):
+    return {"name": name, "role": "worker", "task_id": task, "agent": agent, "backend": "rex",
+            "live": live, "attention_state": state, "phase": "attached", "pid": 4200 + len(name),
+            "model": "example-model", "coordinator": "Jeeves", "cwd": HOME + "/src/" + name,
+            "host_id": "lab", "session_id": "session:lab", "window_id": "window:lab",
+            "block_id": "block:" + name, "suspect": suspect, "progress_age": age}
+
+
+def task(tid, title, project, groups, status="open", labels=()):
+    return {"id": tid, "title": title, "project": project, "groups": list(groups), "status": status,
+            "labels": list(labels), "owner": "operator", "assignee": "jeeves", "coordinator": "Jeeves",
+            "updated_at": "2026-12-24T06:00:00Z"}
+
+
+TASKS = [
+    task("lab-101", "Decide the retry budget for the import queue", "atlas", ["needs-you", "active"]),
+    task("lab-102", "Choose a name for the new export command", "quill", ["needs-you"]),
+    task("lab-110", "Search index rebuild after schema change", "atlas", ["active"]),
+    task("lab-111", "Port the tide tables to the new parser", "harbor", ["active"]),
+    task("lab-112", "Render dimmed frames in the preview pane", "lumen", ["active"]),
+    task("lab-120", "Review: cache invalidation for the map tiles", "harbor", ["needs-review"]),
+    task("lab-121", "Review: keyboard help overlay copy", "quill", ["needs-review"]),
+    task("lab-130", "Flaky upload test on slow disks", "atlas", ["active"]),
+    task("lab-140", "Write the onboarding checklist", "lumen", ["ready"]),
+    task("lab-141", "Trim the nightly report to one page", "quill", ["ready"]),
+    task("lab-150", "Archive last quarter's research notes", "harbor", [], status="parked"),
+]
+DETAIL = {
+    "lab-101": ("The import queue retries forever today. Pick a budget.\n\n"
+                "- **Option A**: 3 retries, then park the job.\n"
+                "- **Option B**: 10 retries with backoff, then alert.\n\n"
+                "NEEDS YOU: the worker waits for this answer. See https://example.com/retry-budget"),
+    "lab-120": "Tiles now carry a content hash. `make test` passes. Evidence is in the project files.",
+}
+
+
+def overview():
+    state = load()
+    # The picture changes every ten seconds, so the cards and sparklines move.
+    phase = int(time.time() // 10) % 6
+    tasks = [t for t in TASKS if t["id"] not in state["closed"]]
+    workers = [
+        worker("pi-atlas-search", "lab-110", "working", age=4 + phase),
+        worker("claude-harbor-tides", "lab-111", "working", agent="claude", age=30),
+        worker("pi-lumen-preview", "lab-112", "working" if phase < 4 else "suspect",
+               age=40 + 200 * phase, suspect="" if phase < 4 else "no progress for 12 minutes"),
+        worker("pi-atlas-import", "lab-101", "needs_you", age=90),
+        worker("pi-atlas-upload", "lab-130", "failed" if phase % 3 == 2 else "working", live="running"),
+    ]
+    if phase >= 2:
+        workers.append(worker("claude-quill-help", "lab-121", "needs_review", live="stopped", agent="claude"))
+    manager = dict(worker("Jeeves", "", "working"), role="manager")
+    del manager["task_id"]
+    return {"tasks": tasks, "workers": workers, "warnings": [], "observed_at": "now",
+            "health": {"manager": "running", "running": 3 + phase % 2, "deputies": 4, "unknown": 0},
+            "coordinators": [manager]}
+
+
+PROJECTS = [
+    {"project": "atlas", "title": "Atlas search", "unread": 4, "decisions": 1, "needs_you": 2},
+    {"project": "harbor", "title": "Harbor tides", "unread": 2, "decisions": 0, "needs_you": 0},
+    {"project": "lumen", "title": "Lumen preview", "unread": 0, "decisions": 2, "needs_you": 0},
+    {"project": "quill", "title": "Quill reports", "unread": 1, "decisions": 0, "needs_you": 1},
+    {"project": "orchard", "title": "Orchard", "unread": 0, "decisions": 0, "needs_you": 0},
+]
+NEWS = {"atlas": "Index rebuild is 80% done", "harbor": "Parser port passed review",
+        "lumen": "Two layout decisions recorded", "quill": "Export command needs a name"}
+
+
+def entry(project, kind, n, text, needs_you=False, section="unread"):
+    return {"project": project, "kind": kind, "id": "%s-%s-%d" % (project, kind, n), "revision": REV,
+            "section": section, "needs_you": needs_you, "text": text}
+
+
+def entries(project):
+    return [
+        entry(project, "progress", 1, "- **2026-12-24** **Shipped the first cut**\n  The new path is behind a flag."
+              "\n  ### What changed\n  - Faster cold start\n  - `--dry-run` prints the plan\n"
+              "  See [the notes](https://example.com/notes) for numbers.", needs_you=project == "atlas"),
+        entry(project, "progress", 2, "- **2026-12-23** Measured the baseline\n  > Median 420 ms, p95 1.9 s"),
+        entry(project, "decisions", 1, "- **2026-12-22** **Keep one config file**\n  No per-user overrides."),
+    ]
+
+
+REPOS = [
+    {"name": "atlas", "vcs": "jj", "ahead": 3, "subject": "feat(search): rebuild the index in the background"},
+    {"name": "harbor", "vcs": "git", "ahead": 1, "subject": "fix(tides): read the new station format"},
+    {"name": "lumen", "vcs": "jj", "ahead": 12, "subject": "refactor(preview): split the frame cache"},
+    {"name": "quill", "vcs": "git", "ahead": 0, "subject": ""},
+]
+
+
+def repositories():
+    out = []
+    for r in REPOS:
+        path = HOME + "/src/" + r["name"]
+        commits = [{"id": "%07x" % (0xabc1230 + n), "subject": r["subject"] if n == 0 else "chore: tidy step %d" % n}
+                   for n in range(min(r["ahead"], 4))]
+        out.append({"repo": path, "path": path, "vcs": r["vcs"], "ahead_count": r["ahead"], "commits": commits,
+                    "error": "", "remote": r["name"] != "lumen"})
+    return out
+
+
+def housekeeping():
+    state = load()
+    items = [
+        {"kind": "tab", "summary": "Finished: tide parser tests", "status": "idle", "path": "", "id": "window:idle-1",
+         "session": "jeeves", "program": "fish", "safe_actions": ["close-tab"], "reason": ""},
+        {"kind": "tab", "summary": "pi-atlas-search", "status": "active", "path": "", "id": "window:busy-1",
+         "session": "jeeves", "program": "pi", "safe_actions": [], "reason": "running agent"},
+        {"kind": "session", "summary": "scratch", "status": "empty", "path": "", "id": "session:empty-1",
+         "safe_actions": ["kill-session"], "reason": ""},
+        {"kind": "workspace", "summary": "harbor.tides-port", "status": "landed", "path": HOME + "/src/harbor.tides-port",
+         "id": HOME + "/src/harbor.tides-port", "repository": HOME + "/src/harbor", "open_beads": 0,
+         "safe_actions": ["trash-workspace"], "reason": ""},
+        {"kind": "workspace", "summary": "atlas.import", "status": "dirty", "path": HOME + "/src/atlas.import",
+         "id": HOME + "/src/atlas.import", "repository": HOME + "/src/atlas", "open_beads": 1,
+         "safe_actions": [], "reason": "uncommitted edits"},
+        {"kind": "workspace", "summary": "lumen.old-preview", "status": "missing", "path": HOME + "/src/lumen.old-preview",
+         "id": HOME + "/src/lumen.old-preview", "repository": HOME + "/src/lumen", "open_beads": 0,
+         "safe_actions": ["forget-workspace"], "reason": ""},
+    ]
+    return [x for x in items if x["id"] not in state["cleaned"]]
+
+
+def main():
+    cmd = [a for a in ARGS[:ARGS.index("--home")]] if "--home" in ARGS else ARGS
+    state = load()
+    name = cmd[0] if cmd else ""
+    if name == "projects":
+        index = "\n".join("| %s | [progress](%s/progress.md) | %s |" % (p, p, n) for p, n in NEWS.items())
+        projects = [dict(p, documents=["progress", "decisions"]) for p in PROJECTS]
+        for p in projects:
+            if p["project"] in state["read"]:
+                p.update(unread=0, decisions=0, needs_you=0)
+        reply(projects=projects, index={"text": index})
+    if name == "overview":
+        reply(**overview())
+    if name == "tasks" and cmd[1] == "detail":
+        found = next((t for t in TASKS if t["id"] == cmd[2]), None)
+        if not found:
+            sys.exit(1)
+        comments = [{"author": "pi-worker", "created_at": "2026-12-24T05:40:00Z",
+                     "text": DETAIL.get(cmd[2], "Work is under way. No blockers.")}]
+        reply(task=dict(found, description="Synthetic lab task. Nothing here is real.", comments=comments),
+              revision=REV, coordinator="Jeeves")
+    if name == "tasks" and cmd[1] == "close":
+        state["closed"].append(cmd[2])
+        save(state)
+        reply(id=cmd[2], result="closed")
+    if name == "tasks" and cmd[1] == "reply":
+        reply(result="saved", notification="queued", coordinator="Jeeves", entry_id=cmd[2])
+    if name == "local-changes" and len(cmd) > 1 and cmd[1] == "diff":
+        reply(path=cmd[2], summary="src/main.zig   | 42 ++++++---\nsrc/index.zig  | 118 +++++++++++++\n2 files changed")
+    if name == "local-changes":
+        reply(repositories=repositories())
+    if name == "housekeeping" and len(cmd) > 1 and cmd[1] == "act":
+        kind, target = cmd[cmd.index("--kind") + 1], cmd[cmd.index("--target") + 1]
+        state["cleaned"].append(target)
+        save(state)
+        forgot = kind == "forget-workspace" or "--expect" in cmd and cmd[cmd.index("--expect") + 1] == "landed"
+        reply(action=kind, target=target, forgot=forgot,
+              destination="/lab/Trash/item" if kind == "trash-workspace" else "")
+    if name == "housekeeping":
+        reply(items=housekeeping(), errors=[])
+    if name == "unread":
+        rows = [e for p in PROJECTS for e in entries(p["project"])[:1] if p["unread"] and p["project"] not in state["read"]]
+        reply(entries=rows)
+    if name == "report" and cmd[1] in ("mark-read", "reply"):
+        reply(result="moved" if cmd[1] == "mark-read" else "saved", notification="pending", revision=REV,
+              entry_id=cmd[cmd.index("--entry") + 1])
+    if name == "report":
+        rows = [e for e in entries(cmd[1]) if e["kind"] == cmd[2]]
+        if cmd[1] in state["read"]:
+            reply(document={}, unread=[], log=[dict(e, section="log") for e in rows])
+        reply(document={}, unread=rows, log=[entry(cmd[1], cmd[2], 9, "- **2026-12-01** Older note", section="log")])
+    if name == "read":
+        if len(cmd) > 1 and not cmd[1].startswith("--"):
+            state["read"].append(cmd[1])
+            save(state)
+        reply(archived=3, dry_run=False)
+    if name == "artifacts":
+        reply(items=[{"id": "progress", "project": cmd[1], "source": "report", "path": "progress.md", "bytes": 2048,
+                      "revision": REV, "media": "text/plain"},
+                     {"id": "bench", "project": cmd[1], "source": "research", "path": "research/bench.md",
+                      "bytes": 9000, "revision": REV, "media": "text/plain"}])
+    print(json.dumps({"status": "runtime_error", "schema": 1, "message": "The lab has no data for: " + " ".join(cmd)}))
+    sys.exit(1)
+
+
+main()

@@ -1740,6 +1740,179 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
                 self.assertLess(len(output), 12000)
                 self.assertEqual([], list(self.state.iterdir()), "doctor created runtime state")
 
+    def new_user(self, login):
+        """A login directory with no Jeeves home, the real jj and br, and a synthetic Rex and Claude Code."""
+        login.mkdir()
+        tools = self.root / "first-run-tools"
+        tools.mkdir()
+        for name in ("jj", "br", "git"):
+            if shutil.which(name):
+                (tools / name).symlink_to(shutil.which(name))
+        (tools / "claude").write_text('#!/bin/sh\necho "9.9.9 (synthetic)"\n')
+        # The fixture answers the terminal calls. Doctor also asks Rex for its version and its skill loaders.
+        (tools / "rex").write_text('#!/bin/sh\ncase "$*" in\nversion) echo "rex 1.1.0-preview.2";;\n'
+                                   '"skill status --json") echo \'{"harnesses":[]}\';;\n'
+                                   f'*) exec "{sys.executable}" "{ROOT}/scripts/fixtures/rex.py" "$@";;\nesac\n')
+        for name in ("claude", "rex"):
+            (tools / name).chmod(0o755)
+        self.rex_state = self.root / "first-run-rex.json"
+        self.rex_state.write_text('{"offline":true}')
+        # No gh on this PATH: init must not read a GitHub account. No JEEVES_ or REX_ variable either.
+        return dict(HOME=str(login), PATH=f"{tools}:/usr/bin:/bin", TMPDIR=str(self.root), USER="newdev", SHELL="/bin/sh",
+                    JEEVES_NO_UPDATE_CHECK="1", JEEVES_TEST_REX=str(self.rex_state))
+
+    @unittest.skipUnless(shutil.which("jj") and shutil.which("br"), "requires jj and Beads Rust (br)")
+    def test_new_user_first_run(self):
+        """A person who knows nothing about Jeeves: doctor, init, doctor, the empty boards, a first request and a first note."""
+        login = self.root / "new user"
+        env = self.new_user(login)
+        home = login / "jeeves"
+        def run(*args, code=0, **kwargs):
+            done = subprocess.run([BINARY, *args], env=env, cwd=login, capture_output=True, timeout=30, **kwargs)
+            self.assertEqual(code, done.returncode, (done.stderr or done.stdout).decode(errors="replace")[:2000])
+            return done.stdout.decode(), done.stderr.decode()
+        def required_missing(text):
+            return [line for line in text.splitlines() if line.startswith("missing ") and "(optional)" not in line]
+        default = "model: claude-opus-5-6 (built-in default); thinking: medium (built-in default)"
+
+        # 1. Before a home exists, doctor passes, names the default agents, and says what to run next.
+        out, err = run("doctor")
+        self.assertEqual(("", []), (err, required_missing(out)))
+        self.assertIn("ok home configuration (optional): no home selected; installation checks only", out)
+        for role in ("manager", "deputy", "worker", "reviewer", "watchdog"):
+            self.assertRegex(out, rf"ok {role} agent: claude; executable: \S+; {re.escape(default)}")
+        # No role selects Pi or Antigravity, so doctor asks for no policy of theirs.
+        for unrelated in ("worker safety extension", "Antigravity (agy) permission rules", "Rex cockpit"):
+            self.assertNotIn(unrelated, out)
+        self.assertTrue(out.endswith("\nAll required checks passed. Items marked optional do not stop Jeeves.\n"
+                                     "No Jeeves home is selected. To create one, run: jeeves init\n"), out[-300:])
+
+        # 2. The preview writes nothing.
+        out, _ = run("init", "--dry-run")
+        self.assertIn(f"Would create Jeeves home: {home}", out)
+        self.assertEqual(["new user"], sorted(p.name for p in self.root.iterdir() if p.name.startswith("new")))
+        self.assertEqual([], list(login.iterdir()))
+
+        # 3. Init creates the home and ends with the three next steps, in order.
+        out, err = run("init")
+        self.assertEqual("", err)
+        for text in (f"Created Jeeves home: {home}", f"Source root: {login}/src (not found yet)",
+                     "Create it, or set repositories.root in config/jeeves.json.",
+                     "Agents: every role uses claude with model claude-opus-5-6 at thinking medium.",
+                     "Rex loads the cockpit when it next starts.", "turn on Remote Control in Settings"):
+            self.assertIn(text, out)
+        quoted = "'%s'" % home
+        steps = [out.index(step) for step in (f"1. jeeves doctor --home {quoted}", "2. jeeves skill setup",
+                                              f"3. jeeves start --home {quoted}")]
+        self.assertEqual(sorted(steps), steps)
+        for name in ("config/jeeves.json", "AGENTS.md", "prompts/manager.md", "projects/INDEX.md"):
+            self.assertTrue((home / name).is_file(), name)
+        for name in (".beads", ".jj"):
+            self.assertTrue((home / name).is_dir(), name)
+        config = json.loads((home / "config/jeeves.json").read_text())
+        self.assertNotIn("agents", config)
+        self.assertEqual("newdev", config["operator"]["name"])
+        self.assertIn("org.jeeves.cockpit", (login / ".config/rex/init.lua").read_text())
+        log = subprocess.check_output(["jj", "log", "--no-graph", "-r", "@-", "-T", "description"], cwd=home, env=env)
+        self.assertEqual(b"chore(home): initialize Jeeves home\n", log)
+
+        # 4. Doctor on the new home is green and names the start command.
+        out, err = run("doctor", "--home", str(home))
+        self.assertEqual(("", []), (err, required_missing(out)))
+        for item in ("home configuration: valid configuration", f"AGENTS.md: {home}/AGENTS.md", f".beads: {home}/.beads",
+                     "Rex cockpit (optional): actions.lua: current", "Rex: rex 1.1.0-preview.2", "Claude Code: 9.9.9 (synthetic)"):
+            self.assertIn("ok " + item, out)
+        self.assertEqual(5, out.count(default))
+        self.assertTrue(out.endswith(f"To start the manager, run: jeeves start --home {quoted}\n"), out[-300:])
+        report = json.loads(run("doctor", "--json", "--home", str(home))[0])
+        self.assertEqual("ok", report["status"])
+        self.assertEqual([], [c["name"] for c in report["checks"] if c["status"] == "missing" and not c["optional"]])
+        # From inside the home, no --home is needed.
+        self.assertIn("ok home configuration: valid configuration",
+                      subprocess.run([BINARY, "doctor"], env=env, cwd=home, capture_output=True, timeout=30).stdout.decode())
+
+        # 5. Rex is not open yet: status says so in plain words.
+        _, err = run("status", code=1)
+        self.assertIn("jeeves: Rex is not running or not reachable. Open the Rex app, then run this command again.", err)
+        self.assertNotIn("\n;", err)
+        self.rex_state.write_text(json.dumps(dict(sessions={}, processes={}, calls=[])))
+        out, _ = run("status")
+        self.assertRegex(out, r"Manager:\s+none")
+
+        # 6. Every board reads the empty home without an error. The source root does not exist yet.
+        self.assertFalse((login / "src").exists())
+        self.assertEqual([], json.loads(run("projects", "--json")[0])["projects"])
+        self.assertEqual("Nothing unread.\n", run("unread", "--plain")[0])
+        tasks = json.loads(run("tasks", "--json")[0])
+        self.assertEqual(([], [], [], []), tuple(tasks[k] for k in ("ready", "active", "inbox", "workers")))
+        overview = json.loads(run("overview", "--json")[0])
+        self.assertEqual(([], [], []), tuple(overview[k] for k in ("tasks", "workers", "warnings")))
+        # Local Changes lists the home itself: its first commit has no remote yet.
+        rows = json.loads(run("local-changes", "--json")[0])["repositories"]
+        self.assertEqual([(str(home), "jj", "", 1)], [(r["path"], r["vcs"], r["error"], r["ahead_count"]) for r in rows])
+        self.assertEqual("No remote. Press o to add one.", rows[0]["push"]["reason"])
+        cleanup = json.loads(run("housekeeping", "--json")[0])
+        self.assertEqual(("ok", [], [], []), tuple(cleanup[k] for k in ("status", "items", "workspaces", "errors")))
+        run("housekeeping", "--plain")
+        run("local-changes", "--plain")
+
+        # 7. The first request lands in the Inbox, and nothing starts.
+        filed = json.loads(run("intake", "--no-project", "--title", "Review the test guide",
+                               "--brief", "Ask me before making any changes.")[0])
+        self.assertEqual((False, None, "Filed for Jeeves to triage. Nothing has started."),
+                         (filed["drop"], filed["project"], filed["note"]))
+        tasks = json.loads(run("tasks", "--json")[0])
+        self.assertEqual([(filed["id"], "Review the test guide", ["jeeves:inbox"])],
+                         [(t["id"], t["title"], t["labels"]) for t in tasks["inbox"]])
+        self.assertIn("Review the test guide", run("tasks", "--plain")[0])
+        self.assertEqual([], json.loads(run("worker", "list", "--json")[0])["unreadable"])
+
+        # 8. The first note makes the first project, with one unread report.
+        noted = json.loads(run("note", "demo", "--title", "First report", "--json", input=b"The guide reads well.")[0])
+        self.assertEqual(64, len(noted["entry_id"]))
+        projects = json.loads(run("projects", "--json")[0])["projects"]
+        self.assertEqual([("demo", 1)], [(p["project"], p["unread"]) for p in projects])
+        self.assertIn("The guide reads well.", run("unread", "demo", "--plain")[0])
+
+        # 9. A second init refreshes Rex only. The home files stay as they are.
+        before = (home / "config/jeeves.json").read_bytes()
+        out, _ = run("init")
+        self.assertNotIn("Created Jeeves home", out)
+        self.assertIn("Rex config reload: reloaded", out)
+        self.assertEqual(before, (home / "config/jeeves.json").read_bytes())
+
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ("jj", "br", "rex", "lua")), "requires jj, br, rex and lua")
+    def test_new_user_boards_in_private_lab(self):
+        """The real cockpit on a private Rex server reads a home that init has just created: four boards, no error."""
+        short = Path(tempfile.mkdtemp(prefix="jl-", dir="/tmp")).resolve()
+        self.addCleanup(shutil.rmtree, short, ignore_errors=True)
+        login = short / "u"
+        created = subprocess.run([BINARY, "init"], env=dict(self.new_user(login), TMPDIR=str(short)), cwd=login,
+                                 capture_output=True, timeout=30)
+        self.assertEqual(0, created.returncode, created.stderr.decode())
+        # The lab needs the real rex, away from any real home or session. The board runs this binary on the new home.
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("JEEVES_", "REX_"))}
+        env.update(TMPDIR=str(short), HOME=str(login), JEEVES_NO_UPDATE_CHECK="1")
+        def shot(view, keys="", size="110x16"):
+            done = subprocess.run([sys.executable, "scripts/rex-lab/live.py", "shot", "--view", view, "--size", size,
+                                   "--settle", "3", "--keys", keys, "--jeeves", BINARY, "--home", str(login / "jeeves")],
+                                  cwd=ROOT, env=env, capture_output=True, text=True, timeout=90)
+            self.assertEqual(0, done.returncode, done.stderr)
+            for alarm in ("STALE", "Data unavailable", "no such file", "error"):
+                self.assertNotIn(alarm, done.stdout, view)
+            return done.stdout
+        self.assertIn("○ No projects yet. Reports appear here when the manager starts work.", shot("reports"))
+        self.assertIn("○ No tasks yet. File one with jeeves intake, or ask the manager.", shot("work"))
+        frame = shot("local-changes")
+        for text in ("Ahead (1 of 1)", "chore(home): initialize Jeeves home", "No remote configured"):
+            self.assertIn(text, frame)
+        self.assertIn("○ No cleanup candidates", shot("housekeeping"))
+        # The help sheet names the keys of this release.
+        frame = shot("work", "?", "110x32")
+        for text in ("S stop worker and close its tab", "C copy from details", "1 Reports │ 2 Work │ 3 Local Changes │ 4 Housekeeping",
+                     "z layout", "drag selects text"):
+            self.assertIn(text, frame)
+
     def test_init_rex_refreshes_running_cockpit(self):
         self.runtime_fixture()
         plugin = 'org.jeeves.cockpit'

@@ -196,13 +196,18 @@ fn act(i: Instance, data: inventory.Result, rows: []Item, id: Str, kind: Str, ex
     }
     if (!try sibling(i, tree, repo, id, false)) return i.r.fail("not a canonical sibling workspace", .{});
     const cwd = Dir.cwd();
-    const before = try cwd.statFile(i.r.io, id, .{ .follow_symlinks = false });
+    const before = cwd.statFile(i.r.io, id, .{ .follow_symlinks = false }) catch |err| return i.r.failPath("inspect", id, err);
     const home = try i.r.realPath(i.r.env.get("HOME") orelse return error.MissingHome);
     const trash = try i.r.path(&.{ home, ".Trash" });
     cwd.createDir(i.r.io, trash, .fromMode(0o700)) catch |err| if (err != error.PathAlreadyExists) return i.r.failPath("create Trash", trash, err);
-    var dest = try cwd.openDir(i.r.io, trash, .{ .follow_symlinks = false });
+    // macOS lets only a process with Full Disk Access open ~/.Trash for reading.
+    // A move into it needs no such access. Reach the Trash through the home directory.
+    const bin = cwd.statFile(i.r.io, trash, .{ .follow_symlinks = false }) catch |err| return i.r.failPath("inspect Trash", trash, err);
+    if (bin.kind != .directory) return i.r.fail("Trash is not a directory: {s}", .{trash});
+    var dest = cwd.openDir(i.r.io, home, .{ .follow_symlinks = false }) catch |err| return i.r.failPath("open", home, err);
     defer dest.close(i.r.io);
-    var parent = try cwd.openDir(i.r.io, std.fs.path.dirname(id).?, .{ .follow_symlinks = false });
+    const parent_path = std.fs.path.dirname(id).?;
+    var parent = cwd.openDir(i.r.io, parent_path, .{ .follow_symlinks = false }) catch |err| return i.r.failPath("open", parent_path, err);
     defer parent.close(i.r.io);
     const leaf = std.fs.path.basename(id);
     if (forget) try workspaces.checkRegistered(i, id) else if (!row.empty_dir) switch (try workspaces.forgottenState(i, repo, id)) {
@@ -219,9 +224,13 @@ fn act(i: Instance, data: inventory.Result, rows: []Item, id: Str, kind: Str, ex
     for (0..1000) |n| {
         const name = if (n == 0) leaf else try std.fmt.allocPrint(i.r.a, "{s}-{d}", .{ leaf, n });
         const to = try i.r.path(&.{ trash, name });
-        parent.renamePreserve(leaf, dest, name, i.r.io) catch |err| switch (err) {
+        parent.renamePreserve(leaf, dest, try std.fs.path.join(i.r.a, &.{ ".Trash", name }), i.r.io) catch |err| switch (err) {
             error.PathAlreadyExists => continue,
-            else => return i.r.fail("cannot move {s} to Trash ({s}); folder left in place, jj forget ran: {}", .{ id, @errorName(err), forgot.* }),
+            else => {
+                const known = @import("errors.zig").reason(err);
+                const why = if (eql(u8, known, "operation failed")) @errorName(err) else known;
+                return i.r.fail("cannot move {s} to {s} ({s}); folder left in place, jj forget ran: {}", .{ id, trash, why, forgot.* });
+            },
         };
         destination.* = to;
         return;

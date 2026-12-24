@@ -714,6 +714,54 @@ do
   assert(grid(100):find('1/2') and not grid(100):find('marked'))
 end
 
+-- Seven forgotten folders and one landed workspace, marked together.
+do
+  local rows,names={},{'fix-empty-view','mailbox','probes','remove-track-drive','rex-cockpit','rex-links','rex-status'}
+  for _,name in ipairs(names) do
+    local path='/demo/jeeves/jeeves.v3-'..name
+    rows[#rows+1]={kind='workspace',status='forgotten',id=path,path=path,summary='jeeves.v3-'..name,
+      repository='/demo/jeeves/jeeves.root',reason='',open_beads=0,safe_actions={'trash-workspace'}}
+  end
+  rows[#rows+1]={kind='workspace',status='landed',id='/demo/mana/mana.setup',path='/demo/mana/mana.setup',summary='mana.setup',
+    repository='/demo/mana/mana.root',reason='',open_beads=0,safe_actions={'trash-workspace'}}
+  local data={housekeeping=rows}
+  local function review()
+    key('x')
+    local text=grid(120,24)
+    assert(text:find('Execute on 8 marked items: trash dangling folders: 7, forget + trash landed workspaces: 1? [y/N]',1,true))
+    return key('y')
+  end
+  result(key('4'),data)
+  key('*'); key('w'); assert(grid(100):find('8 marked'))
+  -- Every move fails. Each row keeps its mark and its own reason.
+  local fx=review()
+  for i,x in ipairs(rows) do
+    assert(grid(100):find('Working '..i..'/8: trash workspace '..x.summary,1,true))
+    assert(fx.type=='act' and fx.action=='trash-workspace' and fx.target==x.id and fx.forget==(x.status=='landed'))
+    assert(table.concat(fx.argv,' ')=='housekeeping act --kind trash-workspace --target '..x.id..' --yes --expect '..x.status..' --json')
+    fx=core.reduce(m,{type='result',seq=fx.seq,ok=false,reason='cannot move [path] to [path] (permission denied) '..i})
+  end
+  result(fx,data)
+  local notice=grid(200)
+  assert(notice:find('0 succeeded, 8 failed, 0 skipped: jeeves.v3-fix-empty-view: cannot move [path] to [path] (permission denied) 1 | 7 more failed: select a row to read its error',1,true))
+  assert(notice:find('8 marked'))
+  key('<')
+  for i in ipairs(rows) do
+    assert(grid(200,24):find('Last attempt failed: cannot move [path] to [path] (permission denied) '..i,1,true))
+    key('n')
+  end
+  -- The retry succeeds for each row and clears the marks and the reasons.
+  fx=review()
+  for _,x in ipairs(rows) do
+    assert(fx.target==x.id)
+    fx=result(fx,{})
+  end
+  result(fx,{housekeeping={}})
+  assert(grid(120):find('8 succeeded, 0 failed, 0 skipped',1,true) and not grid(120):find('marked'))
+  result(key('g'),data)
+  assert(not grid(200,24):find('Last attempt failed',1,true))
+end
+
 do
   result(key('1'),catalog)
   key('m'); key('m'); key('x')

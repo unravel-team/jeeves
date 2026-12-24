@@ -3977,6 +3977,73 @@ sys.stdin.readline()
         self.assertEqual("cleared", json.loads(self.run_cli("worker", "stop", "old"))["phase"])
         self.assertEqual(["review.json"], os.listdir(runs))
 
+    @unittest.skipUnless(shutil.which("jj") and shutil.which("git") and os.geteuid() != 0, "requires jj, git and a non-root user")
+    def test_housekeeping_trash_without_read_access(self):
+        # macOS denies a read-only open of ~/.Trash to a process without Full Disk Access.
+        # A Trash that the owner can write and search, but not read, has the same effect.
+        old = self.housekeeping_fixture()
+        repo = old.parent / "project.root"
+        old.joinpath(".jj").rmdir()
+        old.rmdir()
+        repo.joinpath(".jj").rmdir()
+        self.config["tools"].update(jj=shutil.which("jj"), git=shutil.which("git"))
+        self.save_config()
+        (self.home / ".beads/issues.jsonl").write_text("")
+
+        def jj(*args, cwd=repo):
+            return subprocess.check_output([self.config["tools"]["jj"], *args], cwd=cwd, env=self.env, stderr=subprocess.PIPE)
+        jj("git", "init")
+        (repo / "file").write_text("base")
+        jj("commit", "-m", "base")
+        jj("bookmark", "create", "main", "-r", "@-")
+        forgotten = [repo.with_name("project.v3-" + name) for name in ("mailbox", "probes", "rex-links")]
+        landed = repo.with_name("project.setup")
+        for path in (*forgotten, landed):
+            jj("workspace", "add", "--name", path.name, str(path), "-r", "main")
+        for path in forgotten:
+            jj("workspace", "forget", path.name)
+        marked = {**{p: "forgotten" for p in forgotten}, landed: "landed"}
+
+        def rows():
+            report = json.loads(self.run_cli("housekeeping", "--json"))
+            self.assertFalse(report["errors"], report["errors"])
+            return {Path(x["path"]): x for x in report["items"] if x["kind"] == "workspace"}
+
+        def act(path):
+            return subprocess.run([BINARY, "housekeeping", "act", "--kind", "trash-workspace", "--target", str(path),
+                                   "--yes", "--expect", marked[path], "--json"], env=self.env, capture_output=True, timeout=15)
+        found = rows()
+        self.assertEqual({p: (s, ["trash-workspace"]) for p, s in marked.items()},
+                         {p: (found[p]["status"], found[p]["safe_actions"]) for p in marked})
+        trash = self.root / ".Trash"
+        trash.mkdir()
+        self.addCleanup(lambda: trash.exists() and trash.chmod(0o700))
+
+        # A Trash that refuses the move leaves every folder and registration in place and names the cause.
+        trash.chmod(0o500)
+        for path in (forgotten[0], landed):
+            result = act(path)
+            self.assertEqual((1, b""), (result.returncode, result.stderr))
+            self.assertEqual(f"cannot move {path} to {trash} (permission denied); folder left in place, "
+                             f"jj forget ran: {'true' if path == landed else 'false'}", json.loads(result.stdout)["message"])
+            self.assertEqual("base", (path / "file").read_text())
+        self.assertEqual("forgotten", rows()[landed]["status"])
+        marked[landed] = "forgotten"
+
+        trash.chmod(0o300)
+        with self.assertRaises(PermissionError):
+            os.listdir(trash)
+        for path in marked:
+            result = act(path)
+            self.assertEqual((0, b""), (result.returncode, result.stderr), result.stdout)
+            self.assertEqual(dict(status="ok", schema=1, action="trash-workspace", target=str(path), forgot=False,
+                                  destination=str(trash / path.name)), json.loads(result.stdout))
+            self.assertFalse(path.exists())
+        trash.chmod(0o700)
+        self.assertEqual(sorted(p.name for p in marked), sorted(os.listdir(trash)))
+        self.assertEqual({}, {p: x for p, x in rows().items() if p in marked})
+        self.assertNotIn(b"project.setup:", jj("workspace", "list"))
+
     def test_unreadable_worker_receipt_blocks_housekeeping(self):
         old = self.housekeeping_fixture()
         repo = old.parent / "project.root"

@@ -24,7 +24,7 @@ def load():
         with open(STATE, encoding="utf-8") as handle:
             return json.load(handle)
     except (OSError, ValueError):
-        return {"closed": [], "cleaned": [], "read": [], "gone": []}
+        return {"closed": [], "cleaned": [], "read": [], "gone": [], "refused": []}
 
 
 def save(state):
@@ -166,6 +166,11 @@ def housekeeping():
          "id": HOME + "/src/lumen.old-preview", "repository": HOME + "/src/lumen", "open_beads": 0,
          "safe_actions": ["forget-workspace"], "reason": ""},
     ]
+    # Forgotten folders beside a landed workspace. The Trash refuses the locked folder one time.
+    for name in ("harbor.v3-mailbox", "harbor.v3-probes", "harbor.v3-locked"):
+        path = HOME + "/src/" + name
+        items.append({"kind": "workspace", "summary": name, "status": "forgotten", "path": path, "id": path,
+                      "repository": HOME + "/src/harbor", "open_beads": 0, "safe_actions": ["trash-workspace"], "reason": ""})
     return [x for x in items if x["id"] not in state["cleaned"]]
 
 
@@ -202,6 +207,12 @@ def main():
         reply(repositories=repositories())
     if name == "housekeeping" and len(cmd) > 1 and cmd[1] == "act":
         kind, target = cmd[cmd.index("--kind") + 1], cmd[cmd.index("--target") + 1]
+        if target.endswith("-locked") and target not in state.setdefault("refused", []):
+            state["refused"].append(target)
+            save(state)
+            print(json.dumps({"status": "runtime_error", "message": "cannot move %s to %s/.Trash (permission denied); "
+                              "folder left in place, jj forget ran: false" % (target, HOME)}))
+            sys.exit(1)
         state["cleaned"].append(target)
         save(state)
         forgot = kind == "forget-workspace" or "--expect" in cmd and cmd[cmd.index("--expect") + 1] == "landed"

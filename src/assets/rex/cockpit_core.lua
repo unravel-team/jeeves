@@ -346,12 +346,13 @@ local function mark_key(m,x)
   if action then return table.concat({action,x.id,x.safe_actions and x.status or ''},'\0') end
 end
 local function prune(m)
-  local keep={}
+  local keep,failed={},{}
   for _,x in ipairs(m.list) do
     local id=mark_key(m,x)
     if m.marks[id] then keep[id]=true end
+    if id and m.failures[id] then failed[id]=m.failures[id] end
   end
-  m.marks=keep
+  m.marks,m.failures=keep,failed
 end
 local function marked(m)
   local n=0
@@ -402,7 +403,7 @@ local function refresh(m,reason)
 end
 local function change(m,view)
   m.view,m.mode,m.reader,m.link,m.section = view,'list',false,nil,view=='reports' and 'unread' or nil
-  m.marks,m.prefix={},nil
+  m.marks,m.failures,m.prefix={},{},nil
   m.show_all,m.technical=false,false
   m.filters,m.editing,m.picker,m.group,m.notice,m.reset,m.counts = {},nil,nil,1,'',true,nil
   m.list,m.display,m.positions,m.pos,m.scroll,m.top,m.worker = {},{},{},0,0,0,0
@@ -505,7 +506,9 @@ local function run_next(m,b)
   end
   m.batch=nil
   local notice=('%d succeeded, %d failed, %d skipped'):format(b.ok,b.failed,b.skipped)
-  if b.reason then notice=#b.jobs==1 and b.jobs[1].type=='resolve' and b.reason or notice..': '..b.reason
+  if b.reason then
+    notice=#b.jobs==1 and b.jobs[1].type=='resolve' and b.reason or notice..': '..b.reason
+    if b.more then notice=notice..' | '..b.more..' more failed: select a row to read its error' end
   elseif #b.jobs==1 then notice=b.jobs[1].done end
   m.saved={notice=notice,pos=m.pos,reader=m.reader,id=current(m) and current(m).id}
   return refresh(m)
@@ -554,10 +557,17 @@ local function complete(m,e)
       b.reason=b.reason or 'Skipped '..job.target..': '..e.reason
     elseif e.ok then
       m.marks[job.mark]=nil
+      m.failures[job.mark]=nil
       b.ok=b.ok+1
     else
       b.failed=b.failed+1
       local reason=e.reason or 'Check outcome before retrying.'
+      -- One notice line cannot hold every failure. Keep each reason with its row.
+      if job.type=='act' then
+        m.failures[job.mark]=reason
+        reason=job.name..': '..reason
+        if b.reason then b.more=(b.more or 0)+1 end
+      end
       b.reason=b.reason or (job.type=='resolve' and job.target..': '..reason or reason)
     end
     if job.file then b.revisions[job.file]=e.ok and e.revision or false end
@@ -1034,6 +1044,7 @@ local function job_for(m,x)
     job.category='push repositories'
   else
     job.type='act'
+    job.name=item_label(x)
     job.argv={'housekeeping','act','--kind',action,'--target',x.id,'--yes'}
     job.done='Done: '..words(action)..'.'
     job.progress=words(action)..' '..item_label(x)
@@ -1386,6 +1397,8 @@ function detail(m,x)
     local action=eligible(m,x)
     if action then
       if x.reason and x.reason~='' then rows[#rows+1]=x.reason end
+      local failure=m.failures[mark_key(m,x)]
+      if failure then rows[#rows+1]='Last attempt failed: '..failure end
       rows[#rows+1]='\nx  '..cleanup_label(x,action)
     else rows[#rows+1]=blocked(x) end
     return table.concat(rows,'\n')

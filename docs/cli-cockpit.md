@@ -316,6 +316,12 @@ The HTML format writes a page with the background of that theme:
 `scripts/rex-lab/live.py check` runs `rex config check` on the lab configuration.
 It then makes sure that the private server loads the cockpit plugin.
 
+The lab Housekeeping board has three forgotten folders and one landed workspace.
+The lab Trash refuses `harbor.v3-locked` one time. To see a marked cleanup fail for one row and succeed on the second attempt, run:
+
+    scripts/rex-lab/live.py shot --view housekeeping --size 200x16 --settle 0.3 --keys '* w x <wait:1> y <wait:4>'
+    scripts/rex-lab/live.py shot --view housekeeping --size 200x16 --keys '* w x <wait:1> y <wait:4> x <wait:1> y <wait:3>'
+
 ## Mark rows and execute
 
 In Housekeeping, press `* s`, then `x`. Review the empty sessions and press `y` to end them.
@@ -341,6 +347,8 @@ Use Down or PageDown to see the rest. At the end, press `y` to confirm.
 Press `n` or Esc to cancel without losing marks.
 Jeeves runs cleanup and report actions one at a time, then refreshes the list.
 It clears successful marks and reports failures and skips.
+A failed cleanup keeps its mark. The status line names the first row that failed and gives the reason.
+If more rows failed, select each marked row. Its details show the reason under `Last attempt failed`.
 
 ## Read reports and open files
 
@@ -455,6 +463,8 @@ It never forgets `default` or treats an unknown path as proof of absence. The CL
 If the status changed, refresh and review the new action. After cleanup the
 board reloads. To recover files, look in Trash. Restoring the folder does
 not restore its jj registration.
+The move needs no Full Disk Access on macOS. Jeeves never lists `~/.Trash`.
+If the move fails, the message names the folder and the cause, and the folder stays in place.
 Only use a session where you trust all connected clients.
 
 The board reads schema 1 of `overview`, `local-changes`, its diff,

@@ -26,6 +26,7 @@ local responses = {
 }
 local definition,writes = nil,{}
 local failure,commands,timer = nil,{},nil
+local batch,denied,moved = nil,false,{}
 local extra,new_windows,split = nil,0,nil
 local external,open_error={},nil
 local has_rex,platform=true,'Darwin'
@@ -62,7 +63,7 @@ rex = {
   tui={style=function() return function(s) return s end end},
   block_type=function(spec) definition=spec end,
   json={decode=function(key)
-    local obj=assert(responses[key]); obj.status='ok'; obj.schema=obj.schema or 1; return obj
+    local obj=assert(responses[key]); obj.status=obj.status or 'ok'; obj.schema=obj.schema or 1; return obj
   end},
   action=function(x) actions[x.name]=x.run end,
   ui={pick=function() error('No prompt client') end,input=function() error('No prompt client') end},
@@ -205,7 +206,23 @@ rex = {
     if argv[3]=='diff' then
       assert(argv[4]=='/tmp/demo path'); key='diff'
     elseif argv[3]=='act' then
-      if argv[5]=='trash-workspace' then
+      if argv[5]=='trash-workspace' and batch then
+        local status=assert(batch[argv[7]])
+        assert(#argv==13 and table.concat(argv,' ',8,11)=='--yes --expect '..status..' --json')
+        if denied then
+          responses.denied={status='runtime_error',message='cannot move '..argv[7]..
+            ' to /home/demo/.Trash (permission denied); folder left in place, jj forget ran: false'}
+          return {ok=false,code=1,stdout='denied'}
+        end
+        moved[#moved+1]=argv[7]
+        responses.act={action='trash-workspace',target=argv[7],forgot=status=='landed',destination='/home/demo/.Trash/item'}
+        local left={}
+        for _,x in ipairs(responses.housekeeping.items) do
+          if x.id~=argv[7] then left[#left+1]=x end
+        end
+        responses.housekeeping.items=left
+        return {ok=true,code=0,stdout='act\n'}
+      elseif argv[5]=='trash-workspace' then
         assert(#argv==13 and argv[7]=='/tmp/demo path' and table.concat(argv,' ',8,11)=='--yes --expect landed --json')
         responses.act={action='trash-workspace',target=argv[7],forgot=true,destination='/tmp/.Trash/demo path'}
       else
@@ -614,6 +631,31 @@ keys('o'); assert(not terminal())
 workspace.status,workspace.safe_actions,workspace.reason='landed',{'trash-workspace'},''
 keys('r','x'); assert(draw():find('Forget demo path and move to Trash?',1,true))
 keys('y'); assert(draw():find('Moved demo path to Trash') and draw():find('No cleanup candidates'))
+-- Forgotten folders and a landed workspace, marked together. A refused move
+-- names its row. The retry moves every folder.
+batch={}
+responses.housekeeping.items={}
+for i,name in ipairs({'demo.v3-mailbox','demo.v3-probes','demo.v3-rex-links','demo.setup'}) do
+  local path='/tmp/'..name
+  batch[path]=i==4 and 'landed' or 'forgotten'
+  responses.housekeeping.items[i]={id=path,path=path,kind='workspace',summary=name,repository='/tmp/demo.root',
+    status=batch[path],safe_actions={'trash-workspace'},reason='',open_beads=0}
+end
+frame.width=200
+denied=true
+keys('r','shift+8','w','x')
+assert(draw():find('Execute on 4 marked items: trash dangling folders: 3, forget + trash landed workspaces: 1?',1,true))
+keys('y')
+assert(draw():find('0 succeeded, 4 failed, 0 skipped: demo.v3-mailbox: cannot move [path] to [path] (permission denied); '..
+  'folder left in place, jj forget ran: false | 3 more failed: select a row to read its error',1,true))
+assert(draw():find('4 marked') and #moved==0)
+denied=false
+keys('x'); assert(draw():find('Execute on 4 marked items',1,true))
+keys('y')
+assert(draw():find('4 succeeded, 0 failed, 0 skipped',1,true) and draw():find('No cleanup candidates'))
+assert(table.concat(moved,' ')=='/tmp/demo.v3-mailbox /tmp/demo.v3-probes /tmp/demo.v3-rex-links /tmp/demo.setup')
+batch=nil
+frame.width=100
 dispatch('work','status')
 definition.draw(self,frame)
 local function selected() return definition.methods.summary.run(self,{}).selected_id end

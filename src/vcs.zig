@@ -48,7 +48,8 @@ pub fn canonicalDir(i: Instance, root: []const u8, path: []const u8) !?[]const u
 }
 pub fn repositoryTree(i: Instance) ![]const u8 {
     if (i.config.repositories.root.len == 0) return i.r.fail("repositories.root is required", .{});
-    const root = try i.r.realPath(try @import("instance.zig").resolvePath(i.r, i.root, i.config.repositories.root));
+    // A new operator may have no source root yet. The tree is then empty, not an error.
+    const root = try @import("instance.zig").canonicalFuture(i.r, try @import("instance.zig").resolvePath(i.r, i.root, i.config.repositories.root));
     const home = std.Io.Dir.cwd().realPathFileAlloc(i.r.io, i.r.env.get("HOME") orelse "", i.r.a) catch "";
     if (std.mem.eql(u8, root, home) or std.mem.eql(u8, root, "/")) return i.r.fail("repositories.root must be a dedicated repository tree, not HOME or filesystem root", .{});
     return root;

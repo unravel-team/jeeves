@@ -373,7 +373,12 @@ pub fn run(i: Instance, tree: []const u8, all: []inventory.Issue, errors: *std.a
     var memo: ?Memo = if (target == null) try Memo.load(i) else null;
     const shared: Shared = .{ .tree = tree, .target = target, .keep = keep.written(), .all = all, .memo = if (memo) |*m| m else null };
     var units: std.array_list.Managed(Unit) = .init(i.r.a);
-    for (try vcs.directories(i, tree)) |org| {
+    // A source root that does not exist yet holds no repositories.
+    const orgs = vcs.directories(i, tree) catch |err| switch (err) {
+        error.FileNotFound => &.{},
+        else => return err,
+    };
+    for (orgs) |org| {
         const op = (try vcs.canonicalDir(i, tree, try i.r.path(&.{ tree, org }))) orelse continue;
         if (try vcs.primaryCheckout(i, op)) try units.append(.{ .root = op, .legacy_layout = false, .shared = &shared });
         for (try vcs.directories(i, op)) |name| {

@@ -478,7 +478,6 @@ class CLI(unittest.TestCase):
             (("--home", str(unconfigured), "tasks"), f"jeeves: invalid Jeeves home config: stat {unconfigured / 'config/jeeves.json'}: no such file or directory"),
             (("--home", str(not_directory), "tasks"), f"jeeves: invalid Jeeves home config: stat {not_directory / 'config/jeeves.json'}: not a directory"),
             (("--home", str(missing), "tasks"), f"jeeves: invalid Jeeves home: lstat {missing}: no such file or directory"),
-            (("local-changes",), f"jeeves: lstat {self.root / 'src'}: no such file or directory"),
             (("spring-clean",), f"spring_cleaning inventory: lstat {self.root / 'src'}: no such file or directory"),
         ]
         for args, message in cases:
@@ -487,6 +486,11 @@ class CLI(unittest.TestCase):
                 self.assertEqual(1, result.returncode)
                 self.assertEqual(b"", result.stdout)
                 self.assertEqual(f"{message}\n".encode(), result.stderr)
+        # A source root that does not exist yet is an empty tree for the core boards, not an error.
+        (self.home / ".beads").mkdir()
+        (self.home / ".beads/issues.jsonl").write_text("")
+        rows = json.loads(self.run_cli("local-changes", "--json"))["repositories"]
+        self.assertEqual([(str(self.home), "not a jj or Git repository")], [(r["path"], r["error"]) for r in rows])
         for tool in (str(self.root / "missing tool"), "synthetic-unavailable-tool"):
             self.config["tools"] = {"br": tool}
             self.save_config()

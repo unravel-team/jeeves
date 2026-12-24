@@ -889,7 +889,9 @@ local function snippets(m,x)
     if kind=='code' and value:find('^[%w%./~_-]+ +%S') then kind='command' end
     if value~='' and not seen[value] then seen[value]=true; out[#out+1]={kind=kind,text=value} end
   end
-  if can_push(x) then add('command',select(2,push_plan(x))) end
+  -- The review names the operation that the split checks. A pasted command has no such ID,
+  -- so the copy leaves the option out and reads the repository as it is then.
+  if can_push(x) then add('command',(select(2,push_plan(x)):gsub(' %-%-at%-op=CHECKED',''))) end
   local links=markdown(text,function(spans,_,_,block)
     if block then
       local rows=blocks[block]

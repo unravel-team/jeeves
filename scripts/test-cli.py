@@ -2311,9 +2311,11 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.assertIn('> 1 path: ', frame)
         frame, probe = shot('j C', view='local-changes', size='130x16')
         self.assertIn('> 1 command: jj bookmark set main', frame)
+        self.assertNotIn('CHECKED', frame.split('╭─ Copy ')[1])
         frame, probe = shot('j C 1', view='local-changes', size='130x16')
         self.assertIn('Copied command to clipboard.', frame)
-        self.assertRegex(probe['clipboard'], r'^jj bookmark set main -r \w+ && jj --at-op=CHECKED git push --remote origin --bookmark main$')
+        # The copy runs as pasted, so it holds no placeholder for the checked operation.
+        self.assertRegex(probe['clipboard'], r'^jj bookmark set main -r \w+ && jj git push --remote origin --bookmark main$')
         frame, probe = shot('C 1', view='housekeeping', size='130x16')
         self.assertIn('Copied ID to clipboard.', frame)
         self.assertTrue(probe['clipboard'])

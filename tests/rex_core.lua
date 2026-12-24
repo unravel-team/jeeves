@@ -1338,9 +1338,11 @@ do
       remote_commit=('a'):rep(40),head='@-',move=true,count=2,reason=''}}}})
   core.reduce(m,{type='result',ok=true,seq=m.seq,summary='file | 1 +'})
   key('C')
-  assert(kinds()=='command=jj bookmark set main -r cccccccc && jj --at-op=CHECKED git push --remote origin --bookmark main|'..
+  -- The copied command runs as pasted: it holds no CHECKED placeholder. The details keep the reviewed plan.
+  assert(kinds()=='command=jj bookmark set main -r cccccccc && jj git push --remote origin --bookmark main|'..
     'path=/tmp/demo path|commit=abcdef01|commit=abcdef02|details=# demo path / 2 local commits',kinds())
-  local fx=key('1'); assert(fx.text:find('^jj bookmark set main')); result(fx,{})
+  assert(m.copies[#m.copies].text:find('jj --at-op=CHECKED git push --remote origin --bookmark main',1,true))
+  local fx=key('1'); assert(fx.text=='jj bookmark set main -r cccccccc && jj git push --remote origin --bookmark main'); result(fx,{})
   assert(m.notice=='Copied command to clipboard.')
   key('C'); fx=key('2'); assert(fx.text=='/tmp/demo path'); result(fx,{}); assert(m.notice=='Copied path to clipboard.')
   m,load=core.init({launch={view='housekeeping'},host='local',session='s'})

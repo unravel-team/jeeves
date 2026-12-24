@@ -275,7 +275,7 @@ The Copy sheet lists each choice with a number:
 
 | Choice | Source |
 | --- | --- |
-| `command` | Code of several words, such as `jeeves read demo --all`, and the push command of a repository |
+| `command` | Code of several words, such as `jeeves read demo --all`, and the push command of a repository. The copied jj push command has no `--at-op=CHECKED` option, so that it runs as pasted. |
 | `code` | Other code spans and code blocks. A block keeps its lines and its relative indent. |
 | `link` | Each link in the entry |
 | `path`, `commit`, `ID` | The fields of the row: a repository or workspace path, a local commit, a task or tab ID |
@@ -564,6 +564,8 @@ If `@` is empty and has no description, the plan moves the bookmark to `@-` and 
 
 `CHECKED` is the ID of the jj operation that the split checked last. An operation is one recorded state of the repository.
 `jj --at-op` makes the push read the bookmark and the expected remote ref from that state, and from no later one.
+The review shows this text. `C` copies the command without `--at-op=CHECKED`, because a pasted command has no checked operation.
+A pasted push reads the repository as it is then, without the checks of the split.
 
 If `@` holds unfinished work, the board pushes a bookmark that is already ahead of the remote
 and does not move it. A jj repository runs jj commands only, in the plan and in the split.

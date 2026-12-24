@@ -115,6 +115,8 @@ row and scope. Wider headers also show focus and refresh time.
 The list sits above the details. Both use the full width. The divider
 names the pane that responds to movement keys. A short list leaves more
 space for details. Below five rows, only the focused pane appears.
+On a grid of 72 by 12 cells or more, the board uses the layout in
+[Read the board at a glance](#read-the-board-at-a-glance).
 
 | Key | Action |
 | --- | --- |
@@ -142,6 +144,49 @@ workspaces, busy tabs or clean repositories in their respective views.
 In a text field, letters are literal. Esc cancels input. In reply review,
 `q` or Esc asks whether to discard the draft. Press `y` to discard or
 `n` to keep it.
+
+## Read the board at a glance
+
+On a grid of 72 columns by 12 rows or more, the board adds a tab bar, color and two panes.
+A smaller grid keeps the plain layout, and every key works the same in both.
+
+- The tab bar shows the four boards. A badge counts the rows that wait: reports that need you,
+  tasks that need you, repositories with local commits, and safe cleanup actions.
+  The right end shows `live` with the refresh time, `syncing` during a load, or `STALE`.
+- On Work, a row of cards shows the manager, the running deputies and five counts: needs you,
+  failed, suspect, working and in review. Each card draws its last 24 refreshes as a small graph.
+  Chips show the row count of each `v` group.
+- A colored pill gives the state of each row. A pulsing dot marks a running agent.
+- At 101 by 17 cells or more, the comparison column shows the queue rank and the minutes since
+  progress, the unread reports, the unpushed commits or the cleanup status. The badge has the
+  color of the state. The bars grow in after each refresh.
+- At 110 columns or more (132 with the comparison column), the list and the details sit side by side.
+  A scrollbar appears when a pane holds more lines than it shows.
+- A notice appears as a highlighted bar on the last row.
+
+| Key | Action |
+| --- | --- |
+| `:` or Ctrl+K | Open the command palette. Type a few letters of a command or a row. Up and Down choose. Enter runs. Esc closes. |
+| `z` | Cycle the layout: auto, side by side, stacked, board. |
+
+The command palette lists the commands of the current board and shows the key of each one.
+It matches letters in order, so `gowo` finds `Go to Work`. With a query, it also lists the rows
+of the board, and Enter selects that row. A command runs the same key that you can press yourself,
+so each confirmation and each stale-data check still applies.
+
+The board layout shows Work as columns of cards: needs you, attention, in review, working and queue.
+Next and previous move down a column and then into the next column. The details stay below.
+On the other boards, the board layout acts as auto.
+
+A Rex app that sends mouse events can select with a click. Click a tab to switch boards,
+a row or a card to select it, or the details pane to move focus there.
+
+Motion needs no setting. The board redraws on a timer only during a load, for half a second
+after a selection or a notice, and for the pulse of a running agent.
+
+To try the cockpit of a source checkout without your Rex configuration or Jeeves home, run
+`scripts/rex-lab/live.py`. It starts a private Rex server in a temporary directory, loads the
+cockpit Lua files of the checkout, and answers with synthetic data. Ctrl+C ends it and removes the directory.
 
 ## Mark rows and execute
 

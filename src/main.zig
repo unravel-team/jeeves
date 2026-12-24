@@ -10,6 +10,7 @@ const reports = @import("reports.zig");
 const workers = @import("workers.zig");
 test {
     _ = workers;
+    _ = @import("process.zig");
     _ = @import("table.zig");
     _ = @import("plugin_archive.zig");
     _ = reports;

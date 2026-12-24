@@ -33,9 +33,11 @@ pub fn map(i: Instance, comptime In: type, comptime Out: type, inputs: []const I
     var queue: Queue = .{};
     var group: std.Io.Group = .init;
     defer group.cancel(i.r.io);
-    // Group.async runs a task inline when no thread is free. The caller drains
-    // too, so one CPU degrades to the plain loop.
-    for (1..@max(1, @min(width, inputs.len))) |_| group.async(i.r.io, Queue.drain, .{ &queue, i, inputs, slots });
+    // Ask for threads, not async tasks: the async pool has one thread per CPU
+    // and counts the deadline timers too, so it would make the width depend on
+    // the machine. The caller drains too. With no thread to spare, it does the
+    // whole queue as a plain loop.
+    for (1..@max(1, @min(width, inputs.len))) |_| group.concurrent(i.r.io, Queue.drain, .{ &queue, i, inputs, slots }) catch break;
     queue.drain(i, inputs, slots);
     try group.await(i.r.io);
     const outputs = try i.r.a.alloc(Out, inputs.len);

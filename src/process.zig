@@ -60,11 +60,13 @@ fn captureUsing(r: *Runtime, cwd: []const u8, argv: []const []const u8, seconds:
     var buffer: [2]Race = undefined;
     var select = std.Io.Select(Race).init(r.io, &buffer);
     defer select.cancelDiscard();
-    try select.concurrent(.timeout, std.Io.sleep, .{ r.io, std.Io.Duration.fromSeconds(@intCast(seconds)), .awake });
+    // Both sides of the race need their own thread. An async task can run
+    // inline, and an inline child cannot lose to the timer. Without a thread,
+    // refuse before the child starts.
     const options: std.process.RunOptions = .{ .argv = argv, .cwd = .{ .path = cwd }, .environ_map = &env, .stdout_limit = limit, .stderr_limit = limit };
-    // An async task runs inline when every pool thread is busy, and an inline
-    // child cannot lose the race. Ask for a thread first to keep the deadline.
-    select.concurrent(.result, captureOutput, .{ r.a, r.io, options, truncate }) catch select.async(.result, captureOutput, .{ r.a, r.io, options, truncate });
+    const unbounded = "{s}: not started: no thread is free to enforce the {d}-second deadline; retry";
+    select.concurrent(.timeout, std.Io.sleep, .{ r.io, std.Io.Duration.fromSeconds(@intCast(seconds)), .awake }) catch return r.fail(unbounded, .{ argv[0], seconds });
+    select.concurrent(.result, captureOutput, .{ r.a, r.io, options, truncate }) catch return r.fail(unbounded, .{ argv[0], seconds });
     const result = switch (try select.await()) {
         .result => |value| value catch |err| {
             if (err == error.FileNotFound and std.mem.indexOfScalar(u8, argv[0], '/') == null) return r.fail("{s}: exec: {s}: executable file not found in $PATH; inspect before retrying", .{ argv[0], try std.json.Stringify.valueAlloc(r.a, argv[0], .{}) });
@@ -103,4 +105,40 @@ pub fn terminalEnv(r: *Runtime) ![][]const u8 {
     try argv.append("/usr/bin/env");
     for (keys.items) |key| try argv.appendSlice(&.{ "-u", key });
     return argv.items;
+}
+
+fn testRuntime(arena: *std.heap.ArenaAllocator, threaded: *std.Io.Threaded, env: *const std.process.Environ.Map) Runtime {
+    return .{ .a = arena.allocator(), .io = threaded.io(), .env = env };
+}
+test "a hung command ends at its deadline when the async pool is full" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const env: std.process.Environ.Map = .init(arena.allocator());
+    // With no async thread, an async child runs inline and the timer never wins.
+    var threaded: std.Io.Threaded = .init(std.testing.allocator, .{ .async_limit = .nothing });
+    defer threaded.deinit();
+    var r = testRuntime(&arena, &threaded, &env);
+    const timer = @import("runtime.zig").Timer.start(r.io);
+    try std.testing.expectError(error.Reported, commandFor(&r, "/", &.{ "/bin/sleep", "30" }, 1));
+    try std.testing.expect(timer.elapsed(r.io) < 10_000);
+    try std.testing.expect(std.mem.indexOf(u8, r.diagnostic.?, "context deadline exceeded") != null);
+    // A healthy command still returns its output on the same pool.
+    try std.testing.expectEqualStrings("ok\n", try commandFor(&r, "/", &.{ "/bin/echo", "ok" }, 5));
+}
+test "a command does not start when no thread can enforce its deadline" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const env: std.process.Environ.Map = .init(arena.allocator());
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // One thread serves the timer and leaves none for the child. Zero serves neither.
+    for ([_]std.Io.Limit{ .limited(1), .nothing }) |limit| {
+        var threaded: std.Io.Threaded = .init(std.testing.allocator, .{ .concurrent_limit = limit });
+        defer threaded.deinit();
+        var r = testRuntime(&arena, &threaded, &env);
+        const cwd = try tmp.dir.realPathFileAlloc(r.io, ".", r.a);
+        try std.testing.expectError(error.Reported, commandFor(&r, cwd, &.{ "/usr/bin/touch", "started" }, 5));
+        try std.testing.expect(std.mem.indexOf(u8, r.diagnostic.?, "not started") != null);
+        try std.testing.expectError(error.FileNotFound, tmp.dir.statFile(r.io, "started", .{}));
+    }
 }

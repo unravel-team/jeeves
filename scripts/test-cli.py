@@ -737,8 +737,7 @@ elif "log" in sys.argv:
         git.chmod(0o700)
         self.config.update(repositories=dict(root=str(tree)), tools=dict(git=str(git)))
         self.save_config()
-        # One spare CPU is not enough: the command itself holds a pool thread.
-        if (os.cpu_count() or 1) >= 4: self.env["WAIT_FOR_PEER"] = "1"
+        self.env["WAIT_FOR_PEER"] = "1"
         first = self.read_json("local-changes")["repositories"]
         self.assertEqual(sorted(r["path"] for r in first), [r["path"] for r in first])
         self.assertEqual(len(names)+1, len(first))

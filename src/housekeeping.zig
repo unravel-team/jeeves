@@ -27,7 +27,8 @@ const Item = struct {
 fn owned(i: Instance, receipts: []const workers.Receipt, path: Str) !bool {
     // Receipts survive crashes and resume. Only worker stop releases the claim.
     for (receipts) |rec| {
-        if (rec.cwd.len > 0 and vcs.contained(path, try @import("instance.zig").canonicalFuture(i.r, rec.cwd))) return true;
+        // The receipt boundary in workers.zig admits only an absolute cwd.
+        if (vcs.contained(path, try @import("instance.zig").canonicalFuture(i.r, rec.cwd))) return true;
     }
     return false;
 }

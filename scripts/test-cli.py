@@ -951,7 +951,8 @@ elif sys.argv[-1]=='push': Path('sent').touch()
         started = subprocess.check_output(["/bin/ps", "-p", str(pid), "-o", "lstart="], text=True).strip()
         path = self.state / "workers/runs" / (name + ".json")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(dict(name=name, agent_session_id=session, generation=1, claimed_at=time.time(),
+        path.write_text(json.dumps(dict(name=name, task_id="task", cwd=str(self.root), phase="launched",
+            agent_session_id=session, generation=1, claimed_at=time.time(),
             claim=dict(pid=pid, started=started, session_id="group", block_id="pane"))))
         return dict(self.env, JEEVES_WORKER_NAME=name, JEEVES_WORKER_SESSION_ID=session, JEEVES_WORKER_PID=str(pid))
 
@@ -2670,8 +2671,8 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.seed(needs=[tasks[0], tasks[2]], active=[tasks[1], tasks[2]], inventory=tasks, ready=[tasks[4]])
         runs = self.state / "workers/runs"
         runs.mkdir(parents=True)
-        (runs / "w.json").write_text(json.dumps(dict(name="w", task_id="demo-3qm.331", block_id="b",
-            agent=dict(program="pi"), terminal=dict(backend="rex", server="unix://offline"))))
+        (runs / "w.json").write_text(json.dumps(dict(name="w", task_id="demo-3qm.331", cwd=str(self.root), phase="launched",
+            block_id="b", agent=dict(program="pi"), terminal=dict(backend="rex", server="unix://offline"))))
 
         def ids(*args):
             view = self.read_json("tasks", *args)
@@ -2714,8 +2715,8 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
                   review=[task], active=[task], ready=[issue("a", status="open")], inbox=[issue("q", status="open")])
         runs = self.state / "workers/runs"
         runs.mkdir(parents=True)
-        (runs / "worker.json").write_text(json.dumps(dict(name="w", task_id="missing", block_id="b",
-            agent=dict(program="pi"), terminal=dict(backend="rex", server="unix://offline"))))
+        (runs / "w.json").write_text(json.dumps(dict(name="w", task_id="missing", cwd=str(self.root), phase="launched",
+            block_id="b", agent=dict(program="pi"), terminal=dict(backend="rex", server="unix://offline"))))
         view = self.read_json("overview")
         self.assertEqual(dict(manager="unknown", deputies=1, running=0, unknown=1), view["health"])
         self.assertEqual(["p.1", "a", "q", "done", "later"], [t["id"] for t in view["tasks"]])
@@ -3024,8 +3025,8 @@ sys.stdin.readline()
             ("legacy", dict(claim=None), history, inspect),
             ("remote", dict(host_id="remote"), history, inspect),
             ("remote server", dict(terminal=dict(backend="rex", server="unix:///other")), history, inspect),
-            ("bad pid", dict(claim=dict(rec["claim"], pid=0)), history, inspect),
-            ("unknown phase", dict(phase="other"), history, inspect),
+            ("bad pid", dict(claim=dict(rec["claim"], pid=0)), history, self.unknown_owner("review", "contradictory: claim without a process")),
+            ("unknown phase", dict(phase="other"), history, self.unknown_owner("review", "incomplete: no known phase")),
             ("plugin", dict(plugin_review=True), history, "plugin review workers cannot resume"),
             ("no native", dict(native=None), history, missing),
             ("wrong id", dict(native=dict(native, id="other")), history, missing),
@@ -3260,15 +3261,41 @@ sys.stdin.readline()
                 worker, = json.loads(self.run_cli("worker", "list", "--json"))["workers"]
                 self.assertEqual(live, worker["live"])
 
+    def unknown_owner(self, name, reason):
+        return (f"cannot establish worker ownership: receipt {name}.json is {reason}. Inspect it, then repair it or "
+                f"move it out of {self.state / 'workers/runs'}. Jeeves does not delete it")
+
+    def invalid_receipts(self, name="ghost"):
+        """Receipts that parse as JSON but do not prove one worker, task and working copy."""
+        whole = dict(name=name, task_id="ghost.1", cwd=str(self.root), phase="launched")
+        claim = dict(pid=os.getpid(), started="synthetic start", session_id="group", block_id="pane")
+        return [("incomplete: no task_id", dict(name=name)),
+                ("incomplete: no task_id", dict(whole, task_id=" \t")),
+                ("incomplete: no absolute cwd", dict(name=name, task_id="ghost.1", phase="launched")),
+                ("incomplete: no absolute cwd", dict(whole, cwd="relative/copy")),
+                ("incomplete: no known phase", dict(name=name, task_id="ghost.1", cwd=str(self.root))),
+                ("incomplete: no known phase", dict(whole, phase="stopped")),
+                ("named for another worker", dict(whole, name="beta")),
+                ("named for another worker", dict(whole, name="../" + name)),
+                ("contradictory: empty launch token", dict(whole, nonce="")),
+                ("contradictory: claim without a process", dict(whole, claim=dict(claim, pid=0))),
+                ("contradictory: claim without a process", dict(whole, claim=dict(claim, started=""))),
+                ("contradictory: launch intent without one unclaimed token", dict(whole, phase="launching")),
+                ("contradictory: launch intent without one unclaimed token", dict(whole, phase="resuming", nonce="n", claim=claim)),
+                ("contradictory: dormant without one past owner", dict(whole, phase="dormant")),
+                ("contradictory: dormant without one past owner", dict(whole, phase="dormant", nonce="n", claim=claim))]
+
     def unreadable_receipts(self):
         """Yield one receipt entry that proves nothing about ownership, then remove it."""
         ghost = self.state / "workers/runs/ghost.json"
         ghost.parent.mkdir(parents=True, exist_ok=True)
         outside = self.root / "outside-receipt.json"
-        outside.write_text(json.dumps(dict(name="ghost", cwd=str(self.root))))
+        outside.write_text(json.dumps(dict(name="ghost", task_id="ghost.1", cwd=str(self.root), phase="launched")))
+        partial = [(reason, lambda data=data: ghost.write_text(json.dumps(data))) for reason, data in self.invalid_receipts()]
         for reason, make in (("not a valid worker receipt", lambda: ghost.write_text('{"name": "ghost", "cwd":')),
                              ("not a valid worker receipt", lambda: ghost.write_text('{"name": 7}')),
                              ("not a valid worker receipt", lambda: ghost.write_text("{}")),
+                             *partial,
                              ("not a regular file", lambda: ghost.symlink_to(outside)),
                              ("not a regular file", lambda: ghost.symlink_to(self.root / "absent")),
                              ("not a regular file", ghost.mkdir)):
@@ -3324,6 +3351,76 @@ sys.stdin.readline()
             self.assertIn(b"review", table)
             self.assertIn(b"error: worker receipt ghost.json", table)
         self.assertNotIn("cannot establish worker ownership", refused("worker", "resume", "review"))
+
+    def test_invalid_worker_receipt_cannot_be_stopped_resumed_or_parked(self):
+        self.resume_fixture("pi")
+        runs = self.receipt.parent
+        modern = self.receipt.read_bytes()
+        outside = self.root / "outside-receipt.json"
+        outside.write_bytes(modern)
+
+        def refused(name, reason):
+            wire = self.rex_state.read_text()
+            for action in ("stop", "resume", "park"):
+                result = subprocess.run([BINARY, "worker", action, name], env=self.env, capture_output=True, timeout=15)
+                self.assertEqual((1, b"", f"jeeves: {self.unknown_owner(name, reason)}\n"), (result.returncode, result.stdout, result.stderr.decode()), action)
+            for claim in ("exec", "attach"):
+                args = ("exec", name, "--claim", "n") if claim == "exec" else ("attach",)
+                env = dict(self.identity, JEEVES_WORKER_NAME=name, JEEVES_WORKER_PID=str(os.getpid()))
+                result = subprocess.run([BINARY, "worker", *args], env=env, capture_output=True, timeout=15)
+                self.assertEqual((1, f"jeeves: {self.unknown_owner(name, reason)}\n"), (result.returncode, result.stderr.decode()), claim)
+            # No command reached the terminal host, and no agent rules directory appeared.
+            self.assertEqual(wire, self.rex_state.read_text())
+            self.assertFalse((self.state / "workers/agy").exists())
+
+        def untouched(path, make):
+            make()
+            before = os.lstat(path)
+            yield
+            after = os.lstat(path)
+            self.assertEqual((before.st_ino, before.st_size, before.st_mtime_ns), (after.st_ino, after.st_size, after.st_mtime_ns))
+            path.unlink()
+
+        # The target receipt itself is partial, contradictory or named for another worker.
+        for reason, data in self.invalid_receipts("review"):
+            with self.subTest(reason=reason, data=data):
+                for _ in untouched(self.receipt, lambda: self.receipt.write_text(json.dumps(data))):
+                    refused("review", reason)
+                    listed = json.loads(self.run_cli("worker", "list", "--json"))
+                    self.assertEqual(([], [dict(receipt="review.json", reason=reason)]), (listed["workers"], listed["unreadable"]))
+        # A symlink to a complete receipt outside the directory proves nothing.
+        for target in (outside, self.root / "absent"):
+            for _ in untouched(self.receipt, lambda: self.receipt.symlink_to(target)):
+                refused("review", "not a regular file")
+        self.assertEqual(modern, outside.read_bytes())
+        # A hard link shares its bytes with a file that another program can change.
+        for _ in untouched(self.receipt, lambda: os.link(outside, self.receipt)):
+            refused("review", "not a regular file")
+        # alpha.json holds a complete receipt for beta. Neither name gives authority.
+        alpha = runs / "alpha.json"
+        beta = dict(json.loads(modern), name="beta")
+        for _ in untouched(alpha, lambda: alpha.write_text(json.dumps(beta))):
+            refused("alpha", "named for another worker")
+            result = subprocess.run([BINARY, "worker", "stop", "beta"], env=self.env, capture_output=True, timeout=15)
+            self.assertEqual((1, b"jeeves: no recorded worker named beta\n"), (result.returncode, result.stderr))
+        self.assertEqual([], os.listdir(runs))
+
+        # A complete modern receipt and an old receipt with no claim still work.
+        self.receipt.write_bytes(modern)
+        row, = json.loads(self.run_cli("worker", "list", "--json"))["workers"]
+        self.assertEqual(("review", "pane-gone", True), (row["name"], row["live"], row["resumable"]))
+        self.run_cli("worker", "park", "review")
+        self.assertEqual("resuming", json.loads(self.run_cli("worker", "resume", "review"))["phase"])
+        old = dict(name="old", task_id="old.1", cwd=str(self.root), phase="launched", session_id="session:9",
+                   window_id="window:9", block_id="block:9", terminal=json.loads(modern)["terminal"])
+        (runs / "old.json").write_text(json.dumps(old))
+        listed = json.loads(self.run_cli("worker", "list", "--json"))
+        self.assertEqual((["old", "review"], []), ([w["name"] for w in listed["workers"]], listed["unreadable"]))
+        result = subprocess.run([BINARY, "worker", "resume", "old"], env=self.env, capture_output=True, timeout=15)
+        self.assertEqual((1, b"jeeves: unknown owner or remote host; inspect the worker receipt and pane\n"), (result.returncode, result.stderr))
+        self.assertEqual(old, json.loads((runs / "old.json").read_text()))
+        self.assertEqual("cleared", json.loads(self.run_cli("worker", "stop", "old"))["phase"])
+        self.assertEqual(["review.json"], os.listdir(runs))
 
     def test_unreadable_worker_receipt_blocks_housekeeping(self):
         old = self.housekeeping_fixture()

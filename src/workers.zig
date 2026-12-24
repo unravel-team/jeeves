@@ -125,16 +125,16 @@ pub const StopResult = struct {
     note: []const u8,
 };
 
-pub fn validName(r: *Runtime, name: []const u8) !void {
-    if (name.len >= 1 and name.len <= 48 and (std.ascii.isLower(name[0]) or std.ascii.isDigit(name[0]))) {
-        for (name) |c| {
-            if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '-' and c != '_') {
-                return r.usage("invalid worker name: use 1-48 lowercase letters, digits, hyphens, or underscores, starting with a letter or digit", .{});
-            }
-        }
-        return;
+fn safeName(name: []const u8) bool {
+    if (name.len < 1 or name.len > 48 or !(std.ascii.isLower(name[0]) or std.ascii.isDigit(name[0]))) return false;
+    for (name) |c| {
+        if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '-' and c != '_') return false;
     }
-    return r.usage("invalid worker name: use 1-48 lowercase letters, digits, hyphens, or underscores, starting with a letter or digit", .{});
+    return true;
+}
+
+pub fn validName(r: *Runtime, name: []const u8) !void {
+    if (!safeName(name)) return r.usage("invalid worker name: use 1-48 lowercase letters, digits, hyphens, or underscores, starting with a letter or digit", .{});
 }
 
 fn runsDir(i: Instance) ![]const u8 {
@@ -148,30 +148,82 @@ pub fn receiptPath(i: Instance, name: []const u8) ![]const u8 {
 pub const Unreadable = struct { receipt: []const u8, reason: []const u8 };
 pub const Survey = struct { records: []Receipt, unreadable: []Unreadable };
 
-/// Read-only observation for listings. It skips an entry that it cannot read.
-/// Its result never proves that a working copy or task has no owner.
+/// Read-only observation for listings. It skips an entry that fails the receipt
+/// boundary. Its result never proves that a working copy or task has no owner.
 pub fn loadAll(i: Instance) ![]Receipt {
     return (try survey(i)).records;
 }
 
-/// Mutation authority. Every `.json` entry must be a regular file that holds a
-/// named receipt. If one is not, ownership is unknown and the caller must stop.
+/// Mutation authority. Every `.json` entry must pass the receipt boundary. If
+/// one does not, ownership is unknown and the caller must stop.
 /// Jeeves never removes an entry that it cannot read.
 pub fn inventory(i: Instance) ![]Receipt {
     const seen = try survey(i);
     if (seen.unreadable.len == 0) return seen.records;
-    const bad = seen.unreadable[0];
-    return i.r.fail("cannot establish worker ownership: receipt {s} is {s}. Inspect it, then repair it or move it out of {s}. Jeeves does not delete it", .{ bad.receipt, bad.reason, try runsDir(i) });
+    return unknownOwner(i, seen.unreadable[0].receipt, seen.unreadable[0].reason);
+}
+
+fn unknownOwner(i: Instance, file: []const u8, reason: []const u8) error{ Reported, OutOfMemory } {
+    return i.r.fail("cannot establish worker ownership: receipt {s} is {s}. Inspect it, then repair it or move it out of {s}. Jeeves does not delete it", .{ file, reason, try runsDir(i) });
+}
+
+/// What a parsed receipt fails to prove, or null. A receipt names one worker, one
+/// task and one working copy, and its phase agrees with its launch evidence:
+/// an intent holds an unclaimed launch token, and a dormant worker has a past owner.
+/// A launched receipt with neither is an old record. Its owner stays unknown.
+fn defect(rec: Receipt, file: []const u8) ?[]const u8 {
+    if (rec.name.len == 0) return "not a valid worker receipt";
+    if (!safeName(rec.name) or file.len != rec.name.len + 5 or !std.mem.startsWith(u8, file, rec.name)) return "named for another worker";
+    if (std.mem.trim(u8, rec.task_id, " \t\r\n").len == 0) return "incomplete: no task_id";
+    if (!std.fs.path.isAbsolute(rec.cwd) or std.mem.indexOfScalar(u8, rec.cwd, 0) != null) return "incomplete: no absolute cwd";
+    const intent = eql(u8, rec.phase, "launching") or eql(u8, rec.phase, "resuming");
+    const dormant = eql(u8, rec.phase, "dormant");
+    if (!intent and !dormant and !eql(u8, rec.phase, "launched")) return "incomplete: no known phase";
+    if (rec.nonce) |token| if (token.len == 0) return "contradictory: empty launch token";
+    if (rec.claim) |owner| if (owner.pid <= 0 or owner.started.len == 0) return "contradictory: claim without a process";
+    if (intent and (rec.nonce == null or rec.claim != null)) return "contradictory: launch intent without one unclaimed token";
+    if (dormant and (rec.claim == null or rec.nonce != null)) return "contradictory: dormant without one past owner";
+    return null;
+}
+
+const Entry = union(enum) { record: Receipt, unreadable: []const u8 };
+
+/// The durable receipt boundary. Every read of `<runs>/<file>` goes through here.
+fn readEntry(i: Instance, dir: std.Io.Dir, file: []const u8) !Entry {
+    const r = i.r;
+    const guard = r.guardDiagnostic();
+    // readAt refuses symbolic links, directories and hard links.
+    const bytes = @import("confined.zig").readAt(r, dir, file) catch |err| {
+        guard.deinit();
+        return .{ .unreadable = switch (err) {
+            error.OutOfMemory, error.Canceled => |e| return e,
+            error.UnsafePath => "not a regular file",
+            error.FileNotFound => "missing",
+            else => "unreadable",
+        } };
+    };
+    guard.deinit();
+    const rec = r.json(Receipt, bytes) catch |err| {
+        if (err == error.OutOfMemory) return err;
+        return .{ .unreadable = "not a valid worker receipt" };
+    };
+    if (defect(rec, file)) |reason| return .{ .unreadable = reason };
+    try host.validateReceipt(i, rec.terminal, file);
+    return .{ .record = rec };
+}
+
+fn openRuns(i: Instance) !?std.Io.Dir {
+    const dir_path = try runsDir(i);
+    return std.Io.Dir.cwd().openDir(i.r.io, dir_path, .{ .iterate = true }) catch |err| switch (err) {
+        error.FileNotFound => null,
+        else => i.r.failPath("open", dir_path, err),
+    };
 }
 
 /// Every `.json` entry appears in exactly one of the two lists.
 pub fn survey(i: Instance) !Survey {
     const r = i.r;
-    const dir_path = try runsDir(i);
-    var dir = std.Io.Dir.cwd().openDir(r.io, dir_path, .{ .iterate = true }) catch |err| switch (err) {
-        error.FileNotFound => return .{ .records = &.{}, .unreadable = &.{} },
-        else => return r.failPath("open", dir_path, err),
-    };
+    var dir = try openRuns(i) orelse return .{ .records = &.{}, .unreadable = &.{} };
     defer dir.close(r.io);
     var names: std.array_list.Managed([]const u8) = .init(r.a);
     var it = dir.iterate();
@@ -181,32 +233,10 @@ pub fn survey(i: Instance) !Survey {
     std.mem.sort([]const u8, names.items, {}, @import("vcs.zig").less);
     var result: std.array_list.Managed(Receipt) = .init(r.a);
     var unreadable: std.array_list.Managed(Unreadable) = .init(r.a);
-    for (names.items) |name| {
-        const guard = r.guardDiagnostic();
-        // readAt refuses symbolic links, directories and hard links.
-        const bytes = @import("confined.zig").readAt(r, dir, name) catch |err| {
-            guard.deinit();
-            try unreadable.append(.{ .receipt = name, .reason = switch (err) {
-                error.OutOfMemory, error.Canceled => |e| return e,
-                error.UnsafePath => "not a regular file",
-                error.FileNotFound => "missing",
-                else => "unreadable",
-            } });
-            continue;
-        };
-        guard.deinit();
-        const rec = r.json(Receipt, bytes) catch |err| {
-            if (err == error.OutOfMemory) return err;
-            try unreadable.append(.{ .receipt = name, .reason = "not a valid worker receipt" });
-            continue;
-        };
-        if (rec.name.len == 0) {
-            try unreadable.append(.{ .receipt = name, .reason = "not a valid worker receipt" });
-            continue;
-        }
-        try host.validateReceipt(i, rec.terminal, name);
-        try result.append(rec);
-    }
+    for (names.items) |name| switch (try readEntry(i, dir, name)) {
+        .record => |rec| try result.append(rec),
+        .unreadable => |reason| try unreadable.append(.{ .receipt = name, .reason = reason }),
+    };
     return .{ .records = result.items, .unreadable = unreadable.items };
 }
 
@@ -486,14 +516,23 @@ fn dispatchWorker(i: Instance, terminal: host.Host, intent: Receipt, command: @i
     return receipt;
 }
 
+fn readNamed(i: Instance, name: []const u8) !Entry {
+    try validName(i.r, name);
+    var dir = try openRuns(i) orelse return .{ .unreadable = "missing" };
+    defer dir.close(i.r.io);
+    return readEntry(i, dir, try std.mem.concat(i.r.a, u8, &.{ name, ".json" }));
+}
+
+/// One worker's receipt for stop, resume, park, exec and attach. It passes the
+/// same boundary as the inventory, or the command stops.
 pub fn readWorker(i: Instance, name: []const u8) !Receipt {
-    const r = i.r;
-    try validName(r, name);
-    const bytes = (try r.read(try receiptPath(i, name))) orelse return r.fail("no recorded worker named {s}", .{name});
-    const rec = try r.json(Receipt, bytes);
-    try host.validateReceipt(i, rec.terminal, "worker receipt");
-    if (!eql(u8, rec.name, name)) return r.fail("worker receipt name mismatch", .{});
-    return rec;
+    switch (try readNamed(i, name)) {
+        .record => |rec| return rec,
+        .unreadable => |reason| {
+            if (eql(u8, reason, "missing")) return i.r.fail("no recorded worker named {s}", .{name});
+            return unknownOwner(i, try std.mem.concat(i.r.a, u8, &.{ name, ".json" }), reason);
+        },
+    }
 }
 
 const conversation = @import("worker_conversation.zig");
@@ -732,10 +771,12 @@ pub fn checkDeadlines(i: Instance, records: []const Receipt) !void {
         if (!overdue(seen, now) or seen.alerted_generation == seen.generation) continue;
         const held = try state.lock(r, try r.path(&.{ i.base_state, "workers.lock" }), true);
         defer held.close(r.io);
-        try validName(r, seen.name);
         const path = try receiptPath(i, seen.name);
-        var rec = try r.json(Receipt, (try r.read(path)) orelse continue);
-        if (!eql(u8, rec.name, seen.name) or !overdue(rec, now) or rec.alerted_generation == rec.generation) continue;
+        var rec = switch (try readNamed(i, seen.name)) {
+            .record => |current| current,
+            .unreadable => continue,
+        };
+        if (!overdue(rec, now) or rec.alerted_generation == rec.generation) continue;
         const events = if (rec.deputy.len == 0) try r.path(&.{ i.base_state, "events.jsonl" }) else blk: {
             try @import("instance.zig").validDeputy(r, rec.deputy);
             break :blk try r.path(&.{ i.base_state, "deputies", rec.deputy, "events.jsonl" });

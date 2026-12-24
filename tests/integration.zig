@@ -1523,7 +1523,7 @@ fn reviewerLifecycle(h: *Harness) !void {
         try h.write("rex-mode", "");
         try equal("running", (try json(h.a, (try h.run(&.{ "worker", "list", "--json" }, "", 0)).stdout)).object.get("workers").?.array.items[0].object.get("live").?.string);
     }
-    try h.write("state/workers/runs/pending.json", try std.json.Stringify.valueAlloc(h.a, .{ .name = "pending", .phase = "launching", .role = "reviewer", .cwd = cwd, .coordinator = "owner", .terminal = try json(h.a, try h.read("state/terminal.json")) }, .{}));
+    try h.write("state/workers/runs/pending.json", try std.json.Stringify.valueAlloc(h.a, .{ .name = "pending", .task_id = "pending.1", .nonce = "unclaimed", .phase = "launching", .role = "reviewer", .cwd = cwd, .coordinator = "owner", .terminal = try json(h.a, try h.read("state/terminal.json")) }, .{}));
     try contains((try h.run(try std.mem.concat(h.a, []const u8, &.{ base, review, &.{"--read-only"} }), "", 1)).stderr, "reviewer pending owned by owner");
 }
 

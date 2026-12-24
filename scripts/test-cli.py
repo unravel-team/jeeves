@@ -707,6 +707,51 @@ elif sys.argv[-1]=='push': Path('sent').touch()
         self.run_cli(*args, "--if-head", "a"*40, "--yes", code=2)
         self.assertFalse((self.home/"sent").exists())
 
+    def test_local_changes_scans_repositories_together(self):
+        tree = self.root/"src"
+        names = ["a", "b", "bad", "c", "d", "e"]
+        for name in names: (tree/"org"/name/".git").mkdir(parents=True)
+        (self.home/".git").mkdir()
+        (self.home/".beads").mkdir()
+        (self.home/".beads/issues.jsonl").write_text("".join(json.dumps(dict(
+            id="demo-"+name, status="open", description=f"Project: {tree}/org/{name}"))+"\n" for name in names))
+        marks = self.root/"marks"
+        marks.mkdir()
+        git = self.root/"tools/git"
+        # Each log waits for a second log. A serial scan never satisfies it.
+        git.write_text(f"""#!{sys.executable}
+import os, sys, time
+from pathlib import Path
+repo = Path(sys.argv[sys.argv.index("-C")+1]).name
+if "remote" in sys.argv: print("origin")
+elif "log" in sys.argv:
+    if repo == "bad": sys.exit("synthetic failure in bad")
+    marks = Path({str(marks)!r})
+    (marks/repo).touch()
+    deadline = time.time()+10
+    while os.environ.get("WAIT_FOR_PEER") and len(list(marks.iterdir())) < 2:
+        if time.time() > deadline: sys.exit("no concurrent scan")
+        time.sleep(0.01)
+    print('a'*40+'\\t\\t2026-01-01\\tchange in '+repo+'\\tmain')
+""")
+        git.chmod(0o700)
+        self.config.update(repositories=dict(root=str(tree)), tools=dict(git=str(git)))
+        self.save_config()
+        # One spare CPU is not enough: the command itself holds a pool thread.
+        if (os.cpu_count() or 1) >= 4: self.env["WAIT_FOR_PEER"] = "1"
+        first = self.read_json("local-changes")["repositories"]
+        self.assertEqual(sorted(r["path"] for r in first), [r["path"] for r in first])
+        self.assertEqual(len(names)+1, len(first))
+        for row in first:
+            name = Path(row["path"]).name
+            if name == "bad":
+                self.assertIn("synthetic failure in bad", row["error"])
+                self.assertEqual([], row["commits"])
+            else:
+                self.assertEqual("", row["error"], row)
+                self.assertEqual(["change in "+name], [c["subject"] for c in row["commits"]])
+        self.assertEqual(first, self.read_json("local-changes")["repositories"])
+
     def test_terminal_cleanup_rechecks_target(self):
         self.housekeeping_fixture()
         path = Path(self.env["JEEVES_TEST_REX"])

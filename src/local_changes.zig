@@ -114,17 +114,17 @@ fn scan(i: Instance, row: *Row) !void {
     row.commits = commits.items;
     row.ahead_count = commits.items.len;
 }
+fn scanned(i: Instance, repo: Str) !Row {
+    var row: Row = .{ .repo = repo, .path = repo };
+    scan(i, &row) catch |err| {
+        row.@"error" = vcs.errorText(i, err);
+    };
+    return row;
+}
 pub fn run(i: Instance) ![]Row {
     const tree = try vcs.repositoryTree(i);
-    const repos = try repositories(i, tree, try inventory.issues(i));
-    const rows = try i.r.a.alloc(Row, repos.len);
-    for (repos, rows) |repo, *row| {
-        row.* = .{ .repo = repo, .path = repo };
-        scan(i, row) catch |err| {
-            row.@"error" = vcs.errorText(i, err);
-        };
-    }
-    return rows;
+    // Every scan reads another repository, at a pinned jj operation.
+    return @import("parallel.zig").map(i, Str, Row, try repositories(i, tree, try inventory.issues(i)), scanned);
 }
 const Result = struct { schema: u8 = 1, status: Str = "ok", path: Str, summary: Str };
 pub fn diff(i: Instance, path: Str) !Result {

@@ -61,13 +61,10 @@ fn captureUsing(r: *Runtime, cwd: []const u8, argv: []const []const u8, seconds:
     var select = std.Io.Select(Race).init(r.io, &buffer);
     defer select.cancelDiscard();
     try select.concurrent(.timeout, std.Io.sleep, .{ r.io, std.Io.Duration.fromSeconds(@intCast(seconds)), .awake });
-    select.async(.result, captureOutput, .{ r.a, r.io, std.process.RunOptions{
-        .argv = argv,
-        .cwd = .{ .path = cwd },
-        .environ_map = &env,
-        .stdout_limit = limit,
-        .stderr_limit = limit,
-    }, truncate });
+    const options: std.process.RunOptions = .{ .argv = argv, .cwd = .{ .path = cwd }, .environ_map = &env, .stdout_limit = limit, .stderr_limit = limit };
+    // An async task runs inline when every pool thread is busy, and an inline
+    // child cannot lose the race. Ask for a thread first to keep the deadline.
+    select.concurrent(.result, captureOutput, .{ r.a, r.io, options, truncate }) catch select.async(.result, captureOutput, .{ r.a, r.io, options, truncate });
     const result = switch (try select.await()) {
         .result => |value| value catch |err| {
             if (err == error.FileNotFound and std.mem.indexOfScalar(u8, argv[0], '/') == null) return r.fail("{s}: exec: {s}: executable file not found in $PATH; inspect before retrying", .{ argv[0], try std.json.Stringify.valueAlloc(r.a, argv[0], .{}) });

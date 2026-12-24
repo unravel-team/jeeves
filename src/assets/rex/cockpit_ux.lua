@@ -17,46 +17,60 @@ local function state(m)
   return m.ux
 end
 
--- One palette for Rex styles and for tests. A tone has a pill, a text color
--- and a card variant. Every style also has a selected and a flash variant.
-local TONES = {need='#eac46d',fail='#fa8888',suspect='#ff9e64',run='#7fd88f',review='#c5a8ff',
-  ready='#88bbff',idle='#8696a8'}
-local INK,CARD,SEL,HOT = '#0b1622','#16222f','#22384d','#2f5270'
-function U.styles()
+-- One palette for Rex styles and for tests. Every color is a pair: the first
+-- value is for a dark theme, the second for a light theme. Rex picks one per
+-- client from { light = color, dark = color }. Body text sets no color, so
+-- it takes the foreground of the theme. A tone has a pill, a text color and
+-- a card variant. Every style also has a selected, a flash and a card variant.
+local TONES = {need={'#eac46d','#a05a00'},fail={'#fa8888','#c62828'},suspect={'#ff9e64','#c2410c'},
+  run={'#7fd88f','#1a7f37'},review={'#c5a8ff','#6f42c1'},ready={'#88bbff','#0969da'},idle={'#8696a8','#5f6c7b'}}
+local INK,CARD,SEL,HOT = {'#0b1622','#ffffff'},{'#16222f','#eef2f6'},{'#22384d','#d6e6f5'},{'#2f5270','#b6d4ef'}
+local ACC,ACC_BG,TAB_BG,CHIP_BG = {'#82e2ed','#0b7285'},{'#99dcec','#0b7285'},{'#1b2a3a','#e4eaf0'},{'#2a3b4f','#e1e7ee'}
+local MUTED,DIM,FAINT,AMBER = {'#9fb3c8','#4b5c6f'},{'#7f93ab','#5b6b7e'},{'#4a5d73','#9aa7b6'},{'#ffc673','#b35900'}
+-- theme is nil for the adaptive pairs, or 'light' or 'dark' for one fixed set.
+function U.styles(theme)
   local s = {
-    text={fg='#d6deeb'},dim={fg='#7f93ab'},faint={fg='#4a5d73'},accent={fg='#82e2ed',bold=true},
-    brand={fg=INK,bg='#82e2ed',bold=true},tab={fg='#9fb3c8',bg='#1b2a3a'},
-    tab_on={fg=INK,bg='#99dcec',bold=true},tab_key={fg='#5f7690',bg='#1b2a3a'},
-    tab_key_on={fg='#31556b',bg='#99dcec'},badge={fg=INK,bg='#eac46d',bold=true},
-    badge_calm={fg=INK,bg='#88bbff',bold=true},live={fg='#7fd88f',bold=true},
-    stale={fg=INK,bg='#fa8888',bold=true},busy={fg='#eac46d',bold=true},chip={fg='#d6deeb',bg='#2a3b4f'},
-    chip_on={fg=INK,bg='#82e2ed',bold=true},keycap={fg='#cfe6f5',bg='#24364a',bold=true},
-    match={fg='#ffc673',bold=true,underline=true},box={fg='#5f89b3'},box_title={fg='#82e2ed',bold=true},
-    thumb={fg='#82e2ed'},track={fg='#2a3b4f'},pane_on={fg=INK,bg='#82e2ed',bold=true},
-    pane_off={fg='#9fb3c8',bg='#1b2a3a'},rule_on={fg='#82e2ed'},rule_off={fg='#2f4257'},
-    toast={fg=INK,bg='#ffc673',bold=true},toast_hot={fg=INK,bg='#ffe2a8',bold=true},
-    card={fg='#9fb3c8',bg=CARD},card_num={fg='#ffffff',bg=CARD,bold=true},
-    pulse1={fg='#7fd88f',bold=true},pulse2={fg='#5fb873'},pulse3={fg='#3f8f55'},pulse4={fg='#5fb873'},
-    p1={fg='#82e2ed'},p2={fg='#c5a8ff'},p3={fg='#7fd88f'},p4={fg='#ff9e64'},p5={fg='#88bbff'},p6={fg='#f2a7c3'},
+    text={},dim={fg=DIM},faint={fg=FAINT},accent={fg=ACC,bold=true},
+    brand={fg=INK,bg=ACC,bold=true},tab={fg=MUTED,bg=TAB_BG},
+    tab_on={fg=INK,bg=ACC_BG,bold=true},tab_key={fg={'#5f7690','#8090a2'},bg=TAB_BG},
+    tab_key_on={fg={'#31556b','#bfe6ee'},bg=ACC_BG},live={fg=TONES.run,bold=true},
+    busy={fg=TONES.need,bold=true},chip={fg={'#d6deeb','#33414f'},bg=CHIP_BG},
+    chip_on={fg=INK,bg=ACC,bold=true},keycap={fg={'#cfe6f5','#1f3a52'},bg={'#24364a','#dfe7ef'},bold=true},
+    match={fg=AMBER,bold=true,underline=true},key={fg=AMBER,bold=true},box={fg={'#5f89b3','#7a96b3'}},
+    box_title={fg=ACC,bold=true},thumb={fg=ACC},track={fg=CHIP_BG},pane_on={fg=INK,bg=ACC,bold=true},
+    pane_off={fg=MUTED,bg=TAB_BG},rule_on={fg=ACC},rule_off={fg={'#2f4257','#c5d0db'}},
+    toast={fg={'#0b1622','#3d2a00'},bg={'#ffc673','#ffd98a'},bold=true},
+    toast_hot={fg={'#0b1622','#3d2a00'},bg={'#ffe2a8','#ffecc0'},bold=true},
+    card={fg=MUTED,bg=CARD},card_num={fg={'#ffffff','#111827'},bg=CARD,bold=true},card_faint={fg=FAINT,bg=CARD},
+    pulse1={fg={'#7fd88f','#1a7f37'},bold=true},pulse2={fg={'#5fb873','#3c9a55'}},
+    pulse3={fg={'#3f8f55','#74b987'}},pulse4={fg={'#5fb873','#3c9a55'}},
+    p1={fg={'#82e2ed','#0b7285'}},p2={fg={'#c5a8ff','#6f42c1'}},p3={fg={'#7fd88f','#1a7f37'}},
+    p4={fg={'#ff9e64','#c2410c'}},p5={fg={'#88bbff','#0969da'}},p6={fg={'#f2a7c3','#bf3989'}},
     -- Names that core.lines and core.rows emit.
-    heading={bold=true,fg='#82e2ed'},quote={fg='#88bbff'},code={fg='#c5a8ff'},bold={bold=true},
-    italic={italic=true},bullet={fg='#74bdb2',bold=true},link={fg='#69e0ef',underline=true},
-    attention={fg='#eac46d'},blocked={fg='#fa8888'},divider={fg='#74bdb2'},
-    selected={fg='#172532',bg='#99dcec',bold=true},footer={fg='#a2c4e8'},notice={fg='#ffc673',bold=true},
-    hot={fg='#301b28',bg='#ffad91',bold=true},
+    heading={bold=true,fg=ACC},quote={fg=TONES.ready},code={fg=TONES.review},bold={bold=true},
+    italic={italic=true},bullet={fg={'#74bdb2','#0b7285'},bold=true},link={fg={'#69e0ef','#0969da'},underline=true},
+    attention={fg=TONES.need},blocked={fg=TONES.fail},divider={fg={'#74bdb2','#7a96b3'}},
+    selected={fg={'#172532','#ffffff'},bg=ACC_BG,bold=true},footer={fg={'#a2c4e8','#4b5c6f'}},
+    notice={fg=AMBER,bold=true},hot={fg={'#301b28','#301b28'},bg={'#ffad91','#ffc2ad'},bold=true},
   }
   for tone,color in pairs(TONES) do
     s[tone]={fg=INK,bg=color,bold=true}
     s[tone..'_fg']={fg=color,bold=true}
     s['card_'..tone]={fg=color,bg=CARD,bold=true}
   end
+  s.badge,s.badge_calm,s.stale = s.need,s.ready,s.fail
+  local function color(c)
+    if theme then return c[theme=='light' and 2 or 1] end
+    return {dark=c[1],light=c[2]}
+  end
   local out = {}
   for name,spec in pairs(s) do
-    out[name]=spec
-    for suffix,bg in pairs({['/sel']=SEL,['/hot']=HOT}) do
+    for suffix,bg in pairs({['']=false,['/sel']=SEL,['/hot']=HOT,['/card']=CARD}) do
       local copy = {}
       for k,v in pairs(spec) do copy[k]=v end
-      copy.bg=copy.bg or bg
+      copy.bg=copy.bg or bg or nil
+      if copy.fg then copy.fg=color(copy.fg) end
+      if copy.bg then copy.bg=color(copy.bg) end
       out[name..suffix]=copy
     end
   end
@@ -91,14 +105,17 @@ local function variant(spans,suffix)
   for _,span in ipairs(spans) do span.style=span.style..suffix end
   return spans
 end
-local function spark(values,width)
+-- A graph of the last samples. A zero sample is a faint baseline, so the
+-- samples with a value stand out in the tone of the card.
+local function spark(b,values,width,tone)
   local top = 1
   for _,v in ipairs(values) do top=math.max(top,v) end
-  local out = {}
-  for i=math.max(1,#values-width+1),#values do
-    out[#out+1]=BARS[1+math.floor(values[i]/top*(#BARS-1)+0.5)]
+  local from = math.max(1,#values-width+1)
+  b.add(string.rep(BARS[1],width-(#values-from+1)),'card_faint')
+  for i=from,#values do
+    local v = values[i]
+    b.add(BARS[1+math.floor(v/top*(#BARS-1)+0.5)],v>0 and 'card_'..tone or 'card_faint')
   end
-  return string.rep(BARS[1],width-#out)..table.concat(out)
 end
 local function gauge(done,total,width)
   local on = total>0 and math.floor(done/total*width+0.5) or 0
@@ -388,19 +405,31 @@ local function telemetry(m,u,width,measure,rows)
   local gap = 1
   local cell = math.floor((width-gap*#CARDS)/(#CARDS+1))
   local top,bottom = builder(width,measure),builder(width,measure)
+  -- Each card has a bar in its tone at the left edge, as a status light.
   local function card(label,tone,value,graph,last)
     local from = top.n
-    top.add(ui.clip(' '..label,cell-1,measure),'card_'..tone).pad(from+cell,'card')
-    bottom.add(' '..value..' ','card_num').add(graph,'card_'..tone).pad(from+cell,'card')
+    top.add('▌'..ui.clip(' '..label,cell-2,measure),'card_'..tone).pad(from+cell,'card')
+    bottom.add('▌','card_'..tone).add(' '..value..' ','card_num')
+    graph(bottom,math.max(3,cell-#value-5))
+    bottom.pad(from+cell,'card')
     if not last then top.add(string.rep(' ',gap)); bottom.add(string.rep(' ',gap)) end
   end
-  card('FLEET · manager '..h.manager,healthy and 'run' or 'fail',fleet,
-    gauge(h.running,h.deputies,math.max(3,math.min(10,cell-#fleet-4)))..
-    (h.unknown>0 and ' '..h.unknown..' unknown' or ''))
+  local fleet_tone = healthy and 'run' or 'fail'
+  local label = 'FLEET'
+  for _,long in ipairs({'MANAGER '..h.manager:upper(),'FLEET · manager '..h.manager}) do
+    if measure(long)<=cell-3 then label=long end
+  end
+  card(label,fleet_tone,fleet,function(b,room)
+    b.add(gauge(h.running,h.deputies,math.min(10,room)),'card_'..fleet_tone)
+    if h.unknown>0 then b.add(' '..h.unknown..' unknown','card_suspect')
+    elseif healthy then b.add(' ●','pulse'..(math.floor(u.tick/4)%4+1)..'/card'); u.pulse=true end
+  end)
   for i,spec in ipairs(CARDS) do
     local n = c[spec[1]]
-    card(spec[2],n>0 and spec[3] or 'idle',tostring(n),
-      spark(u.history[spec[1]] or {n},math.max(3,math.min(HISTORY,cell-#tostring(n)-4))),i==#CARDS)
+    local tone = n>0 and spec[3] or 'idle'
+    card(spec[2],tone,tostring(n),function(b,room)
+      spark(b,u.history[spec[1]] or {n},math.min(HISTORY,room),tone)
+    end,i==#CARDS)
   end
   rows[#rows+1]=top.done()
   rows[#rows+1]=bottom.done()
@@ -440,7 +469,8 @@ local function compare_cells(m,u,x,measure)
   local tone = compare_tone(m,x,label)
   local b = builder(COMPARE,measure)
   local text,cells = ui.clip(label,15,measure)
-  b.add(' '..text..' ',tone).add(string.rep(' ',15-cells))
+  -- Every badge has the same size, so the column reads as one edge.
+  b.add(' '..text..string.rep(' ',15-cells)..' ',tone)
   if value then
     local number = tostring(value)..(m.view=='tasks' and 'm' or '')
     b.add(string.rep(' ',math.max(0,7-#number))..number..' ',tone..'_fg')
@@ -451,7 +481,7 @@ local function compare_cells(m,u,x,measure)
       local grown = math.floor(size*ease+0.5)
       b.add(string.rep('█',grown),tone..'_fg').add(string.rep('·',8-grown),'faint')
     end
-  elseif note then b.add(note,ALARM[note] and 'fail_fg' or 'dim') end
+  elseif note then b.add(' '..note,ALARM[note] and 'fail_fg' or 'dim') end
   return b.done()
 end
 local function item_row(m,u,x,full,measure,selected)
@@ -564,18 +594,20 @@ local function board_pane(m,u,width,height,measure,y)
       if line+2>height then break end
       local head,meta = builder(w-1,measure),builder(w-1,measure)
       if x then
+        -- A card is two filled rows. Its left bar has the tone of the column.
         local selected = n==m.pos
         local running = x.worker and x.worker.live=='running'
-        head.add(selected and '▌' or ' ','accent').add(x.coordinator_row and x.worker.name or x.title,'bold')
-        meta.add(' ')
+        local bar = selected and 'accent' or spec[2]..'_fg'
+        head.add('▌',bar).add(' ').add(x.coordinator_row and x.worker.name or x.title,'bold')
+        meta.add('▌',bar).add(' ')
         if running then meta.add('● ','pulse'..(math.floor(u.tick/4)%4+1)); u.pulse=true end
         if x.project then meta.add(x.project,project_tone(x.project)).add(' ') end
         meta.add(x.worker and '⚙ '..x.worker.name or x.id or '','dim')
         local badge,_,minutes,note = ui.comparison(m,x)
         local rank = badge:match('^Q%d+') or ''
-        meta.right(rank..(minutes and ' '..minutes..'m' or note and ALARM[note] and ' '..note or ''),
-          note and ALARM[note] and 'fail_fg' or 'faint')
-        local suffix = selected and (u.tick<u.flash and '/hot' or '/sel') or ''
+        meta.right(rank..(minutes and ' '..minutes..'m' or note and ALARM[note] and ' '..note or '')..' ',
+          note and ALARM[note] and 'fail_fg' or 'dim')
+        local suffix = selected and (u.tick<u.flash and '/hot' or '/sel') or '/card'
         put(line,variant(head.done(),suffix)); put(line+1,variant(meta.done(),suffix))
         for d=0,1 do u.hits[#u.hits+1]={y=y+line+d-1,x1=(i-1)*cell+1,x2=(i-1)*cell+w-1,row=n} end
       else put(line,head.done()); put(line+1,meta.done()) end
@@ -632,8 +664,54 @@ local function list_pane(m,u,width,height,measure,y)
     row[#row+1]={text=' ',style='text'} end end
   return rows
 end
-local function detail_pane(m,width,height,measure)
-  local body = ui.detail(m,math.max(1,width-2))
+local KEY_NAMES = {Enter=true,Tab=true,Esc=true,Space=true,Up=true,Down=true}
+local function is_key(token) return #token<=2 or token:find('[/+]') or KEY_NAMES[token] or false end
+-- Details of a Work row: the task name, then one line of state, then the
+-- text of the core. The core still writes the hints and the sections.
+local function task_detail(m,u,width,measure)
+  local x = m.list[m.pos]
+  if m.view~='tasks' or m.mode=='help' or m.technical or not x or not x.attention or x.coordinator_row then return end
+  local prompt,rest = ui.screen(m):match('^[^\n]*\n?([^\n]*)\n?(.*)$')
+  local rows = {}
+  local b = builder(width,measure)
+  if x.project then b.add(x.project,project_tone(x.project)).add(' · ','faint') end
+  for word in (x.task and x.task.title or x.title):gmatch('%S+') do
+    if b.n>0 and b.n+measure(word)+1>width then rows[#rows+1]=b.done(); b=builder(width,measure) end
+    b.add(ui.clip(word,width,measure)..' ','bold')
+  end
+  rows[#rows+1]=b.done()
+  local running = x.worker and x.worker.live=='running'
+  local spec = x.rank==4 and PILLS.needs_review or PILLS[x.attention] or {ui.words(x.attention):upper(),'idle'}
+  b = builder(width,measure).add(' '..spec[1]..' ',spec[2]).add(' '..x.id,'dim')
+  if x.worker then b.add('  ⚙ '..x.worker.name,running and 'run_fg' or 'dim') end
+  local badge,_,minutes,note = ui.comparison(m,x)
+  local rank = badge:match('^Q%d+')
+  if rank then b.add('  '..rank,'faint') end
+  if minutes then b.add(' · '..minutes..'m since progress','faint')
+  elseif note then b.add(' · '..note,ALARM[note] and 'fail_fg' or 'faint') end
+  rows[#rows+1]=b.done()
+  -- The hint line of the core, with each key in the key color.
+  local hint = {}
+  for part in (prompt..' · '):gmatch('(.-) · ') do
+    local label,action = part:match('^(.-: )(.*)$')
+    local token = (action or part):match('^%S+') or ''
+    hint[#hint+1]=(label or '')..(is_key(token) and '`'..token..'`'..(action or part):sub(#token+1) or action or part)
+  end
+  for _,row in ipairs(ui.lines(table.concat(hint,' · '),width,measure)) do
+    for _,span in ipairs(row) do span.style=span.style=='code' and 'key' or 'dim' end
+    rows[#rows+1]=row
+  end
+  -- A blank row sets each section apart.
+  local wrapped = false
+  for _,row in ipairs(ui.lines(rest,width,measure)) do
+    local heading = row[1] and row[1].style=='heading'
+    if heading and not wrapped then rows[#rows+1]={} end
+    rows[#rows+1],wrapped = row,heading
+  end
+  return rows
+end
+local function detail_pane(m,u,width,height,measure)
+  local body = task_detail(m,u,math.max(1,width-2),measure) or ui.detail(m,math.max(1,width-2))
   m.has_links=false
   for _,row in ipairs(body) do
     for _,span in ipairs(row) do if span.style=='link' then m.has_links=true end end
@@ -697,14 +775,17 @@ local function palette_rows(m,u,width,measure,max_rows)
       local suffix = on and '/sel' or ''
       b.add(on and '▸ ' or '  ','accent'..suffix)
       if hit.row then b.add('row  ','faint'..suffix) end
+      local hint = picker and hit.count..(hit.count==1 and ' row' or ' rows') or hit.item and hit.item.hint or 'go'
+      -- A long label stops before the key, so the key and the frame stay whole.
+      local label,at = ui.clip(picker and hit.name or hit.label,math.max(1,width-b.n-#hint-6),measure),{}
       if picker then
         -- The typed text is a plain substring of the name.
         local from = p.query~='' and hit.key:find(p.query,1,true)
-        local at = {}
         if from then for i=from,from+#p.query-1 do at[#at+1]=i end end
-        highlight(b,hit.name,at,'match'..suffix,'text'..suffix)
-      else highlight(b,hit.label,hit.at,'match'..suffix,'text'..suffix) end
-      local hint = picker and hit.count..(hit.count==1 and ' row' or ' rows') or hit.item and hit.item.hint or 'go'
+      else at=hit.at or at end
+      local shown_at = {}
+      for _,i in ipairs(at) do if i<=#label then shown_at[#shown_at+1]=i end end
+      highlight(b,label,shown_at,'match'..suffix,'text'..suffix)
       if b.n+#hint+4<=width-2 then b.pad(width-#hint-4,'text'..suffix).add(' '..hint..' ','keycap') end
       b.pad(width-2,'text'..suffix)
     elseif n==1 then b.add(empty,'dim') end
@@ -717,6 +798,75 @@ local function palette_rows(m,u,width,measure,max_rows)
   return rows,inner
 end
 
+-- The cells of a row from column from+1 to column to, in the faint style.
+-- A wide character that crosses an edge becomes spaces.
+local function dimmed(spans,from,to,measure)
+  local out,n = {},0
+  for _,span in ipairs(spans) do
+    local cells = measure(span.text)
+    if n<to and n+cells>from then
+      local text = span.text
+      if n<from or n+cells>to then
+        local at,buf = n,{}
+        for c in text:gmatch('[^\128-\191][\128-\191]*') do
+          local w = measure(c)
+          if at>=from and at+w<=to then buf[#buf+1]=c
+          elseif at<to and at+w>from then buf[#buf+1]=string.rep(' ',math.min(to,at+w)-math.max(from,at)) end
+          at=at+w
+        end
+        text=table.concat(buf)
+      end
+      out[#out+1]={text=text,style='faint'}
+    end
+    n=n+cells
+  end
+  return out
+end
+-- A sheet floats over the middle of the board. The board stays in place
+-- and turns faint, so the sheet is the one bright part of the frame.
+local function float(rows,sheet,width,height,measure)
+  local cells = 0
+  for _,span in ipairs(sheet[1]) do cells=cells+measure(span.text) end
+  local left = math.floor((width-cells)/2)
+  for y=2,height-1 do
+    local over = sheet[y-1]
+    local row = dimmed(rows[y],0,over and left or width,measure)
+    if over then
+      for _,span in ipairs(over) do row[#row+1]=span end
+      for _,span in ipairs(dimmed(rows[y],left+cells,width,measure)) do row[#row+1]=span end
+    end
+    rows[y]=row
+  end
+end
+
+-- Keys at the start of each part of a help line take the key color. A row
+-- that continues a wrapped line has no key at its start.
+local function help_row(spans,width,measure,continued)
+  local text = ''
+  for _,span in ipairs(spans) do
+    -- The core reads "* a" at the start of a line as a list bullet.
+    if span.style~='text' and span.style~='bullet' then return spans,false end
+    text=text..span.text
+  end
+  local b = builder(width,measure)
+  local first = true
+  for part in (text..' | '):gmatch('(.-) | ') do
+    if not first then b.add(' │ ','faint') end
+    local keys = ''
+    if not (first and continued) then
+      local token = part:match('^%S+') or ''
+      if is_key(token) then
+        keys=token
+        local more = part:match('^[*/] (%S+)')
+        if more and (#more==1 or KEY_NAMES[more] or more=='Backspace') then keys=keys..' '..more end
+      end
+    end
+    b.add(keys,'key').add(part:sub(#keys+1),'text')
+    first=false
+  end
+  return b.spans,measure(text)
+end
+
 -- Modes that ask or confirm stay in core.rows, inside a frame. The core
 -- computes whether the whole confirmation is visible from the inner size.
 local function modal(m,u,width,height,measure,rows)
@@ -726,9 +876,16 @@ local function modal(m,u,width,height,measure,rows)
   rows[#rows+1]=builder(width,measure).add(head,'box_title')
     .add(string.rep('─',width-measure(head)-1)..'╮','box').done()
   local inner = core.rows(m,width-4,height-#rows-1)
+  local used
   for n=1,height-#rows-1 do
     local b = builder(width,measure).add('│ ','box')
-    for _,span in ipairs(inner[n] or {}) do b.add(span.text,span.style) end
+    local spans = inner[n] or {}
+    if m.mode=='help' and n>1 and inner[n+1] then
+      -- The core wraps a line only when the next word does not fit.
+      local word = measure((spans[1] and spans[1].text or ''):match('^%S*'))
+      spans,used = help_row(spans,width-4,measure,used and used+1+word>width-4)
+    end
+    for _,span in ipairs(spans) do b.add(span.text,span.style) end
     rows[#rows+1]=b.pad(width-2).add(' │','box').done()
   end
   local tail = m.mode=='help' and ' : command palette · z layout · click a tab or a row ' or ''
@@ -792,7 +949,7 @@ function U.rows(m,width,height)
       for _,row in ipairs(board_pane(m,u,width,board_rows,measure,#rows+1)) do rows[#rows+1]=row end
       page=m.page
       rows[#rows+1]=pane_title('DETAILS',m.reader,width,measure)
-      local details,total = detail_pane(m,width,detail_rows,measure)
+      local details,total = detail_pane(m,u,width,detail_rows,measure)
       for _,row in ipairs(details) do rows[#rows+1]=row end
       m.page=math.max(1,m.reader and detail_rows or page)
       if m.reader and total>detail_rows then progress=(m.scroll+detail_rows)..'/'..total end
@@ -802,7 +959,7 @@ function U.rows(m,width,height)
       local right = width-left-1
       local page = body-1
       local list = list_pane(m,u,left,page,measure,#rows+2)
-      local details,total = detail_pane(m,right,page,measure)
+      local details,total = detail_pane(m,u,right,page,measure)
       local head = pane_title(list_label,not m.reader,left,measure,legend)
       head[#head+1]={text='┬',style='rule_off'}
       for _,span in ipairs(pane_title('DETAILS',m.reader,right,measure)) do head[#head+1]=span end
@@ -824,7 +981,7 @@ function U.rows(m,width,height)
       rows[#rows+1]=pane_title(list_label,not m.reader,width,measure,legend)
       for _,row in ipairs(list_pane(m,u,width,list_rows,measure,#rows+1)) do rows[#rows+1]=row end
       rows[#rows+1]=pane_title('DETAILS',m.reader,width,measure)
-      local details,total = detail_pane(m,width,detail_rows,measure)
+      local details,total = detail_pane(m,u,width,detail_rows,measure)
       for _,row in ipairs(details) do rows[#rows+1]=row end
       m.page=math.max(1,m.reader and detail_rows or list_rows)
       if m.reader and total>detail_rows then progress=(m.scroll+detail_rows)..'/'..total end
@@ -832,8 +989,7 @@ function U.rows(m,width,height)
   end
   rows[#rows+1]=footer_row(m,u,width,measure,progress)
   if u.palette or m.mode=='pick' then
-    local overlay = palette_rows(m,u,width,measure,height-2)
-    for n,row in ipairs(overlay) do rows[1+n]=row end
+    float(rows,palette_rows(m,u,math.min(width-8,88),measure,height-2),width,height,measure)
   end
   return rows
 end

@@ -74,17 +74,17 @@ assert(texts[1]:find('JEEVES') and texts[1]:find('2 Work  2 ') and texts[1]:find
 assert(styled(rows,'tab_on')=='Work ' and styled(rows,'badge')==' 1 ' and texts[1]:find('1 Reports  1 '))
 assert(texts[2]:find('All 14') and texts[2]:find('Needs you 2') and texts[2]:find('Running 3') and
   texts[2]:find('In review 2') and styled(rows,'chip_on')==' All 14 ')
-assert(texts[3]:find('FLEET') and texts[3]:find('NEEDS YOU') and texts[3]:find('IN REVIEW'))
+assert(texts[3]:find('▌ MANAGER RUNNING') and texts[3]:find('▌ NEEDS YOU') and texts[3]:find('IN REVIEW'))
 assert(texts[4]:find('3/4 ▰') and styled(rows,'card_need'):find('NEEDS YOU'))
 assert(texts[5]:find(' WORK ') and texts[5]:find(' DETAILS ') and styled(rows,'pane_on')==' WORK ')
 -- The comparison column of the core stays. The badge takes the row's tone.
 assert(texts[5]:find('Queue rank / min since progress') and texts[6]:find('●') and texts[6]:find('⚙ gamma') and
-  texts[6]:find('Q0 NEEDS YOU%s+0m ········') and texts[6]:find('│') and styled(rows,'need/hot')==' Q0 NEEDS YOU ')
+  texts[6]:find('Q0 NEEDS YOU%s+0m ········') and texts[6]:find('│') and styled(rows,'need/hot')==' Q0 NEEDS YOU    ')
 assert(screen:find('Task 6[^\n]+Q5 WORKING%s+10m ████████') and screen:find('Task 5[^\n]+Q5 WORKING%s+2m ██······') and
-  screen:find('Task 2[^\n]+Q1 NEEDS YOU%s+no worker') and styled(rows,'run')==' Q5 WORKING ')
+  screen:find('Task 2[^\n]+Q1 NEEDS YOU%s+no worker') and styled(rows,'run')==' Q5 WORKING      ')
 -- Below the comparison size, the state is a pill at the start of the row.
 local narrow = grid(100,30)
-assert(narrow:find(' NEEDS YOU  ● quill  Task 1') and not narrow:find('Q0') and narrow:find('  REVIEW  '))
+assert(narrow:find(' NEEDS YOU  ● quill  Task 1') and not narrow:find('Q0 NEEDS YOU') and narrow:find('  REVIEW  '))
 screen,rows,texts = grid(140,30)
 assert(screen:find('Task 3 red') and not screen:find('\27'),'control sequences reach the grid')
 -- A new selection flashes, including the first one after a load.
@@ -95,7 +95,7 @@ assert(#m.ux.history[2]==1 and styled(rows,'card_idle'):find('FAILED'))
 result(core.reduce(m,{type='poll'}),overview(true))
 _,rows = grid(140,30)
 assert(#m.ux.history[2]==2 and m.ux.history[2][2]==1 and styled(rows,'card_fail'):find('FAILED'))
-assert(styled(rows,'fail')==' Q3 FAILED ')
+assert(styled(rows,'fail')==' Q3 FAILED       ')
 -- A narrow grid uses one telemetry strip. A tiny grid is the plain core view.
 _,_,texts = grid(90,24)
 assert(texts[3]:find('Manager') and texts[3]:find('Deputies') and texts[3]:find('needs you') and
@@ -228,7 +228,7 @@ grid(120,20)
 for _=1,5 do ux.tick(m) end
 screen,rows,texts = grid(120,20)
 assert(texts[3]:find('Unpushed commits') and texts[4]:find('Ship it[^\n]+UNPUSHED%s+3 ████████') and
-  texts[5]:find('no remote[^\n]+UNPUSHED%s+1 ███·····') and not screen:find('▮') and styled(rows,'need/sel')==' UNPUSHED ')
+  texts[5]:find('no remote[^\n]+UNPUSHED%s+1 ███·····') and not screen:find('▮') and styled(rows,'need/sel')==' UNPUSHED        ')
 fx = key('4')
 result(fx,{housekeeping={
   {kind='tab',summary='Done',status='idle',path='',id='tab:1',safe_actions={'close-tab'},reason=''},
@@ -283,4 +283,100 @@ key('q')
 assert(m.mode=='list')
 for _,size in ipairs({{72,12},{80,24},{100,20},{120,30},{160,50},{220,60}}) do
   for _,k in ipairs({'z','z','z','z',':','Escape'}) do key(k); grid(size[1],size[2]) end
+end
+
+-- Palette: every color is a light and dark pair, and a fixed theme is one
+-- plain color. A filled label keeps readable contrast in both themes.
+do
+  local function luminance(hex)
+    local sum,weights = 0,{0.2126,0.7152,0.0722}
+    local n = 0
+    for part in hex:gmatch('%x%x') do
+      n=n+1
+      local c = tonumber(part,16)/255
+      sum=sum+weights[n]*(c<=0.03928 and c/12.92 or ((c+0.055)/1.055)^2.4)
+    end
+    return sum
+  end
+  local function contrast(a,b)
+    local x,y = luminance(a),luminance(b)
+    return (math.max(x,y)+0.05)/(math.min(x,y)+0.05)
+  end
+  local light,dark = ux.styles('light'),ux.styles('dark')
+  local decoration = {tab_key=true,tab_key_on=true,card_faint=true,faint=true,track=true,rule_off=true,
+    box=true,divider=true,pulse2=true,pulse3=true,pulse4=true}
+  local paper = {light='#ffffff',dark='#0a0f1b'}
+  local count = 0
+  for name,spec in pairs(styles) do
+    count=count+1
+    for _,field in ipairs({'fg','bg'}) do
+      local pair = spec[field]
+      if pair then
+        assert(pair.light:match('^#%x%x%x%x%x%x$') and pair.dark:match('^#%x%x%x%x%x%x$'),name)
+        assert(light[name][field]==pair.light and dark[name][field]==pair.dark,name)
+      else assert(light[name][field]==nil and dark[name][field]==nil,name) end
+    end
+    assert(spec.bold==light[name].bold and spec.underline==dark[name].underline)
+    -- A label is body text. A row fill is a short highlight, so it needs
+    -- the lower contrast of a large mark. The flash lasts three frames.
+    local base,fill = name:match('^([^/]+)(.*)$')
+    if spec.fg and not decoration[base] and fill~='/hot' then
+      for _,theme in ipairs({'light','dark'}) do
+        local ratio = contrast(spec.fg[theme],spec.bg and spec.bg[theme] or paper[theme])
+        assert(ratio>=(fill=='' and 4.5 or 3),theme..' contrast of '..name..' is '..ratio)
+      end
+    end
+  end
+  assert(count>300 and styles.text.fg==nil and styles['text/card'].bg and styles['need_fg/card'].bg)
+end
+
+-- Cards, the Details header, the floating sheet and the key sheet.
+do
+  start('work')
+  local data = overview()
+  data.tasks[1].title='A long task title that must wrap inside the details pane without any clipped word at all'
+  result(load,data)
+  m.data.tasks[1].task={title=data.tasks[1].title,description='Body',comments={
+    {text='NEEDS YOU: pick one'},{text='Launch receipt (attempt 2, Pi): worker=gamma'}}}
+  screen,rows,texts = grid(140,30)
+  -- Each card starts with a bar in its tone. A zero sample is a faint baseline.
+  assert(texts[3]:find('▌ MANAGER RUNNING') and texts[4]:find('▌ 2 ▁') and styled({rows[4]},'card_faint'):find('▁') and
+    styled({rows[4]},'card_need')=='▌' and styled({rows[4]},'pulse1/card')==' ●')
+  assert(grid(220,30):find('▌ FLEET · manager running'))
+  screen,rows,texts = grid(140,30)
+  -- The header names the project and the task, then the state on one line.
+  local detail = {}
+  for y=6,12 do detail[#detail+1]=texts[y]:match('│(.*)$') end
+  assert(detail[1]:find('^ quill · A long task title') and detail[2]:find('^ %S') and not detail[1]:find('t1'))
+  assert(detail[3]:find('^  NEEDS YOU  t1  ⚙ gamma  Q0 · 0m since progress'))
+  assert(detail[4]:find('Live tab ready: Enter to jump · r to reply') and styled({rows[9]},'key')==' Enter')
+  assert(detail[6]:find('^%s*$') and detail[7]:find('^ What is needed') and screen:find('NEEDS YOU: pick one') and
+    not screen:find('Launch receipt'))
+  key('i')
+  assert(grid(140,30):find('Technical details · i to return'))
+  key('i')
+  -- The board draws a card as two filled rows.
+  key('z'); key('z'); key('z')
+  _,rows,texts = grid(150,34)
+  assert(texts[6]:find('^▌ A long task') and texts[7]:find('^▌ ● quill ⚙ gamma') and styled({rows[6]},'bold/sel') and
+    styled({rows[9]},'need_fg/card')=='▌' and styled({rows[9]},'bold/card'))
+  key('z')
+  -- A sheet floats over a faint board. The frame keeps its right edge.
+  key(':'); for _,c in ipairs({'t','a','s','k'}) do key(c,c) end
+  screen,rows,texts = grid(140,30)
+  assert(texts[2]:find('^ Work  1/14') and texts[2]:find('╭─ Command palette ──',1,true) and texts[2]:find('─╮  ',1,true) and rows[2][1].style=='faint' and
+    texts[6]:find('quill.*│ .*│'))
+  for _,span in ipairs(rows[20]) do assert(span.style=='faint') end
+  for y=3,10 do
+    local inside = texts[y]:match('│ (.*) │')
+    assert(inside and cells(inside)==84,'sheet row '..y)
+  end
+  assert(texts[4]:find('A long task title.* go  │') and rows[1][1].style=='brand' and styled({rows[30]},'accent'))
+  key('Escape')
+  key('?')
+  _,rows,texts = grid(120,34)
+  local line
+  for y,text in ipairs(texts) do if text:find('a mark eligible') then line=y end end
+  assert(texts[line]:find('%* a mark eligible │ %* ! clear │ Esc cancel prefix') and styled({rows[line]},'key')=='* a')
+  key('q')
 end

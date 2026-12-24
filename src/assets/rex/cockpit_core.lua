@@ -1837,6 +1837,7 @@ end
 -- Read-only hooks for cockpit_ux.lua. The presentation layer draws from
 -- these and replays keys through reduce. It never builds an effect itself.
 M.ui={projects=projects,picker=function(m) return m.picker end,filter_label=filter_label,title=title,detail=function(m,width) return lines(screen(m),width,m.opts.width or fallback_width) end,
+  screen=screen,lines=lines,
   measure=function(m) return m.opts.width or fallback_width end,clip=clip,viewport=viewport,footer=footer,
   scope=scope_text,empty=empty_label,view_name=view_name,workers=workers,marked=marked,scopes=scopes,
   markable=markable,can_push=can_push,can_shell=can_shell,cleanup=cleanup,label=item_label,basename=basename,

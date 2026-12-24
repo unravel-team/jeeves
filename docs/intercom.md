@@ -24,6 +24,8 @@ A successful send, ask or reply returns `ok`, a unique `id` and `delivery`:
 
 Neither receipt means the recipient read the message. An offline recipient can read queued mail later. Do not repeat a send just because the recipient was offline.
 
+Jeeves returns a receipt only after the whole line is in the mailbox and `fsync` returned. The record then survives a crash of the sender, of the recipient and of the operating system. On macOS `fsync` does not flush the drive cache, so a sudden loss of power can still lose the newest records. A command that fails returns no receipt, and you can send the message again.
+
 ## Messages and replies
 
 Each writer holds an exclusive file lock while it appends one UTF-8 JSON line to the recipient’s `intercom/inbox.jsonl`. The encoded record including the newline must fit in 256 KiB. Example:
@@ -39,6 +41,8 @@ The home and `JEEVES_DEPUTY` select the manager identity. Workers keep `JEEVES_W
 ## Receive events
 
 Managers and deputies run `watch`. Claude workers run `worker attach` once, then keep one Monitor on `events --follow`. Agy workers attach once and re-arm `events --wait` after each burst. Managers use the same reader commands without worker attachment. Workers read only their own inbox. Managers also receive task changes, intake requests and project edits.
+
+A writer that stops during its append leaves a line with no newline. The next writer, under the same lock, ends that line before it appends its own record. Jeeves does not remove or rewrite the incomplete bytes. They stay in the mailbox on a line of their own. `reply` ignores such a line. The reader does not forward it. It emits one `intercom-corrupt-record` event with the `inbox` path, the byte `offset` and the `bytes` length, then continues with the next record. If the writer stopped after the last byte of the record but before the newline, the record is complete and the reader delivers it, although its sender has no receipt.
 
 The reader checkpoints complete lines by inode and byte offset after flushing output. An interrupted checkpoint can replay an event. If the owner exits or the receipt changes generation or session, the worker reader stops. The mailbox and cursor remain on disk.
 

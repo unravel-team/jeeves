@@ -112,7 +112,11 @@ fn find(r: *Runtime, path: Str, id: Str, match: enum { ask, reply, alerts }) !?A
             else => return err,
         };
         if (std.mem.indexOf(u8, line, id) == null) continue;
-        const row = try std.json.parseFromSliceLeaky(Ask, r.a, line, .{ .allocate = .alloc_always, .ignore_unknown_fields = true });
+        const row = std.json.parseFromSliceLeaky(Ask, r.a, line, .{ .allocate = .alloc_always, .ignore_unknown_fields = true }) catch |err| switch (err) {
+            error.OutOfMemory => return err,
+            // A sealed crash tail is not a record. `events` reports it.
+            else => continue,
+        };
         if (match == .alerts) {
             if (eql(u8, row.from_id, id) and std.mem.startsWith(u8, row.text, "watchdog ")) alerts += 1;
             if (alerts >= 3) return row;
@@ -120,6 +124,20 @@ fn find(r: *Runtime, path: Str, id: Str, match: enum { ask, reply, alerts }) !?A
             if (eql(u8, row.reply_to orelse "", id)) return row;
         } else if (row.expects_reply and eql(u8, row.id, id)) return row;
     }
+}
+
+// A writer that died during its append leaves bytes with no newline. The
+// caller holds the inbox lock, so no live writer owns those bytes. End that
+// line in place. The bytes stay in the file as evidence, on a line of their
+// own, and the next record starts on a new line.
+fn seal(r: *Runtime, held: std.Io.File) !u64 {
+    const end = try held.length(r.io);
+    if (end == 0) return 0;
+    var last: [1]u8 = undefined;
+    if (try held.readPositional(r.io, &.{&last}, end - 1) != 1) return error.InputOutput;
+    if (last[0] == '\n') return end;
+    try held.writePositionalAll(r.io, "\n", end);
+    return end + 1;
 }
 
 const Result = struct {
@@ -184,13 +202,26 @@ fn dispatch(i: Instance, targets: []Target, sub: Str, to: ?Str, id: ?Str, messag
     // Serialize only the check-and-append. Never hold two inbox locks.
     const held = try state.lock(r, target.path, true);
     defer held.close(r.io);
+    const end = try seal(r, held);
     if (eql(u8, sender.name, watchdog.tab) and std.mem.startsWith(u8, message, "watchdog ") and
         try find(r, target.path, sender.session_id, .alerts) != null) return r.fail("watchdog alert limit reached", .{});
     if (ask) |a| {
         if (try find(r, target.path, id.?, .reply) != null) return r.fail("ask already answered", .{});
         if (r.now() - a.enqueued_at >= 600) return r.fail("ask expired", .{});
     }
-    try held.writePositionalAll(r.io, line, try held.length(r.io));
+    try held.writePositionalAll(r.io, line, end);
+    // `stored` means that the whole line reached the file and fsync returned.
+    // The record then survives a crash of this process, of the recipient and
+    // of the operating system. fsync on macOS does not flush the drive cache,
+    // so a sudden loss of power can still lose the newest records. Any failure
+    // above returns an error and no receipt. The next writer seals what a
+    // failed write leaves behind.
+    try held.sync(r.io);
+    if (end == 0) {
+        var dir = try std.Io.Dir.cwd().openDir(r.io, std.fs.path.dirname(target.path).?, .{});
+        defer dir.close(r.io);
+        try (std.Io.File{ .handle = dir.handle, .flags = .{ .nonblocking = false } }).sync(r.io);
+    }
     return .{ .id = key, .delivery = if (online) "stored, recipient live" else "stored" };
 }
 

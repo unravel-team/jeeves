@@ -1046,6 +1046,100 @@ elif sys.argv[-1]=='push': Path('sent').touch()
         records = [json.loads(line) for line in self.run_cli("events").splitlines()]
         self.assertCountEqual(sent, [(row["id"], row["text"]) for row in records])
 
+    def test_intercom_seals_a_crash_tail(self):
+        self.config.update(identity=dict(name="manager", session_id="main"))
+        self.save_config()
+        worker = self.claim("worker-a", "first", os.getpid())
+        inbox = self.state / "intercom/inbox.jsonl"
+        inbox.parent.mkdir()
+        prior = json.dumps(dict(v=1, event="message", id="prior", text="kept")).encode() + b"\n"
+        torn = b'{"v":1,"event":"message","id":"torn-ask","from_id":"first","expects_reply":true,"text":"hal'
+        inbox.write_bytes(prior + torn)
+
+        def send(*args, env=None):
+            return json.loads(self.run_cli("intercom", *args, env=env or worker))
+
+        # A reader does not consume the open tail. A reply cannot find its ask.
+        self.assertEqual(prior, self.run_cli("events"))
+        self.run_cli("intercom", "reply", "--id", "torn-ask", "--text", "no", code=1)
+        self.assertEqual(prior + torn, inbox.read_bytes())
+
+        first = send("send", "--to", "main", "--text", "fresh")
+        self.assertEqual("stored", first["delivery"])
+        data = inbox.read_bytes()
+        self.assertTrue(data.startswith(prior + torn + b"\n"))
+        appended = data[len(prior) + len(torn) + 1:]
+        self.assertEqual((1, first["id"], "fresh"), (appended.count(b"\n"), json.loads(appended)["id"], json.loads(appended)["text"]))
+        lines = self.run_cli("events").splitlines(keepends=True)
+        self.assertEqual(appended, lines[1])
+        notice = json.loads(lines[0])
+        self.assertEqual(("intercom-corrupt-record", str(inbox), len(prior), len(torn) + 1),
+                         tuple(notice[k] for k in ("event", "inbox", "offset", "bytes")))
+        self.assertEqual(torn + b"\n", data[notice["offset"]:notice["offset"] + notice["bytes"]])
+        self.assertEqual(b"", self.run_cli("events"))
+        failed = json.loads(self.run_cli("intercom", "reply", "--id", "torn-ask", "--text", "no", "--json", code=1))
+        self.assertEqual("unknown inbound ask", failed["message"])
+
+        # A torn reply in the asker's inbox does not answer the ask and does not hide the real reply.
+        ask = send("ask", "--to", "main", "--text", "status?")
+        target = json.loads(self.run_cli("intercom", "send", "--to", "worker-a", "--text", "hello"))
+        self.assertEqual("stored, recipient live", target["delivery"])
+        mailbox, = (p for p in self.state.rglob("inbox.jsonl") if p != inbox)
+        hello = mailbox.read_bytes()
+        partial = ('{"v":1,"event":"message","reply_to":"%s","text":"par' % ask["id"]).encode()
+        mailbox.write_bytes(hello + partial)
+        reply = ("intercom", "reply", "--id", ask["id"], "--text", "ready", "--json")
+        answer = json.loads(self.run_cli(*reply))
+        self.assertEqual("stored, recipient live", answer["delivery"])
+        self.assertEqual("ask already answered", json.loads(self.run_cli(*reply, code=1))["message"])
+        self.assertTrue(mailbox.read_bytes().startswith(hello + partial + b"\n"))
+        received = [json.loads(line) for line in self.run_cli("events", env=worker).splitlines()]
+        self.assertEqual(["message", "intercom-corrupt-record", "message"], [row["event"] for row in received])
+        self.assertEqual((target["id"], len(hello), answer["id"], ask["id"]),
+                         (received[0]["id"], received[1]["offset"], received[2]["id"], received[2]["reply_to"]))
+        self.assertEqual(b"", self.run_cli("events", env=worker))
+
+        # A follower started after the repair delivers the notice and the record once.
+        (mailbox.parent.parent / "events-cursor.json").unlink()
+        follower = subprocess.Popen([BINARY, "events", "--follow", "--poll", "0.01"], env=worker, stdout=subprocess.PIPE)
+        self.addCleanup(lambda: follower.poll() is None and follower.kill())
+        replayed = [json.loads(follower.stdout.readline()) for _ in received]
+        self.assertEqual([row.get("id") for row in received], [row.get("id") for row in replayed])
+        follower.kill()
+        follower.communicate()
+
+    def test_intercom_failed_append_returns_no_receipt(self):
+        import resource
+        import signal
+        self.config.update(identity=dict(name="manager", session_id="main"))
+        self.save_config()
+        inbox = self.state / "intercom/inbox.jsonl"
+        first = json.loads(self.run_cli("intercom", "send", "--to", "main", "--text", "before"))
+        complete = inbox.read_bytes()
+
+        def cap():
+            # The file cannot grow past 40 more bytes, so the append stops inside the record.
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (len(complete) + 40, resource.RLIM_INFINITY))
+        failed = subprocess.run([BINARY, "intercom", "send", "--to", "main", "--text", "lost " * 100, "--json"],
+                                env=self.env, capture_output=True, timeout=15, preexec_fn=cap)
+        self.assertEqual(1, failed.returncode, failed.stderr)
+        self.assertNotIn(b"stored", failed.stdout + failed.stderr)
+        self.assertEqual("runtime_error", json.loads(failed.stdout)["status"])
+        torn = inbox.read_bytes()
+        self.assertEqual((complete, 40), (torn[:len(complete)], len(torn) - len(complete)))
+        self.assertNotIn(b"\n", torn[len(complete):])
+        self.assertEqual([first["id"]], [json.loads(line)["id"] for line in self.run_cli("events").splitlines()])
+
+        again = json.loads(self.run_cli("intercom", "send", "--to", "main", "--text", "after"))
+        self.assertEqual("stored", again["delivery"])
+        self.assertTrue(inbox.read_bytes().startswith(torn + b"\n"))
+        rows = [json.loads(line) for line in self.run_cli("events").splitlines()]
+        self.assertEqual([("intercom-corrupt-record", None), ("message", again["id"])], [(r["event"], r.get("id")) for r in rows])
+        self.assertEqual((len(complete), 41), (rows[0]["offset"], rows[0]["bytes"]))
+        self.assertEqual("after", rows[1]["text"])
+        self.assertEqual(b"", self.run_cli("events"))
+
     @unittest.skipUnless(shutil.which("pi"), "Pi CLI not installed")
     def test_real_pi_loads_managed_and_explicit_extension(self):
         self.run_cli("skill", "setup")

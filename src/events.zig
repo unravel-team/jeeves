@@ -65,15 +65,36 @@ fn saveCursors(r: *Runtime, checkpoint: []const u8, cursors: std.StringHashMap(C
     try state.atomicJSON(r, checkpoint, std.json.Value{ .object = root });
 }
 
-fn deliver(r: *Runtime, out: *std.Io.Writer, mode: Mode, bytes: []const u8) !void {
-    if (mode == .once or std.mem.indexOf(u8, bytes, "\"enqueued_at\"") == null) return out.writeAll(bytes);
+const Source = struct { inbox: []const u8, offset: u64 };
+
+// An intercom writer that died during its append leaves a line that is not a
+// record. The next writer ends that line. Report where it is, leave it in the
+// mailbox, and keep reading: a consumer parses every line that it receives.
+fn corrupt(r: *Runtime, out: *std.Io.Writer, source: Source, len: usize) !void {
+    try std.json.Stringify.value(.{
+        .v = 1,
+        .event = "intercom-corrupt-record",
+        .enqueued_at = r.now(),
+        .age_ms = 0,
+        .inbox = source.inbox,
+        .offset = source.offset,
+        .bytes = len,
+        .text = "Skipped an intercom line that is not a JSON record. A writer probably stopped during its append. The bytes remain in the inbox at this offset.",
+    }, .{}, out);
+    try out.writeByte('\n');
+}
+
+fn deliver(r: *Runtime, out: *std.Io.Writer, mode: Mode, bytes: []const u8, mailbox: ?Source) !void {
+    const stamped = mode != .once and std.mem.indexOf(u8, bytes, "\"enqueued_at\"") != null;
+    if (!stamped and mailbox == null) return out.writeAll(bytes);
     const parsed = std.json.parseFromSlice(std.json.Value, std.heap.smp_allocator, bytes, .{}) catch |err| switch (err) {
         error.OutOfMemory => return err,
-        else => return out.writeAll(bytes),
+        else => return if (mailbox) |source| corrupt(r, out, source, bytes.len) else out.writeAll(bytes),
     };
     defer parsed.deinit();
     var event = parsed.value;
-    if (event != .object) return out.writeAll(bytes);
+    if (event != .object) return if (mailbox) |source| corrupt(r, out, source, bytes.len) else out.writeAll(bytes);
+    if (!stamped) return out.writeAll(bytes);
     const stamp = event.object.get("enqueued_at") orelse return out.writeAll(bytes);
     const at: f64 = switch (stamp) {
         .float => stamp.float,
@@ -142,7 +163,7 @@ fn drain(i: Instance, out: *std.Io.Writer, mode: Mode, poll: f64, owner: ?@impor
                 var begin: usize = 0;
                 for (buffer[0..n], 0..) |c, at| if (c == '\n') {
                     try line.appendSlice(buffer[begin .. at + 1]);
-                    try deliver(r, out, mode, line.items);
+                    try deliver(r, out, mode, line.items, if (path.ptr == paths[1].ptr) .{ .inbox = path, .offset = offset } else null);
                     offset += line.items.len;
                     advanced = true;
                     emitted = true;

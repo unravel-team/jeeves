@@ -677,6 +677,34 @@ keys('backspace','esc'); assert(selected()=='t2')
 keys('ctrl+k','d','e','m','o','enter')
 assert(draw():find('[project: demo]',1,true))
 keys('/','/'); assert(selected()=='t1')
+-- A wide Work pane is the Kanban board. The arrow keys of Rex select a card
+-- in the next lane, and Tab still moves focus to the details.
+responses.overview.workers={{task_id='t3',name='alpha',role='worker',agent='pi',attention_state='working',
+  host_id='h',session_id='s',window_id='window:w',block_id='live',backend='rex',live='running'}}
+frame.width,frame.height=140,30
+rows={}
+keys('g','shift+,')
+local kanban=draw()
+assert(kanban:find(' WORKING 1 ') and kanban:find(' QUEUE 19 ') and kanban:find(' DETAILS ') and
+  kanban:find('z auto') and kanban:find('h/l lane') and selected()=='t3')
+keys('right'); assert(selected()=='t1' and draw():find('Tab detail'))
+keys('down','right'); assert(selected()=='t2')
+keys('left'); assert(selected()=='t3')
+keys('left'); assert(selected()=='t3')
+keys('l'); assert(selected()=='t1')
+keys('h'); assert(selected()=='t3')
+keys('tab'); assert(selected()=='t3' and draw():find('Tab board'))
+keys('shift+tab','right'); assert(selected()=='t1' and draw():find('Tab detail'))
+-- z leaves the board. Right then moves focus to the details, as in every list.
+keys('z'); assert(draw():find('z side') and not draw():find('h/l lane'))
+keys('right'); assert(selected()=='t1' and draw():find('Tab list'))
+keys('left','z'); assert(draw():find('z stacked') and not draw():find('h/l lane'))
+-- A key that arrives before the next frame already uses the new layout.
+keys('z','left'); assert(selected()=='t3' and draw():find('z auto') and draw():find('h/l lane'))
+responses.overview.workers={}
+frame.width,frame.height=100,17
+rows={}
+keys('g','shift+,'); assert(selected()=='t1')
 commands={}
 timer(self)
 assert(#commands==1 and commands[1]=='overview')

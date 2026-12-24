@@ -8,13 +8,40 @@ local ui = core.ui
 local U = {}
 local SPIN = {'⠋','⠙','⠹','⠸','⠼','⠴','⠦','⠧','⠇','⠏'}
 local BARS = {'▁','▂','▃','▄','▅','▆','▇','█'}
-local LAYOUTS = {'auto','side','stacked','board'}
+local LAYOUTS = {'auto','board','side','stacked'}
+-- The Kanban board needs room for five lanes and three cards in a lane.
+local BOARD_COLUMNS,BOARD_ROWS = 120,24
 local TABS = {{'1','Reports','reports'},{'2','Work','work'},{'3','Local Changes','local-changes'},
   {'4','Housekeeping','housekeeping'}}
 local HISTORY = 24
 local function state(m)
   if not m.ux then m.ux={tick=0,flash=0,toast=0,grow=0,layout=1,history={},hits={}} end
   return m.ux
+end
+-- What a layout choice draws on this view and grid: board, side or stacked.
+-- Auto draws Work as the Kanban board when the grid has room for it.
+local function layout_of(m,mode,width,height)
+  if m.view=='tasks' and (mode=='board' or mode=='auto' and width>=BOARD_COLUMNS and height>=BOARD_ROWS) then
+    return 'board'
+  end
+  -- The comparison column needs the same grid as in the core.
+  local compare = ui.scopes[m.view] and width>=101 and height>=17
+  if mode=='side' or mode~='stacked' and width>=(compare and 132 or 110) then return 'side' end
+  return 'stacked'
+end
+-- z moves to the next choice that changes the frame. When that frame is
+-- also the frame of auto, auto wins, so the cycle always returns to auto.
+local function cycle(m,u)
+  local width,height = u.width or 0,u.height or 0
+  local now = layout_of(m,LAYOUTS[u.layout],width,height)
+  for step=1,#LAYOUTS-1 do
+    local n = (u.layout+step-1)%#LAYOUTS+1
+    local kind = layout_of(m,LAYOUTS[n],width,height)
+    if kind~=now then
+      u.layout = kind==layout_of(m,'auto',width,height) and 1 or n
+      return
+    end
+  end
 end
 
 -- One palette for Rex styles and for tests. Every color is a pair: the first
@@ -205,7 +232,7 @@ local function commands(m)
   add('Refresh',{'g'})
   add('Unread and decisions',{'D'}); add('Project files',{'f'})
   for _,tab in ipairs(TABS) do add('Go to '..tab[2],{tab[1]}) end
-  add('Layout: cycle auto / side by side / stacked / board',{},'z')
+  add('Layout: cycle auto / board / side by side / stacked',{},'z')
   list[#list].layout=true
   add('Help: all keys',{'?'}); add('Back, or close the board',{'q'})
   return list
@@ -249,7 +276,7 @@ function U.key(m,k,text)
       if busy(m) then p.message='Busy. Try again in a moment.'; return true end
       u.palette=nil
       if hit.row then return true,nil,hit.row end
-      if hit.item.layout then u.layout=u.layout%#LAYOUTS+1; return true end
+      if hit.item.layout then cycle(m,u); return true end
       return true,hit.item.keys
     elseif k=='Up' or k=='Down' or k=='Tab' or k=='Shift+Tab' then
       local step = (k=='Up' or k=='Shift+Tab') and -1 or 1
@@ -265,7 +292,24 @@ function U.key(m,k,text)
     u.palette={query='',choice=1,items=U.search(m,'')}
     return true
   end
-  if k=='z' then u.layout=u.layout%#LAYOUTS+1; return true end
+  if k=='z' then cycle(m,u); return true end
+  -- On the Kanban board, Left and Right select a card in the nearest lane
+  -- that has cards. At the first or the last lane, the selection stays.
+  local step = (k=='Left' or k=='h') and -1 or (k=='Right' or k=='l') and 1
+  if step and not m.reader and m.list[m.pos] and
+      layout_of(m,LAYOUTS[u.layout],u.width or 0,u.height or 0)=='board' then
+    local lanes,from,depth = {},U.lane(m.list[m.pos]),1
+    for n,x in ipairs(m.list) do
+      local c = U.lane(x)
+      lanes[c]=lanes[c] or {}
+      table.insert(lanes[c],n)
+      if n==m.pos then depth=#lanes[c] end
+    end
+    for c=from+step,step<0 and 1 or U.lanes,step do
+      if lanes[c] then return true,nil,lanes[c][math.min(depth,#lanes[c])] end
+    end
+    return true
+  end
   return false
 end
 function U.click(m,x,y)
@@ -566,6 +610,7 @@ local function column_of(x)
   if x.rank==5 or (x.worker and x.worker.live=='running') then return 4 end
   return 5
 end
+U.lane,U.lanes = column_of,#COLUMNS
 local function board_pane(m,u,width,height,measure,y)
   local columns,used = {},{}
   for n,x in ipairs(m.list) do
@@ -896,9 +941,9 @@ end
 function U.rows(m,width,height)
   -- A narrow or short split keeps the proven plain layout.
   local u,measure = state(m),ui.measure(m)
-  u.plain=width<72 or height<12
+  u.plain,u.width,u.height = width<72 or height<12,width,height
   if u.plain then
-    u.palette=nil
+    u.palette,m.lanes = nil,false
     return core.rows(m,width,height)
   end
   u.hits,u.pulse,u.left,u.name_cells,u.compare,u.peak = {},false,0,nil,false,0
@@ -920,6 +965,8 @@ function U.rows(m,width,height)
   if m.view=='tasks' and m.counts and m.data.health and height>=16 then telemetry(m,u,width,measure,rows) end
   local body = height-#rows-1
   local progress
+  -- The core reads this flag for the key sheet and the footer.
+  m.lanes=false
   if #m.list==0 then
     m.page=math.max(1,body)
     for n=1,body do
@@ -932,14 +979,13 @@ function U.rows(m,width,height)
       rows[#rows+1]=b.done()
     end
   else
-    local mode = LAYOUTS[u.layout]
-    local board = mode=='board' and m.view=='tasks'
-    -- The comparison column needs the same grid as in the core.
+    local kind = layout_of(m,LAYOUTS[u.layout],width,height)
+    local board,side = kind=='board',kind=='side'
+    m.lanes=board
     u.compare=ui.scopes[m.view] and width>=101 and height>=17 and not board or false
     local legend = u.compare and LEGEND[m.view] or nil
     local stamp = m.view..'\0'..(m.at or '')..'\0'..tostring(u.compare)
     if u.stamp~=stamp then u.stamp,u.grow = stamp,u.tick+4 end
-    local side = mode=='side' or ((mode=='auto' or mode=='board') and width>=(u.compare and 132 or 110))
     local list_label = ui.view_name(m)=='work' and 'WORK' or 'LIST'
     if board then
       local available = body-1

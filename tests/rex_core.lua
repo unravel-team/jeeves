@@ -991,3 +991,31 @@ do
   result(key('2'),{workers={},tasks={}})
   assert(not core.rpc(m,'summary',{}).key and not core.rpc(m,'summary',{}).target)
 end
+-- The presentation layer sets m.lanes while it draws Work as the Kanban
+-- board. The key sheet and the footer then name the lane keys. The core
+-- itself keeps Right and Left for the details, so a plain grid is unchanged.
+do
+  m,load=core.init({launch={view='work'},host='local',session='s'})
+  result(load,{workers={},tasks={{id='a',title='First',groups={'needs-you'},status='open'},
+    {id='b',title='Second',groups={'active'},status='open'}}})
+  local function footer() return select(2,grid(120,12))[12][1].text end
+  assert(not m.lanes and footer():find('n/p  Tab detail') and not footer():find('lane'))
+  key('?')
+  assert(grid(120,40):find('l/Right forward | h/Left/Backspace back',1,true) and not grid(120,40):find('lane'))
+  key('q')
+  key('Right'); assert(m.reader and m.pos==1 and footer():find('Tab list'))
+  key('Left'); assert(not m.reader and m.pos==1)
+  key('l'); assert(m.reader); key('h'); assert(not m.reader)
+  m.lanes=true
+  assert(footer():find('n/p  h/l lane  Tab detail'))
+  key('Tab'); assert(m.reader and footer():find('n/p  Tab board') and not footer():find('h/l lane'))
+  key('Shift+Tab'); assert(not m.reader)
+  key('?')
+  local sheet=grid(120,40)
+  assert(sheet:find('Tab/Shift+Tab board/details | h/Left previous lane | l/Right next lane | Backspace back',1,true) and
+    not sheet:find('l/Right forward'))
+  key('q')
+  -- A row chosen by the board keeps the focus on the board.
+  key('Tab'); core.select(m,2)
+  assert(m.pos==2 and not m.reader)
+end

@@ -1519,7 +1519,8 @@ local function help(m)
   add('/ p pick a project: type, Up/Down/Tab, Enter | exact name only')
   add('/ k or / n keyword | Enter apply | Esc cancel')
   add('/ Backspace or / u pop last | / / clear filters')
-  add('Tab/Shift+Tab list/details | l/Right forward | h/Left/Backspace back')
+  if m.lanes then add('Tab/Shift+Tab board/details | h/Left previous lane | l/Right next lane | Backspace back')
+  else add('Tab/Shift+Tab list/details | l/Right forward | h/Left/Backspace back') end
   add('g refresh | q back one level or quit at root | Esc back')
   add('# Switch views')
   add('1 Reports | 2 Work | 3 Local Changes | 4 Housekeeping')
@@ -1617,7 +1618,11 @@ local function footer(m,width,progress)
   local function offer(h)
     if h and h~='' and #row+#h+2+#tail<=width then row=row..h..'  ' end
   end
-  if x then offer('n/p'); offer(m.reader and 'Tab list' or 'Tab detail') end
+  if x then
+    offer('n/p')
+    if m.lanes and not m.reader then offer('h/l lane') end
+    offer(m.reader and (m.lanes and 'Tab board' or 'Tab list') or 'Tab detail')
+  end
   if m.view=='projects' and x then offer('Enter reports') end
   if markable[m.view] then offer('m mark'); offer('x '..(m.view=='tasks' and 'close' or m.view=='housekeeping' and 'cleanup' or m.view=='local-changes' and 'push' or 'read')) end
   if m.has_links then offer('L links') end

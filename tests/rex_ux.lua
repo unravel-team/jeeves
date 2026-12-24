@@ -69,8 +69,99 @@ end
 start('work')
 assert(grid(120,30):find('Loading...'))
 result(load,overview())
+-- A wide Work pane opens as the Kanban board. No key or setting selects it.
 local screen,rows,texts = grid(140,30)
-assert(texts[1]:find('JEEVES') and texts[1]:find('2 Work  2 ') and texts[1]:find('live 12:00'))
+assert(m.ux.layout==1 and m.lanes and texts[2]:find('z auto') and texts[5]:find('NEEDS YOU 2') and
+  texts[5]:find('IN REVIEW 2') and texts[5]:find('WORKING 2') and texts[5]:find('QUEUE 8') and
+  not texts[5]:find('ATTENTION') and not screen:find(' WORK ') and screen:find(' DETAILS '))
+assert(texts[6]:find('^▌ Task 1') and styled({rows[6]},'bold/hot') and texts[30]:find('h/l lane  Tab detail'))
+-- The board needs 120 columns and 24 rows. A smaller pane keeps the list.
+for _,size in ipairs({{120,24,true},{119,30,false},{140,23,false},{100,30,false}}) do
+  local small = grid(size[1],size[2])
+  assert(m.lanes==size[3] and (small:find(' WORK ')==nil)==size[3] and (small:find('h/l lane')~=nil)==size[3])
+end
+grid(140,30)
+-- Left and Right select a card in the next lane that has cards. The empty
+-- Attention lane is skipped. The row in the lane stays, or the last card.
+local function at(id) return m.list[m.pos].id==id and not m.reader and m.mode=='list' end
+assert(select(2,key('Right')) and at('t3'),'Right skips the empty lane')
+key('j'); assert(at('t4'))
+key('Right'); assert(at('t6'))
+key('l'); assert(at('t8'))
+key('Right'); assert(at('t8'),'Right stays at the last lane')
+key('l'); assert(at('t8'))
+key('>'); assert(at('t14'))
+key('Left'); assert(at('t6'),'a shorter lane selects its last card')
+key('h'); assert(at('t4'))
+key('Left'); assert(at('t2'),'Left skips the empty lane')
+key('Left'); assert(at('t2'),'Left stays at the first lane')
+key('h'); assert(at('t2') and m.view=='tasks')
+screen = grid(140,30)
+assert(screen:find(' DETAILS ') and screen:find('atlas · Task 2') and styled(select(2,grid(140,30)),'pane_off')==' DETAILS ')
+-- Tab still moves focus to the details and back. In the details, Left
+-- returns to the board and selects no other card.
+key('Tab')
+screen,rows,texts = grid(140,30)
+assert(m.reader and styled(rows,'pane_on')==' DETAILS ' and texts[30]:find('Tab board') and not texts[30]:find('h/l lane'))
+key('Shift+Tab'); assert(at('t2'))
+key('Tab'); key('Left'); assert(at('t2'))
+key('Tab'); key('Right'); assert(m.reader and m.list[m.pos].id=='t2')
+key('Tab'); assert(at('t2'))
+-- A click on a card and the up and down keys work as before.
+local hit,_,card = ux.click(m,40,6)
+assert(hit and m.list[card].id=='t3')
+key('k'); assert(at('t1'))
+-- The key sheet names the lane keys while the board shows.
+key('?')
+screen = grid(140,30)
+assert(screen:find('Tab/Shift%+Tab board/details │ h/Left previous lane │ l/Right next lane │ Backspace back') and
+  not screen:find('l/Right forward'))
+key('q')
+-- A filter keeps the lanes of the rows that match.
+key('/'); key('k'); key('8','8'); key('Enter')
+grid(140,30)
+assert(at('t8') and m.lanes)
+key('Left'); key('Right'); assert(at('t8'),'one lane has no neighbor')
+key('/'); key('/')
+grid(140,30)
+assert(at('t1'))
+-- z shows the list beside the details, then above them, then the board
+-- again. No press leaves the frame as it is.
+local function frame() return (grid(140,30)) end
+local kanban = frame()
+assert(select(2,key('z')) and m.ux.layout==3)
+local side = frame()
+assert(not m.lanes and side~=kanban and side:find(' WORK ─') and side:find('┬ DETAILS ') and side:find('z side'))
+-- Away from the board, Left and Right keep their list meaning.
+key('Right'); assert(m.reader and m.pos==1)
+key('Left'); assert(at('t1'))
+key('l'); assert(m.reader); key('h'); assert(at('t1'))
+key('?')
+assert(frame():find('l/Right forward │ h/Left/Backspace back') and not frame():find('lane'))
+key('q')
+key('z')
+local stacked = frame()
+assert(m.ux.layout==4 and not m.lanes and stacked~=side and stacked~=kanban and stacked:find('z stacked') and
+  not stacked:find('┬'))
+key('Right'); assert(m.reader); key('Left'); assert(at('t1'))
+key('z')
+-- The lane keys follow the layout at once, before the next frame.
+assert(m.ux.layout==1 and select(2,key('Right')) and at('t3'))
+key('Left')
+assert(frame()==kanban and m.lanes)
+-- A pane too small for auto can still pin the board with z.
+grid(100,30)
+key('z')
+assert(m.ux.layout==2 and grid(100,30):find('z board') and m.lanes)
+key('Right'); assert(at('t3'))
+key('<')
+key('z'); assert(m.ux.layout==3 and grid(100,30):find('┬ DETAILS ') and not m.lanes)
+key('z'); assert(m.ux.layout==1 and not grid(100,30):find('┬') and not m.lanes)
+-- The rest of this section reads the list, so it pins the side layout.
+grid(140,30)
+key('z')
+screen,rows,texts = grid(140,30)
+assert(m.ux.layout==3 and texts[1]:find('JEEVES') and texts[1]:find('2 Work  2 ') and texts[1]:find('live 12:00'))
 assert(styled(rows,'tab_on')=='Work ' and styled(rows,'badge')==' 1 ' and texts[1]:find('1 Reports  1 '))
 assert(texts[2]:find('All 14') and texts[2]:find('Needs you 2') and texts[2]:find('Running 3') and
   texts[2]:find('In review 2') and styled(rows,'chip_on')==' All 14 ')
@@ -130,14 +221,13 @@ _,rows,texts = grid(140,30)
 assert(ux.tick(m) and texts[1]:find('syncing') and texts[2]:find('Refreshing work...') and styled(rows,'busy'))
 m.pending,m.progress = nil,nil
 
--- Layouts: z cycles, stacked puts details below, the board groups by state.
-assert(select(2,key('z')) and m.ux.layout==2)
-key('z')
+-- Layouts: stacked puts details below, the board groups by state.
+assert(m.ux.layout==3 and select(2,key('z')) and m.ux.layout==4)
 _,rows,texts = grid(140,30)
 assert(texts[5]:find(' WORK ') and not texts[5]:find('DETAILS') and screen:find('DETAILS'))
 key('z')
 screen,rows,texts = grid(150,34)
-assert(texts[2]:find('z board') and texts[5]:find('NEEDS YOU 2') and texts[5]:find('ATTENTION 1') and
+assert(m.ux.layout==1 and texts[2]:find('z auto') and texts[5]:find('NEEDS YOU 2') and texts[5]:find('ATTENTION 1') and
   texts[5]:find('IN REVIEW 2') and texts[5]:find('WORKING 1') and texts[5]:find('QUEUE 8  %+3 more'))
 assert(texts[6]:find('Task 1') and texts[7]:find('⚙ gamma') and screen:find(' DETAILS '))
 -- A click on a card selects that row. A click on a tab switches the board.
@@ -148,7 +238,12 @@ assert(m.list[m.pos].id=='t6')
 handled,replay = ux.click(m,40,1)
 assert(handled and replay[1]=='3')
 assert(not ux.click(m,1,34))
-key('z')
+-- The palette command and z share one cycle.
+key(':'); for _,c in ipairs({'l','a','y','o','u','t'}) do key(c,c) end
+assert(grid(150,34):find('Layout: cycle auto / board / side by side / stacked'))
+key('Enter')
+assert(m.ux.layout==3 and not m.ux.palette)
+key('z'); key('z')
 assert(m.ux.layout==1)
 
 -- Command palette: fuzzy commands and rows, replayed as ordinary keys.
@@ -343,6 +438,8 @@ do
   assert(texts[3]:find('▌ MANAGER RUNNING') and texts[4]:find('▌ 2 ▁') and styled({rows[4]},'card_faint'):find('▁') and
     styled({rows[4]},'card_need')=='▌' and styled({rows[4]},'pulse1/card')==' ●')
   assert(grid(220,30):find('▌ FLEET · manager running'))
+  -- The details sit beside the list in the side layout.
+  key('z')
   screen,rows,texts = grid(140,30)
   -- The header names the project and the task, then the state on one line.
   local detail = {}
@@ -356,7 +453,7 @@ do
   assert(grid(140,30):find('Technical details · i to return'))
   key('i')
   -- The board draws a card as two filled rows.
-  key('z'); key('z'); key('z')
+  key('z'); key('z')
   _,rows,texts = grid(150,34)
   assert(texts[6]:find('^▌ A long task') and texts[7]:find('^▌ ● quill ⚙ gamma') and styled({rows[6]},'bold/sel') and
     styled({rows[9]},'need_fg/card')=='▌' and styled({rows[9]},'bold/card'))

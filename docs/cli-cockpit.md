@@ -204,6 +204,7 @@ On a grid of 72 by 12 cells or more, the board uses the layout in
 | Tab or Shift+Tab | Switch between the list and details. Up and Down move in that pane. |
 | Enter | Open a project, report or file. Jump to an agent. On other rows, switch panes. |
 | `l`, Right / `h`, Left, Backspace | Enter a project, report or detail / go back |
+| `l`, Right / `h`, Left on the Kanban board | Select a card in the next / previous lane. Tab moves focus to the details. |
 | `/ p` | Pick a project. Type to narrow the list, choose with Up, Down or Tab, then press Enter. |
 | `/ k` or `/ n` | Add a keyword to the current filters. Enter applies it. |
 | `/ Backspace` or `/ u` | Remove the last filter. |
@@ -265,14 +266,16 @@ A smaller grid keeps the plain layout. Use the same filter keys without the comm
 - At 101 by 17 cells or more, the comparison column shows the queue rank and the minutes since
   progress, the unread reports, the unpushed commits or the cleanup status. The badge has the
   color of the state. The bars grow in after each refresh.
-- At 110 columns or more (132 with the comparison column), the list and the details sit side by side.
+- At 120 by 24 cells or more, Work opens as the Kanban board, with the details below it.
+  You set nothing. A smaller pane shows Work as a list.
+- On a list, at 110 columns or more (132 with the comparison column), the list and the details sit side by side.
   A scrollbar appears when a pane holds more lines than it shows.
 - A notice appears as a highlighted bar on the last row.
 
 | Key | Action |
 | --- | --- |
 | `:` or Ctrl+K | Open the command palette. Type a few letters of a command or a row. Up and Down choose. Enter runs. Esc closes. |
-| `z` | Cycle the layout: auto, side by side, stacked, board. |
+| `z` | Cycle the layout: auto, board, side by side, stacked. Each press changes the frame. |
 
 The command palette lists the commands of the current board and shows the key of each one.
 It matches letters in order, so `gowo` finds `Go to Work`. With a query, it also lists the rows
@@ -281,10 +284,21 @@ so each confirmation and each stale-data check still applies.
 The palette and the project list float over the middle of the board. The board behind them turns faint.
 The `?` sheet shows each key in the key color.
 
-The board layout shows Work as columns of cards: needs you, attention, in review, working and queue.
-Each card is a filled block of two rows with a bar in the color of its column.
-Next and previous move down a column and then into the next column. The details stay below.
-On the other boards, the board layout acts as auto.
+The Kanban board shows Work as lanes of cards: needs you, attention, in review, working and queue.
+A lane with no cards does not show. Each card is a filled block of two rows with a bar in the color of its lane.
+Auto is the default layout. It shows the Kanban board when the Work pane has 120 columns and 24 rows or more.
+On a smaller pane, auto shows the list beside the details or above them.
+
+On the Kanban board, Right and `l` select a card in the next lane that has cards. Left and `h` select one in the previous lane.
+The selection keeps its row in the lane. If the lane is shorter, the last card of the lane is selected.
+At the first lane and at the last lane, the selection stays where it is. These keys never move focus to the details.
+Next and previous move down a lane and then into the next lane. The details stay below the board.
+Tab and Shift+Tab move focus to the details and back. In the details, Left and Backspace return to the board.
+To go back one level from the board, press `q`, Esc or Backspace.
+
+`z` skips a layout that draws the same frame as the current one. On a wide Work pane, it shows the list beside
+the details, then the list above the details, then the Kanban board again. On a smaller Work pane, `z` also offers
+the Kanban board. On the other boards, `z` switches between side by side and stacked.
 
 A Rex app that sends mouse events can select with a click. Click a tab to switch boards,
 a row or a card to select it, or the details pane to move focus there.
@@ -307,6 +321,13 @@ To see one report entry in its own tab, take a lab entry ID and pass it as `entr
 Add `--keys 'r o k <enter>'` to send the reply `ok` and see the confirmation. Add `--keys 'x'` to mark the entry read without a reply.
 The lab keeps both changes in its own state file, so the entry leaves the Unread lists as it does in a Jeeves home.
 `make test` runs these two captures when `rex` and `lua` are on PATH.
+
+To move between the lanes of the Kanban board, send arrow keys to a wide Work pane:
+
+    scripts/rex-lab/live.py shot --view work --size 150x34 --summary --keys '<right> <down> <right> <tab>'
+
+`--keys` also accepts `<left>`, `<up>` and `<shift+tab>`. `make test` runs captures of the default layout, the lane keys, Tab and `z`.
+The lab sends each arrow key with the text of its terminal sequence. A Rex server with no app drops an arrow key that has no text.
 
 A Rex server without an app draws the dark value of each color. To see the light values, fix the theme of one capture.
 The HTML format writes a page with the background of that theme:

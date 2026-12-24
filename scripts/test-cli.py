@@ -2062,6 +2062,62 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.assertIn('This entry is read or changed. Press q to close this tab.', frame)
         self.assertEqual((0, label), (summary['count'], summary['target']))
 
+    @unittest.skipUnless(shutil.which('rex') and shutil.which('lua'), 'The private Rex lab needs rex and lua')
+    def test_rex_private_lab_kanban_board(self):
+        """The real cockpit on a private Rex server: a wide Work pane is the Kanban board, and Left and Right change lanes."""
+        short = tempfile.mkdtemp(prefix='jl-', dir='/tmp')
+        self.addCleanup(shutil.rmtree, short, ignore_errors=True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('JEEVES_', 'REX_'))}
+        env.update(TMPDIR=short, HOME=short)
+        def shot(keys='', size='150x34'):
+            done = subprocess.run([sys.executable, 'scripts/rex-lab/live.py', 'shot', '--view', 'work', '--size', size,
+                                   '--summary', '--settle', '1', '--keys', keys],
+                                  cwd=ROOT, env=env, capture_output=True, text=True, timeout=90)
+            self.assertEqual(0, done.returncode, done.stderr)
+            frame, summary = done.stdout.rstrip('\n').rsplit('\n', 1)
+            return re.sub(r'\x1b\[[0-9;:]*m', '', frame), json.loads(summary)['selected_id']
+        # The lab changes the middle lanes every ten seconds. The first lane and the last lane stay.
+        first, last = {'lab-101', 'lab-102', 'lab-1010'}, {'lab-140', 'lab-141'}
+        frame, selected = shot()
+        for text in (' NEEDS YOU 3 ', ' QUEUE 2 ', ' DETAILS ', 'z auto', 'h/l lane', 'Tab detail'):
+            self.assertIn(text, frame)
+        self.assertNotIn(' WORK ─', frame)
+        self.assertEqual('lab-101', selected)
+        # One Right selects a card in another lane. The focus stays on the board.
+        frame, selected = shot('<right>')
+        self.assertNotIn(selected, first)
+        self.assertIn('Tab detail', frame)
+        self.assertNotIn('Tab board', frame)
+        # More presses than lanes stop at the last lane, then at the first one. The row in the lane stays.
+        self.assertEqual('lab-140', shot('<right> ' * 6)[1])
+        self.assertEqual('lab-141', shot('<right> ' * 6 + '<down> <right>')[1])
+        self.assertIn(shot('<right> ' * 6 + '<left> ' * 6)[1], first)
+        # Tab moves focus to the details and back. Left in the details returns to the board.
+        frame, selected = shot('<right> <tab>')
+        self.assertIn('Tab board', frame)
+        self.assertNotIn(selected, first)
+        frame, selected = shot('<tab> <shift+tab> <tab> <left>')
+        self.assertIn('Tab detail', frame)
+        self.assertEqual('lab-101', selected)
+        # z shows the list beside the details, then above them, then the board again.
+        frame, selected = shot('z <right>')
+        for text in ('z side', '┬ DETAILS ', 'Tab list'):
+            self.assertIn(text, frame)
+        self.assertEqual('lab-101', selected)
+        frame, _ = shot('z z')
+        self.assertIn('z stacked', frame)
+        self.assertNotIn('┬', frame)
+        self.assertNotIn('h/l lane', frame)
+        frame, selected = shot('z z z <right>')
+        for text in ('z auto', ' NEEDS YOU 3 ', 'h/l lane'):
+            self.assertIn(text, frame)
+        self.assertNotIn(selected, first)
+        # A pane below 120 columns keeps the list. Right moves focus to the details there.
+        frame, selected = shot('<right>', '110x34')
+        self.assertIn(' WORK ─', frame)
+        self.assertIn('Tab list', frame)
+        self.assertEqual('lab-101', selected)
+
     def test_installed_skills_are_neutral_and_preserve_edits(self):
         target = self.root / "skills"
         self.run_cli("skill", "setup", "--target", str(target))

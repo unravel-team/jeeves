@@ -55,6 +55,8 @@ all rows or restore the default. The block title follows the view.
 Use 1 for Reports, 2 for Work, 3 for Local Changes and 4 for Housekeeping.
 
 Run `jeeves tasks` to see the latest question or result above the task description.
+In a pane of 120 columns by 24 rows or more, the tasks show as a Kanban board: one lane of cards for each state.
+Left and Right move between the lanes, Up and Down move in a lane, and `z` changes the layout.
 Press `i` for technical details or `v` to cycle through task groups.
 To close one task, press `x`. To close several, mark them with `m` first.
 Review the list and press `y`. Jeeves skips tasks with live workers.

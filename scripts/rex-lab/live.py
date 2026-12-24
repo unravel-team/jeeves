@@ -127,7 +127,9 @@ class Lab:
     def press(self, char):
         """Send one terminal input sequence as the key event a Rex app sends."""
         if char in KEYS:
-            self.key(KEYS[char])
+            # A server with no app drops an arrow, page or Esc key that has no
+            # text. The terminal sequence of the key is that text.
+            self.key(KEYS[char], char if char.startswith("\x1b") else None)
         elif char in SHIFTED:
             self.key(SHIFTED[char], char)
         elif len(char) == 1 and char.isalpha() and char.isupper():
@@ -156,6 +158,7 @@ class Lab:
 def tokens(text):
     """Split 'j j : w o r k <enter> <click:40,1> <wait:2>' into steps."""
     names = {"<enter>": "\r", "<esc>": "\x1b", "<tab>": "\t", "<up>": "\x1b[A", "<down>": "\x1b[B",
+             "<right>": "\x1b[C", "<left>": "\x1b[D", "<shift+tab>": "\x1b[Z",
              "<space>": " ", "<backspace>": "\x7f", "<ctrl+k>": "\x0b"}
     return [names.get(part, part) for part in text.split()]
 

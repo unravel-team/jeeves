@@ -307,7 +307,8 @@ A smaller grid keeps the plain layout. Use the same filter keys without the comm
   color of the state. The bars grow in after each refresh.
 - At 120 by 24 cells or more, Work opens as the Kanban board, with the details below it.
   You set nothing. A smaller pane shows Work as a list.
-- On a list, at 110 columns or more (132 with the comparison column), the list and the details sit side by side.
+- On every board, the list sits above the details at any width. The details take the full width of the pane,
+  so a mouse drag over them selects no text of the list. Press `z` to put the list and the details side by side.
   A scrollbar appears when a pane holds more lines than it shows.
 - A notice appears as a highlighted bar on the last row.
 
@@ -326,7 +327,7 @@ The `?` sheet shows each key in the key color.
 The Kanban board shows Work as lanes of cards: needs you, attention, in review, working and queue.
 A lane with no cards does not show. Each card is a filled block of two rows with a bar in the color of its lane.
 Auto is the default layout. It shows the Kanban board when the Work pane has 120 columns and 24 rows or more.
-On a smaller pane, auto shows the list beside the details or above them.
+On a smaller pane, and on every other board, auto shows the list above the details.
 
 On the Kanban board, Right and `l` select a card in the next lane that has cards. Left and `h` select one in the previous lane.
 The selection keeps its row in the lane. If the lane is shorter, the last card of the lane is selected.
@@ -336,8 +337,9 @@ Tab and Shift+Tab move focus to the details and back. In the details, Left and B
 To go back one level from the board, press `q`, Esc or Backspace.
 
 `z` skips a layout that draws the same frame as the current one. On a wide Work pane, it shows the list beside
-the details, then the list above the details, then the Kanban board again. On a smaller Work pane, `z` also offers
-the Kanban board. On the other boards, `z` switches between side by side and stacked.
+the details, then the list above the details, then the Kanban board again. On a smaller Work pane, `z` shows
+the Kanban board, then the list beside the details, then auto again. On the other boards, `z` switches between
+auto, with the list above the details, and side by side.
 
 Motion needs no setting. The board redraws on a timer only during a load, for half a second
 after a selection or a notice, and for the pulse of a running agent.

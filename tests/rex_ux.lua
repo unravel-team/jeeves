@@ -482,10 +482,13 @@ do
     task={id='t1',title='Task 1',description=table.concat(long,'\n'),comments={}}}}
   one.workers = {}
   -- Board, side by side and stacked: each layout names the keys and frames the sheet.
-  for _,size in ipairs({{140,30,'board'},{132,20,'side'},{100,20,'stacked'}}) do
+  -- The side layout is a choice: z selects it after the board on this short pane.
+  for _,size in ipairs({{140,30,'board',0},{132,20,'side',2},{132,20,'stacked',0},{100,20,'stacked',0}}) do
     start('work'); result(load,one)
     if m.pending then core.reduce(m,{type='result',ok=false,seq=m.seq}); m.notice='' end
     local screen,rows,texts = grid(size[1],size[2])
+    for _=1,size[4] do key('z') end
+    screen,rows,texts = grid(size[1],size[2])
     assert(m.lanes==(size[3]=='board') and (screen:find('┬ DETAILS ',1,true)~=nil)==(size[3]=='side'),size[3])
     assert(screen:find(' DETAILS ─[^\n]- C copy ─') and texts[size[2]]:find('C copy') and not screen:find('n/p scroll'),size[3])
     -- One row: n and p scroll the details and the focus stays on the list.
@@ -530,4 +533,67 @@ do
     plain[3][1].style=='selected')
   for y,row in ipairs(ux.rows(m,60,10)) do assert(row[1].text==plain[y][1].text) end
   fx = key('C'); assert(fx.type=='copy' and fx.text:find('^# Task 1')); result(fx,{})
+end
+-- Every board opens with the list above the details, also on a wide pane.
+-- The details then take the full width, so a drag over them selects no list
+-- text. z offers side by side, and no press leaves the frame as it is.
+do
+  local entry = {project='atlas',id='a',revision='one',kind='progress',section='unread',text='# Note\nBody text'}
+  local boards = {
+    {'reports',{projects={{project='atlas',title='Atlas',unread=1,decisions=0,needs_you=0}}},'LIST'},
+    {'unread',{projects={{project='atlas',title='Atlas',unread=1}},decisions={entry}},'LIST'},
+    {'local-changes',{['local-changes']={{repo='/tmp/demo',path='/tmp/demo',vcs='git',ahead_count=1,remote=true,error='',
+      commits={{id='abcdef01',subject='Ship it'}},push={remote='origin',bookmark='main',count=1,reason=''}}}},'LIST'},
+    {'housekeeping',{housekeeping={{kind='tab',summary='Done',status='idle',path='',id='tab:1',session='s',
+      program='zsh',safe_actions={'close-tab'}}}},'LIST'},
+    {'work',overview(),'WORK'},
+  }
+  local function settle()
+    if m.pending then core.reduce(m,{type='result',ok=false,seq=m.seq}) end
+    m.notice=''
+  end
+  for _,board in ipairs(boards) do
+    if board[1]=='unread' then
+      m,load = core.init({launch={view='reports',command='unread',decisions=true},host='local',session='s',width=cells})
+    else start(board[1]) end
+    result(load,board[2]); settle()
+    -- Work needs 24 rows for the Kanban board. A shorter pane shows the list on every board.
+    for _,size in ipairs({{100,20},{140,20},{240,20},{240,23}}) do
+      local screen,_,texts = grid(size[1],size[2])
+      local list,details
+      for y,text in ipairs(texts) do
+        if text:find('^ '..board[3]..' ─') then list=y end
+        if text:find('^ DETAILS ─') then details=y end
+      end
+      assert(m.ux.layout==1 and screen:find('z auto') and not screen:find('┬') and not m.lanes and
+        list and details and list<details,board[1]..' '..size[1]..'x'..size[2]..'\n'..screen)
+      -- Each details row starts at the left edge and has no list column beside it.
+      assert(not texts[details+1]:find('│ ') and cells(texts[details])==size[1],board[1])
+    end
+    -- z: side by side, then auto again. Work also offers its board first.
+    local seen = {[grid(240,20)]='auto'}
+    local names = {}
+    for press=1,4 do
+      local _,handled = key('z')
+      local screen = grid(240,20)
+      local name = screen:match('z (%a+) ')
+      if m.ux.layout==1 then
+        assert(seen[screen]=='auto' and press==(board[1]=='work' and 3 or 2),board[1]..' returns to auto')
+        break
+      end
+      assert(handled and not seen[screen],board[1]..' press '..press..' changes the frame')
+      seen[screen],names[#names+1] = name,name
+      assert((screen:find('┬ DETAILS ',1,true)~=nil)==(name=='side') and m.lanes==(name=='board'),board[1]..' '..name)
+    end
+    assert(table.concat(names,' ')==(board[1]=='work' and 'board side' or 'side'),board[1]..': '..table.concat(names,' '))
+  end
+  -- A tall and wide Work pane opens as the Kanban board, which also sits above the full-width details.
+  start('work'); result(load,overview()); settle()
+  local screen,_,texts = grid(240,40)
+  local details
+  for y,text in ipairs(texts) do if text:find('^ DETAILS ─') then details=y end end
+  assert(m.lanes and m.ux.layout==1 and not screen:find('┬') and details and cells(texts[details])==240)
+  local names = {}
+  for _=1,3 do key('z'); names[#names+1]=grid(240,40):match('z (%a+) ') end
+  assert(table.concat(names,' ')=='side stacked auto' and m.lanes)
 end

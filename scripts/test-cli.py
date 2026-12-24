@@ -2223,10 +2223,11 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         for text in ('z auto', ' NEEDS YOU 3 ', 'h/l lane'):
             self.assertIn(text, frame)
         self.assertNotIn(selected, first)
-        # A pane below 120 columns keeps the list. Right moves focus to the details there.
+        # A pane below 120 columns keeps the list, above the details. Right moves focus to the details there.
         frame, selected = shot('<right>', '110x34')
         self.assertIn(' WORK ─', frame)
         self.assertIn('Tab list', frame)
+        self.assertNotIn('┬', frame)
         self.assertEqual('lab-101', selected)
 
     @unittest.skipUnless(shutil.which('rex') and shutil.which('lua'), 'The private Rex lab needs rex and lua')
@@ -2287,6 +2288,24 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         frame, probe = shot('C <esc>', launch=decision)
         self.assertNotIn('Copied', frame)
         self.assertIsNone(probe['clipboard'])
+        # Every board opens with the list above full-width details, also on a wide pane, and tracks no mouse.
+        # A drag over the details then selects no list text. z puts the two side by side, and z again returns.
+        for view, keys in (('reports', ''), ('reports', 'D'), ('local-changes', ''), ('housekeeping', ''), ('work', '')):
+            frame, probe = shot(keys, view=view, size='200x20')
+            rows = frame.split('\n')
+            title = next(n for n, row in enumerate(rows) if row.startswith(' DETAILS ─'))
+            self.assertTrue(any(row.startswith((' LIST ─', ' WORK ─')) for row in rows[:title]), view)
+            for text in ('┬', '│ '):
+                self.assertNotIn(text, '\n'.join(rows[title:]), view)
+            self.assertIn('z auto', frame, view)
+            self.assertFalse(probe['mouse_tracking'], view)
+        for view in ('reports', 'local-changes', 'housekeeping'):
+            frame, _ = shot('z', view=view, size='200x20')
+            for text in ('z side', '┬ DETAILS '):
+                self.assertIn(text, frame, view)
+            frame, _ = shot('z z', view=view, size='200x20')
+            self.assertIn('z auto', frame, view)
+            self.assertNotIn('┬', frame, view)
         # Each board copies the fields of its row. Local Changes offers the push command first.
         frame, probe = shot('C', view='local-changes', size='130x16')
         self.assertIn('> 1 path: ', frame)

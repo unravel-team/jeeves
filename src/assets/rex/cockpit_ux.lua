@@ -19,15 +19,14 @@ local function state(m)
   return m.ux
 end
 -- What a layout choice draws on this view and grid: board, side or stacked.
--- Auto draws Work as the Kanban board when the grid has room for it.
+-- Auto draws Work as the Kanban board when the grid has room for it. Every
+-- other auto frame is stacked: the details take the full width below the
+-- list, so a drag over them selects no list text. Side is a choice with z.
 local function layout_of(m,mode,width,height)
   if m.view=='tasks' and (mode=='board' or mode=='auto' and width>=BOARD_COLUMNS and height>=BOARD_ROWS) then
     return 'board'
   end
-  -- The comparison column needs the same grid as in the core.
-  local compare = ui.scopes[m.view] and width>=101 and height>=17
-  if mode=='side' or mode~='stacked' and width>=(compare and 132 or 110) then return 'side' end
-  return 'stacked'
+  return mode=='side' and 'side' or 'stacked'
 end
 -- z moves to the next choice that changes the frame. When that frame is
 -- also the frame of auto, auto wins, so the cycle always returns to auto.

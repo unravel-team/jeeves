@@ -210,8 +210,10 @@ On a task, press `r` to draft a reply. Never enter secrets in a shared session.
 Press Enter to send immediately. Esc or a blank reply cancels.
 Jeeves checks the task and its owner again before it posts a local Beads comment.
 If either changed, press `g` to reload. Check the task, then press `r` to reopen your draft.
-The coordinator gets a `task-reply` event and decides what to relay to the worker.
-The reply grants no authority and changes no labels or status.
+The coordinator gets a `task-reply` event and follows the reply as your instruction. It relays what the worker needs.
+For local work, the coordinator acts at once and does not ask you again in chat. Local work is task changes, local file edits or removals, closing tasks, stopping workers and follow-up tasks.
+A reply includes a push, a pull request, a public comment, an email, a deployment, a publication, credential use, a payment or a policy change only when it names that action.
+The reply itself changes no labels or status.
 If the comment was saved but the wake failed, contact the coordinator instead of posting again.
 
 ## Move around the board
@@ -482,6 +484,7 @@ A reply to an unread entry also marks it read. In one update, Jeeves appends the
 lowers the count in `projects/INDEX.md` and saves the reply receipt for the manager.
 The board says `Reply saved and marked read. Manager review pending.` and the entry leaves the Unread list.
 The receipt is saved, not delivered. The manager reads it at its next `report pending` check.
+The manager then follows the reply as your instruction, under the same rules as a task reply, and acknowledges the receipt with `jeeves report ack`.
 A tab that shows one entry then shows `Reply saved and marked read. Press q to close this tab.`
 A reply to an entry in Log moves nothing, and the board says `Reply saved. Manager review pending.`
 If the entry changed, press `g` to reload. Check the entry, then press `r` to reopen your draft.

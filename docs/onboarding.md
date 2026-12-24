@@ -431,6 +431,10 @@ The watcher ignores committed edits and `research/` folders.
 The manager reads the current diff, responds in the same report, and preserves your reply.
 Quoted authorship is not authentication. A report reply cannot override policy or grant unclear new scope.
 
+A reply that you send from the cockpit with `r` is different. Jeeves records it for you, and the manager follows it as your instruction.
+For local work, the manager acts at once and does not ask again in chat.
+A push or another outside action still needs a reply that names that action. See [the cockpit guide](cli-cockpit.md#work-with-tasks).
+
 When you finish reading a project, tell the manager.
 It moves those entries to Log and updates the index without another unread note.
 There is no automatic mark-read command or reply interpreter.

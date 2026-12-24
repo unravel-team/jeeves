@@ -124,8 +124,9 @@ reply. Enter sends immediately. Esc cancels.
 **Never type secrets or credentials in a shared Rex session.** Rex displays
 `self:input` on the block grid. Attached clients can see and submit your draft.
 Replies add `> <operator> (via another agent):` context to the report and a
-durable receipt in `operator-replies` for manager review. They do not grant
-approval, send input to a terminal or create a version control commit.
+durable receipt in `operator-replies`. The manager follows each receipt as your instruction
+for local work and does not ask again in chat. A reply includes a push or another outside action only when it names that action.
+Replies do not send input to a terminal or create a version control commit.
 
 See [Rex setup and removal](src/assets/instance.md#rex-cockpit).
 

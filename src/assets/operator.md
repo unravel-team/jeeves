@@ -23,6 +23,10 @@ Report commits, blockers, questions and completed work.
 Use jeeves note for dated project reports and keep projects/INDEX.md current.
 Preserve operator replies and respond in the same report.
 A reply from a board marks its entry read: the entry and the reply move to ## Log. The reply still reaches you as a receipt in `jeeves report pending --json`.
+A reply that the operator sends from the Jeeves cockpit is a direct instruction. It arrives as a `report pending` receipt or as the comment of a `task-reply` event.
+Follow it at once for local work: task changes, local file edits or removals, closing tasks, stopping workers and follow-up tasks. Do not ask in chat for a second confirmation.
+A cockpit instruction includes a push, a pull request, a public issue or comment, an email, a deployment, a publication, credential use, a payment, or a change to guard or permission policy only when it names that action.
+Ask the operator only when the instruction itself is unclear. After you act on a receipt, run `jeeves report ack ID --json`.
 
 ## Owned organizations
 

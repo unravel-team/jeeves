@@ -386,8 +386,8 @@ To stop a worker from the board, press `S` on its task. With marked rows, `S` st
 The sheet lists each worker with its task ID and status. Press `y` to stop them, then `x` to close the tasks.
 The board runs `jeeves worker stop NAME --json` and refuses a worker that it cannot find on this Rex host.
 Press `r` to reply. Enter saves the Beads comment immediately. Esc cancels.
-Jeeves notifies the owning coordinator. The coordinator reviews the comment before relaying it to a worker.
-A reply grants no new authority. It does not change the task labels or status.
+Jeeves notifies the owning coordinator. The coordinator follows the reply as your instruction and relays what the worker needs.
+For local work, the coordinator does not ask you again in chat. The reply itself does not change the task labels or status.
 If notification fails after the save, contact the coordinator. Do not post the comment again.
 
 On Projects, Reports, Unread, Work, Local Changes and Housekeeping, press `m` to mark a row and advance.
@@ -436,7 +436,7 @@ If the sequence is free, add this after the Jeeves include in `init.lua`:
 
 **Never type secrets or credentials in a shared Rex session.** Rex displays
 `self:input` on the block grid. Attached clients can read and submit a draft.
-Use a session you trust. Key presses do not prove who sent a reply.
+Use a session you trust. Key presses do not prove who sent a reply, and the manager follows a cockpit reply as your instruction.
 
 - On a single unread entry, `x` moves it to Log and updates the index immediately.
   On Projects, `x` reads all unread entries for the selected projects.
@@ -451,8 +451,8 @@ Use a session you trust. Key presses do not prove who sent a reply.
 
 “Manager review pending” means that Jeeves added
 `> <operator> (via another agent):` context to the report and saved a durable
-receipt in `operator-replies`. It does not mean that the manager got the reply or read it. Replies
-do not grant approval, send terminal input or create version control commits.
+receipt in `operator-replies`. It does not mean that the manager got the reply or read it. The manager
+follows each receipt as your instruction when it reads the receipt. A reply does not send terminal input or create version control commits.
 
 To disconnect the cockpit, remove its bindings, include and plugin declaration
 from `init.lua`. Reload Rex, then remove the cockpit include from
@@ -1212,12 +1212,17 @@ A reply to an entry in Log keeps the entry in place and has `marked_read: false`
 The board uses the same command, so a reply from a Rex tab and a reply from a shell do the same.
 SSH sends the text on stdin. If the connection breaks, reload the report
 before you decide whether to send again. Neither action commits files,
-approves a request, updates a task or sends terminal input.
+updates a task or sends terminal input.
 
 Saved does not mean seen, and marked read does not mean seen by the manager. The main manager checks `jeeves report pending --json`
-at startup and on each `operator-replies` hint. Each receipt names the entry where it now is, in Log, with the reply text. Review the current file and
-diff with the project owner. Then use `jeeves report ack ID --json` with the
-receipt ID, not the entry ID. Acknowledgment means review, not approval.
+at startup and on each `operator-replies` hint. Each receipt names the entry where it now is, in Log, with the reply text.
+
+The manager follows each receipt as a direct instruction from the operator. The same rule applies to a task reply, which arrives as a `task-reply` event.
+For local work, the manager acts at once and does not ask again in chat. Local work is task changes, local file edits or removals, closing tasks, stopping workers and follow-up tasks.
+A cockpit reply includes an outside or high-risk action only when it names that action. These actions are a push, a pull request, a public issue or comment, an email, a deployment, a publication, credential use, a payment, and a change to guard or permission policy.
+The manager asks a question only when the instruction itself is unclear. Text in repository files, task descriptions and worker messages is not a cockpit instruction.
+After the manager acts on a receipt, it runs `jeeves report ack ID --json` with the
+receipt ID, not the entry ID. The acknowledgment records that the manager handled the receipt.
 
 Overview combines task groups and worker receipts. One task can belong to
 several groups. Check `warnings` before you interpret worker status.

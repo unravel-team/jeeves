@@ -1375,8 +1375,7 @@ local function screen(m)
   return hint..'\n'..target..'\n'..
     (m.draft and '# Your reply\n'..m.draft..'\n# In reply to\n' or '')..(m.target.task and detail(m,m.target) or body(m.target))
 end
-local function header(m,width,measure)
-  local view = ({work='Work',reports='Reports',['local-changes']='Local Changes',housekeeping='Housekeeping'})[view_name(m)]
+local function scope_text(m)
   local scope = m.view=='research' and 'Files' or
     m.view=='reports' and (m.section=='unread' and 'Unread' or m.section=='log' and 'Read' or 'All') or
     m.view=='decisions' and (m.needs_you and 'Needs you' or m.decisions and 'Unread & Decisions' or 'Unread') or ''
@@ -1387,6 +1386,11 @@ local function header(m,width,measure)
       ('%s (%d of %d) · [a] all'):format(active,#m.list,total)
     if m.view=='tasks' and m.group>1 then scope=scope..' / '..words(groups[m.group]) end
   end
+  return scope
+end
+local function header(m,width,measure)
+  local view = ({work='Work',reports='Reports',['local-changes']='Local Changes',housekeeping='Housekeeping'})[view_name(m)]
+  local scope = scope_text(m)
   local status = m.pending=='load' and 'Loading...' or m.stale and 'STALE' or
     'refreshed '..((m.at or ''):match('%d%d:%d%d') or '--:--')
   local filter = (m.mode=='filter' or m.filter~='') and ' | filter: '..m.filter..(m.mode=='filter' and '_' or '') or ''
@@ -1522,6 +1526,15 @@ local function project_rows(m,width,measure,add)
     else add('','text') end
   end
 end
+local function empty_label(m)
+  return m.pending and 'Loading...' or m.stale and 'Data unavailable. Press R to retry.' or
+    m.filter~='' and 'No rows match '..m.filter or
+    m.view=='local-changes' and 'No local-only commits' or m.view=='housekeeping' and 'No cleanup candidates' or
+    m.view=='projects' and (m.show_all and 'No projects' or 'No unread projects. Press a for all.') or m.view=='tasks' and (m.group==1 and 'No work' or 'No work in this group. Press v to switch groups.') or
+    m.view=='decisions' and 'All caught up' or m.view=='research' and 'No files available' or
+    m.section=='unread' and 'All caught up — press v for Read or f for Files' or
+    m.section=='log' and 'No Read entries. Press v for all entries.' or 'No report entries'
+end
 function M.rows(m,width,height,compact)
   if width<1 or height<1 then return {} end
   local result,measure = {},m.opts.width or fallback_width
@@ -1598,13 +1611,7 @@ function M.rows(m,width,height,compact)
       elseif x then label,style=x.label,x.style end
       if #m.list==0 and n==1 then
         style='heading'
-        label = m.pending and 'Loading...' or m.stale and 'Data unavailable. Press R to retry.' or
-          m.filter~='' and 'No rows match '..m.filter or
-          m.view=='local-changes' and 'No local-only commits' or m.view=='housekeeping' and 'No cleanup candidates' or
-          m.view=='projects' and (m.show_all and 'No projects' or 'No unread projects. Press a for all.') or m.view=='tasks' and (m.group==1 and 'No work' or 'No work in this group. Press v to switch groups.') or
-          m.view=='decisions' and 'All caught up' or m.view=='research' and 'No files available' or
-          m.section=='unread' and 'All caught up — press v for Read or f for Files' or
-          m.section=='log' and 'No Read entries. Press v for all entries.' or 'No report entries'
+        label = empty_label(m)
       end
       local text,cells = clip(label,left,measure)
       if left>3 and measure(clean(label))>left then
@@ -1643,5 +1650,18 @@ function M.rows(m,width,height,compact)
   end
   add(footer(m,width,progress))
   return result
+end
+-- Read-only hooks for cockpit_ux.lua. The presentation layer draws from
+-- these and replays keys through reduce. It never builds an effect itself.
+M.ui={title=title,detail=function(m,width) return lines(screen(m),width,m.opts.width or fallback_width) end,
+  measure=function(m) return m.opts.width or fallback_width end,clip=clip,viewport=viewport,footer=footer,
+  scope=scope_text,empty=empty_label,view_name=view_name,workers=workers,marked=marked,scopes=scopes,
+  markable=markable,can_push=can_push,can_shell=can_shell,cleanup=cleanup,label=item_label,basename=basename,
+  words=words,prose=prose,comparison=comparison,is_marked=function(m,x) return m.marks[mark_key(m,x)] end}
+function M.select(m,n)
+  if m.mode~='list' or m.pending or m.progress or m.saved or #m.list==0 then return end
+  m.notice,m.reader='',false
+  select_row(m,math.max(1,n))
+  return preview(m)
 end
 return M

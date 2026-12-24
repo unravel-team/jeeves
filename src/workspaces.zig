@@ -71,32 +71,61 @@ fn appendError(i: Instance, row: *V, key: []const u8, err: anyerror, errors: *st
     try errors.append(message);
     try put(i, row, key, message);
 }
+// A topic bookmark does not mean the work reached main.
+const unlanded_set = "(::{s} ~ ::(trunk() | bookmarks(exact:\"main\"))) ~ empty()";
+const commit_line = "change_id.short() ++ \" \" ++ description.first_line() ++ \"\\n\"";
 pub fn unlanded(i: Instance, path: Str, revision: Str) !Str {
-    // A topic bookmark does not mean the work reached main.
-    const revset = try std.fmt.allocPrint(i.r.a, "(::{s} ~ ::(trunk() | bookmarks(exact:\"main\"))) ~ empty()", .{revision});
-    return vcs.jjRead(i, path, &.{ "log", "--no-graph", "-r", revset, "-T", "change_id.short() ++ \" \" ++ description.first_line() ++ \"\\n\"" });
+    return vcs.jjRead(i, path, &.{ "log", "--no-graph", "-r", try std.fmt.allocPrint(i.r.a, unlanded_set, .{revision}), "-T", commit_line });
+}
+const Probe = struct { commits: Str, tracked: Str };
+/// The unlanded commits and the tracked files of `@` from one jj process.
+/// A file line starts with a tab. A commit line starts with its change ID.
+/// A file name that holds a newline adds a commit line, so the row reads unlanded, never landed.
+fn commitsAndFiles(i: Instance, path: Str) !Probe {
+    const set = try std.fmt.allocPrint(i.r.a, unlanded_set, .{"@"});
+    const template = try std.mem.concat(i.r.a, u8, &.{ "if(current_working_copy, self.files().map(|f| \"\\t\" ++ f.path() ++ \"\\n\").join(\"\")) ++ if(!current_working_copy || self.contained_in('", set, "'), ", commit_line, ")" });
+    const text = try vcs.jjRead(i, path, &.{ "log", "--no-graph", "-r", try std.mem.concat(i.r.a, u8, &.{ "@ | (", set, ")" }), "-T", template });
+    var commits: std.Io.Writer.Allocating = .init(i.r.a);
+    var tracked: std.Io.Writer.Allocating = .init(i.r.a);
+    var lines = std.mem.splitScalar(u8, text, '\n');
+    while (lines.next()) |line| {
+        if (lines.peek() == null and line.len == 0) break;
+        const file = line.len > 0 and line[0] == '\t';
+        const out = if (file) &tracked.writer else &commits.writer;
+        try out.writeAll(line[@intFromBool(file)..]);
+        try out.writeByte('\n');
+    }
+    return .{ .commits = commits.written(), .tracked = tracked.written() };
 }
 
 /// jj status records a snapshot in the repository that all its workspaces share.
 /// Two snapshots at once leave two current operations, and `--at-op=@` readers
-/// then fail. `snapshots` keeps them one at a time. Everything else only reads.
-fn jjStatus(i: Instance, path: Str, snapshots: ?*std.Io.Mutex) !Str {
-    if (snapshots) |m| try m.lock(i.r.io);
-    defer if (snapshots) |m| m.unlock(i.r.io);
-    return i.command(i.config.tools.jj, &.{ "--color=never", "-R", path, "status" });
+/// then fail. The caller runs one at a time in a repository. Everything else only reads.
+fn jjStatus(i: Instance, path: Str) Status {
+    const text = i.command(i.config.tools.jj, &.{ "--color=never", "-R", path, "status" }) catch |err| return .{ .failed = vcs.errorText(i, err) };
+    return .{ .clean = std.mem.startsWith(u8, text, "The working copy has no changes") };
 }
-fn inspect(i: Instance, row: *V, root: Str, path: []const u8, head: []const u8, jj: bool, snapshots: ?*std.Io.Mutex, errors: *std.array_list.Managed([]const u8)) !void {
-    const status = (if (jj) jjStatus(i, path, snapshots) else vcs.gitRead(i, path, &.{ "status", "--porcelain=v1", "--untracked-files=all" })) catch |err| blk: {
-        try appendError(i, row, "error", err, errors);
+const Status = union(enum) { clean: bool, failed: Str };
+/// `status` is the jj status of `path`, read before this call.
+fn inspect(i: Instance, row: *V, root: Str, path: []const u8, head: []const u8, status: ?Status, errors: *std.array_list.Managed([]const u8)) !void {
+    const jj = status != null;
+    const state: Status = status orelse if (vcs.gitRead(i, path, &.{ "status", "--porcelain=v1", "--untracked-files=all" })) |s| .{ .clean = s.len == 0 } else |err| .{ .failed = vcs.errorText(i, err) };
+    if (state == .failed) {
+        try errors.append(state.failed);
+        try put(i, row, "error", state.failed);
+    }
+    try put(i, row, "clean", state == .clean and state.clean);
+    // If the joint read fails, the two plain reads report each failure as before.
+    const both: ?Probe = if (jj) commitsAndFiles(i, path) catch blk: {
+        i.r.diagnostic = null;
         break :blk null;
-    };
-    try put(i, row, "clean", if (status) |s| (if (jj) std.mem.startsWith(u8, s, "The working copy has no changes") else s.len == 0) else false);
-    const commits = (if (jj) unlanded(i, path, "@") else vcs.gitRead(i, root, &.{ "log", "--format=%h %s", head, "--not", "HEAD", "--remotes" })) catch |err| blk: {
+    } else null;
+    const commits = (if (both) |b| b.commits else if (jj) unlanded(i, path, "@") else vcs.gitRead(i, root, &.{ "log", "--format=%h %s", head, "--not", "HEAD", "--remotes" })) catch |err| blk: {
         try appendError(i, row, "unlanded_commits", err, errors);
         break :blk null;
     };
     if (commits) |text| try put(i, row, "unlanded_commits", try vcs.lines(i, text));
-    const tracked = (if (jj) vcs.jjRead(i, path, &.{ "file", "list", "-r", "@", "-T", "path ++ \"\\n\"" }) else vcs.gitRead(i, path, &.{ "ls-files", "-z" })) catch |err| blk: {
+    const tracked = (if (both) |b| b.tracked else if (jj) vcs.jjRead(i, path, &.{ "file", "list", "-r", "@", "-T", "path ++ \"\\n\"" }) else vcs.gitRead(i, path, &.{ "ls-files", "-z" })) catch |err| blk: {
         try appendError(i, row, "extras_error", err, errors);
         break :blk null;
     };
@@ -165,7 +194,7 @@ pub fn forgottenState(i: Instance, root: Str, path: Str) !enum { clean, dirty, u
 pub fn checkRegistered(i: Instance, path: Str) !void {
     var row = try value(i, .{ .path = path });
     var errors: std.array_list.Managed(Str) = .init(i.r.a);
-    try inspect(i, &row, path, path, "", true, null, &errors);
+    try inspect(i, &row, path, path, "", jjStatus(i, path), &errors);
     if (errors.items.len != 0) return i.r.fail("cannot verify workspace: {s}", .{errors.items[0]});
     if (!row.object.get("clean").?.bool) return i.r.fail("uncommitted edits", .{});
     if (row.object.get("unlanded_commits").?.array.items.len != 0) return i.r.fail("unlanded commits", .{});
@@ -173,10 +202,17 @@ pub fn checkRegistered(i: Instance, path: Str) !void {
 
 const Shared = struct { tree: Str, target: ?Str, keep: Str, all: []inventory.Issue };
 const Found = struct { rows: []V, errors: []Str };
-const Repo = struct { root: Str, jj: bool, pointer: Str = "", snapshots: std.Io.Mutex = .init, shared: *const Shared };
-const Listed = struct { name: Str, path: Str, head: Str, branch: Str, locked: ?Str, prunable: ?Str };
+const Repo = struct { root: Str, jj: bool, pointer: Str = "", shared: *const Shared };
+const Listed = struct { name: Str, path: Str, head: Str, branch: Str, locked: ?Str, prunable: ?Str, exists: bool, status: ?Status = null };
 /// One entry of a repository, in listing order. `row` and `failure` need no probe.
-const Check = struct { repo: *Repo, what: union(enum) { row: V, failure: Str, listed: Listed, sibling: Str } };
+const Check = struct {
+    repo: *Repo,
+    what: union(enum) { row: V, failure: Str, listed: Listed, sibling: Str },
+    /// A jj workspace that exists. Its probe reads the snapshot that jj status records.
+    fn snapshots(c: Check) bool {
+        return c.what == .listed and c.what.listed.exists and c.repo.jj;
+    }
+};
 fn check(i: Instance, c: Check) !Found {
     var errors: std.array_list.Managed(Str) = .init(i.r.a);
     const repo = c.repo;
@@ -185,12 +221,11 @@ fn check(i: Instance, c: Check) !Found {
         .row => |ready| return .{ .rows = try i.r.a.dupe(V, &.{ready}), .errors = &.{} },
         .failure => |message| return .{ .rows = &.{}, .errors = try i.r.a.dupe(Str, &.{message}) },
         .listed => |w| blk: {
-            const exists = (try vcs.canonicalDir(i, shared.tree, w.path)) != null;
-            var row = try value(i, .{ .repo = repo.root, .name = w.name, .path = w.path, .exists = exists });
+            var row = try value(i, .{ .repo = repo.root, .name = w.name, .path = w.path, .exists = w.exists });
             if (!repo.jj) try put(i, &row, "branch", w.branch);
             if (w.locked) |v| try put(i, &row, "locked", v);
             if (w.prunable) |v| try put(i, &row, "prunable", v);
-            if (exists) try inspect(i, &row, repo.root, w.path, w.head, repo.jj, &repo.snapshots, &errors);
+            if (w.exists) try inspect(i, &row, repo.root, w.path, w.head, w.status, &errors);
             try refs(i, &row, w.path, shared.keep, shared.all);
             break :blk row;
         },
@@ -281,7 +316,7 @@ fn repository(i: Instance, u: Unit) !Listing {
             try checks.append(.{ .repo = repo, .what = .{ .failure = try std.mem.concat(i.r.a, u8, &.{ if (jj) "workspace outside repositories.root: " else "worktree outside repositories.root: ", path }) } });
             continue;
         }
-        try checks.append(.{ .repo = repo, .what = .{ .listed = .{ .name = name, .path = path, .head = head, .branch = branch, .locked = locked, .prunable = prunable } } });
+        try checks.append(.{ .repo = repo, .what = .{ .listed = .{ .name = name, .path = path, .head = head, .branch = branch, .locked = locked, .prunable = prunable, .exists = (try vcs.canonicalDir(i, tree, path)) != null } } });
     }
     // An empty listing is not evidence that the sibling was forgotten.
     if (u.legacy_layout and jj and std.mem.trim(u8, listing, " \r\n\t").len == 0) {
@@ -303,7 +338,32 @@ fn repository(i: Instance, u: Unit) !Listing {
     }
     return .{ .checks = checks.items };
 }
-const Unit = struct { root: Str, legacy_layout: bool, shared: *const Shared };
+const Unit = struct { root: Str, legacy_layout: bool, shared: *const Shared, listing: Listing = .{}, found: []Found = &.{} };
+const At = struct { unit: *Unit, n: usize };
+const Job = union(enum) { list: *Unit, snapshot: At, check: At };
+/// A listing adds the probes of its repository. They start while other listings still wait.
+/// jj status runs one workspace at a time in a repository: each snapshot adds the next one.
+fn work(i: Instance, job: Job, queue: *parallel.Jobs(Job)) !void {
+    switch (job) {
+        .list => |unit| {
+            unit.listing = try repository(i, unit.*);
+            unit.found = try i.r.a.alloc(Found, unit.listing.checks.len);
+            var chained = false;
+            for (unit.listing.checks, 0..) |c, n| {
+                if (!c.snapshots()) try queue.add(.{ .check = .{ .unit = unit, .n = n } }) else if (!chained) try queue.add(.{ .snapshot = .{ .unit = unit, .n = n } });
+                chained = chained or c.snapshots();
+            }
+        },
+        .snapshot => |at| {
+            const checks = at.unit.listing.checks;
+            checks[at.n].what.listed.status = jjStatus(i, checks[at.n].what.listed.path);
+            // The read-only half of this workspace can now see its snapshot.
+            try queue.add(.{ .check = at });
+            for (checks[at.n + 1 ..], at.n + 1..) |c, n| if (c.snapshots()) return queue.add(.{ .snapshot = .{ .unit = at.unit, .n = n } });
+        },
+        .check => |at| at.unit.found[at.n] = try check(i, at.unit.listing.checks[at.n]),
+    }
+}
 /// Rows lack `in_use_by_tab` until markTabs.
 pub fn run(i: Instance, tree: []const u8, all: []inventory.Issue, errors: *std.array_list.Managed([]const u8), target: ?Str) ![]V {
     var keep: std.Io.Writer.Allocating = .init(i.r.a);
@@ -320,21 +380,16 @@ pub fn run(i: Instance, tree: []const u8, all: []inventory.Issue, errors: *std.a
             try units.append(.{ .root = root, .legacy_layout = true, .shared = &shared });
         }
     }
-    // Two flat passes keep at most parallel.map's width of tools running: list
-    // every repository, then probe every workspace. Serial order is kept.
-    const listings = try parallel.map(i, Unit, Listing, units.items, repository);
-    var checks: std.array_list.Managed(Check) = .init(i.r.a);
-    for (listings) |listing| try checks.appendSlice(listing.checks);
-    const found = try parallel.map(i, Check, Found, checks.items, check);
+    const jobs = try i.r.a.alloc(Job, units.items.len);
+    for (units.items, jobs) |*unit, *job| job.* = .{ .list = unit };
+    try parallel.run(i, Job, jobs, work);
     var result: std.array_list.Managed(V) = .init(i.r.a);
-    var n: usize = 0;
-    for (listings) |listing| {
-        try errors.appendSlice(listing.errors);
-        for (found[n..][0..listing.checks.len]) |one| {
+    for (units.items) |unit| {
+        try errors.appendSlice(unit.listing.errors);
+        for (unit.found) |one| {
             try result.appendSlice(one.rows);
             try errors.appendSlice(one.errors);
         }
-        n += listing.checks.len;
     }
     return result.items;
 }

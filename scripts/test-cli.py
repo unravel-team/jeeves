@@ -1103,6 +1103,67 @@ else: raise AssertionError(a)
             self.assertEqual((True, ["abc change in "+Path(w["path"]).name], False), (w["clean"], w["unlanded_commits"], w["in_use_by_tab"]), w)
         self.assertEqual("in_use_by_tab", list(result["workspaces"][0])[-1])
 
+    def test_housekeeping_probes_a_repository_while_other_listings_wait(self):
+        shutil.rmtree(self.housekeeping_fixture())
+        tree = self.root / "src"
+        for name in ("early", "late"):
+            (tree / "org" / name / f"{name}.root/.jj").mkdir(parents=True, exist_ok=True)
+        (tree / "org/early/early.work/.jj").mkdir(parents=True)
+        mark = self.root / "probed"
+        jj = self.root / "tools/jj"
+        # The late listing waits for the probe of the early repository.
+        # A probe that starts after every listing never satisfies it.
+        jj.write_text(f"""#!{sys.executable}
+import sys, time
+from pathlib import Path
+a = sys.argv
+at = Path(a[a.index("-R")+1])
+mark = Path({str(mark)!r})
+if "workspace" in a:
+    print(f"default\\t{{at}}")
+    if at.parent.name == "early": print(f"work\\t{{at.parent}}/early.work")
+    elif at.parent.name == "late":
+        deadline = time.time()+10
+        while not mark.exists():
+            if time.time() > deadline: sys.exit("no probe during the listing")
+            time.sleep(0.01)
+elif "status" in a: print("The working copy has no changes")
+elif "log" in a:
+    mark.touch()
+    print("abc change")
+else: raise AssertionError(a)
+""")
+        result = self.read_json("housekeeping")
+        self.assertEqual([], result["errors"])
+        self.assertEqual(["early.work"], [Path(w["path"]).name for w in result["workspaces"]])
+
+    def test_housekeeping_reads_commits_and_files_in_one_jj_call(self):
+        workspace = self.housekeeping_fixture()
+        for name in ("src", "node_modules", "stray"): (workspace / name).mkdir()
+        (workspace / "README.md").touch()
+        jj = self.root / "tools/jj"
+        repo = workspace.parent / "project.root"
+        head = (f'#!{sys.executable}\nimport sys\na = sys.argv\n'
+                f'if "workspace" in a: print("default\\t{repo}\\nwork\\t{workspace}")\n'
+                'elif "status" in a: print("The working copy has no changes")\n')
+        expected = (["abc first", "def second"], dict(cache=["node_modules"], other=["stray"]))
+        def row():
+            result = self.read_json("housekeeping")
+            self.assertEqual([], result["errors"])
+            w, = result["workspaces"]
+            self.assertNotIn("extras_error", w)
+            return w["unlanded_commits"], w["extras"]
+        # A file line starts with a tab. Any other read fails this fake.
+        jj.write_text(head + 'elif "log" in a and "self.files()" in a[-1]: print("\\tREADME.md\\n\\tsrc/a b\\nabc first\\ndef second")\n'
+                             'else: raise AssertionError(a)\n')
+        self.assertEqual(expected, row())
+        # A jj without the joint read still answers the two plain reads.
+        jj.write_text(head + 'elif "log" in a and "self.files()" in a[-1]: sys.exit("no files method")\n'
+                             'elif "log" in a: print("abc first\\ndef second")\n'
+                             'elif "file" in a: print("README.md\\nsrc/a b")\n'
+                             'else: raise AssertionError(a)\n')
+        self.assertEqual(expected, row())
+
     def test_housekeeping_preserves_empty_commit_description_space(self):
         self.housekeeping_fixture()
         result = json.loads(self.run_cli("housekeeping", "--json"))

@@ -341,11 +341,11 @@ local function push_plan(x)
   if x.vcs=='git' then
     return commits..' from '..p.bookmark..' to '..p.remote..'/'..p.ref:sub(12),
       'git push --no-follow-tags --recurse-submodules=no --force-with-lease='..p.ref..':'..p.remote_commit:sub(1,8)..
-      ' '..p.remote..' '..p.commit:sub(1,8)..':'..p.ref
+      ' -- '..p.url..' '..p.commit:sub(1,8)..':'..p.ref
   end
   return commits..' to '..p.bookmark..'@'..p.remote,
     (p.move and 'jj bookmark set '..p.bookmark..' -r '..p.commit:sub(1,8)..' && ' or '')..
-    'jj git push --remote '..p.remote..' --bookmark '..p.bookmark
+    'jj --at-op=CHECKED git push --remote '..p.remote..' --bookmark '..p.bookmark
 end
 -- Every fact that the operator approves, with full commit IDs.
 local function push_scope(x)
@@ -1313,36 +1313,53 @@ function M.rpc(m,method,args)
   if method=='pushed' then
     -- Six counters from the push split. op names the batch. done counts the
     -- repositories that finished, and current those that needed no push.
-    -- stage says where the next one stopped: 1 refused before any push,
-    -- 2 failed with no push, 3 failed after the bookmark moved, 4 not verified.
+    -- stage says where the next one stopped: 1 refused before any change,
+    -- 2 failed before the push command ran. After the push command, the split
+    -- reads the remote, and the remote decides: 3 its ref did not change, 4 it
+    -- holds the commit although the command failed, 5 it holds another commit,
+    -- 6 it cannot be read. code is the exit status. It never decides alone
+    -- whether the remote took the push. moved says what happened to the local
+    -- bookmark: 1 the split moved it, 2 a fetch changed it, 3 both.
     local batch=m.pushed
-    for _,name in ipairs({'op','done','current','code','stage'}) do
+    local names={'op','done','current','code','stage','moved'}
+    for _,name in ipairs(names) do
       local n=args[name]
       if type(n)~='number' or n%1~=0 or n<0 then return nil,'invalid push result' end
+      names[name]=true
     end
     for name in pairs(args) do
-      if not ({op=true,done=true,current=true,code=true,stage=true})[name] then return nil,'invalid push result' end
+      if not names[name] then return nil,'invalid push result' end
     end
     -- A late or repeated report belongs to another batch. It changes nothing.
     if not batch or args.op~=batch.op then return nil,'stale push result' end
-    local jobs,done,current,code,stage=batch.jobs,args.done,args.current,args.code,args.stage
-    if code>255 or stage>4 or current>done or done>#jobs or (code==0)~=(done==#jobs) or (code==0)~=(stage==0) then
+    local jobs,done,current,code,stage,moved=batch.jobs,args.done,args.current,args.code,args.stage,args.moved
+    if code>255 or stage>6 or moved>3 or current>done or done>#jobs or (stage==0)~=(done==#jobs) or
+        (stage==0 and (code~=0 or moved~=0)) or (code==0 and (stage==1 or stage==2 or stage==4)) then
       return nil,'invalid push result'
     end
     m.pushed=nil
     local sent=done-current
     local notice
-    if code==0 and #jobs==1 then notice=current==1 and jobs[1].current or jobs[1].done
-    elseif code==0 then
+    if stage==0 and #jobs==1 then notice=current==1 and jobs[1].current or jobs[1].done
+    elseif stage==0 then
       notice=(sent==0 and 'Nothing pushed.' or 'Pushed '..sent..(sent==1 and ' repository.' or ' repositories.'))..
         (current>0 and ' '..current..(current==1 and ' was' or ' were')..' already current.' or '')
     else
       local job=jobs[done+1]
+      local where=job.ref..' on '..job.remote
+      local short=job.commit:sub(1,8)
       notice=stage==1 and 'Push refused in '..job.name..': the repository or the remote changed after the review. Nothing pushed there.' or
-        stage==2 and 'Push failed in '..job.name..' (exit '..code..'). Nothing pushed there.' or
-        stage==3 and 'Push failed in '..job.name..' (exit '..code..') after bookmark '..job.bookmark..' moved to '..
-          job.commit:sub(1,8)..'. The bookmark stays there. Nothing reached '..job.remote..'.' or
-        'Push not verified in '..job.name..': '..job.ref..' on '..job.remote..' does not hold '..job.commit:sub(1,8)..'.'
+        stage==2 and 'Push failed in '..job.name..' (exit '..code..') before the push command ran. Nothing pushed there.' or
+        stage==3 and 'Not pushed in '..job.name..' (exit '..code..'): '..where..' is still at '..job.remote_commit:sub(1,8)..
+          '. The remote did not change.' or
+        stage==4 and 'Push landed in '..job.name..': the push command failed (exit '..code..'), but '..where..' holds '..short..'.' or
+        stage==5 and 'Push not verified in '..job.name..' (exit '..code..'): '..where..' holds neither '..short..
+          ' nor the reviewed '..job.remote_commit:sub(1,8)..'.' or
+        'Push outcome unknown in '..job.name..' (exit '..code..'): the split cannot read '..where..
+          '. Inspect the remote before you retry.'
+      -- A change of the local bookmark stays. The board never moves a bookmark back.
+      if moved%2==1 and stage~=4 then notice=notice..' Bookmark '..job.bookmark..' moved to '..short..' there and stays.' end
+      if moved>=2 then notice=notice..' A fetch changed bookmark '..job.bookmark..' there.' end
       notice=notice..' Read the split.'..(#jobs>1 and ' '..sent..' of '..#jobs..' pushed.' or '')
     end
     if m.prefix or m.pending or m.saved or m.mode~='list' or m.view~='local-changes' then

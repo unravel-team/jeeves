@@ -104,6 +104,21 @@ fn pushUrl(i: Instance, repo: Str, remote: Str) ?Str {
     for (url) |c| if (std.ascii.isControl(c)) return null;
     return if (url.len == 0) null else url;
 }
+/// Git rewrites a URL that starts with a url.*.insteadOf or pushInsteadOf value. The split
+/// gives the approved URL to Git as it is, so no rule may match it.
+fn rewritten(i: Instance, repo: Str, url: Str) bool {
+    const rules = vcs.gitRead(i, repo, &.{ "config", "--null", "--get-regexp", "^url\\..*\\.(pushinsteadof|insteadof)$" }) catch {
+        i.r.diagnostic = null;
+        return false;
+    };
+    // One entry is the key, a line end, the value and a zero byte.
+    var entries = std.mem.splitScalar(u8, rules, 0);
+    while (entries.next()) |entry| {
+        const at = std.mem.indexOfScalar(u8, entry, '\n') orelse continue;
+        if (std.mem.startsWith(u8, url, entry[at + 1 ..])) return true;
+    }
+    return false;
+}
 /// Move the nearest bookmark to the last finished change and push it. The
 /// plan names commits by ID, so the split pushes what the review showed.
 fn jjPlan(i: Instance, repo: Str, remotes: Str) !Push {
@@ -186,6 +201,7 @@ fn gitPlan(i: Instance, repo: Str) !Push {
     const behind = std.fmt.parseInt(usize, gitTry(i, repo, &.{ "rev-list", "--count", try std.mem.concat(i.r.a, u8, &.{ head, "..", there }) }), 10) catch 1;
     if (behind != 0) return refuse(i, "Branch {s} and {s} diverged. Press o, fetch and resolve.", .{ branch, upstream });
     const url = pushUrl(i, repo, remote) orelse return refuse(i, "Remote {s} has no single push URL. Press o to push by hand.", .{remote});
+    if (rewritten(i, repo, url)) return refuse(i, "A url.*.insteadOf or pushInsteadOf rule of Git rewrites {s}. Press o to push by hand.", .{url});
     return .{ .remote = remote, .url = url, .bookmark = branch, .ref = ref, .commit = head, .local_commit = head, .remote_commit = there, .head = "HEAD", .count = count, .reason = "" };
 }
 fn plan(i: Instance, row: *Row, remotes: Str) !Push {

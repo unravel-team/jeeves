@@ -370,15 +370,18 @@ exec less -R "$1"
       -- the revision that must still be the commit, and 1 to move the bookmark.
       -- The script checks the whole plan again before it changes anything.
       options.command={'/bin/sh','-c',[[
-session=$1 board=$2 op=$3 pushed=0 current=0
+session=$1 board=$2 op=$3 pushed=0 current=0 moved=0
 shift 3
 report() {
   command -v rex >/dev/null 2>&1 && rex --autostart=false api call block.method \
-    "{\"session_id\":\"$session\",\"block_id\":\"$board\",\"method\":\"pushed\",\"args\":{\"op\":$op,\"done\":$pushed,\"current\":$current,\"code\":$1,\"stage\":$2}}" >/dev/null 2>&1
+    "{\"session_id\":\"$session\",\"block_id\":\"$board\",\"method\":\"pushed\",\"args\":{\"op\":$op,\"done\":$pushed,\"current\":$current,\"code\":$1,\"stage\":$2,\"moved\":$moved}}" >/dev/null 2>&1
 }
 run() { printf '$ %s\n' "$*"; "$@"; }
-# stop STAGE CODE MESSAGE. Stages: 1 refused before any push, 2 failed with no
-# push, 3 failed after the bookmark moved, 4 the remote does not hold the commit.
+# stop STAGE CODE MESSAGE. Stages: 1 refused before any change, 2 failed before the
+# push command ran. After the push command, the remote decides: 3 its ref did not
+# change, 4 it holds the commit although the command failed, 5 it holds another
+# commit, 6 it cannot be read. moved says what happened to the bookmark here:
+# 1 the split moved it, 2 a fetch changed it, 3 both.
 stop() {
   printf '%s\nStopping here. Opening a shell.\n' "$3" >&2
   report "$2" "$1"
@@ -386,21 +389,44 @@ stop() {
 }
 refuse() { stop 1 1 "Refused: $1 Nothing pushed here. Press g on the board to plan again."; }
 # jj repositories use jj commands only. Git commands are for repositories with no .jj directory.
-jjid() { jj --ignore-working-copy log --no-graph -r "$1" -T 'commit_id ++ "\n"'; }
+# jjid REVSET [OPERATION]. With an operation, jj reads that state of the repository and no later one.
+jjid() {
+  if [ -n "$2" ]; then jj --at-op="$2" log --no-graph -r "$1" -T 'commit_id ++ "\n"'
+  else jj --ignore-working-copy log --no-graph -r "$1" -T 'commit_id ++ "\n"'; fi
+}
 jjurl() {
   jj --ignore-working-copy git remote list | while read -r known rest; do [ "$known" != "$remote" ] || printf '%s' "$rest"; done
 }
-# jj reads a remote ref only with a fetch, here of the one bookmark.
+# jj reads a remote ref only with a fetch, here of the one bookmark. A fetch can also
+# change the local bookmark: forward to the remote's commit, or into a conflict.
 jjfetch() {
+  drift=
+  was=$(jjid "bookmarks(exact:\"$name\")")
   run jj git fetch --remote "$remote" --branch "$name" || return 1
   there=$(jjid "remote_bookmarks(exact:\"$name\", exact:\"$remote\")")
+  now=$(jjid "bookmarks(exact:\"$name\")")
+  [ "$now" != "$was" ] || return 0
+  moved=$((moved | 2))
+  case "$now" in *[!0-9a-f]*|'') now='no single commit' ;; esac
+  drift=" The fetch changed bookmark $name here: it was at ${was:-no commit} and is now at $now."
+  printf 'Note:%s\n' "$drift"
 }
-# Git reads the ref from the approved URL itself, not from a local copy.
+# Git reads the ref from the approved URL itself, not from a remote name or a local copy.
 gitread() {
   there=
   listed=$(git ls-remote -- "$url" "$ref") || return 1
   there=$(printf '%s\n' "$listed" | while read -r id known; do [ "$known" != "$ref" ] || printf '%s' "$id"; done)
   return 0
+}
+# Git rewrites a URL that starts with a url.*.insteadOf or pushInsteadOf value. The
+# approved URL goes to Git as it is, so no rule may match it.
+gitfinal() {
+  git config --null --get-regexp '^url\..*\.(pushinsteadof|insteadof)$' | tr '\0' '\n' | {
+    while IFS= read -r rule; do
+      case "$url" in "$rule"*) exit 1 ;; esac
+    done
+    exit 0
+  }
 }
 current() {
   [ "$there" = "$commit" ] || return 1
@@ -413,8 +439,8 @@ while [ "$#" -gt 0 ]; do
   head=$1 move=$2
   shift 2
   printf '\n=== %s ===\n' "$path"
+  moved=0 drift= blind=
   cd "$path" || refuse "Cannot enter $path."
-  moved=2
   if [ "$vcs" = jj ]; then
     [ "$(jjurl)" = "$url" ] || refuse "Remote $remote no longer points to $url."
     [ "$(jjid "bookmarks(exact:\"$name\")")" = "$mine" ] || refuse "Bookmark $name is no longer at $mine."
@@ -422,24 +448,35 @@ while [ "$#" -gt 0 ]; do
     [ "$(jjid "remote_bookmarks(exact:\"$name\", exact:\"$remote\")")" = "$theirs" ] ||
       refuse "$name@$remote is no longer at $theirs."
     # The local state matches the review. Now read the remote. The fetch pushes nothing.
-    jjfetch || stop 2 1 "Push failed: jj cannot fetch $name from $remote. Nothing pushed."
+    jjfetch || stop 2 1 "Push failed: jj cannot fetch $name from $remote. No push command ran. Nothing pushed here."
     current && continue
     [ "$there" = "$theirs" ] ||
-      refuse "$ref on $remote is at ${there:-no single commit}, not at $theirs as reviewed. The fetch brought that state here."
+      refuse "$ref on $remote is at ${there:-no single commit}, not at $theirs as reviewed.$drift"
     if [ -n "$move" ]; then
       # No --allow-backwards: jj itself refuses to move the bookmark back or sideways.
-      run jj bookmark set "$name" -r "$commit" || stop 2 "$?" "Push failed: jj did not move bookmark $name. Nothing pushed."
-      moved=3
+      run jj bookmark set "$name" -r "$commit" ||
+        stop 2 "$?" "Push failed: jj did not move bookmark $name. No push command ran. Nothing pushed here."
+      moved=$((moved | 1))
     fi
-    [ "$(jjid "bookmarks(exact:\"$name\")")" = "$commit" ] ||
-      stop "$moved" 1 "Push failed: bookmark $name is not at $commit. Nothing pushed."
-    # jj pushes with a lease on the remote ref that it last saw, which is the reviewed one.
-    run jj git push --remote "$remote" --bookmark "$name"
+    # Pin one jj operation. The last checks and the push read the bookmark and the
+    # remote ref from that operation, so a later move of the bookmark cannot change the push.
+    at=$(jj --ignore-working-copy op log --no-graph -n 1 -T 'id ++ "\n"')
+    case "$at" in *[!0-9a-f]*|'') stop 2 1 "Push failed: jj did not name its current operation. No push command ran. Nothing pushed here." ;; esac
+    [ "$(jjid "bookmarks(exact:\"$name\")" "$at")" = "$commit" ] &&
+      [ "$(jjid "remote_bookmarks(exact:\"$name\", exact:\"$remote\")" "$at")" = "$theirs" ] ||
+      stop 2 1 "Push failed: bookmark $name is not at $commit, or $name@$remote is not at $theirs. No push command ran. Nothing pushed here."
+    # jj reads the URL of the remote at the push. No jj option fixes it, so read it before and after.
+    [ "$(jjurl)" = "$url" ] ||
+      stop 2 1 "Push failed: remote $remote no longer points to $url. No push command ran. Nothing pushed here."
+    # jj pushes with a lease on the remote ref of the pinned operation, which is the reviewed one.
+    run jj --at-op="$at" git push --remote "$remote" --bookmark "$name"
     code=$?
+    [ "$(jjurl)" = "$url" ] || blind="remote $remote no longer points to $url, so the push can be in another repository"
   else
     [ ! -e .jj ] || refuse "This is a jj repository. Git commands do not run here."
     [ "$(git remote get-url --push --all "$remote" 2>/dev/null)" = "$url" ] ||
       refuse "Remote $remote no longer pushes to $url."
+    gitfinal || refuse "A url.*.insteadOf or pushInsteadOf rule of Git rewrites $url."
     gitread || refuse "Cannot read $ref from $url."
     current && continue
     [ "$there" = "$theirs" ] || refuse "$ref on $remote is at ${there:-no commit}, not at $theirs as reviewed."
@@ -451,23 +488,32 @@ while [ "$#" -gt 0 ]; do
     [ -n "$tracking" ] && [ "$(git rev-parse -q --verify "$tracking^{commit}")" = "$theirs" ] ||
       refuse "The local copy of $ref on $remote is no longer at $theirs."
     git merge-base --is-ancestor "$theirs" "$commit" || refuse "$commit does not contain $theirs."
-    # One commit to one ref on one remote. The lease holds the remote ref at the reviewed
-    # commit, which the pushed commit contains, so this can only be a fast-forward.
-    run git push --no-follow-tags --recurse-submodules=no "--force-with-lease=$ref:$theirs" "$remote" "$commit:$ref"
+    # One commit to one ref at the approved URL, not at a remote name that can change.
+    # The lease holds the remote ref at the reviewed commit, which the pushed commit
+    # contains, so this can only be a fast-forward.
+    run git push --no-follow-tags --recurse-submodules=no "--force-with-lease=$ref:$theirs" -- "$url" "$commit:$ref"
     code=$?
   fi
-  if [ "$code" -ne 0 ]; then
-    if [ "$moved" = 3 ]; then
-      stop 3 "$code" "Push failed (exit $code). Bookmark $name moved to $commit here, but $remote did not take it."
-    fi
-    stop 2 "$code" "Push failed (exit $code). Nothing pushed here."
+  # The exit status of a push is not its outcome: a remote can take a push and the
+  # answer can get lost. Read the ref from the remote again, after every push command.
+  # Only the remote can say what it holds. Do not push again and do not undo here.
+  if [ -n "$blind" ]; then
+    stop 6 "$code" "Push outcome unknown (exit $code): $blind. Inspect the remote before you retry."
+  elif [ "$vcs" = jj ]; then jjfetch; else gitread; fi ||
+    stop 6 "$code" "Push outcome unknown (exit $code): cannot read $ref from $remote. Inspect the remote before you retry."
+  if [ "$there" = "$commit" ]; then
+    [ "$code" -eq 0 ] ||
+      stop 4 "$code" "Push landed: the push command failed (exit $code), but $ref on $remote holds $commit."
+    printf 'Verified: %s on %s holds %s.\n' "$ref" "$remote" "$commit"
+    pushed=$((pushed+1))
+    continue
   fi
-  # Read the ref from the remote again. Only the remote can say that it holds the commit.
-  if [ "$vcs" = jj ]; then jjfetch; else gitread; fi && [ "$there" = "$commit" ] ||
-    stop 4 1 "Not verified: $ref on $remote is at ${there:-an unknown commit}, not at $commit."
-  printf 'Verified: %s on %s holds %s.\n' "$ref" "$remote" "$commit"
-  pushed=$((pushed+1))
+  [ $((moved & 1)) -eq 0 ] || drift=" Bookmark $name moved to $commit here and stays there.$drift"
+  [ "$there" != "$theirs" ] ||
+    stop 3 "$code" "Not pushed (exit $code): $ref on $remote is still at $theirs. The remote did not change.$drift"
+  stop 5 "$code" "Push not verified (exit $code): $ref on $remote is at ${there:-no single commit}, not at $commit and not at $theirs as reviewed.$drift"
 done
+moved=0
 # A missing rex command must not turn a finished push into a failure.
 report 0 0 || true
 ]],'jeeves-push',ctx.session_id,ctx.block_id,string.format('%d',op)}

@@ -105,7 +105,7 @@ Use `x` on the marks or, without marks, the current row.
 Projects and unread entries become read. In Local Changes, the review shows the remote and its URL,
 the destination ref, the full commit IDs and the commands. Press `y` to run them in one push split.
 The split checks the repository and the remote again, and refuses a push that no longer matches the review.
-The board then shows the result.
+After every push command, the split reads the ref from the remote again. The board then shows what the remote holds.
 Here `P` also reviews pushes. Lowercase `p` always moves up.
 In Reports, press `M` to read a project or `c` to archive closed-task progress.
 

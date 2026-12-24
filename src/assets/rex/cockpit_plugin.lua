@@ -349,7 +349,7 @@ rex.block_type{
     if handled then act(self,replay,row,e.client_id); self:redraw() end
   end},
   methods={summary=method('summary',{}),refresh=method('refresh',{}),
-    pushed=method('pushed',{op='integer',done='integer',current='integer',code='integer',stage='integer'}),
+    pushed=method('pushed',{op='integer',done='integer',current='integer',code='integer',stage='integer',moved='integer'}),
     show=method('show',{client_id='string?',view='string',command='string?',session_id='string?',host_id='string?',
       project='string?',decisions='boolean?',needs_you='boolean?',commits='boolean?',
       task='string?',entry='string?',target='string?',key='string?'})},

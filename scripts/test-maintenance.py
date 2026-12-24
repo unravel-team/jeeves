@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -128,7 +129,7 @@ def local_changes_push(root):
     rex.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$5\" >>'{root}/reports'\n")
     rex.chmod(0o700)
 
-    def run(cwd, *args, code=0):
+    def run(cwd, *args, code=0, env=env):
         result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, timeout=20)
         assert result.returncode == code, result
         return result.stdout + result.stderr
@@ -191,9 +192,6 @@ def local_changes_push(root):
     change(mirrors, "next")
     rejected = pushed("rejected")
     change(rejected, "next")
-    hook = root / "remotes/rejected.git/hooks/pre-receive"
-    hook.write_text("#!/bin/sh\necho 'fixture remote refuses this push' >&2\nexit 1\n")
-    hook.chmod(0o700)
     lonely = tree / "lonely"
     lonely.mkdir()
     run(lonely, jj, "git", "init")
@@ -263,12 +261,30 @@ def local_changes_push(root):
     run(keep_rewrite, jj, "bookmark", "set", "main", "-r", "@-")
     (keep_rewrite / "draft").write_text("draft\n")
     run(keep_rewrite, jj, "status")
+    # Fixtures for a push whose exit status and outcome differ, and for a change during the push.
+    git_lost = cloned("git-lost")
+    git_blind = cloned("git-blind")
+    git_race = cloned("git-race")
+    git_reject = cloned("git-reject")
+    for name in ("rejected", "git-reject"):
+        hook = root / "remotes" / (name + ".git") / "hooks/pre-receive"
+        hook.write_text("#!/bin/sh\necho 'fixture remote refuses this push' >&2\nexit 1\n")
+        hook.chmod(0o700)
+    # The remote URL is an alias that one insteadOf rule resolves.
+    git_rewrite = cloned("git-rewrite")
+    run(git_rewrite, "git", "config", f"url.{root}/remotes/.insteadOf", "alias:")
+    run(git_rewrite, "git", "remote", "set-url", "origin", "alias:git-rewrite.git")
+    jj_lost = ahead("jj-lost")
+    jj_blind = ahead("jj-blind")
+    jj_race = ahead("jj-race")
+    jj_url_race = ahead("jj-url-race")
     jj_url = ahead("jj-url")
     jj_ref = ahead("jj-ref")
     current = ahead("current")
     repos = (behind, moved, unfinished, shared, untracked, bare, diverged, mirrors, rejected, lonely, branch, detached,
              matching, git_stale, git_url, git_ref, git_behind, dotfiles, stale_rewrite, stale_ahead, keep_ahead,
-             keep_rewrite, jj_url, jj_ref, current)
+             keep_rewrite, jj_url, jj_ref, current, git_lost, git_blind, git_race, git_reject, git_rewrite, jj_lost,
+             jj_blind, jj_race, jj_url_race)
     (home / "config/jeeves.json").write_text(json.dumps(dict(
         state_dir=str(root / "state"), repositories=dict(root=str(tree)), tools=dict(jj=jj))))
     (home / ".beads/issues.jsonl").write_text("".join(
@@ -324,11 +340,37 @@ def local_changes_push(root):
     for part in (script.split('if [ "$vcs" = jj ]; then', 1)[1].split("\n  else\n", 1)[0],
                  *(line for line in script.splitlines() if line.startswith(("jjid()", "jjurl()", "jjfetch()", "  run jj", "  jj ")))):
         code = "\n".join(line.split("#")[0] for line in part.splitlines())
-        assert "git" not in code.replace("jj git ", "").replace("--ignore-working-copy git ", ""), part
+        assert "git" not in re.sub(r'\bjj( --[a-z-]+(="\$\w+")?)* git ', "", code), part
 
-    def split(*names):
+    # Stand-ins for jj and git that run the real tool and then change what the caller sees:
+    # a push that ends with exit 75, a remote that cannot be read after the push, and a
+    # change by another actor immediately before the push. Only a split with faults uses them.
+    faulty = root / "faulty"
+    faulty.mkdir()
+    for tool in ("jj", "git"):
+        stand_in = faulty / tool
+        stand_in.write_text(f"""#!/bin/sh
+fault='{root}/fault' real='{shutil.which(tool, path=env["PATH"])}'
+case " $* " in *" push "*)
+  [ ! -e "$fault/{tool}-before-push" ] || . "$fault/{tool}-before-push"
+  "$real" "$@"; code=$?
+  : >"$fault/pushed"
+  [ ! -e "$fault/{tool}-push-exit" ] || exit 75
+  exit "$code" ;;
+esac
+case " $* " in *" fetch "*|*" ls-remote "*) [ ! -e "$fault/pushed" ] || [ ! -e "$fault/{tool}-blind" ] || exit 69 ;; esac
+exec "$real" "$@"
+""")
+        stand_in.chmod(0o700)
+
+    def split(*names, faults=None, code=0):
         """Run one batch on the reviewed plans. Return the output and the one report to the board."""
         op = next(operations)
+        shutil.rmtree(root / "fault", ignore_errors=True)
+        (root / "fault").mkdir()
+        for name, text in (faults or {}).items():
+            (root / "fault" / name).write_text(text)
+        used = dict(env, PATH=f"{faulty}:{env['PATH']}") if faults else env
         argv = ["/bin/sh", "-c", script, "jeeves-push", "session", "board", str(op)]
         for name in names:
             row = rows[name]
@@ -337,7 +379,7 @@ def local_changes_push(root):
             argv += [row["path"], row["vcs"], plan["remote"], plan["url"], plan["bookmark"], plan["ref"], plan["commit"],
                      plan["local_commit"], plan["remote_commit"], plan["head"], "1" if plan["move"] else ""]
         (root / "reports").unlink(missing_ok=True)
-        output = run(root, *argv)
+        output = run(root, *argv, env=used)
         sent = [json.loads(line) for line in (root / "reports").read_text().splitlines()]
         assert len(sent) == 1 and sent[0]["method"] == "pushed" and sent[0]["session_id"] == "session", sent
         result = sent[0]["args"]
@@ -357,8 +399,10 @@ def local_changes_push(root):
         jj_repo = rows[name]["vcs"] == "jj"
         mark = commit_id(tree / name, plan["bookmark"]) if jj_repo else run(tree / name, "git", "rev-parse", "HEAD").strip()
         output, result = split(name, *then)
-        assert result == dict(done=0, current=0, code=1, stage=1), (name, output, result)
+        # The report says apart a refusal that changed nothing and one whose fetch changed the bookmark.
+        assert result == dict(done=0, current=0, code=1, stage=1, moved=2 if fetched else 0), (name, output, result)
         assert "Refused: " + why in output and "Nothing pushed here." in output, (name, output)
+        assert ("The fetch changed bookmark" in output) == bool(fetched), (name, output)
         commands = [line for line in output.splitlines() if line.startswith("$ ")]
         assert commands == (["$ jj git fetch --remote origin --branch main"] if fetched else []), (name, output)
         assert "===" not in output.split("Stopping here.")[1], (name, output)
@@ -366,29 +410,103 @@ def local_changes_push(root):
         now = commit_id(tree / name, plan["bookmark"]) if jj_repo else run(tree / name, "git", "rev-parse", "HEAD").strip()
         assert now == (fetched or mark), (name, mark, now)
 
-    # A push that the remote rejects after the bookmark moved. The report says that the bookmark stays moved.
+    def stopped(output, result, stage, moved, code=None):
+        """A split that stopped after the push command. No message denies a push on the exit status alone."""
+        assert result["done"] == 0 and result["current"] == 0 and result["stage"] == stage and result["moved"] == moved, (output, result)
+        assert result["code"] == code if code is not None else result["code"] != 0, (output, result)
+        assert "Stopping here. Opening a shell." in output and "Nothing pushed" not in output and "did not take" not in output, output
+
+    # A genuine rejection: the push command fails, and the remote itself confirms that its ref did not change.
+    # The report says that the bookmark stays moved.
     before = remotes()
     plan = rows["rejected"]["push"]
     output, result = split("rejected", "behind.root")
-    assert "fixture remote refuses this push" in output and "Stopping here. Opening a shell." in output, output
-    assert f"Bookmark main moved to {plan['commit']} here, but origin did not take it." in output, output
-    assert result["done"] == 0 and result["current"] == 0 and result["stage"] == 3 and result["code"] != 0, result
+    assert "fixture remote refuses this push" in output, output
+    assert (f"refs/heads/main on origin is still at {plan['remote_commit']}. The remote did not change. "
+            f"Bookmark main moved to {plan['commit']} here and stays there.") in output, output
+    stopped(output, result, stage=3, moved=1)
     assert remotes() == before and commit_id(rejected, "main") == plan["commit"] != plan["local_commit"]
     assert "behind.root" not in output and commit_id(behind, "osx") == base
+    before = remotes()
+    plan = rows["git-reject"]["push"]
+    output, result = split("git-reject")
+    assert f"refs/heads/main on origin is still at {plan['remote_commit']}. The remote did not change." in output, output
+    stopped(output, result, stage=3, moved=0)
+    assert remotes() == before
+
+    # A lost acknowledgement: the remote takes the push, and the push command ends with an error.
+    # The split reads the remote and reports that the commit is there.
+    for name, tool, moved in (("git-lost", "git", 0), ("jj-lost", "jj", 1)):
+        plan = rows[name]["push"]
+        output, result = split(name, faults={tool + "-push-exit": ""})
+        assert f"Push landed: the push command failed (exit 75), but refs/heads/main on origin holds {plan['commit']}." in output, output
+        stopped(output, result, stage=4, moved=moved, code=75)
+        assert ref(name) == plan["commit"] != plan["remote_commit"], name
+    assert run(git_lost, "git", "rev-parse", "origin/main").strip() == rows["git-lost"]["push"]["commit"]
+    assert commit_id(jj_lost, "main@origin") == rows["jj-lost"]["push"]["commit"]
+    # The same, and the remote cannot be read after the push. The outcome is unknown, not "nothing pushed".
+    for name, tool, moved in (("git-blind", "git", 0), ("jj-blind", "jj", 1)):
+        plan = rows[name]["push"]
+        output, result = split(name, faults={tool + "-push-exit": "", tool + "-blind": ""})
+        assert ("Push outcome unknown (exit 75): cannot read refs/heads/main from origin. "
+                "Inspect the remote before you retry.") in output, output
+        stopped(output, result, stage=6, moved=moved, code=75)
+        assert ref(name) == plan["commit"], name
+
+    # Git: the remote name changes to another repository between the last check and the push.
+    # The push and the read after it use the approved URL, so the other repository gets nothing.
+    plan = rows["git-race"]["push"]
+    elsewhere = remote("git-race-other")
+    output, result = split("git-race", faults={"git-before-push": f'"$real" remote set-url origin \'{elsewhere}\'\n'})
+    assert result == dict(done=1, current=0, code=0, stage=0, moved=0), (output, result)
+    assert f"-- {plan['url']} {plan['commit']}:refs/heads/main" in output, output
+    assert ref("git-race") == plan["commit"] and remotes()["git-race-other.git"] == "", remotes()
+    assert run(git_race, "git", "remote", "get-url", "origin").strip() == str(elsewhere)
+    # Git: a rewrite rule that matches the approved URL would send the push elsewhere. The split refuses, then the plan.
+    plan = rows["git-rewrite"]["push"]
+    assert plan["url"] == url("git-rewrite") and plan["reason"] == "", plan
+    elsewhere = remote("git-rewrite-other")
+    for rule in ("insteadOf", "pushInsteadOf"):
+        run(git_rewrite, "git", "config", f"url.{elsewhere}.{rule}", plan["url"])
+        refused("git-rewrite", f"A url.*.insteadOf or pushInsteadOf rule of Git rewrites {plan['url']}.")
+        assert report()["git-rewrite"]["push"]["reason"].startswith(
+            f"A url.*.insteadOf or pushInsteadOf rule of Git rewrites {plan['url']}."), report()["git-rewrite"]
+        run(git_rewrite, "git", "config", "--unset", f"url.{elsewhere}.{rule}")
+    assert remotes()["git-rewrite-other.git"] == "" and report()["git-rewrite"]["push"] == plan
+
+    # jj: another actor moves the bookmark between the last check and the push. The push reads the
+    # pinned operation, so the remote gets the approved commit and not the later one.
+    plan = rows["jj-race"]["push"]
+    output, result = split("jj-race", faults={"jj-before-push": (
+        '"$real" describe -m racing >/dev/null 2>&1 && "$real" bookmark set main -r @ >/dev/null 2>&1 || exit 70\n')})
+    assert result == dict(done=1, current=0, code=0, stage=0, moved=0), (output, result)
+    assert ref("jj-race") == plan["commit"] and commit_id(jj_race, "main") == commit_id(jj_race, "@") != plan["commit"], output
+    # jj: the remote name changes to another repository between the last check and the push. jj cannot
+    # fix the URL. The lease refuses the push there, and the split does not trust a read of the new URL.
+    plan = rows["jj-url-race"]["push"]
+    elsewhere = remote("jj-url-race-other")
+    before = remotes()
+    output, result = split("jj-url-race", faults={"jj-before-push": f'"$real" git remote set-url origin \'{elsewhere}\' || exit 70\n'})
+    assert (f"Push outcome unknown (exit 1): remote origin no longer points to {plan['url']}, "
+            "so the push can be in another repository. Inspect the remote before you retry.") in output, output
+    stopped(output, result, stage=6, moved=1, code=1)
+    assert remotes() == before and "$ jj git fetch" not in output.split("git push")[1], output
 
     # Git: one commit to one ref on one remote, whatever the push configuration says.
     side = ref("matching", "side")
     output, result = split("matching")
     plan = rows["matching"]["push"]
-    assert result == dict(done=1, current=0, code=0, stage=0), (output, result)
+    assert result == dict(done=1, current=0, code=0, stage=0, moved=0), (output, result)
+    # The approved URL goes to Git itself, for the push and for the read after it.
     assert (f"$ git push --no-follow-tags --recurse-submodules=no --force-with-lease=refs/heads/main:{plan['remote_commit']} "
-            f"origin {plan['commit']}:refs/heads/main") in output, output
+            f"-- {plan['url']} {plan['commit']}:refs/heads/main") in output, output
+    assert run(matching, "git", "rev-parse", "origin/main").strip() == plan["commit"]
     assert f"Verified: refs/heads/main on origin holds {plan['commit']}." in output, output
     assert ref("matching") == plan["commit"] and ref("matching", "side") == side != run(matching, "git", "rev-parse", "side").strip()
     assert remotes()["matching.git"].count("\n") == 2 and remotes()["matching-mirror.git"] == "", remotes()
     # The same reviewed plan again: the remote already holds the commit, and the report says so.
     output, result = split("matching")
-    assert result == dict(done=1, current=1, code=0, stage=0) and "$ git push" not in output, (output, result)
+    assert result == dict(done=1, current=1, code=0, stage=0, moved=0) and "$ git push" not in output, (output, result)
     assert f"Already current: refs/heads/main on origin holds {plan['commit']}. Nothing to push." in output, output
 
     # Git: HEAD moved after the review.
@@ -438,7 +556,7 @@ def local_changes_push(root):
     plan = rows["current"]["push"]
     run(current, "git", "--git-dir", run(current, jj, "git", "root").strip(), "push", plan["url"], plan["commit"] + ":refs/heads/main")
     output, result = split("current")
-    assert result == dict(done=1, current=1, code=0, stage=0), (output, result)
+    assert result == dict(done=1, current=1, code=0, stage=0, moved=0), (output, result)
     assert "$ jj bookmark set" not in output and "$ jj git push" not in output and "$ git" not in output, output
     assert f"Already current: refs/heads/main on origin holds {plan['commit']}. Nothing to push." in output, output
     assert commit_id(current, "main") == plan["commit"]
@@ -447,18 +565,19 @@ def local_changes_push(root):
     plan = rows["dotfiles"]["push"]
     assert plan["move"] and plan["count"] == 1 and plan["commit"] == commit_id(dotfiles, "@-") and ref("dotfiles", "osx") == plan["remote_commit"]
     output, result = split("dotfiles")
-    assert result == dict(done=1, current=0, code=0, stage=0), (output, result)
+    assert result == dict(done=1, current=0, code=0, stage=0, moved=0), (output, result)
     fetch = "$ jj git fetch --remote origin --branch osx"
-    steps = [fetch, f"$ jj bookmark set osx -r {plan['commit']}", "$ jj git push --remote origin --bookmark osx", fetch]
-    # A jj repository runs jj commands only: the fetch before, the move, the push, and the fetch that reads the ref back.
-    assert [line for line in output.splitlines() if line.startswith("$ ")] == steps, output
+    # A jj repository runs jj commands only: the fetch before, the move, the push at the pinned operation,
+    # and the fetch that reads the ref back.
+    steps = [fetch, f"$ jj bookmark set osx -r {plan['commit']}", "$ jj --at-op=OPERATION git push --remote origin --bookmark osx", fetch]
+    assert [re.sub(r"--at-op=[0-9a-f]{128}", "--at-op=OPERATION", line) for line in output.splitlines() if line.startswith("$ ")] == steps, output
     assert f"Verified: refs/heads/osx on origin holds {plan['commit']}." in output, output
     assert ref("dotfiles", "osx") == plan["commit"] == commit_id(dotfiles, "osx") == commit_id(dotfiles, "@-")
     assert remotes()["dotfiles.git"] == f"refs/heads/osx {plan['commit']}\n", remotes()["dotfiles.git"]
 
     output, result = split("behind.root", "moved", "branch")
-    assert result == dict(done=3, current=0, code=0, stage=0), (output, result)
-    assert f"$ jj bookmark set osx -r {tip}" in output and "$ jj git push --remote origin --bookmark osx" in output, output
+    assert result == dict(done=3, current=0, code=0, stage=0, moved=0), (output, result)
+    assert f"$ jj bookmark set osx -r {tip}" in output and " git push --remote origin --bookmark osx" in output, output
     assert "$ jj bookmark set main" not in output and "$ git push --no-follow-tags" in output, output
     for name, branch_name, commit in (("behind.root", "osx", tip), ("moved", "main", rows["moved"]["push"]["commit"]),
                                       ("branch", "main", rows["branch"]["push"]["commit"])):

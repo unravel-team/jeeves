@@ -566,7 +566,7 @@ assert(draw():find('Ship it[^\n]+UNPUSHED%s+1 ████████'))
 frame.width=100
 split=nil
 keys('p'); assert(not split)
-keys('shift+p'); assert(draw():find('jj git push') and draw():find('/tmp/demo path',1,true))
+keys('shift+p'); assert(draw():find('jj bookmark set main -r cccccccc',1,true) and draw():find('/tmp/demo path',1,true))
 keys('n','y'); assert(not split)
 local function terminal()
   assert(split.anchor_id=='one' and split.focus and focus=='terminal')
@@ -610,17 +610,22 @@ end
 tool('jj',([[
 home=%s
 [ "$1" != --ignore-working-copy ] || shift
+case "$1" in --at-op=abc123) shift ;; esac
 case "$1 $2" in
+  'op log') echo abc123 ;;
   'git remote') echo 'upstream /remotes/other.git'; echo 'origin /remotes/demo.git' ;;
-  'git fetch') cat "$home/remote" >"$home/tracked" ;;
+  'git fetch') [ ! -e "$home/pushed" ] || [ ! -e "$home/blind" ] || exit 69
+    cat "$home/remote" >"$home/tracked" ;;
   'log --no-graph') case "$4" in
       remote_bookmarks*) cat "$home/tracked" ;;
       bookmarks*) cat "$home/bookmark" ;;
       *) cat "$home/parent" ;;
     esac ;;
   'bookmark set') echo "$5" >"$home/bookmark" ;;
-  'git push') [ ! -e "$home/reject" ] || exit 9
-    [ -e "$home/silent" ] || { cat "$home/bookmark" >"$home/remote"; cat "$home/bookmark" >"$home/tracked"; } ;;
+  'git push') : >"$home/pushed"
+    [ ! -e "$home/reject" ] || exit 9
+    [ -e "$home/silent" ] || { cat "$home/bookmark" >"$home/remote"; cat "$home/bookmark" >"$home/tracked"; }
+    [ ! -e "$home/lost" ] || exit 75 ;;
 esac
 ]]):format(quote(home)))
 -- A jj repository runs jj commands only. Any git command leaves a mark.
@@ -630,23 +635,23 @@ local trial={table.unpack(command)}
 trial[8]=home
 local function attempt(bookmark,parent,remote)
   state('bookmark',bookmark..'\n'); state('parent',parent..'\n'); state('remote',remote..'\n'); state('tracked',a40..'\n')
-  os.remove(home..'/report')
+  os.remove(home..'/report'); os.remove(home..'/pushed')
   local output=login(split.layout.block.options,home,trial)
   return output,state('report')
 end
-local function sent(done,current,code,stage)
+local function sent(done,current,code,stage,moved)
   return ('--autostart=false api call block.method {"session_id":"s","block_id":"one","method":"pushed",'..
-    '"args":{"op":%s,"done":%d,"current":%d,"code":%d,"stage":%d}}\n'):format(op,done,current,code,stage)
+    '"args":{"op":%s,"done":%d,"current":%d,"code":%d,"stage":%d,"moved":%d}}\n'):format(op,done,current,code,stage,moved or 0)
 end
 local fetch='$ jj git fetch --remote origin --branch main\n'
--- The reviewed state holds: jj reads the remote, the bookmark moves, jj pushes, and the remote confirms the commit.
+-- The reviewed state holds: jj reads the remote, the bookmark moves, jj pushes at the pinned operation, and the remote confirms the commit.
 local output,report=attempt(b40,c40,a40)
-assert(output:find(fetch..'$ jj bookmark set main -r '..c40..'\n$ jj git push --remote origin --bookmark main\n'..fetch..
+assert(output:find(fetch..'$ jj bookmark set main -r '..c40..'\n$ jj --at-op=abc123 git push --remote origin --bookmark main\n'..fetch..
   'Verified: refs/heads/main on origin holds '..c40..'.\n',1,true),output)
 assert(report==sent(1,0,0,0) and state('bookmark')==c40..'\n' and state('remote')==c40..'\n',report)
 -- The board takes this report once. A second copy, or the report of another batch, changes nothing.
 local function deliver(number,done,current,code,stage)
-  return pcall(definition.methods.pushed.run,self,{op=number,done=done,current=current,code=code,stage=stage})
+  return pcall(definition.methods.pushed.run,self,{op=number,done=done,current=current,code=code,stage=stage,moved=0})
 end
 local number=math.tointeger(tonumber(op))
 local taken,why=deliver(number+1,1,0,0,0)
@@ -657,30 +662,43 @@ assert(not taken and tostring(why):find('stale push result',1,true) and draw():f
 -- The remote already holds the commit: the fetch shows it, and neither the move nor the push runs.
 output,report=attempt(b40,c40,c40)
 assert(output:find(fetch..'Already current: refs/heads/main on origin holds '..c40,1,true) and
-  not output:find('$ jj bookmark',1,true) and not output:find('$ jj git push',1,true) and
+  not output:find('$ jj bookmark',1,true) and not output:find('git push --remote',1,true) and
   report==sent(1,1,0,0) and state('bookmark')==b40..'\n',output)
 -- Stale state after the review: the bookmark stays and nothing is pushed. Local checks run before the fetch.
 for _,case in ipairs({{a40,c40,a40,'Bookmark main is no longer at '..b40},{b40,b40,a40,'@- is no longer '..c40},
     {b40,c40,b40,'refs/heads/main on origin is at '..b40..', not at '..a40..' as reviewed.',true}}) do
   output,report=attempt(case[1],case[2],case[3])
   assert(output:find('Refused: '..case[4],1,true) and not output:find('$ jj bookmark',1,true) and
-    not output:find('$ jj git push',1,true) and (output:find(fetch,1,true)~=nil)==(case[5]==true) and output:find('\n-l\n',1,true) and
+    not output:find('git push --remote',1,true) and (output:find(fetch,1,true)~=nil)==(case[5]==true) and output:find('\n-l\n',1,true) and
     report==sent(0,0,1,1) and state('bookmark')==case[1]..'\n' and state('remote')==case[3]..'\n',output)
 end
--- The remote rejects the push after the bookmark moved. The report keeps the two apart.
+-- The remote rejects the push after the bookmark moved. The fetch after it confirms that the remote did not change.
+local unchanged='refs/heads/main on origin is still at '..a40..'. The remote did not change. Bookmark main moved to '..c40..' here and stays there.'
 state('reject','')
 output,report=attempt(b40,c40,a40)
-assert(output:find('Push failed (exit 9). Bookmark main moved to '..c40..' here, but origin did not take it.',1,true) and
-  report==sent(0,0,9,3) and state('bookmark')==c40..'\n' and state('remote')==a40..'\n',output)
+assert(output:find('Not pushed (exit 9): '..unchanged,1,true) and output:find('git push --remote origin --bookmark main\n'..fetch,1,true) and
+  report==sent(0,0,9,3,1) and state('bookmark')==c40..'\n' and state('remote')==a40..'\n',output)
 os.remove(home..'/reject')
 -- jj reports success but the remote does not hold the commit. Only the fetch after the push can tell.
 state('silent','')
 output,report=attempt(b40,c40,a40)
-assert(output:find('Not verified: refs/heads/main on origin is at '..a40..', not at '..c40..'.',1,true) and report==sent(0,0,1,4),output)
+assert(output:find('Not pushed (exit 0): '..unchanged,1,true) and report==sent(0,0,0,3,1),output)
+os.remove(home..'/silent')
+-- The remote takes the push and jj ends with an error. The fetch finds the commit, so the split says that it landed.
+state('lost','')
+output,report=attempt(b40,c40,a40)
+assert(output:find('Push landed: the push command failed (exit 75), but refs/heads/main on origin holds '..c40..'.',1,true) and
+  not output:find('Nothing pushed',1,true) and report==sent(0,0,75,4,1) and state('remote')==c40..'\n',output)
+-- The same, and the fetch after the push fails. The outcome is unknown. The split never says that nothing was pushed.
+state('blind','')
+output,report=attempt(b40,c40,a40)
+assert(output:find('Push outcome unknown (exit 75): cannot read refs/heads/main from origin. Inspect the remote before you retry.',1,true) and
+  not output:find('Nothing pushed',1,true) and report==sent(0,0,75,6,1) and state('remote')==c40..'\n',output)
+os.remove(home..'/lost'); os.remove(home..'/blind')
 assert(state('git-called')=='')
 -- A missing rex command does not turn a finished push into a failure.
 os.remove(home..'/rex')
-for _,name in ipairs({'jj','git','bookmark','parent','remote','tracked','silent','report'}) do os.remove(home..'/'..name) end
+for _,name in ipairs({'jj','git','bookmark','parent','remote','tracked','pushed','report'}) do os.remove(home..'/'..name) end
 -- The bridge refuses a job that lacks any part of the reviewed plan.
 responses['local-changes'].repositories[2]={repo='other',path='/tmp/a; echo never',vcs='git',
   ahead_count=1,commits={},error='',remote=true,

@@ -390,7 +390,9 @@ For pushes, press `g` after the split finishes. A successful push can leave loca
 
 Use `n`/`p`, `j`/`k` or arrows to move. Use `<`/`>` for the first or last
 row and Space/`b` to page. Press Tab or Shift+Tab to switch panes and Enter to open
-the selection. Use `/` to filter, `g` to refresh and `?` for help.
+the selection. Use `/ p` to filter by project and `/ k` to add a keyword.
+Press `/ u` to remove the last filter or `/ /` to clear all filters.
+Use `g` to refresh and `?` for help.
 Press `q` to go back one level or close the board at the root.
 The list sits above the Markdown details. Press `L` for an underlined
 link. For multiple links, use Up or Down, then Enter. Esc cancels.

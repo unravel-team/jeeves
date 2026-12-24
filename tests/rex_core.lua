@@ -225,8 +225,8 @@ result(answer(key('r'),'review this'),nil)
 key('G'); assert(grid(80,8):find('A quote'))
 key('<'); assert(grid(80,8):find('Your reply'))
 key('Escape'); key('y'); result(key('g'),many)
-key('/'); key('a'); key('b')
-assert(grid(80):find('No rows match ab') and grid(80):match('^[^\n]+filter: ab'))
+key('/'); key('k'); key('a'); key('b')
+assert(grid(80):find('No rows match ab') and grid(80):match('^[^\n]+keyword: ab'))
 key('Backspace'); key('Escape')
 key('?'); assert(grid(80,8):find('m mark'))
 key('G'); assert(grid(80):find('4 Housekeeping'))
@@ -238,7 +238,7 @@ key('j'); assert(grid(80):find('> Sample 2 '))
 key('k')
 key('PageDown'); assert(grid(80):find('> Sample 3 '))
 key('G'); assert(grid(80):find('> Sample 47 '))
-key('<'); key('/'); key('p'); key('4'); key('6'); assert(grid(80):find('> Sample 46 '))
+key('<'); key('/'); key('p'); key('P'); key('4'); key('6'); assert(grid(80):find('> Sample 46 '))
 key('Escape'); key('?')
 local response,fx=core.rpc(m,'show',{view='reports',command='unread',needs_you=true,project='demo'})
 assert(response and fx.project=='demo' and fx.needs_you); result(fx,many)
@@ -280,7 +280,7 @@ assert(files:find('Revision aaaaaaaaaaaa') and not files:find(string.rep('a',13)
 m,load=core.init({host='local',session='s'})
 result(load,many)
 key('n'); assert(grid(120):find('> Sample 2 '))
-key('p'); key('/'); key('d'); key('Enter')
+key('p'); key('/'); key('p'); key('D'); key('Enter')
 key('Tab'); assert(grid(80):find('Reader')); key('q')
 local entries={note(1),note(2)}
 local files_data={research={{id='progress',project='demo',source='report',bytes=12,path='progress.md',revision='rev'}}}
@@ -296,8 +296,27 @@ assert(grid(80):find('Reader') and core.rpc(m,'summary',{}).selected_id=='2')
 result(result(key('x'),{}),{reports={}})
 assert(grid(120):find('All caught up') and grid(120):find('v for Read or f for Files'))
 result(key('q'),many)
-assert(grid(80):find('filter: d') and grid(80):find('> Sample 1 '))
+assert(grid(80):find('project: demo') and grid(80):find('> Sample 1 '))
 assert(key('q').type=='close')
+
+-- Exact project beats a longer name and a title hit. Refresh keeps both filters.
+do
+  local tasks={workers={},tasks={}}
+  for i,name in ipairs({'demo','demo','demo-tools','other'}) do
+    tasks.tasks[i]={id='job-'..i,project=name,title=i==2 and 'Docs' or 'Demo fix',status='open',groups={'active'}}
+  end
+  result(key('2'),tasks)
+  key('/'); assert(grid(60):find('p project')); key('Escape')
+  key('/'); key('p'); key('D'); key('e'); key('Enter')
+  assert(grid(80):find('Type more'))
+  key('m'); key('o'); key('Enter')
+  assert(#m.list==2)
+  key('/'); key('k'); key('F'); key('i'); key('x'); key('Enter')
+  result(key('g'),tasks)
+  assert(grid(80):find('1/4 [project: demo] [keyword: fix]',1,true) and m.list[1].id=='job-1')
+  key('/'); key('Backspace'); assert(#m.list==2)
+  key('/'); key('u'); assert(#m.list==4)
+end
 
 -- Rows follow attention, not worker order. A jump selects that worker directly.
 local work={tasks={},workers={},health={manager='running',deputies=2,running=1,unknown=0}}
@@ -370,6 +389,9 @@ local diff=result(key('3'),{['local-changes']={repo}})
 assert(diff.type=='diff' and diff.path==path)
 core.reduce(m,{type='result',seq=diff.seq,ok=true,summary='sample | 2 ++'})
 assert(grid(120):find('sample | 2 ++',1,true))
+key('/'); key('p'); key('o'); key('Enter')
+assert(grid(100):find('[project: one repo; echo test]',1,true))
+key('/'); key('/')
 key('p'); assert(grid(80):find('P push') and not key('y'))
 key('P'); assert(grid(30,3):find('Enlarge')); assert(not key('y'))
 key('P'); assert(grid(160):find(path,1,true) and grid(160):find('jj git push'))
@@ -402,7 +424,7 @@ for _,v in ipairs({'2','3','4'}) do
   key('?'); assert(grid(80):find('Jeeves cockpit'))
   key('q'); assert(grid(80):find('Reader'))
   key('q'); assert(grid(80):find('List'))
-  key('/'); key('q'); key('n'); key('p'); assert(grid(80):find('filter: qnp'))
+  key('/'); key('n'); key('q'); key('n'); key('p'); assert(grid(80):find('keyword: qnp'))
   key('Escape')
   local close=key('q'); assert(close.type=='close'); result(close,{})
 end
@@ -447,6 +469,11 @@ local missing_ws={kind='workspace',status='missing',path='/tmp/gone.work',id='/t
 local untitled_tab={kind='tab',status='idle',path='/tmp/my-shell',id='window:9',summary='',session='main',
   program='fish',reason='',safe_actions={'close-tab'}}
 result(key('R'),{housekeeping={untitled_tab,missing_ws}})
+for _,name in ipairs({'demo','main'}) do
+  key('/'); key('p'); key(name:sub(1,1)); key('Enter')
+  assert(grid(80):find('1/2 [project: '..name..']',1,true))
+  key('/'); key('/')
+end
 assert(grid(120):find('%[tab · idle%] my%-shell') and grid(120):find('Session: main'))
 assert(not key('o') and grid(80):find('Select an existing workspace to open a shell'))
 key('x'); assert(grid(100):find('Close this tab: my%-shell%? %[y/N%]')); key('q')
@@ -473,7 +500,15 @@ do
   checked(result(key('2'),todo),1)
   local task=grid(100,24)
   assert(task:find('Waiting on you') and task:find('Check the change') and not task:find('Launch intent'))
+  local write=answer(key('r'),'Check again')
+  core.reduce(m,{type='result',seq=write.seq,ok=false,conflict=true})
+  assert(grid(100,24):find('Task changed') and not key('r'))
+  checked(result(key('g'),todo),1)
+  local reopen=key('r')
+  assert(reopen.draft=='Check again' and not answer(reopen,nil))
   key('*'); key('a'); assert(grid(100):find('2 marked'))
+  key('/'); key('k'); key('1'); key('Escape')
+  assert(grid(100):find('2 marked'))
   key('t'); assert(not grid(100):find('marked'))
   key('t'); checked(key('x'),2)
   assert(grid(100,15):find('close tasks: 2'))

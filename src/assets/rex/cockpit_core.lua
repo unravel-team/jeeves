@@ -187,19 +187,50 @@ local function in_group(x,group)
   if group==4 then return x.rank==4 or find(x.groups,'needs-review') end
   return true
 end
-local function items(m,view,project,filter,group)
-  local result = {}
-  local query = (filter or ''):lower()
+-- Project keys come from row metadata, never from a title or report body.
+local function project_key(x)
+  if x.project and x.project~='' then return x.project end
+  local repo=x.repo or x.repository
+  if repo and repo~='' then
+    local name=repo:match('([^/]+)/?$')
+    if name then return (name:gsub('%.root$','')) end
+  end
+  if x.session and x.session~='' then return x.session end
+  if x.kind=='session' then return x.id end
+end
+local function matches(m,x)
+  for _,f in ipairs(m.filters) do
+    if f.kind=='project' then
+      local name=(project_key(x) or ''):lower()
+      if f==m.editing then
+        if name:sub(1,#f.query)~=f.query then return false end
+      elseif name~=f.query then return false end
+    elseif not x.search:find(f.query,1,true) then return false end
+  end
+  return true
+end
+local function items(m)
+  local result,total,view = {},0,m.view
   for _,x in ipairs(m.data[view] or {}) do
-    if (not project or x.project == project) and
+    if (not m.project or x.project == m.project) and
        (m.show_all or included(view,x)) and
        (view~='reports' or not m.section or x.section==m.section) and
-       (view ~= 'tasks' or in_group(x,group)) and
-       (query=='' or x.search:find(query,1,true)) then
-      result[#result+1] = x
+       (view ~= 'tasks' or in_group(x,m.group)) then
+      total=total+1
+      if matches(m,x) then result[#result+1]=x end
     end
   end
-  return result
+  return result,total
+end
+local function projects(m)
+  local names,seen={},{}
+  for _,x in ipairs(m.list) do
+    local name=project_key(x)
+    if name and name~='' and not seen[name:lower()] then
+      names[#names+1],seen[name:lower()]=name,true
+    end
+  end
+  return names
 end
 local ranks = {'needs_you','failed','suspect','needs_review','working','dormant'}
 local function work_rows(m)
@@ -302,7 +333,7 @@ end
 local function rebuild(m, preserve, worker)
   if not preserve and not m.saved then m.top=0 end
   local old = current(m)
-  m.list = items(m,m.view,m.project,m.filter,m.group)
+  m.list,m.total = items(m)
   arrange(m)
   if preserve and old then
     local n = old.key and find(m.list,old.key,'key') or not old.key and find(m.list,old.id,'id')
@@ -336,7 +367,7 @@ local function change(m,view)
   m.view,m.mode,m.reader,m.link,m.section = view,'list',false,nil,view=='reports' and 'unread' or nil
   m.marks,m.prefix={},nil
   m.show_all,m.technical=false,false
-  m.filter,m.group,m.notice,m.reset,m.counts = '',1,'',true,nil
+  m.filters,m.editing,m.group,m.notice,m.reset,m.counts = {},nil,1,'',true,nil
   m.list,m.display,m.positions,m.pos,m.scroll,m.top,m.worker = {},{},{},0,0,0,0
   return refresh(m)
 end
@@ -345,7 +376,7 @@ end
 local function drill(m,view,project,worker)
   local x=current(m)
   m.parent={parent=m.parent,view=m.view,project=m.project,worker=m.link,marks=m.marks,
-    filter=m.filter,group=m.group,id=x and x.id,key=x and x.key,pos=m.pos,reader=m.reader,
+    filters=m.filters,group=m.group,id=x and x.id,key=x and x.key,pos=m.pos,reader=m.reader,
     show_all=m.show_all,section=m.section,decisions=m.decisions,needs_you=m.needs_you}
   m.project=project
   local fx=change(m,view)
@@ -360,7 +391,7 @@ local function back(m,quit)
     m.decisions,m.needs_you=p.decisions,p.needs_you
     local fx=change(m,p.view)
     m.show_all,m.marks=p.show_all,p.marks
-    m.filter,m.group,m.section,m.restore=p.filter,p.group,p.section,p
+    m.filters,m.group,m.section,m.restore=p.filters,p.group,p.section,p
     m.link,fx.worker=p.worker,p.worker
     return fx
   end
@@ -735,6 +766,56 @@ local function open_link(m,url)
   m.mode,m.links='list',nil
   return issue(m,{type='link',url=url})
 end
+local function filter_key(m,k,text,project)
+  local stack,f=m.filters,m.editing
+  m.notice=''
+  if k=='Escape' or (not f and k=='q') then
+    m.mode='list'
+    if not f then return end
+    table.remove(stack)
+    m.editing=nil
+    rebuild(m,false)
+    select_row(m,m.original_pos)
+    m.reader,m.scroll=m.original_reader,m.original_scroll
+    return preview(m)
+  end
+  if not f then
+    if #stack==0 and (k=='/' or k=='u' or k=='Backspace') then m.mode='list'; return end
+    if k=='/' then m.filters={}
+    elseif k=='u' or k=='Backspace' then table.remove(stack)
+    elseif k=='p' or k=='k' or k=='n' then
+      f={kind=k=='p' and 'project' or 'keyword',query=''}
+      stack[#stack+1]=f
+      if project then f.query=project:lower()
+      else
+        m.original_pos,m.original_reader,m.original_scroll=m.pos,m.reader,m.scroll
+        m.editing,m.reader=f,false
+        return
+      end
+    else return end
+  elseif k~='Enter' then
+    f.query=typed(f.query,k,text):lower()
+    rebuild(m,false)
+    return
+  elseif not f.query:find('%S') then
+    return filter_key(m,'Escape')
+  elseif f.kind=='project' then
+    local names=projects(m)
+    if #names==1 then f.query=names[1]:lower()
+    else
+      local exact=false
+      for _,name in ipairs(names) do if name:lower()==f.query then exact=true end end
+      if not exact then
+        m.notice=#names==0 and 'No matching project. Esc cancels.' or 'Type more of the project name. Esc cancels.'
+        return
+      end
+    end
+  end
+  m.mode,m.editing='list',nil
+  rebuild(m,false)
+  prune(m)
+  return preview(m)
+end
 local function modal(m,k,text)
   if m.mode=='links' then
     if k=='Enter' then return open_link(m,m.links[m.choice]) end
@@ -760,29 +841,18 @@ local function modal(m,k,text)
     elseif k=='n' or k=='Escape' or k=='q' then m.mode=m.previous end
     return
   end
-  local typing=m.mode=='filter'
   if m.mode=='help' then
     if k=='Escape' or k=='q' or k=='?' then
       m.mode,m.scroll=m.help_mode,m.help_scroll
     else m.scroll=math.max(0,move(k,m.scroll,m.page or 1) or m.scroll) end
     return
   end
-  if k=='Escape' or (not typing and k=='q') then
+  if k=='Escape' or k=='q' then
     if m.draft then m.previous,m.mode=m.mode,'discard'; m.notice=''; return end
-    if m.mode=='filter' then
-      m.filter=m.original; rebuild(m,false); cancel(m)
-      select_row(m,m.original_pos)
-      m.reader,m.scroll=m.original_reader,m.original_scroll
-      return preview(m)
-    end
     cancel(m)
     return
   end
-  if m.mode=='filter' then
-    if k=='Enter' then prune(m); cancel(m); return preview(m)
-    else m.filter=typed(m.filter,k,text); rebuild(m,false) end
-    return
-  end
+
   if m.mode=='retry' then
     if k=='r' and not m.stale then return input(m) end
   elseif m.mode=='conflict' and (k=='R' or k=='g') then return refresh(m,'manual') end
@@ -967,8 +1037,9 @@ function M.reduce(m,e)
     return change(m,view)
   end
   if m.mode ~= 'list' then
-    if not m.pending then return modal(m,k,e.text) end
-    return
+    if m.pending then return end
+    if m.mode=='filter' then return filter_key(m,k,e.text,e.project) end
+    return modal(m,k,e.text)
   end
   local x = current(m)
   if m.pending then return end
@@ -1028,8 +1099,7 @@ function M.reduce(m,e)
   elseif k=='q' or k=='Escape' or k=='h' or k=='Left' or k=='Backspace' then return back(m,k=='q')
   elseif k=='?' then m.help_mode,m.help_scroll,m.mode,m.scroll='list',m.scroll,'help',0
   elseif k=='/' then
-    m.original_pos,m.original_reader,m.original_scroll=m.pos,m.reader,m.scroll
-    m.mode,m.original,m.reader='filter',m.filter,false
+    m.mode='filter'
   elseif k=='i' and m.view~='tasks' then return launch(m,{view='reports'})
   elseif k=='o' and x and x.project and not m.stale and (m.view=='projects' or x.kind or (x.groups and not x.worker and m.worker==0)) then
     return issue(m,{type='terminal',project=x.project})
@@ -1353,7 +1423,8 @@ local function help(m)
   add('# Move around')
   add('n/j/Down next | p/k/Up previous | </> first/last')
   add('Space/PageDown next page | b/PageUp previous page')
-  add('/ filter | Enter apply | Esc cancel')
+  add('/ p project | / k or / n keyword | Enter apply | Esc cancel')
+  add('/ Backspace or / u pop last | / / clear filters')
   add('Tab/Shift+Tab list/details | l/Right forward | h/Left/Backspace back')
   add('g refresh | q back one level or quit at root | Esc back')
   add('# Switch views')
@@ -1384,28 +1455,48 @@ local function scope_text(m)
   end
   return scope
 end
+local function filter_label(m)
+  if #m.filters==0 then return '' end
+  local chips={#m.list..'/'..m.total}
+  for _,kind in ipairs({'project','keyword'}) do
+    for _,f in ipairs(m.filters) do
+      if f.kind==kind then chips[#chips+1]='['..kind..': '..f.query..(f==m.editing and '_' or '')..']' end
+    end
+  end
+  return table.concat(chips,' ')
+end
 local function header(m,width,measure)
   local view = ({work='Work',reports='Reports',['local-changes']='Local Changes',housekeeping='Housekeeping'})[view_name(m)]
   local scope = scope_text(m)
   local status = m.pending=='load' and 'Loading...' or m.stale and 'STALE' or
     'refreshed '..((m.at or ''):match('%d%d:%d%d') or '--:--')
-  local filter = (m.mode=='filter' or m.filter~='') and ' | filter: '..m.filter..(m.mode=='filter' and '_' or '') or ''
+  local filter = filter_label(m)
   local focus = ({help='Help',confirm='Confirm',retry='Reply',discard='Discard reply',filter='Filter'})[m.mode]
     or (m.reader and 'Reader' or 'List')
   local left = view..' '..m.pos..'/'..#m.list
-  if marked(m)>0 then left=left..' | '..marked(m)..' marked' end
   local context=(scope~='' and ' | '..scope or '')..(m.project and ' | '..m.project or '')
+  if filter~='' then
+    left,context=width<64 and '' or view..' ',''
+  end
+  if marked(m)>0 then left=left..' | '..marked(m)..' marked'..(filter~='' and ' ' or '') end
   local right=focus..' | '..status
   if measure(left..context..filter..right)+2>width then right=right:gsub('refreshed ','') end
   if measure(left..context..filter..right)+2>width then right=m.stale and 'STALE' or focus end
-  if measure(left..context..right)+2>width and not m.stale then right='' end
+  if measure(left..context..filter..right)+2>width and not m.stale then right='' end
   local available=math.max(0,width-measure(left..right)-2)
   left=left..clip(context,math.max(0,available-measure(filter)),measure)..clip(filter,available,measure)
   return left..string.rep(' ',math.max(2,width-measure(left..right)))..right
 end
 local function footer(m,width,progress)
   if m.notice~='' then return m.notice,'notice' end
-  local hint = ({help='n/p scroll  </> ends  q/Esc/? back',filter='Type to filter  Enter apply  Esc cancel',
+  if m.mode=='filter' then
+    if not m.editing then
+      return width<50 and 'p project  k keyword  u pop  / clear  Esc' or
+        '/ p project  k keyword  u pop  / clear  Esc cancel','footer'
+    end
+    return m.editing.kind..': '..m.editing.query..'_  Enter apply  Esc cancel','footer'
+  end
+  local hint = ({help='n/p scroll  </> ends  q/Esc/? back',
     retry='r reopen  n/p scroll  q/Esc discard',discard='Discard reply? y discard  n keep',
     conflict='R reload  n/p scroll  q/Esc cancel',
     edit='Shared session: never type secrets or credentials.',sending='Sending...'})[m.mode]
@@ -1448,7 +1539,7 @@ local function footer(m,width,progress)
   elseif m.view=='reports' then offer('v view'); offer('f files')
   elseif m.view=='decisions' and x then offer('f files') end
   if m.view=='reports' or m.view=='decisions' then offer('M project'); offer('c closed') end
-  offer('/ find')
+  offer('/ filter')
   offer('g refresh')
   return row..string.rep(' ',math.max(0,width-#row-#tail))..tail,'footer'
 end
@@ -1524,7 +1615,7 @@ local function project_rows(m,width,measure,add)
 end
 local function empty_label(m)
   return m.pending and 'Loading...' or m.stale and 'Data unavailable. Press R to retry.' or
-    m.filter~='' and 'No rows match '..m.filter or
+    m.filters[#m.filters] and 'No rows match '..m.filters[#m.filters].query or
     m.view=='local-changes' and 'No local-only commits' or m.view=='housekeeping' and 'No cleanup candidates' or
     m.view=='projects' and (m.show_all and 'No projects' or 'No unread projects. Press a for all.') or m.view=='tasks' and (m.group==1 and 'No work' or 'No work in this group. Press v to switch groups.') or
     m.view=='decisions' and 'All caught up' or m.view=='research' and 'No files available' or
@@ -1649,7 +1740,7 @@ function M.rows(m,width,height,compact)
 end
 -- Read-only hooks for cockpit_ux.lua. The presentation layer draws from
 -- these and replays keys through reduce. It never builds an effect itself.
-M.ui={title=title,detail=function(m,width) return lines(screen(m),width,m.opts.width or fallback_width) end,
+M.ui={projects=projects,filter_label=filter_label,title=title,detail=function(m,width) return lines(screen(m),width,m.opts.width or fallback_width) end,
   measure=function(m) return m.opts.width or fallback_width end,clip=clip,viewport=viewport,footer=footer,
   scope=scope_text,empty=empty_label,view_name=view_name,workers=workers,marked=marked,scopes=scopes,
   markable=markable,can_push=can_push,can_shell=can_shell,cleanup=cleanup,label=item_label,basename=basename,

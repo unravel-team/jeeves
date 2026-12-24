@@ -269,7 +269,9 @@ end
 -- a command can start an effect, so the core guards every action as usual.
 local function act(self,replay,row,client_id)
   local m=self.cache.model
-  for _,k in ipairs(replay or {}) do apply(self,core.reduce(m,{key=k}),client_id) end
+  for _,k in ipairs(replay or {}) do
+    apply(self,core.reduce(m,type(k)=='table' and k or {key=k}),client_id)
+  end
   if row then apply(self,core.select(m,row),client_id) end
 end
 local function method(name,args)

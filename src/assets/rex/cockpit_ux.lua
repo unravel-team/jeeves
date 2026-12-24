@@ -146,6 +146,15 @@ local function commands(m)
   local list,x = {},m.list[m.pos]
   local view = m.view
   local function add(label,keys,hint) list[#list+1]={label=label,keys=keys,hint=hint or keys[#keys]} end
+  add('Filter by project',{'/','p'},'/ p')
+  add('Filter by keyword',{'/','k'},'/ k')
+  if #m.filters>0 then
+    add('Pop last filter',{'/','u'},'/ u')
+    add('Clear filters',{'/','/'},'/ /')
+  end
+  for _,name in ipairs(ui.projects(m)) do
+    add('Filter project: '..name,{'/',{key='p',project=name}},'/ p')
+  end
   if x then
     if view=='projects' then
       add('Open project reports',{'Enter'}); add('Mark project read',{'M'})
@@ -176,7 +185,7 @@ local function commands(m)
   if view=='reports' then add('Cycle section: Unread / Read / All',{'v'}) end
   if ui.scopes[view] then add('Toggle all rows / '..ui.scopes[view]:lower()..' rows',{'a'}) end
   if view=='projects' or view=='reports' or view=='decisions' then add('Archive closed-task progress',{'c'}) end
-  add('Filter rows',{'/'}); add('Refresh',{'g'})
+  add('Refresh',{'g'})
   add('Unread and decisions',{'D'}); add('Project files',{'f'})
   for _,tab in ipairs(TABS) do add('Go to '..tab[2],{tab[1]}) end
   add('Layout: cycle auto / side by side / stacked / board',{},'z')
@@ -316,6 +325,12 @@ local function context_row(m,u,width,measure)
   local title = ({projects='Projects',decisions='Unread',research='Files',reports='Report entries',
     tasks='Work',['local-changes']='Local Changes',housekeeping='Housekeeping'})[m.view]
   b.add(' '..title,'accent')
+  if #m.filters>0 then
+    b.add('  ').add(ui.filter_label(m),m.editing and 'chip_on' or 'chip')
+    if ui.marked(m)>0 then b.add(' ').add(' '..ui.marked(m)..' marked ','need') end
+    b.right('/ filters  : commands ','faint')
+    return b.done()
+  end
   if m.project then b.add(' › ','faint').add(m.project,'text') end
   b.add(' ').add(' '..m.pos..'/'..#m.list..' ','chip')
   if ui.marked(m)>0 then b.add(' ').add(' '..ui.marked(m)..' marked ','need') end
@@ -338,10 +353,7 @@ local function context_row(m,u,width,measure)
     scope=m.show_all and 'all rows · a active' or 'v group · a all'
   end
   if scope~='' then b.add('  ').add(scope,'dim') end
-  if m.mode=='filter' or m.filter~='' then
-    local caret = m.mode=='filter' and (u.tick%8<4 and '▏' or ' ') or ''
-    b.add('  ').add(' / '..m.filter..caret..' ',m.mode=='filter' and 'chip_on' or 'chip')
-  end
+
   b.right(': commands  z '..LAYOUTS[u.layout]..' ','faint')
   return b.done()
 end

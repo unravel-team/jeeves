@@ -1361,6 +1361,8 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.assertEqual('current', setup('--dry-run')['state'])
         self.assertEqual(preview['include'], installed['include'])
         self.assertEqual(0o700, target.stat().st_mode & 0o777)
+        self.assertCountEqual(['actions.lua', 'cockpit_core.lua', 'cockpit_plugin.lua', 'bridge.lua'],
+                              [asset['name'] for asset in installed['files']])
         for asset in installed['files']:
             self.assertEqual(asset['sha256'], hashlib.sha256((target / asset['name']).read_bytes()).hexdigest())
         action = target / 'actions.lua'

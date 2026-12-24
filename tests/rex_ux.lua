@@ -44,7 +44,7 @@ local function key(k,text)
   local handled,replay,row = ux.key(m,k,text)
   if not handled then return core.reduce(m,{key=k,text=text}) end
   local fx
-  for _,name in ipairs(replay or {}) do fx=core.reduce(m,{key=name}) end
+  for _,name in ipairs(replay or {}) do fx=core.reduce(m,type(name)=='table' and name or {key=name}) end
   if row then fx=core.select(m,row) end
   return fx,true
 end
@@ -230,10 +230,14 @@ screen,rows,texts = grid(100,20)
 assert(texts[4]:find('Atlas search atlas%s+! 2%s+● 4%s+◆ 1%s+Index done') and texts[5]:find('quill%s+● 1 '))
 assert(cells(texts[4]:sub(1,texts[4]:find('! 2')))==cells(texts[5]:sub(1,texts[5]:find('● 1'))),'pills start in one column')
 assert(texts[1]:find('1 Reports  2 ') and styled(rows,'badge')==' 2 ')
-key('/'); key('z','z'); key('z','z')
+key(':'); key('q','quill'); key('Enter')
+assert(grid(100,20):find('1/2 [project: quill]',1,true))
+key('/'); key('k'); key('z','z'); key('z','z')
 screen,rows,texts = grid(100,20)
-assert(m.filter=='zz' and screen:find('No rows match zz') and texts[2]:find('/ zz') and m.ux.layout==1)
+assert(screen:find('No rows match zz') and texts[2]:find('0/2 [project: quill] [keyword: zz_',1,true) and m.ux.layout==1)
 key('Escape')
+assert(grid(48,10):find('[project: quill]',1,true))
+key('/'); key('/')
 key('?')
 screen,rows,texts = grid(120,20)
 assert(texts[2]:find('╭─ Help') and screen:find('Jeeves cockpit / Projects') and texts[20]:find('╰─ : command palette'))

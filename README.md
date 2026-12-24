@@ -96,7 +96,8 @@ Press `r` on a task to draft a Beads comment.
 Press Enter to save it and notify the coordinator. Esc cancels.
 See [task replies and the return shortcut](docs/cli-cockpit.md#work-with-tasks).
 
-Use `n`/`p` or arrows to move, Tab or Shift+Tab to switch panes and `/` to filter.
+Use `n`/`p` or arrows to move, Tab or Shift+Tab to switch panes and `/ p` to filter by project.
+Use `/ k` to add a keyword, `/ u` to undo the last filter and `/ /` to clear all filters.
 Press `g` to refresh, `L` to open a link and `?` for keys.
 Press `q` to go back or close the board. Use `o` to inspect a file or open a shell.
 

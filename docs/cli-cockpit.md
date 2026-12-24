@@ -127,7 +127,10 @@ On a grid of 72 by 12 cells or more, the board uses the layout in
 | Tab or Shift+Tab | Switch between the list and details. Up and Down move in that pane. |
 | Enter | Open a project, report or file. Jump to an agent. On other rows, switch panes. |
 | `l`, Right / `h`, Left, Backspace | Enter a project, report or detail / go back |
-| `/` | Filter the list. Enter applies the filter. Esc restores the previous selection. |
+| `/ p` | Filter by project. Type a name or a unique prefix, then press Enter. |
+| `/ k` or `/ n` | Add a keyword to the current filters. Enter applies it. |
+| `/ Backspace` or `/ u` | Remove the last filter. |
+| `/ /` | Clear all filters. |
 | `a` | Show all rows on a main list. Press again to restore the default. |
 | `f` | Open Files for the selected project. |
 | `g` or `R` | Refresh. If the row still exists, keep it selected. On tasks and report entries, `r` starts a reply. |
@@ -144,10 +147,25 @@ workspaces, busy tabs or clean repositories in their respective views.
 In a text field, letters are literal. Esc cancels input. After a failed save,
 `q` or Esc asks whether to discard the draft. Press `y` to discard or `n` to keep it.
 
+## Filter by project, then by keyword
+
+Press `/` to see the filter keys. Esc cancels the prefix or the current edit.
+For example, press `/ p`, type `demo`, then press Enter. Press `/ k`, type
+`fix`, then press Enter. If two of twelve rows match both filters, the header shows
+`2/12 [project: demo] [keyword: fix]`.
+Press `g` to refresh without losing the filters. Add another keyword to narrow the list again.
+
+Project names ignore case. An exact name takes priority over a longer name.
+If several names share a prefix, type more letters. On Local Changes and
+workspace rows, use the repository name without the `.root` suffix.
+For tabs and sessions in Housekeeping, use the session name.
+On a wide board, press `:` or Ctrl+K and choose `Filter project: demo` to
+select a visible project directly.
+
 ## Read the board at a glance
 
 On a grid of 72 columns by 12 rows or more, the board adds a tab bar, color and two panes.
-A smaller grid keeps the plain layout, and every key works the same in both.
+A smaller grid keeps the plain layout. Use the same filter keys without the command palette.
 
 - The tab bar shows the four boards. A badge counts the rows that wait: reports that need you,
   tasks that need you, repositories with local commits, and safe cleanup actions.

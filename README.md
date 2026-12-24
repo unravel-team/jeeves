@@ -102,7 +102,8 @@ The board ignores keys until it finishes and refreshes the list. Press `g` for a
 On lists with actions, `m` marks and advances, `u` unmarks and advances,
 `U` clears marks and `t` inverts them. Press `* a` for all eligible rows.
 Use `x` on the marks or, without marks, the current row.
-Projects and unread entries become read. In Local Changes, press `y` to open one push split.
+Projects and unread entries become read. In Local Changes, the review shows the remote, the bookmark
+and the commands. Press `y` to run them in one push split. The board then shows the result.
 Here `P` also reviews pushes. Lowercase `p` always moves up.
 In Reports, press `M` to read a project or `c` to archive closed-task progress.
 

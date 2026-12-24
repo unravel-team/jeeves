@@ -282,7 +282,7 @@ local function method(name,args)
     if not response then error(fx) end
     if name=='show' then self.cache.client_id=values.client_id end
     apply(self,fx)
-    if fx then self:redraw() end
+    if fx or name=='pushed' then self:redraw() end
     return response
   end}
 end
@@ -349,6 +349,7 @@ rex.block_type{
     if handled then act(self,replay,row,e.client_id); self:redraw() end
   end},
   methods={summary=method('summary',{}),refresh=method('refresh',{}),
+    pushed=method('pushed',{done='integer',code='integer'}),
     show=method('show',{client_id='string?',view='string',command='string?',session_id='string?',host_id='string?',
       project='string?',decisions='boolean?',needs_you='boolean?',commits='boolean?',
       task='string?',entry='string?',target='string?',key='string?'})},

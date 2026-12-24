@@ -466,26 +466,60 @@ result(core.reduce(m,{type='result',ok=true,seq=closed.seq,archived=14,closed=tr
 assert(grid(100):find('Archived 14 closed%-task entries'))
 
 local path='/tmp/one repo; echo test'
-local repo={repo=path,path=path,vcs='jj',remote=true,ahead_count=1,
-  error='',commits={{id='bbbbbbbb',subject='Local change'}}}
+local repo={repo=path,path=path,vcs='jj',remote=true,ahead_count=3,
+  error='',commits={{id='bbbbbbbb',subject='Local change'}},
+  push={remote='origin',bookmark='main',commit=('c'):rep(40),move=true,count=1,reason=''}}
 local diff=result(key('3'),{['local-changes']={repo}})
 assert(diff.type=='diff' and diff.path==path)
 core.reduce(m,{type='result',seq=diff.seq,ok=true,summary='sample | 2 ++'})
-assert(grid(120):find('sample | 2 ++',1,true))
+assert(grid(120,20):find('sample | 2 ++',1,true))
+-- The details show the plan: the bookmark to move, the remote and what stays local.
+local plan='jj bookmark set main -r cccccccc && jj git push --remote origin --bookmark main'
+assert(grid(160,20):find('Push (P): 1 commit to main@origin',1,true) and grid(160,20):find(plan,1,true) and
+  grid(160,20):find('2 other local commits stay local.',1,true))
 key('/'); key('p'); key('o'); key('Enter')
 assert(grid(100):find('[project: one repo; echo test]',1,true))
 key('/'); key('/')
 key('p'); assert(grid(80):find('P push') and not key('y'))
 key('P'); assert(grid(30,3):find('Enlarge')); assert(not key('y'))
-key('P'); assert(grid(160):find(path,1,true) and grid(160):find('jj git push'))
+key('P'); assert(grid(160):find(path..': 1 commit to main@origin',1,true) and grid(160):find(plan,1,true) and
+  grid(160):find('Push 1 commit to main@origin in one repo; echo test? [y/N]',1,true))
 assert(not core.rpc(m,'show',{view='work'}))
 assert(not key('4') and not key('y'))
 key('P'); grid(160)
 local push=key('y')
 assert(push.type=='terminal' and push.target==path and not key('y'))
-result(result(push,{}),{['local-changes']={repo}})
-repo.vcs='git'
-key('P'); assert(grid(160):find('git push') and not grid(160):find('jj git push'))
+local job=push.pushes[1]
+assert(job.action=='jj' and job.remote=='origin' and job.bookmark=='main' and job.commit==('c'):rep(40))
+-- An open split is not a push. Only the report of the split says that it worked.
+assert(not core.rpc(m,'pushed',{done=1,code=0}))
+assert(not result(push,{}) and grid(100):find('Push running in the split. Nothing is pushed until it finishes.',1,true))
+for _,bad in ipairs({{done=0,code=0},{done=1,code=1},{done=2,code=0},{done=1},{done='1',code=0},{done=0.5,code=1}}) do
+  assert(not core.rpc(m,'pushed',bad) and m.pushed)
+end
+local ack,reload=core.rpc(m,'pushed',{done=1,code=0})
+assert(ack.accepted and reload.type=='load' and not core.rpc(m,'pushed',{done=1,code=0}))
+result(reload,{['local-changes']={repo}})
+assert(grid(100):find('Pushed 1 commit to main@origin in one repo; echo test.',1,true))
+key('P'); grid(160); push=key('y')
+core.reduce(m,{type='result',ok=false,seq=push.seq,reason='No split.'})
+assert(grid(100):find('Nothing pushed. No split.',1,true) and not m.pushed)
+key('P'); grid(160); result(key('y'),{})
+ack,reload=core.rpc(m,'pushed',{done=0,code=1})
+result(reload,{['local-changes']={repo}})
+assert(grid(100):find('Push failed in one repo; echo test (exit 1). Read the split. Nothing pushed.',1,true))
+result(key('o'),{}); assert(grid(100):find('Shell opened. Press g after you finish.',1,true))
+-- A repository that has no safe plan says why, in the details and on P, x and m.
+repo.push={remote='',bookmark='',commit='',move=false,count=0,reason='Several bookmarks are nearest to @-: a, b.'}
+result(key('g'),{['local-changes']={repo}})
+assert(grid(160,20):find('Cannot push: Several bookmarks are nearest to @-: a, b.',1,true) and not grid(80):find('P push'))
+for _,k in ipairs({'P','x','m'}) do
+  assert(not key(k) and m.mode=='list' and grid(160):find('Cannot push: Several bookmarks are nearest',1,true))
+end
+repo.vcs,repo.push='git',{remote='origin/main',bookmark='main',commit='',move=false,count=3,reason=''}
+result(key('g'),{['local-changes']={repo}})
+key('P'); assert(grid(160):find('3 commits from main to origin/main',1,true) and grid(160):find('  git push',1,true) and
+  not grid(160):find('jj git push'))
 key('n')
 result(key('r'),{['local-changes']={}})
 local _,empty=grid(100)
@@ -657,7 +691,8 @@ inventory('4',{housekeeping={
 local repos={}
 for _,n in ipairs({0,1,5}) do
   local dir='/tmp/r'..n
-  table.insert(repos,{path=dir,repo=dir,vcs='git',ahead_count=n,commits={},error='',diff='done'})
+  table.insert(repos,{path=dir,repo=dir,vcs='git',ahead_count=n,commits={},error='',diff='done',
+    push={remote='origin/main',bookmark='main',commit='',move=false,count=n,reason=''}})
 end
 inventory('3',{['local-changes']=repos},'Ahead',{'/tmp/r5','/tmp/r1'},3)
 
@@ -793,8 +828,15 @@ do
   assert(review:find('/tmp/r5') and review:find('/tmp/r1') and not review:find('/tmp/r0'))
   fx=key('y')
   assert(fx.type=='terminal' and #fx.pushes==2)
-  result(result(fx,{}),{['local-changes']={}})
-  assert(grid(100):find('No local%-only commits'))
+  assert(not result(fx,{}) and not grid(100):find('marked'))
+  -- The second repository failed. The board names it and counts the first.
+  local _,again=core.rpc(m,'pushed',{done=1,code=128})
+  result(again,{['local-changes']=repos})
+  assert(grid(120):find('Push failed in r1 (exit 128). Read the split. 1 of 2 pushed.',1,true))
+  key('*'); key('a'); key('x'); grid(100); result(key('y'),{})
+  _,again=core.rpc(m,'pushed',{done=2,code=0})
+  result(again,{['local-changes']={}})
+  assert(grid(100):find('Pushed 2 repositories.',1,true) and grid(100):find('No local%-only commits'))
 end
 
 -- Every board keeps only the chosen project. A name that starts the same,
@@ -810,7 +852,8 @@ do
       return {id='job-'..n,project=name,title='Fix '..name,status='open',groups={'active'}} end},
     {key='3',view='local-changes',field='repo',row=function(n,name)
       local dir='/src/org/'..name..'/'..name..'.root'
-      return {path=dir,repo=dir,vcs='git',remote=true,ahead_count=1,commits={},error=''} end},
+      return {path=dir,repo=dir,vcs='git',remote=true,ahead_count=1,commits={},error='',
+        push={remote='origin/main',bookmark='main',commit='',move=false,count=1,reason=''}} end},
     {key='4',view='housekeeping',field='session',row=function(n,name)
       return {kind='tab',status='idle',path='/tmp/'..name,id='window:'..n,summary='',session=name,
         program='fish',reason='',safe_actions={'close-tab'}} end},

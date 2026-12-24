@@ -19,7 +19,8 @@ local responses = {
   read={archived=1},
   report={document={},unread={},log={}},
   ['local-changes']={repositories={{repo='/tmp/demo path',path='/tmp/demo path',vcs='jj',ahead_count=1,
-    commits={{id='abcdef01',subject='Ship it'}},error='',remote=true}}},
+    commits={{id='abcdef01',subject='Ship it'}},error='',remote=true,
+    push={remote='origin',bookmark='main',commit=('c'):rep(40),move=true,count=1,reason=''}}}},
   diff={path='/tmp/demo path',summary='file | 1 +'},
   housekeeping={errors={},items={{kind='tab',summary='Done',status='idle',path='',id='tab:1',safe_actions={'close-tab'}}}},
   act={action='close-tab',target='tab:1'},
@@ -579,29 +580,46 @@ keys('o'); assert(not terminal())
 focus,split='one',nil
 keys('shift+p'); draw(); keys('y')
 local command=terminal()
-assert(command[1]=='/bin/sh' and command[2]=='-c' and command[5]=='/tmp/demo path' and command[6]=='jj')
+assert(command[1]=='/bin/sh' and command[2]=='-c' and command[5]=='s' and command[6]=='one')
+assert(command[7]=='/tmp/demo path' and command[8]=='jj' and command[9]=='origin' and command[10]=='main' and
+  command[11]==('c'):rep(40) and #command==11)
 assert(not command[3]:find('/tmp/demo path',1,true))
 local stub=assert(io.open(home..'/jj','w'))
 stub:write('#!/bin/sh\necho "login jj $*"\n')
 stub:close()
 assert(os.execute('chmod +x '..quote(home..'/jj')))
 local trial={table.unpack(command)}
-trial[5]=home
+trial[7]=home
 local pushed=login(split.layout.block.options,home,trial)
-assert(pushed:match('login jj git push\n$'),pushed)
+assert(pushed:find('login jj bookmark set main -r '..('c'):rep(40)..'\n',1,true) and
+  pushed:match('login jj git push %-%-remote origin %-%-bookmark main\n$'),pushed)
+assert(draw():find('Push running in the split. Nothing is pushed until it finishes.',1,true))
+-- The split ends with a report to the board. Stand in for the rex command.
+local rex_stub=assert(io.open(home..'/rex','w'))
+rex_stub:write('#!/bin/sh\necho "$@" >'..quote(home..'/report')..'\n')
+rex_stub:close()
+assert(os.execute('chmod +x '..quote(home..'/rex')))
+login(split.layout.block.options,home,trial)
+local sent=assert(io.open(home..'/report')):read('a')
+assert(sent=='--autostart=false api call block.method {"session_id":"s","block_id":"one","method":"pushed","args":{"done":1,"code":0}}\n',sent)
+os.remove(home..'/rex')
 -- Run only with shell functions standing in for both VCS programs.
-local script="'"..("jj() { echo jj-test; }; git() { return 7; }; "..command[3]):gsub("'","'\\''").."'"
-local pipe=assert(io.popen('SHELL=/bin/echo /bin/sh -c '..script..' test /tmp jj /tmp git /tmp jj 2>&1'))
+local report=home..'/failed'
+local script="'"..('rex() { echo "$5" >"$REPORT"; }; jj() { echo jj-test; }; git() { return 7; }; '..command[3]):gsub("'","'\\''").."'"
+local pipe=assert(io.popen('REPORT='..quote(report)..' SHELL=/bin/echo /bin/sh -c '..script..
+  ' test s one /tmp jj origin main "" /tmp git origin/main main "" /tmp jj origin main "" 2>&1'))
 local output=pipe:read('*a')
 assert(pipe:close() and output:find('jj%-test.-Push failed %(exit 7%).-\n%-l\n'))
+assert(assert(io.open(report)):read('a'):find('"args":{"done":1,"code":7}',1,true))
 assert(not output:find('jj%-test.-jj%-test'))
 responses['local-changes'].repositories[2]={repo='other',path='/tmp/a; echo never',vcs='git',
-  ahead_count=1,commits={},error='',remote=true}
+  ahead_count=1,commits={},error='',remote=true,
+  push={remote='origin/main',bookmark='main',commit='',move=false,count=1,reason=''}}
 keys('g','shift+8','a','x')
-assert(draw():find('git push in /tmp/a; echo never',1,true))
+assert(draw():find('/tmp/a; echo never: 1 commit from main to origin/main',1,true))
 keys('y')
 command=terminal()
-assert(command[7]=='/tmp/a; echo never' and command[8]=='git' and not command[3]:find('never'))
+assert(command[12]=='/tmp/a; echo never' and command[13]=='git' and #command==16 and not command[3]:find('never'))
 responses['local-changes'].repositories={}
 keys('r'); assert(draw():find('No local%-only commits'))
 keys('4','x'); assert(draw():find('close%-tab') and draw():find('tab:1'))

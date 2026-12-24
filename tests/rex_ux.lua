@@ -313,8 +313,10 @@ end
 
 -- Local changes and housekeeping rows. Confirmation stays in the core.
 result(fx,{['local-changes']={
-  {repo='/r/atlas',path='/r/atlas',vcs='jj',ahead_count=3,commits={{id='a1',subject='Ship it'}},error='',remote=true},
-  {repo='/r/quill',path='/r/quill',vcs='git',ahead_count=1,commits={{id='b1',subject='Fix it'}},error='',remote=false}}})
+  {repo='/r/atlas',path='/r/atlas',vcs='jj',ahead_count=3,commits={{id='a1',subject='Ship it'}},error='',remote=true,
+    push={remote='origin',bookmark='main',commit='a1',move=true,count=3,reason=''}},
+  {repo='/r/quill',path='/r/quill',vcs='git',ahead_count=1,commits={{id='b1',subject='Fix it'}},error='',remote=false,
+    push={remote='',bookmark='',commit='',move=false,count=0,reason='No remote. Press o to add one.'}}}})
 if m.pending then result({seq=m.seq},{},{summary='file | 1 +'}) end
 screen,rows,texts = grid(100,20)
 assert(texts[4]:find('atlas') and texts[4]:find('▮▮▮ %+3') and texts[4]:find('Ship it') and

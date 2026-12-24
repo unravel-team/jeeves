@@ -364,22 +364,41 @@ exec less -R "$1"
     if pushes then
       -- Only positional arguments carry data. Never evaluate a repository name.
       -- Keep Rex's login shell enabled so /bin/sh inherits the user's PATH.
+      -- The first two arguments name the board. The rest is five per repository:
+      -- path, jj or git, remote, bookmark, and the commit to move the bookmark to.
       options.command={'/bin/sh','-c',[[
+session=$1 board=$2 pushed=0
+shift 2
+report() {
+  command -v rex >/dev/null 2>&1 && rex --autostart=false api call block.method \
+    "{\"session_id\":\"$session\",\"block_id\":\"$board\",\"method\":\"pushed\",\"args\":{\"done\":$pushed,\"code\":$1}}" >/dev/null 2>&1
+}
+run() { printf '$ %s\n' "$*"; "$@"; }
 while [ "$#" -gt 0 ]; do
   printf '\n=== %s ===\n' "$1"
-  cd "$1" && {
-    if [ "$2" = jj ]; then jj git push; else git push; fi
-  } || {
-    printf 'Push failed (exit %s). Stopping here. Opening a shell.\n' "$?" >&2
+  cd "$1" && if [ "$2" = jj ]; then
+    { [ -z "$5" ] || run jj bookmark set "$4" -r "$5"; } && run jj git push --remote "$3" --bookmark "$4"
+  else run git push; fi
+  code=$?
+  if [ "$code" -ne 0 ]; then
+    printf 'Push failed (exit %s). Stopping here. Opening a shell.\n' "$code" >&2
+    report "$code"
     exec "${SHELL:-/bin/zsh}" -l
-  }
-  shift 2
+  fi
+  pushed=$((pushed+1))
+  shift 5
 done
-]],'jeeves-push'}
+# A missing rex command must not turn a finished push into a failure.
+report 0 || true
+]],'jeeves-push',ctx.session_id,ctx.block_id}
+      local function word(value) return type(value)=='string' and not value:find('%c') end
+      assert(ctx.session_id:match('^[%w:_.-]+$') and ctx.block_id:match('^[%w:_.-]+$'),'Invalid board')
       for _,job in ipairs(pushes) do
-        assert(job.target:sub(1,1)=='/' and not job.target:find('%c') and (job.action=='jj' or job.action=='git'))
-        table.insert(options.command,job.target)
-        table.insert(options.command,job.action)
+        assert(job.target:sub(1,1)=='/' and word(job.target) and (job.action=='jj' or job.action=='git') and
+          word(job.remote) and word(job.bookmark) and word(job.commit) and job.commit:match('^%x*$'),'Invalid push')
+        for _,value in ipairs({job.target,job.action,job.remote,job.bookmark,job.commit}) do
+          table.insert(options.command,value)
+        end
       end
     end
     local label=(pushes and 'push: ' or 'shell: ')..(path:match('[^/]+$') or '/')

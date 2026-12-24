@@ -319,7 +319,17 @@ local function workers(m,x)
 end
 local markable={tasks=true,projects=true,reports=true,decisions=true,housekeeping=true,['local-changes']=true}
 local function can_push(x)
-  return x and x.repo and x.ahead_count>0 and x.remote and x.error=='' and (x.vcs=='jj' or x.vcs=='git')
+  return x and x.repo and x.ahead_count>0 and x.remote and x.error=='' and (x.vcs=='jj' or x.vcs=='git') and
+    x.push and x.push.reason==''
+end
+-- The inventory plans each push. The review shows that plan, and the split runs it.
+local function push_plan(x)
+  local p=x.push
+  local commits=p.count..(p.count==1 and ' commit' or ' commits')
+  if x.vcs=='git' then return commits..' from '..p.bookmark..' to '..p.remote,'git push' end
+  return commits..' to '..p.bookmark..'@'..p.remote,
+    (p.move and 'jj bookmark set '..p.bookmark..' -r '..p.commit:sub(1,8)..' && ' or '')..
+    'jj git push --remote '..p.remote..' --bookmark '..p.bookmark
 end
 local function cleanup(x)
   if not x or not x.safe_actions or #x.safe_actions~=1 or x.protected then return end
@@ -596,14 +606,14 @@ local function complete(m,e)
   end
   if op=='terminal' then
     m.mode,m.confirm='list',nil
-    if e.ok and m.pushing then
-      m.marks={}
-      m.saved={notice='Push split opened. Press g after it finishes.',pos=m.pos}
-      m.pushing=nil
-      return refresh(m)
-    end
+    local jobs=m.pushing
     m.pushing=nil
-    m.notice=e.ok and 'Terminal opened. Press g to refresh.' or e.reason or 'Cannot open terminal.'
+    if jobs and e.ok then
+      -- The split reports the outcome with the pushed method.
+      m.marks,m.pushed={},jobs
+      m.notice='Push running in the split. Nothing is pushed until it finishes.'
+    elseif jobs then m.notice='Nothing pushed. '..(e.reason or 'Cannot open the push split.')
+    else m.notice=e.ok and 'Shell opened. Press g after you finish.' or e.reason or 'Cannot open terminal.' end
     return
   end
   if op=='export' or op=='close' then
@@ -992,7 +1002,11 @@ local function blocked_mark(m,x)
       (x.reason and x.reason~='' and x.reason) or (x.status..' '..x.kind)
     return 'Protected: '..reason..(can_shell(x) and ' — press o to inspect' or '')
   end
-  if x.repo then return 'Select an ahead repository with a remote and no errors.' end
+  if x.repo then
+    if x.error~='' then return 'Cannot push: the repository check failed.' end
+    if x.ahead_count==0 then return 'Nothing to push.' end
+    return 'Cannot push: '..(x.push and x.push.reason or 'no push plan. Press g to refresh.')
+  end
   if x.groups then return 'Select an open Beads task.' end
   return m.view=='projects' and 'No unread reports.' or 'Already read.'
 end
@@ -1039,8 +1053,12 @@ local function job_for(m,x)
     job.label='mark all read: '..x.project
     job.category='read projects'
   elseif x.repo then
-    job.type='terminal'
-    job.label=(x.vcs=='jj' and 'jj git push' or 'git push')..' in '..x.path
+    local what,how=push_plan(x)
+    job.type,job.name='terminal',basename(x)
+    job.remote,job.bookmark,job.commit=x.push.remote,x.push.bookmark,x.push.move and x.push.commit or ''
+    job.label=x.path..': '..what..'\n  '..how
+    job.question='Push '..what..' in '..job.name..'?'
+    job.done='Pushed '..what..' in '..job.name..'.'
     job.category='push repositories'
   else
     job.type='act'
@@ -1248,6 +1266,24 @@ end
 -- No text, paths, input or executable options cross the RPC boundary.
 function M.rpc(m,method,args)
   if type(args) ~= 'table' then return nil,'object required' end
+  if method=='pushed' then
+    -- Two counters from the push split: finished repositories and the exit status.
+    local jobs,done,code=m.pushed,args.done,args.code
+    if not jobs or type(done)~='number' or type(code)~='number' or done%1~=0 or code%1~=0 or done<0 or code<0 or code>255 or
+       done>#jobs or (code==0)~=(done==#jobs) then return nil,'invalid push result' end
+    m.pushed=nil
+    local notice=#jobs==1 and jobs[1].done or 'Pushed '..#jobs..' repositories.'
+    if code~=0 then
+      notice='Push failed in '..jobs[done+1].name..' (exit '..code..'). Read the split.'..
+        (#jobs>1 and ' '..done..' of '..#jobs..' pushed.' or ' Nothing pushed.')
+    end
+    if m.prefix or m.pending or m.saved or m.mode~='list' or m.view~='local-changes' then
+      m.notice=notice
+      return {accepted=true}
+    end
+    m.saved={notice=notice,pos=m.pos}
+    return {accepted=true},refresh(m)
+  end
   if method~='show' and next(args) then return nil,'invalid argument' end
   local x = current(m)
   if method=='summary' then
@@ -1378,8 +1414,14 @@ function detail(m,x)
   if x.repo then
     local count=x.ahead_count..(x.ahead_count==1 and ' local commit' or ' local commits')
     local rows={'# '..basename(x)..' / '..count,x.path}
-    if not x.remote then rows[#rows+1]='No remote configured' end
-    if x.error~='' then rows[#rows+1]=x.error end
+    if x.error~='' then rows[#rows+1]=x.error
+    elseif can_push(x) then
+      local what,how=push_plan(x)
+      rows[#rows+1]='Push (P): '..what
+      rows[#rows+1]=how
+      if x.push.count<x.ahead_count then rows[#rows+1]=(x.ahead_count-x.push.count)..' other local commits stay local.' end
+    elseif not x.remote then rows[#rows+1]='No remote configured'
+    elseif x.push and x.ahead_count>0 then rows[#rows+1]='Cannot push: '..x.push.reason end
     for _,c in ipairs(x.commits) do rows[#rows+1]=c.id..'  '..c.subject end
     rows[#rows+1]='\n# Recent changes\n'..(x.diff or 'Not available')
     return table.concat(rows,'\n')

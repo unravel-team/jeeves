@@ -360,7 +360,7 @@ The header shows the total.
 | `x` | Execute on marked rows. With no marks, use the current row. |
 
 Projects with unread reports, unread entries and repositories with unpushed commits support marks.
-Pushes require a remote and a successful inventory. Files has no bulk action.
+A push requires a remote, a successful inventory and a push plan. Files has no bulk action.
 Changing the filter or refreshing removes marks on rows that disappear or lose eligibility.
 Opening a child view keeps the parent selection.
 
@@ -463,12 +463,37 @@ In Local Changes, `p` moves to the previous row. Press `o` to open a
 focused terminal split in the selected repository without pushing.
 For example, use that shell to push a specific bookmark instead of the tip.
 
-Press `x` or `P` to review each repository and command (`jj git push` or `git push`).
-Press `y` to run them in order in one focused split.
-The command uses the checkout and repository configuration at execution time.
-On success, Rex closes the split. At the first failure, the split stops, shows the exit
-status and opens your login shell there. Exit the shell to close the split.
-Opening the split clears the marks. Press `g` after it finishes to see what remains.
+`jeeves local-changes --json` plans the push of each repository in its `push` object.
+The details show the plan, or the reason why the board cannot push.
+
+For a jj repository, the plan uses the nearest bookmark on or behind `@-`.
+The remote is the only one, or `origin` if there are several.
+If `@` is empty and has no description, the plan moves the bookmark to `@-` and pushes it:
+
+    jj bookmark set main -r 0a1b2c3d && jj git push --remote origin --bookmark main
+
+If `@` holds unfinished work, the board pushes a bookmark that is already ahead of the remote
+and does not move it. For a Git repository, the plan is `git push` on the current branch.
+
+The board refuses a repository in each of these cases. `P`, `x` and `m` then show the reason.
+
+- There is no remote, or several remotes and none is named `origin`.
+- No bookmark is on or behind `@-`, or several bookmarks are equally near.
+- The nearest bookmark is not tracked on the remote, is in conflict, or diverged from the remote.
+- `@` holds unfinished work and no bookmark is ahead of the remote.
+- The commits are on other heads, for example in another workspace.
+- A Git checkout is not on a branch, or the branch has no upstream.
+
+Press `x` or `P` to review the repository, the remote, the bookmark, the commit count and the commands.
+Press `y` to run them in order in one focused split. The split shows each command and its output.
+A commit ID fixes the bookmark target, so the split pushes what the review showed.
+The split then reports to the board with the `rex` command.
+On success, Rex closes the split and the board shows `Pushed 1 commit to main@origin in atlas.root.`
+At the first failure, the split stops, shows the exit status and opens your login shell there.
+The board shows `Push failed in NAME (exit 1). Read the split.` Exit the shell to close the split.
+A failed push can leave the bookmark moved in the local repository. The next push then sends it.
+The board refreshes after the report. If `rex` is not on the PATH of the login shell,
+no report arrives. Press `g` after the split finishes to see what remains.
 
 Housekeeping lists safe actions first. Select an idle tab, an empty session
 or a workspace. The details show what Jeeves can do or why it will not act.

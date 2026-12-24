@@ -142,8 +142,15 @@ def repositories():
         path = HOME + "/src/" + r["name"]
         commits = [{"id": "%07x" % (0xabc1230 + n), "subject": r["subject"] if n == 0 else "chore: tidy step %d" % n}
                    for n in range(min(r["ahead"], 4))]
+        push = {"remote": "", "bookmark": "", "commit": "", "move": False, "count": 0,
+                "reason": "Nothing to push." if r["ahead"] == 0 else "No remote. Press o to add one."}
+        if r["name"] == "atlas":
+            push = {"remote": "origin", "bookmark": "main", "commit": "abc1230".ljust(40, "0"), "move": True,
+                    "count": 2, "reason": ""}
+        if r["name"] == "harbor":
+            push = {"remote": "origin/main", "bookmark": "main", "commit": "", "move": False, "count": 1, "reason": ""}
         out.append({"repo": path, "path": path, "vcs": r["vcs"], "ahead_count": r["ahead"], "commits": commits,
-                    "error": "", "remote": r["name"] != "lumen"})
+                    "error": "", "remote": r["name"] != "lumen", "push": push})
     return out
 
 

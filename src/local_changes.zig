@@ -6,7 +6,12 @@ const vcs = @import("vcs.zig");
 const inventory = @import("inventory.zig");
 const Str = []const u8;
 pub const Commit = struct { change_id: Str, commit_id: Str, description: Str, bookmark: Str, id: []const u8, date: []const u8, subject: []const u8, bookmarks: [][]const u8 };
-pub const Row = struct { path: Str, vcs: Str = "", ahead_count: usize = 0, repo: []const u8, @"error": []const u8 = "", remote: bool = false, commits: []Commit = &.{} };
+/// What the board runs for a push. A reason means that it refuses, and says why.
+/// jj: `jj bookmark set BOOKMARK -r COMMIT` when move is set, then
+/// `jj git push --remote REMOTE --bookmark BOOKMARK`. Git: `git push`, where
+/// remote names the upstream branch.
+pub const Push = struct { remote: Str = "", bookmark: Str = "", commit: Str = "", move: bool = false, count: usize = 0, reason: Str = "Nothing to push." };
+pub const Row = struct { path: Str, vcs: Str = "", ahead_count: usize = 0, repo: []const u8, @"error": []const u8 = "", remote: bool = false, commits: []Commit = &.{}, push: Push = .{} };
 fn addReferences(i: Instance, tree: []const u8, text: []const u8, roots: *std.StringHashMap(void)) !void {
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |line| {
@@ -70,12 +75,94 @@ fn jjRead(i: Instance, repo: []const u8, args: []const []const u8) ![]const u8 {
         return err;
     };
 }
+fn refuse(i: Instance, comptime format: Str, args: anytype) !Push {
+    return .{ .reason = try std.fmt.allocPrint(i.r.a, format, args) };
+}
+fn field(parts: *std.mem.SplitIterator(u8, .scalar)) Str {
+    return std.mem.trim(u8, parts.next() orelse "", " \r\n");
+}
+/// Move the nearest bookmark to the last finished change and push it. The
+/// plan names commits by ID, so the split pushes what the review showed.
+fn jjPlan(i: Instance, repo: Str, remotes: Str) !Push {
+    var remote: Str = "";
+    var count: usize = 0;
+    var names = std.mem.tokenizeScalar(u8, remotes, '\n');
+    while (names.next()) |line| : (count += 1) {
+        const name = line[0 .. std.mem.indexOfScalar(u8, line, ' ') orelse line.len];
+        if (count == 0 or std.mem.eql(u8, name, "origin")) remote = name;
+    }
+    if (count > 1 and !std.mem.eql(u8, remote, "origin")) return refuse(i, "Several remotes and none is named origin. Press o to push by hand.", .{});
+    var at = std.mem.splitScalar(u8, try jjRead(i, repo, &.{ "log", "--no-graph", "-r", "@", "-T", "empty ++ \"\\t\" ++ if(description, \"d\", \"\") ++ \"\\t\" ++ commit_id ++ \"\\t\" ++ parents.map(|p| p.commit_id()).join(\",\") ++ \"\\n\"" }), '\t');
+    const empty = std.mem.eql(u8, field(&at), "true");
+    const described = field(&at).len > 0;
+    const working = field(&at);
+    const parents = field(&at);
+    // An empty change with no description is the fresh one after the work.
+    const finished = empty and !described and parents.len > 0 and std.mem.indexOfScalar(u8, parents, ',') == null;
+    const base = if (finished) parents else working;
+    const where: Str = if (finished) "@-" else "@";
+    const nearest = std.mem.trim(u8, try jjRead(i, repo, &.{ "log", "--no-graph", "-r", try std.fmt.allocPrint(i.r.a, "heads(::{s} & bookmarks())", .{base}), "-T", "local_bookmarks.map(|b| b.name()).join(\",\") ++ \"\\n\"" }), "\n");
+    if (nearest.len == 0) return refuse(i, "No bookmark is on or behind {s}. Press o to set one and push it.", .{where});
+    if (std.mem.indexOfAny(u8, nearest, ",\n") != null) {
+        const list = try std.mem.replaceOwned(u8, i.r.a, try std.mem.replaceOwned(u8, i.r.a, nearest, "\n", ","), ",", ", ");
+        return refuse(i, "Several bookmarks are nearest to {s}: {s}. Press o to push the one you want.", .{ where, list });
+    }
+    // jj reads a bookmark argument as a pattern. Keep to names with one meaning.
+    for (nearest) |c| if (!std.ascii.isAlphanumeric(c) and std.mem.indexOfScalar(u8, "._/+-", c) == null) return refuse(i, "Bookmark {s} has an unusual name. Press o to push by hand.", .{nearest});
+    var local: Str = "";
+    var pushed: ?Str = null;
+    var refs = std.mem.tokenizeScalar(u8, try jjRead(i, repo, &.{ "bookmark", "list", "--all-remotes", nearest, "-T", "name ++ \"\\t\" ++ remote ++ \"\\t\" ++ tracked ++ \"\\t\" ++ if(normal_target, normal_target.commit_id()) ++ \"\\n\"" }), '\n');
+    while (refs.next()) |line| {
+        var parts = std.mem.splitScalar(u8, line, '\t');
+        if (!std.mem.eql(u8, field(&parts), nearest)) continue;
+        const from = field(&parts);
+        const tracked = std.mem.eql(u8, field(&parts), "true");
+        if (from.len == 0) local = field(&parts) else if (tracked and std.mem.eql(u8, from, remote)) pushed = field(&parts);
+    }
+    const there = pushed orelse return refuse(i, "Bookmark {s} is not tracked on {s}. Press o to push it by hand.", .{ nearest, remote });
+    if (local.len == 0 or there.len == 0) return refuse(i, "Bookmark {s} is in conflict. Press o to resolve it.", .{nearest});
+    if (!finished and std.mem.eql(u8, local, there)) return refuse(i, "The working copy change is not finished. Press o, run jj new, then press g.", .{});
+    const target = if (finished) base else local;
+    var sent: usize = 0;
+    var forward = false;
+    var commits = std.mem.tokenizeScalar(u8, try jjRead(i, repo, &.{ "log", "--no-graph", "-r", try std.fmt.allocPrint(i.r.a, "({s}..{s}) | ({s} & ::{s})", .{ there, target, there, target }), "-T", "commit_id ++ \"\\n\"" }), '\n');
+    while (commits.next()) |id| {
+        if (std.mem.eql(u8, id, there)) forward = true else sent += 1;
+    }
+    if (!forward) return refuse(i, "Bookmark {s} and {s}@{s} diverged. Press o, fetch and resolve.", .{ nearest, nearest, remote });
+    if (sent == 0) return refuse(i, "Bookmark {s} at {s} is already on {s}. The local commits are on other heads. Press o to push them.", .{ nearest, where, remote });
+    return .{ .remote = remote, .bookmark = nearest, .commit = target, .move = !std.mem.eql(u8, local, target), .count = sent, .reason = "" };
+}
+fn gitTry(i: Instance, repo: Str, args: []const Str) Str {
+    const text = vcs.gitRead(i, repo, args) catch {
+        i.r.diagnostic = null;
+        return "";
+    };
+    return std.mem.trim(u8, text, " \t\r\n");
+}
+fn gitPlan(i: Instance, repo: Str) !Push {
+    const branch = gitTry(i, repo, &.{ "symbolic-ref", "--short", "-q", "HEAD" });
+    if (branch.len == 0) return refuse(i, "HEAD is not on a branch. Press o to push by hand.", .{});
+    const upstream = gitTry(i, repo, &.{ "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}" });
+    if (upstream.len == 0) return refuse(i, "Branch {s} has no upstream. Press o and run git push -u.", .{branch});
+    const count = std.fmt.parseInt(usize, gitTry(i, repo, &.{ "rev-list", "--count", "@{upstream}..HEAD" }), 10) catch 0;
+    if (count == 0) return refuse(i, "Branch {s} has nothing new for {s}. The local commits are on other branches. Press o to push them.", .{ branch, upstream });
+    return .{ .remote = upstream, .bookmark = branch, .commit = gitTry(i, repo, &.{ "rev-parse", "HEAD" }), .count = count, .reason = "" };
+}
+fn plan(i: Instance, row: *Row, remotes: Str) !Push {
+    if (!row.remote) return refuse(i, "No remote. Press o to add one.", .{});
+    if (row.ahead_count == 0) return .{};
+    const made = if (std.mem.eql(u8, row.vcs, "jj")) jjPlan(i, row.repo, remotes) else gitPlan(i, row.repo);
+    return made catch |err| refuse(i, "Cannot plan a push: {s}", .{vcs.errorText(i, err)});
+}
 fn scan(i: Instance, row: *Row) !void {
     const repo = row.repo;
     var output: []const u8 = "";
+    var remotes: Str = "";
     if (try vcs.useJJ(i, repo)) {
         row.vcs = "jj";
-        row.remote = std.mem.trim(u8, try jjRead(i, repo, &.{ "git", "remote", "list" }), " \t\r\n").len > 0;
+        remotes = std.mem.trim(u8, try jjRead(i, repo, &.{ "git", "remote", "list" }), " \t\r\n");
+        row.remote = remotes.len > 0;
         const eligible = "::(working_copies() | bookmarks()) ~ empty() ~ root()";
         const rev = if (row.remote) eligible ++ " ~ ::(remote_bookmarks() | remote_tags())" else eligible;
         output = try jjRead(i, repo, &.{ "log", "--no-graph", "-r", rev, "-T", "commit_id ++ \"\\t\" ++ change_id ++ \"\\t\" ++ committer.timestamp().format(\"%Y-%m-%d\") ++ \"\\t\" ++ if(description, description.first_line(), \"(no description)\") ++ \"\\t\" ++ local_bookmarks.map(|b| b.name()).join(\",\") ++ \"\\n\"" });
@@ -113,6 +200,7 @@ fn scan(i: Instance, row: *Row) !void {
     }
     row.commits = commits.items;
     row.ahead_count = commits.items.len;
+    row.push = try plan(i, row, remotes);
 }
 fn scanned(i: Instance, repo: Str) !Row {
     var row: Row = .{ .repo = repo, .path = repo };

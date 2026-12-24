@@ -1355,10 +1355,12 @@ For Git, it means commits reachable from HEAD, local branches or registered work
 No-remote repositories count all eligible commits and show **none** in the table.
 Local remote-tracking refs can be stale. Inventory never fetches, adds remotes or pushes.
 Use `jeeves local-changes diff PATH --json` to inspect up to eight recent commits.
-Only after explicit approval, press `P` and check the command and repository.
-Press `y` to run `jj git push` or `git push` in a focused terminal split.
-One split runs the pushes in order and closes on success.
-At the first failure, it stops and opens your login shell there.
+Each --json row has a `push` object: the remote, the bookmark or branch, the commit, the count, and whether the bookmark moves.
+A nonempty `reason` means that the board refuses the push, for example when several bookmarks are candidates.
+Only after explicit approval, press `P` and check the repository, the remote, the bookmark and the commands.
+Press `y` to run them in a focused terminal split. For jj, the split runs `jj bookmark set` to `@-` when needed, then `jj git push --bookmark`.
+One split runs the pushes in order, closes on success and reports the result to the board.
+At the first failure, it stops and opens your login shell there. The board names the repository that failed.
 Local-changes does not snapshot jj workspaces, merge concurrent jj operations, or include uncommitted Git edits.
 The JSON rows retain errors for each failed repository. The table includes these errors too.
 The count summary includes repositories with errors or no remote as pending, even with zero known commits.

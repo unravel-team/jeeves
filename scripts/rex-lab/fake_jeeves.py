@@ -53,6 +53,8 @@ def task(tid, title, project, groups, status="open", labels=()):
 TASKS = [
     task("lab-101", "Decide the retry budget for the import queue", "atlas", ["needs-you", "active"]),
     task("lab-102", "Choose a name for the new export command", "quill", ["needs-you"]),
+    # A longer ID and a longer project name. Neither can match lab-101 or atlas.
+    task("lab-1010", "Pick the jitter for the retry timer", "atlas-int", ["needs-you"]),
     task("lab-110", "Search index rebuild after schema change", "atlas", ["active"]),
     task("lab-111", "Port the tide tables to the new parser", "harbor", ["active"]),
     task("lab-112", "Render dimmed frames in the preview pane", "lumen", ["active"]),
@@ -96,6 +98,7 @@ def overview():
 
 PROJECTS = [
     {"project": "atlas", "title": "Atlas search", "unread": 4, "decisions": 1, "needs_you": 2},
+    {"project": "atlas-int", "title": "Atlas integration", "unread": 1, "decisions": 0, "needs_you": 1},
     {"project": "harbor", "title": "Harbor tides", "unread": 2, "decisions": 0, "needs_you": 0},
     {"project": "lumen", "title": "Lumen preview", "unread": 0, "decisions": 2, "needs_you": 0},
     {"project": "quill", "title": "Quill reports", "unread": 1, "decisions": 0, "needs_you": 1},
@@ -114,7 +117,9 @@ def entries(project):
     return [
         entry(project, "progress", 1, "- **2026-12-24** **Shipped the first cut**\n  The new path is behind a flag."
               "\n  ### What changed\n  - Faster cold start\n  - `--dry-run` prints the plan\n"
-              "  See [the notes](https://example.com/notes) for numbers.", needs_you=project == "atlas"),
+              "  See [the notes](https://example.com/notes) for numbers." +
+              {"atlas": "\n  NEEDS YOU: approve lab-101.", "atlas-int": "\n  NEEDS YOU: approve lab-1010."}.get(project, ""),
+              needs_you=project.startswith("atlas")),
         entry(project, "progress", 2, "- **2026-12-23** Measured the baseline\n  > Median 420 ms, p95 1.9 s"),
         entry(project, "decisions", 1, "- **2026-12-22** **Keep one config file**\n  No per-user overrides."),
     ]
@@ -203,6 +208,13 @@ def main():
         reply(items=housekeeping(), errors=[])
     if name == "unread":
         rows = [e for p in PROJECTS for e in entries(p["project"])[:1] if p["unread"] and p["project"] not in state["read"]]
+        if len(cmd) > 1 and not cmd[1].startswith("--"):
+            rows = [e for e in rows if e["project"] == cmd[1]]
+        if "--needs-you" in cmd:
+            rows = [e for e in rows if e["needs_you"]]
+        if "--task" in cmd:
+            # The lab entries end with the task ID, so a whole-word test is enough here.
+            rows = [e for e in rows if e["text"].endswith(" " + cmd[cmd.index("--task") + 1] + ".")]
         reply(entries=rows)
     if name == "report" and cmd[1] in ("mark-read", "reply"):
         reply(result="moved" if cmd[1] == "mark-read" else "saved", notification="pending", revision=REV,

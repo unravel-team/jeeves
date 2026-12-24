@@ -11,6 +11,8 @@ the operator, the running Rex server, or a Jeeves home.
 
   live.py                     mirror the board in this terminal (Ctrl+C ends)
   live.py shot --view work    print one frame and exit
+  live.py shot --launch '{"command":"tasks","task":"lab-101","target":"Jeeves: Tasks · lab-101"}'
+                              open a decision board, as jeeves tasks --task lab-101 does
 """
 import argparse
 import json
@@ -56,7 +58,7 @@ class Lab:
     def api(self, method, payload):
         return json.loads(self.call("api", "call", method, json.dumps(payload)) or "{}")
 
-    def start(self, view, columns, rows):
+    def start(self, view, columns, rows, launch=None):
         config = os.path.join(self.root, "config")
         os.makedirs(config)
         with open(os.path.join(ASSETS, "cockpit_ux.lua"), encoding="utf-8") as handle:
@@ -86,7 +88,7 @@ class Lab:
             time.sleep(0.2)
         self.session = json.loads(self.call("new", "lab", "--json"))["session_id"]
         host = json.loads(self.call("api", "call", "server.status"))["host_id"]
-        options = {"session_id": self.session, "host_id": host, "view": view}
+        options = dict({"session_id": self.session, "host_id": host, "view": view}, **(launch or {}))
         created = json.loads(self.call("block", "new", "-s", self.session, FLAVOR, json.dumps(options), "--json"))
         self.block = created["block_ids"][0]
         self.resize(columns, rows)
@@ -151,6 +153,8 @@ def shot(lab, args):
             time.sleep(0.15)
     time.sleep(args.settle)
     sys.stdout.write(lab.frame(args.format))
+    if args.summary:
+        print(json.dumps(lab.api("block.method", dict(lab.target(), method="summary", args={})), sort_keys=True))
 
 
 def read_key(fd):
@@ -205,6 +209,8 @@ def main():
     parser.add_argument("--keys", default="", help="steps for shot: keys, <enter>, <esc>, <click:COLUMN,ROW>, <wait:SECONDS>")
     parser.add_argument("--format", default="text", choices=["text", "vt", "html"])
     parser.add_argument("--settle", type=float, default=1.0, help="seconds to wait before the capture")
+    parser.add_argument("--launch", default="{}", help="JSON with more block options: command, project, task, entry, target, needs_you")
+    parser.add_argument("--summary", action="store_true", help="for shot: print the summary of the board after the frame")
     args = parser.parse_args()
     columns, rows = (int(n) for n in args.size.split("x"))
     lab = Lab()
@@ -214,7 +220,7 @@ def main():
                 sys.exit("The mirror needs a terminal. Use: live.py shot")
             size = shutil.get_terminal_size()
             columns, rows = size.columns, size.lines
-        lab.start(args.view, columns, rows)
+        lab.start(args.view, columns, rows, json.loads(args.launch))
         time.sleep(1.0)
         if args.mode == "shot":
             shot(lab, args)

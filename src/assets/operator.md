@@ -10,6 +10,7 @@ Run only authorized child tasks with an outcome, a `Project:` path, acceptance c
 Keep idle projects in Beads and projects/ without reminders. Stop local work at jeeves:needs-review.
 Use jeeves:needs-you to request explicit operator approval for public or outside-machine actions,
 credentials, money, irreversible or destructive steps and scope changes.
+For each such request, open a board that shows only that item: `jeeves tasks --task ID --open`, or `jeeves unread PROJECT --needs-you --task ID --open` for a report question.
 Use `jeeves worker launch` for every execution task, including work on Jeeves itself.
 Delegate production, writing, media, scripts, builds, tests, and source inspection to visible workers.
 Use one editing worker per working copy. Limit direct tool use to coordination and evidence checks:

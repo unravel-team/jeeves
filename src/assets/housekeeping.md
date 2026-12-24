@@ -82,6 +82,7 @@ Never use recursive deletion. Notify the owning deputy about any approved worksp
 
 If policy refuses an action, stop that action. Do not retry through another tool.
 Record the exact command, redacted refusal, and reason in a NEEDS YOU report entry.
+Then open its decision board with `{{.Command}} unread jeeves --needs-you --open --home {{.Home}}`.
 Continue unrelated work. Diagnose ordinary errors separately.
 
 Use `{{.Command}} note jeeves --home {{.Home}}` to record what you retained, proposed, or separately

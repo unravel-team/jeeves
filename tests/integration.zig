@@ -1137,6 +1137,7 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     const model_fragment = if (worker_model_value.len == 0) "" else try std.fmt.allocPrint(h.a, " --model {s}{s}{s}", .{ quote, worker_model_value, quote });
     const thinking_fragment = if (worker_thinking_value.len == 0) "" else try std.fmt.allocPrint(h.a, " {s} {s}", .{ thinkingFlag(worker), worker_thinking_value });
     try contains(brief, "worker launch --name");
+    try contains(brief, "Never open a Jeeves board, and never pass `--open` or `--background`.");
     {
         const text = instructions;
         if (std.mem.eql(u8, worker, "claude")) {
@@ -1166,8 +1167,11 @@ fn agentSelection(h: *Harness, worker: []const u8, manager_model: ?[]const u8, w
     try contains(deputy_instructions, "projects/jeeves/handoff-alpha.md");
     try contains(deputy_instructions, "Leave inbox triage to the main manager.");
     try assertDeputyUpdateProtocol(deputy_instructions);
+    try contains(deputy_instructions, "For a decision in your own projects, open a decision board yourself.");
     for ([_][]const u8{ instructions, deputy_instructions }) |protocol| {
         for ([_][]const u8{ "`stall-or-drift`: inspect", "`over-engineering`: within the approved scope", "`under-specified-major-call`", "projects/<project>/decisions.md", "park only that task with `jeeves:needs-you`" }) |rule| try contains(protocol, rule);
+        // Decision boards: one filtered tab for each decision, opened by the coordinator only.
+        for ([_][]const u8{ " for a decision\n\nWhen you need ", "unread <project> --needs-you --task <id> --open --home", "tasks --task <id> --open --home", "tasks --project <project> --needs-you --open --home", "`NEEDS YOU:` entry that names the full Beads ID", "Each decision gets its own tab", "run one command for each decision. Add `--background`", "Never open an unfiltered `unread` or `tasks` board", "Workers never open boards", "open a decision board for the operator" }) |rule| try contains(protocol, rule);
     }
     try contains(deputy_instructions, "Do not send update notes to the main manager.");
     try h.write("state/progress.json", "[{\"id\":\"work.1\",\"last_change\":0}]");
@@ -1435,7 +1439,7 @@ fn reviewerLifecycle(h: *Harness) !void {
         try h.env.put("JEEVES_DEPUTY", "alpha");
         if (std.mem.eql(u8, program, "agy")) {
             const rendered = (try h.run(&.{ "prompt", "show", "reviewer-brief" }, "", 0)).stdout;
-            for ([_][]const u8{ "Owner: Jeeves-alpha", "Reviewer host: agy", "/usr/bin/env -u JEEVES_HOST", "--home", try h.path("home"), "events --wait", "WaitMsBeforeAsync: 500" }) |needle| try contains(rendered, needle);
+            for ([_][]const u8{ "Owner: Jeeves-alpha", "Reviewer host: agy", "/usr/bin/env -u JEEVES_HOST", "--home", try h.path("home"), "events --wait", "WaitMsBeforeAsync: 500", "Never open a Jeeves board" }) |needle| try contains(rendered, needle);
         }
         const id = try std.mem.concat(h.a, u8, &.{ "review-", program });
         const many = std.mem.eql(u8, program, "claude");

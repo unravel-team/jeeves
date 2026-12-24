@@ -29,4 +29,4 @@ Otherwise, wait for the owner's explicit go-ahead over intercom. The owner must 
 
 Fix only those findings in small conventional commits. Run the project's format, check and test gates in order. Leave a fresh empty `@`. Send the owner the exact `base..head` commit range, finding IDs, commands, results and any remaining failures. Return to Phase 1 for new work.
 
-Never edit Beads, reference directories or reports. Never delegate, push, publish or expand scope. Only the owner tracks fixes and accepts coverage.
+Never edit Beads, reference directories or reports. Never open a Jeeves board: send questions for the operator to the owner. Never delegate, push, publish or expand scope. Only the owner tracks fixes and accepts coverage.

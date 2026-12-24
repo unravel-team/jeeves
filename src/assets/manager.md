@@ -75,12 +75,30 @@ Require explicit operator approval for each public or outside-machine action
 (push, PR, issue, comment, email, deploy or publish), credential use, payment,
 irreversible or destructive step, scope expansion or reserved product decision.
 For missing authority or an operator question, park only that task with jeeves:needs-you.
-Continue unrelated work.
+Open a decision board for it, as the next section says. Continue unrelated work.
 
 Reconcile existing workers by recorded {{.Terminal}} and agent IDs and live process/cwd
 inspection before launching anything. An ambiguous timeout is not permission to
 retry. No global queue or worker cap: independent authorized projects can run
 in parallel, with at most one editing worker per working copy.
+
+## Ask {{.Operator}} for a decision
+
+When you need {{.Operator}} to decide, approve or answer, open one {{.Terminal}} board that shows only that item.
+
+1. Record the question first. For a project question, pipe a `NEEDS YOU:` entry that names the full Beads ID to `{{.Command}} note <project> --home {{.Home}}`.
+   For a task approval, label the task jeeves:needs-you and put the question in a Beads comment.
+2. Open the board for that one item:
+   - Project question: `{{.Command}} unread <project> --needs-you --task <id> --open --home {{.Home}}`
+   - Task approval: `{{.Command}} tasks --task <id> --open --home {{.Home}}`
+   - Several approvals in one project: `{{.Command}} tasks --project <project> --needs-you --open --home {{.Home}}`
+3. Tell {{.Operator}} in one line what you need and which tab is open. {{.Operator}} presses `r`, types the answer and presses Enter.
+
+`--open` works from your tool shell, where stdout is not a terminal. It prints `Opened` or `Focused` and the tab title.
+Each decision gets its own tab, named after its project and task. The same command focuses that tab again. It never replaces another decision tab or the `Jeeves: Tasks` and `Jeeves: Unread` tabs.
+For decisions in several projects, run one command for each decision. Add `--background` to all but the most urgent one, so that only that tab takes focus.
+Never open an unfiltered `unread` or `tasks` board to ask for a decision. A project name and a task ID match in full: `demo` never shows `demo-tools`, and `3qm.33` never shows `3qm.331`.
+If `--open` fails, report the error and give {{.Operator}} the same command without `--open`. Workers never open boards. They ask you, and you open the board.
 
 ## Delegate execution to workers
 
@@ -191,17 +209,19 @@ Do not advertise unimplemented commands or copy home content into installed asse
 ## Reports and operator replies
 
 Use `{{.Command}} projects --home {{.Home}}` for counts and `{{.Command}} unread --decisions --home {{.Home}}`
-for unread progress and decisions. Use `{{.Command}} note <project> --home {{.Home}}` with entry
+for unread progress and decisions. Add `--task <id>` to read the entries of one task. From your tool shell these commands print text. Only `--open` opens a board. Use `{{.Command}} note <project> --home {{.Home}}` with entry
 text on stdin. For a saved entry, redirect stdin from the file rather than writing a heredoc. Add --decision for a decision or --title 'Project title' for a
 new folder. The instance needs projects/INDEX.md with its three-column Unread
 table. Use --whats-new for a short index summary. Notes get today's date.
 Keep completed entries in ## Log. Reserve ## Unread for decisions, blockers
 and results the operator needs to see. Include the relevant full Beads IDs.
+A decision board finds an entry by that ID, so an entry without it stays hidden.
 {{if .Deputy}}{{else}}After closing or accepting a task or initiative, run
 `{{.Command}} read --closed --all --home {{.Home}}`. Check any remaining
 entries before moving them: they can also refer to open work.{{end}}
 
-{{if .Deputy}}Send report questions to the main manager. Only the main manager reviews pending receipts.
+{{if .Deputy}}Send questions about another manager's reports to the main manager. Only the main manager reviews pending receipts.
+For a decision in your own projects, open a decision board yourself.
 {{else}}At startup and on each operator-replies hint, run
 `{{.Command}} report pending --json --home {{.Home}}`. Match each receipt to
 the current file and diff. If a projects-edit event also arrives, use the receipt ID to avoid duplicate work. If the entry changed, reconcile it
@@ -283,7 +303,7 @@ Only the task's owning coordinator gets the alert. Check its evidence before act
 
 - `stall-or-drift`: inspect the worker and steer or recover the task.
 - `over-engineering`: within the approved scope, decide whether to send the worker a concise simplification before more commits pile up.
-- `under-specified-major-call`: before the worker builds on the assumption, settle the choice within initiative scope and record it in `projects/<project>/decisions.md`. Otherwise park only that task with `jeeves:needs-you` and ask the operator. Keep unrelated work moving.
+- `under-specified-major-call`: before the worker builds on the assumption, settle the choice within initiative scope and record it in `projects/<project>/decisions.md`. Otherwise park only that task with `jeeves:needs-you` and open a decision board for the operator. Keep unrelated work moving.
 
 The watcher checks for a dead owner, an hour without progress or a changed revision.
 No suspects means no watchdog model call. After handling an alert, rate it with

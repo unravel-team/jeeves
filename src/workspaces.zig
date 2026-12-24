@@ -200,7 +200,8 @@ pub fn checkRegistered(i: Instance, path: Str) !void {
     if (row.object.get("unlanded_commits").?.array.items.len != 0) return i.r.fail("unlanded commits", .{});
 }
 
-const Shared = struct { tree: Str, target: ?Str, keep: Str, all: []inventory.Issue };
+const Shared = struct { tree: Str, target: ?Str, keep: Str, all: []inventory.Issue, memo: ?*Memo = null };
+const Memo = @import("listing_memo.zig").Memo;
 const Found = struct { rows: []V, errors: []Str };
 const Repo = struct { root: Str, jj: bool, pointer: Str = "", shared: *const Shared };
 const Listed = struct { name: Str, path: Str, head: Str, branch: Str, locked: ?Str, prunable: ?Str, exists: bool, status: ?Status = null };
@@ -265,7 +266,7 @@ fn repository(i: Instance, u: Unit) !Listing {
     const target = shared.target;
     const jj = try vcs.useJJ(i, root);
     if (!jj and !vcs.exists(i, try i.r.path(&.{ root, ".git" }))) return .{};
-    const listing = (if (jj) workspaceList(i, root) else vcs.gitRead(i, root, &.{ "worktree", "list", "--porcelain", "-z" })) catch |err| {
+    const listing = (if (jj) (if (shared.memo) |memo| memo.workspaceList(i, root, workspaceList) else workspaceList(i, root)) else vcs.gitRead(i, root, &.{ "worktree", "list", "--porcelain", "-z" })) catch |err| {
         const message = vcs.errorText(i, err);
         return .{ .errors = try i.r.a.dupe(Str, &.{if (jj) try std.fmt.allocPrint(i.r.a, "jj workspace list in {s}: {s}", .{ root, message }) else message}) };
     };
@@ -368,7 +369,9 @@ fn work(i: Instance, job: Job, queue: *parallel.Jobs(Job)) !void {
 pub fn run(i: Instance, tree: []const u8, all: []inventory.Issue, errors: *std.array_list.Managed([]const u8), target: ?Str) ![]V {
     var keep: std.Io.Writer.Allocating = .init(i.r.a);
     for ([_][]const u8{ "jobs", "config", "prompts", "launchagents" }) |dir| try keepWalk(i, try i.r.path(&.{ i.root, dir }), &keep.writer);
-    const shared: Shared = .{ .tree = tree, .target = target, .keep = keep.written(), .all = all };
+    // An action reads its one target from jj. The full inventory can reuse the lists.
+    var memo: ?Memo = if (target == null) try Memo.load(i) else null;
+    const shared: Shared = .{ .tree = tree, .target = target, .keep = keep.written(), .all = all, .memo = if (memo) |*m| m else null };
     var units: std.array_list.Managed(Unit) = .init(i.r.a);
     for (try vcs.directories(i, tree)) |org| {
         const op = (try vcs.canonicalDir(i, tree, try i.r.path(&.{ tree, org }))) orelse continue;
@@ -383,6 +386,7 @@ pub fn run(i: Instance, tree: []const u8, all: []inventory.Issue, errors: *std.a
     const jobs = try i.r.a.alloc(Job, units.items.len);
     for (units.items, jobs) |*unit, *job| job.* = .{ .list = unit };
     try parallel.run(i, Job, jobs, work);
+    if (memo) |*m| m.save(i);
     var result: std.array_list.Managed(V) = .init(i.r.a);
     for (units.items) |unit| {
         try errors.appendSlice(unit.listing.errors);

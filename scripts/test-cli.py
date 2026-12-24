@@ -1164,6 +1164,42 @@ else: raise AssertionError(a)
                              'else: raise AssertionError(a)\n')
         self.assertEqual(expected, row())
 
+    def test_housekeeping_asks_jj_for_a_workspace_list_once_for_each_operation(self):
+        workspace = self.housekeeping_fixture()
+        repo = workspace.parent / "project.root"
+        heads = repo / ".jj/repo/op_heads/heads"
+        heads.mkdir(parents=True)
+        store = repo / ".jj/repo/workspace_store/index"
+        store.parent.mkdir()
+        store.write_text("one")
+        (heads / ("a" * 128)).touch()
+        jj = self.root / "tools/jj"
+        asked = self.root / "asked"
+        jj.write_text(jj.read_text().replace('if "workspace" in a:', f'if "workspace" in a:\n    open({str(asked)!r}, "a").write(".")\nif "workspace" in a:'))
+        def load():
+            result = self.read_json("housekeeping")
+            self.assertEqual([], result["errors"])
+            self.assertEqual([str(workspace)], [w["path"] for w in result["workspaces"]])
+            return len(asked.read_text())
+        self.assertEqual((1, 1), (load(), load()))
+        memo = self.state / "housekeeping-workspace-lists.json"
+        self.assertIn("a" * 128, memo.read_text())
+        # A new operation, or a new state of the path store, asks jj again.
+        (heads / ("a" * 128)).rename(heads / ("b" * 128))
+        self.assertEqual((2, 2), (load(), load()))
+        self.assertNotIn("a" * 128, memo.read_text())
+        store.write_text("three")
+        self.assertEqual((3, 3), (load(), load()))
+        # Two current operations, or a damaged file, are no key: jj answers each load.
+        (heads / ("c" * 128)).touch()
+        self.assertEqual((4, 5), (load(), load()))
+        (heads / ("c" * 128)).unlink()
+        memo.write_text("{")
+        self.assertEqual((6, 6), (load(), load()))
+        # An action never trusts the memo.
+        self.run_cli("housekeeping", "act", "--kind", "trash-workspace", "--target", str(workspace), "--yes", code=1)
+        self.assertEqual(7, len(asked.read_text()))
+
     def test_housekeeping_probes_panes_together(self):
         self.housekeeping_fixture()
         marks = self.root / "marks"

@@ -163,18 +163,31 @@ fn tabs(i: Instance, scope: Scope, all: []Issue, errors: *std.array_list.Managed
     }
     return result.items;
 }
+const Half = struct { part: enum { tabs, workspaces }, scope: Scope, tree: []const u8, all: []Issue };
+const Seen = struct { tabs: []Session = &.{}, workspaces: []std.json.Value = &.{}, errors: [][]const u8 };
+fn half(i: Instance, h: Half) !Seen {
+    var errors: std.array_list.Managed([]const u8) = .init(i.r.a);
+    if (h.part == .tabs) return .{ .tabs = try tabs(i, h.scope, h.all, &errors), .errors = errors.items };
+    const rows = try @import("workspaces.zig").run(i, h.tree, h.all, &errors, if (h.scope == .workspace) h.scope.workspace else null);
+    return .{ .workspaces = rows, .errors = errors.items };
+}
 pub fn run(i: Instance, scope: Scope) !Result {
     const tree = try vcs.repositoryTree(i);
     const all = try issues(i);
-    var errors: std.array_list.Managed([]const u8) = .init(i.r.a);
-    const ts = try tabs(i, scope, all, &errors);
     // Terminal safety depends on Rex and Beads, never on workspace status.
-    if (scope == .session or scope == .tab) return .{ .incomplete_tabs = errors.items.len != 0, .tabs = ts, .workspaces = &.{}, .errors = errors.items };
+    if (scope == .session or scope == .tab) {
+        const seen = try half(i, .{ .part = .tabs, .scope = scope, .tree = tree, .all = all });
+        return .{ .incomplete_tabs = seen.errors.len != 0, .tabs = seen.tabs, .workspaces = &.{}, .errors = seen.errors };
+    }
+    // Rex and the repositories do not depend on each other. Read both at once.
+    const seen = try @import("parallel.zig").map(i, Half, Seen, &.{
+        .{ .part = .tabs, .scope = scope, .tree = tree, .all = all },
+        .{ .part = .workspaces, .scope = scope, .tree = tree, .all = all },
+    }, half);
     var cwds: std.array_list.Managed([]const u8) = .init(i.r.a);
-    for (ts) |s| for (s.windows) |w| for (w.blocks) |b| {
+    for (seen[0].tabs) |s| for (s.windows) |w| for (w.blocks) |b| {
         if (b.cwd.len > 0) try cwds.append(try @import("instance.zig").canonicalFuture(i.r, b.cwd));
     };
-    const incomplete_tabs = errors.items.len != 0;
-    const workspaces = try @import("workspaces.zig").run(i, tree, all, cwds.items, &errors, if (scope == .workspace) scope.workspace else null);
-    return .{ .incomplete_tabs = incomplete_tabs, .tabs = ts, .workspaces = workspaces, .errors = errors.items };
+    try @import("workspaces.zig").markTabs(i, seen[1].workspaces, cwds.items);
+    return .{ .incomplete_tabs = seen[0].errors.len != 0, .tabs = seen[0].tabs, .workspaces = seen[1].workspaces, .errors = try std.mem.concat(i.r.a, []const u8, &.{ seen[0].errors, seen[1].errors }) };
 }

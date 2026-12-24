@@ -4,6 +4,7 @@ const std = @import("std");
 const Instance = @import("instance.zig").Instance;
 const inventory = @import("inventory.zig");
 const vcs = @import("vcs.zig");
+const parallel = @import("parallel.zig");
 const V = std.json.Value;
 pub fn value(i: Instance, v: anytype) !V {
     const bytes = try std.json.Stringify.valueAlloc(i.r.a, v, .{});
@@ -12,14 +13,20 @@ pub fn value(i: Instance, v: anytype) !V {
 pub fn put(i: Instance, row: *V, key: []const u8, v: anytype) !void {
     try row.object.put(i.r.a, key, try value(i, v));
 }
-fn refs(i: Instance, row: *V, path: []const u8, keep: []const u8, all: []inventory.Issue, cwds: []const []const u8) !void {
+fn refs(i: Instance, row: *V, path: []const u8, keep: []const u8, all: []inventory.Issue) !void {
     try put(i, row, "open_beads", try inventory.references(i, all, null, &.{path}, true));
     try put(i, row, "kept_by_jeeves_config", std.mem.indexOf(u8, keep, path) != null);
-    var used = false;
-    for (cwds) |cwd| {
-        if (vcs.contained(path, cwd)) used = true;
+}
+/// The last field of each row. The caller reads the tabs while `run` probes.
+pub fn markTabs(i: Instance, rows: []V, cwds: []const []const u8) !void {
+    for (rows) |*row| {
+        if (row.object.contains("in_use_by_tab")) continue;
+        var used = false;
+        for (cwds) |cwd| {
+            if (vcs.contained(row.object.get("path").?.string, cwd)) used = true;
+        }
+        try put(i, row, "in_use_by_tab", used);
     }
-    try put(i, row, "in_use_by_tab", used);
 }
 fn keepWalk(i: Instance, path: []const u8, out: *std.Io.Writer) anyerror!void {
     const st = std.Io.Dir.cwd().statFile(i.r.io, path, .{ .follow_symlinks = false }) catch |err| switch (err) {
@@ -70,8 +77,16 @@ pub fn unlanded(i: Instance, path: Str, revision: Str) !Str {
     return vcs.jjRead(i, path, &.{ "log", "--no-graph", "-r", revset, "-T", "change_id.short() ++ \" \" ++ description.first_line() ++ \"\\n\"" });
 }
 
-fn inspect(i: Instance, row: *V, root: Str, path: []const u8, head: []const u8, jj: bool, errors: *std.array_list.Managed([]const u8)) !void {
-    const status = (if (jj) i.command(i.config.tools.jj, &.{ "--color=never", "-R", path, "status" }) else vcs.gitRead(i, path, &.{ "status", "--porcelain=v1", "--untracked-files=all" })) catch |err| blk: {
+/// jj status records a snapshot in the repository that all its workspaces share.
+/// Two snapshots at once leave two current operations, and `--at-op=@` readers
+/// then fail. `snapshots` keeps them one at a time. Everything else only reads.
+fn jjStatus(i: Instance, path: Str, snapshots: ?*std.Io.Mutex) !Str {
+    if (snapshots) |m| try m.lock(i.r.io);
+    defer if (snapshots) |m| m.unlock(i.r.io);
+    return i.command(i.config.tools.jj, &.{ "--color=never", "-R", path, "status" });
+}
+fn inspect(i: Instance, row: *V, root: Str, path: []const u8, head: []const u8, jj: bool, snapshots: ?*std.Io.Mutex, errors: *std.array_list.Managed([]const u8)) !void {
+    const status = (if (jj) jjStatus(i, path, snapshots) else vcs.gitRead(i, path, &.{ "status", "--porcelain=v1", "--untracked-files=all" })) catch |err| blk: {
         try appendError(i, row, "error", err, errors);
         break :blk null;
     };
@@ -150,20 +165,78 @@ pub fn forgottenState(i: Instance, root: Str, path: Str) !enum { clean, dirty, u
 pub fn checkRegistered(i: Instance, path: Str) !void {
     var row = try value(i, .{ .path = path });
     var errors: std.array_list.Managed(Str) = .init(i.r.a);
-    try inspect(i, &row, path, path, "", true, &errors);
+    try inspect(i, &row, path, path, "", true, null, &errors);
     if (errors.items.len != 0) return i.r.fail("cannot verify workspace: {s}", .{errors.items[0]});
     if (!row.object.get("clean").?.bool) return i.r.fail("uncommitted edits", .{});
     if (row.object.get("unlanded_commits").?.array.items.len != 0) return i.r.fail("unlanded commits", .{});
 }
 
-fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bool, target: ?Str, keep: []const u8, all: []inventory.Issue, cwds: []const []const u8, errors: *std.array_list.Managed([]const u8), result: *std.array_list.Managed(V)) !void {
+const Shared = struct { tree: Str, target: ?Str, keep: Str, all: []inventory.Issue };
+const Found = struct { rows: []V, errors: []Str };
+const Repo = struct { root: Str, jj: bool, pointer: Str = "", snapshots: std.Io.Mutex = .init, shared: *const Shared };
+const Listed = struct { name: Str, path: Str, head: Str, branch: Str, locked: ?Str, prunable: ?Str };
+/// One entry of a repository, in listing order. `row` and `failure` need no probe.
+const Check = struct { repo: *Repo, what: union(enum) { row: V, failure: Str, listed: Listed, sibling: Str } };
+fn check(i: Instance, c: Check) !Found {
+    var errors: std.array_list.Managed(Str) = .init(i.r.a);
+    const repo = c.repo;
+    const shared = repo.shared;
+    const row = switch (c.what) {
+        .row => |ready| return .{ .rows = try i.r.a.dupe(V, &.{ready}), .errors = &.{} },
+        .failure => |message| return .{ .rows = &.{}, .errors = try i.r.a.dupe(Str, &.{message}) },
+        .listed => |w| blk: {
+            const exists = (try vcs.canonicalDir(i, shared.tree, w.path)) != null;
+            var row = try value(i, .{ .repo = repo.root, .name = w.name, .path = w.path, .exists = exists });
+            if (!repo.jj) try put(i, &row, "branch", w.branch);
+            if (w.locked) |v| try put(i, &row, "locked", v);
+            if (w.prunable) |v| try put(i, &row, "prunable", v);
+            if (exists) try inspect(i, &row, repo.root, w.path, w.head, repo.jj, &repo.snapshots, &errors);
+            try refs(i, &row, w.path, shared.keep, shared.all);
+            break :blk row;
+        },
+        .sibling => |path| blk: {
+            const contents = vcs.directories(i, path) catch |err| dirs: {
+                try errors.append(vcs.errorText(i, err));
+                break :dirs null;
+            };
+            var row = try value(i, .{ .repo = repo.root, .name = @as(?[]const u8, null), .path = path, .exists = true, .not_a_workspace = true, .empty_dir = if (contents) |entries| entries.len == 0 else false });
+            if (repo.jj) {
+                const p = try pointer(i, path);
+                const empty = row.object.get("empty_dir").?.bool;
+                const forgotten = std.mem.eql(u8, p, repo.pointer) or empty;
+                try put(i, &row, "forgotten_workspace", forgotten);
+                if (forgotten) {
+                    const state = if (empty) .clean else forgottenState(i, repo.root, path) catch |err| state: {
+                        try appendError(i, &row, "error", err, &errors);
+                        break :state .dirty;
+                    };
+                    try put(i, &row, "clean", state != .dirty);
+                    try put(i, &row, "forgotten_unlanded", state == .unlanded);
+                }
+                try put(i, &row, "other_repo", if (p.len > 0 and !std.mem.eql(u8, p, repo.pointer)) std.fs.path.dirname(std.fs.path.dirname(p).?) else null);
+            }
+            try refs(i, &row, path, shared.keep, shared.all);
+            break :blk row;
+        },
+    };
+    return .{ .rows = try i.r.a.dupe(V, &.{row}), .errors = errors.items };
+}
+const Listing = struct { checks: []Check = &.{}, errors: []Str = &.{} };
+/// Lists what one repository holds. Cheap path checks decide what to probe.
+fn repository(i: Instance, u: Unit) !Listing {
+    const root = u.root;
+    const shared = u.shared;
+    const tree = shared.tree;
+    const target = shared.target;
     const jj = try vcs.useJJ(i, root);
-    if (!jj and !vcs.exists(i, try i.r.path(&.{ root, ".git" }))) return;
+    if (!jj and !vcs.exists(i, try i.r.path(&.{ root, ".git" }))) return .{};
     const listing = (if (jj) workspaceList(i, root) else vcs.gitRead(i, root, &.{ "worktree", "list", "--porcelain", "-z" })) catch |err| {
         const message = vcs.errorText(i, err);
-        try errors.append(if (jj) try std.fmt.allocPrint(i.r.a, "jj workspace list in {s}: {s}", .{ root, message }) else message);
-        return;
+        return .{ .errors = try i.r.a.dupe(Str, &.{if (jj) try std.fmt.allocPrint(i.r.a, "jj workspace list in {s}: {s}", .{ root, message }) else message}) };
     };
+    const repo = try i.r.a.create(Repo);
+    repo.* = .{ .root = root, .jj = jj, .shared = shared };
+    var checks: std.array_list.Managed(Check) = .init(i.r.a);
     var registered = std.StringHashMap(void).init(i.r.a);
     try registered.put(root, {});
     var records = std.mem.splitSequence(u8, listing, if (jj) "\n" else "\x00\x00");
@@ -177,14 +250,14 @@ fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bo
         var prunable: ?[]const u8 = null;
         if (jj) {
             const at = std.mem.indexOfScalar(u8, record, '\t') orelse {
-                try errors.append(try std.mem.concat(i.r.a, u8, &.{ "invalid jj workspace list in ", root }));
+                try checks.append(.{ .repo = repo, .what = .{ .failure = try std.mem.concat(i.r.a, u8, &.{ "invalid jj workspace list in ", root }) } });
                 continue;
             };
             name = record[0..at];
             path = record[at + 1 ..];
             if (path.len == 0) path = try missingRoot(i, root, name);
             if (path.len == 0) {
-                try result.append(try value(i, .{ .repo = root, .name = name, .path = @as(?[]const u8, null), .exists = false, .open_beads = @as([]inventory.Issue, &.{}), .kept_by_jeeves_config = false, .in_use_by_tab = false }));
+                try checks.append(.{ .repo = repo, .what = .{ .row = try value(i, .{ .repo = root, .name = name, .path = @as(?[]const u8, null), .exists = false, .open_beads = @as([]inventory.Issue, &.{}), .kept_by_jeeves_config = false, .in_use_by_tab = false }) } });
                 continue;
             }
         } else {
@@ -205,72 +278,37 @@ fn repository(i: Instance, tree: []const u8, root: []const u8, legacy_layout: bo
         if (target) |id| if (!std.mem.eql(u8, path, id)) continue;
         if ((jj and (std.mem.eql(u8, name, "default") or !std.mem.eql(u8, original, path))) or std.mem.eql(u8, path, root)) continue;
         if (!vcs.contained(tree, path)) {
-            try errors.append(try std.mem.concat(i.r.a, u8, &.{ if (jj) "workspace outside repositories.root: " else "worktree outside repositories.root: ", path }));
+            try checks.append(.{ .repo = repo, .what = .{ .failure = try std.mem.concat(i.r.a, u8, &.{ if (jj) "workspace outside repositories.root: " else "worktree outside repositories.root: ", path }) } });
             continue;
         }
-        const exists = (try vcs.canonicalDir(i, tree, path)) != null;
-        var row = try value(i, .{ .repo = root, .name = name, .path = path, .exists = exists });
-        if (!jj) try put(i, &row, "branch", branch);
-        if (locked) |v| try put(i, &row, "locked", v);
-        if (prunable) |v| try put(i, &row, "prunable", v);
-        if (exists) try inspect(i, &row, root, path, head, jj, errors);
-        try refs(i, &row, path, keep, all, cwds);
-        try result.append(row);
+        try checks.append(.{ .repo = repo, .what = .{ .listed = .{ .name = name, .path = path, .head = head, .branch = branch, .locked = locked, .prunable = prunable } } });
     }
-    if (!legacy_layout) return;
     // An empty listing is not evidence that the sibling was forgotten.
-    if (jj and std.mem.trim(u8, listing, " \r\n\t").len == 0) {
-        try errors.append("empty jj workspace list");
-        return;
-    }
-    const parent = std.fs.path.dirname(root).?;
-    const base = std.fs.path.basename(root);
-    const prefix = try std.mem.concat(i.r.a, u8, &.{ base[0 .. base.len - 5], "." });
-    const repo_pointer = try @import("instance.zig").canonicalFuture(i.r, try i.r.path(&.{ root, ".jj/repo" }));
-    for (try vcs.directories(i, parent)) |entry| {
-        if (!std.mem.startsWith(u8, entry, prefix) or entry.len == prefix.len) continue;
-        const candidate = try i.r.path(&.{ parent, entry });
-        if (target) |id| if (!std.mem.eql(u8, candidate, id)) continue;
-        const path = (try vcs.canonicalDir(i, tree, candidate)) orelse continue;
-        if (!std.mem.eql(u8, path, candidate)) continue;
-        if (registered.contains(path)) continue;
-        const contents = vcs.directories(i, path) catch |err| blk: {
-            try errors.append(vcs.errorText(i, err));
-            break :blk null;
-        };
-        var row = try value(i, .{ .repo = root, .name = @as(?[]const u8, null), .path = path, .exists = true, .not_a_workspace = true, .empty_dir = if (contents) |c| c.len == 0 else false });
-        if (jj) {
-            const p = try pointer(i, path);
-            const empty = row.object.get("empty_dir").?.bool;
-            const forgotten = std.mem.eql(u8, p, repo_pointer) or empty;
-            try put(i, &row, "forgotten_workspace", forgotten);
-            if (forgotten) {
-                const state = if (empty) .clean else forgottenState(i, root, path) catch |err| blk: {
-                    try appendError(i, &row, "error", err, errors);
-                    break :blk .dirty;
-                };
-                try put(i, &row, "clean", state != .dirty);
-                try put(i, &row, "forgotten_unlanded", state == .unlanded);
-            }
-            try put(i, &row, "other_repo", if (p.len > 0 and !std.mem.eql(u8, p, repo_pointer)) std.fs.path.dirname(std.fs.path.dirname(p).?) else null);
+    if (u.legacy_layout and jj and std.mem.trim(u8, listing, " \r\n\t").len == 0) {
+        try checks.append(.{ .repo = repo, .what = .{ .failure = "empty jj workspace list" } });
+    } else if (u.legacy_layout) {
+        const parent = std.fs.path.dirname(root).?;
+        const base = std.fs.path.basename(root);
+        const prefix = try std.mem.concat(i.r.a, u8, &.{ base[0 .. base.len - 5], "." });
+        repo.pointer = try @import("instance.zig").canonicalFuture(i.r, try i.r.path(&.{ root, ".jj/repo" }));
+        for (try vcs.directories(i, parent)) |entry| {
+            if (!std.mem.startsWith(u8, entry, prefix) or entry.len == prefix.len) continue;
+            const candidate = try i.r.path(&.{ parent, entry });
+            if (target) |id| if (!std.mem.eql(u8, candidate, id)) continue;
+            const path = (try vcs.canonicalDir(i, tree, candidate)) orelse continue;
+            if (!std.mem.eql(u8, path, candidate)) continue;
+            if (registered.contains(path)) continue;
+            try checks.append(.{ .repo = repo, .what = .{ .sibling = path } });
         }
-        try refs(i, &row, path, keep, all, cwds);
-        try result.append(row);
     }
+    return .{ .checks = checks.items };
 }
-const Shared = struct { tree: Str, target: ?Str, keep: Str, all: []inventory.Issue, cwds: []const Str };
 const Unit = struct { root: Str, legacy_layout: bool, shared: *const Shared };
-const Found = struct { rows: []V, errors: []Str };
-fn unit(i: Instance, u: Unit) !Found {
-    var errors: std.array_list.Managed(Str) = .init(i.r.a);
-    var rows: std.array_list.Managed(V) = .init(i.r.a);
-    try repository(i, u.shared.tree, u.root, u.legacy_layout, u.shared.target, u.shared.keep, u.shared.all, u.shared.cwds, &errors, &rows);
-    return .{ .rows = rows.items, .errors = errors.items };
-}
-pub fn run(i: Instance, tree: []const u8, all: []inventory.Issue, cwds: []const []const u8, errors: *std.array_list.Managed([]const u8), target: ?Str) ![]V {
+/// Rows lack `in_use_by_tab` until markTabs.
+pub fn run(i: Instance, tree: []const u8, all: []inventory.Issue, errors: *std.array_list.Managed([]const u8), target: ?Str) ![]V {
     var keep: std.Io.Writer.Allocating = .init(i.r.a);
     for ([_][]const u8{ "jobs", "config", "prompts", "launchagents" }) |dir| try keepWalk(i, try i.r.path(&.{ i.root, dir }), &keep.writer);
-    const shared: Shared = .{ .tree = tree, .target = target, .keep = keep.written(), .all = all, .cwds = cwds };
+    const shared: Shared = .{ .tree = tree, .target = target, .keep = keep.written(), .all = all };
     var units: std.array_list.Managed(Unit) = .init(i.r.a);
     for (try vcs.directories(i, tree)) |org| {
         const op = (try vcs.canonicalDir(i, tree, try i.r.path(&.{ tree, org }))) orelse continue;
@@ -282,12 +320,21 @@ pub fn run(i: Instance, tree: []const u8, all: []inventory.Issue, cwds: []const 
             try units.append(.{ .root = root, .legacy_layout = true, .shared = &shared });
         }
     }
-    // jj status records a snapshot. Each unit is one repository, and its
-    // workspaces stay in one task, so no two tasks write to the same store.
+    // Two flat passes keep at most parallel.map's width of tools running: list
+    // every repository, then probe every workspace. Serial order is kept.
+    const listings = try parallel.map(i, Unit, Listing, units.items, repository);
+    var checks: std.array_list.Managed(Check) = .init(i.r.a);
+    for (listings) |listing| try checks.appendSlice(listing.checks);
+    const found = try parallel.map(i, Check, Found, checks.items, check);
     var result: std.array_list.Managed(V) = .init(i.r.a);
-    for (try @import("parallel.zig").map(i, Unit, Found, units.items, unit)) |found| {
-        try result.appendSlice(found.rows);
-        try errors.appendSlice(found.errors);
+    var n: usize = 0;
+    for (listings) |listing| {
+        try errors.appendSlice(listing.errors);
+        for (found[n..][0..listing.checks.len]) |one| {
+            try result.appendSlice(one.rows);
+            try errors.appendSlice(one.errors);
+        }
+        n += listing.checks.len;
     }
     return result.items;
 }

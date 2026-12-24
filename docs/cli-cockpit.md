@@ -65,11 +65,12 @@ last block, Rex closes the tab. The original shell stays open.
 
 The block receives these options:
 
-    {client_id, session_id, host_id, command, view, project, decisions, needs_you, commits, dedicated, source_session_id, source_window_id, source_block_id, task, entry, target}
+    {client_id, session_id, host_id, command, view, project, decisions, needs_you, commits, dedicated, source_session_id, source_window_id, source_block_id, task, entry, target, key}
 
 The first six fields are strings. An empty project means all projects.
 The four fields after `project` are booleans. The optional source IDs are strings. Jeeves sets `dedicated` to true.
-`task`, `entry` and `target` are strings. They are empty for an unfiltered board. `target` is the decision tab title.
+`task`, `entry`, `target` and `key` are strings. They are empty for an unfiltered board. `target` is the decision tab title.
+`key` is the exact target: `command|project|task|entry|needs-you|decisions`, with the whole IDs and an empty field for a flag that is off.
 The command determines the view:
 
 | Key | View | Commands |
@@ -111,8 +112,14 @@ It looks in `progress.md` and `decisions.md` of the project, or of all projects 
 The title has the project, the kind and the first eight characters of the ID: `Jeeves: demo · progress 0123abcd` or `Jeeves: demo · decision 89abcdef`.
 The header of the board shows `One progress update` or `One decision`. The row is selected, so `r` and Enter send a reply at once.
 If no unread entry has the ID, `--open` fails with a reason and opens no tab. On a terminal the command prints the same reason.
-Before it opens a tab, Jeeves asks each board in the session for its `summary`. A board answers with its `target` while it still shows that launch.
-If a target equals the new title, Jeeves calls the board's `show` method with the new options and focuses that tab.
+
+Before it opens a tab, Jeeves asks each board in the session for its `summary`. A board answers with its `target` and its `key` while it still shows that launch.
+Jeeves reuses a tab only when the key equals the key of the new command. The title does not decide.
+Two entries whose IDs start with the same eight characters have the same title and two tabs.
+The same holds for `unread demo --task ID` with and without `--needs-you` or `--decisions`.
+For an equal key, Jeeves calls the board's `show` method with the new options and focuses that tab.
+A board that holds a reply draft refuses `show` and keeps the draft. Jeeves then asks for the summary again.
+If the key is still equal, Jeeves focuses that tab. If it is not, or the board does not answer, Jeeves opens a new tab.
 Other decision tabs and the general boards never match, so they stay as they are. A board that you moved to another view no longer matches, and Jeeves opens a new tab.
 
 A manager or deputy opens a decision tab from its tool shell with `--open`:

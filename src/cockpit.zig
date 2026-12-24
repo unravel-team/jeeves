@@ -25,8 +25,8 @@ pub fn open(i: Instance, o: Options, out: *std.Io.Writer) !bool {
     return true;
 }
 
-// A filtered launch gets its own tab. The title is also the reuse key, so the
-// same decision focuses its tab and another decision never replaces it.
+// A filtered launch gets its own tab. The title is short and for people: two
+// entries can share its eight ID characters. Reuse goes by `identity`.
 pub fn title(a: std.mem.Allocator, o: Options) !struct { label: Str, dedicated: bool } {
     const unread = o.command == .unread or (o.command == .projects and (o.task.len != 0 or o.needs_you));
     const tasks = o.command == .tasks;
@@ -83,6 +83,27 @@ test title {
     }
 }
 
+// The exact target of a filtered launch: command, project, whole task and entry
+// IDs and the scope flags. A tab is reused only for an equal identity.
+fn identity(a: std.mem.Allocator, command: Str, o: Options, decisions: bool) !Str {
+    return std.fmt.allocPrint(a, "{s}|{s}|{s}|{s}|{s}|{s}", .{ command, o.project, o.task, o.entry, if (o.needs_you) "needs-you" else "", if (decisions) "decisions" else "" });
+}
+test identity {
+    const t = std.testing;
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const one: Options = .{ .command = .unread, .project = "demo", .entry = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" };
+    var two = one;
+    two.entry = "01234567ffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+    try t.expectEqualStrings((try title(a, one)).label, (try title(a, two)).label);
+    try t.expectEqualStrings("unread|demo||0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef||decisions", try identity(a, "unread", one, true));
+    try t.expect(!eql(u8, try identity(a, "unread", one, true), try identity(a, "unread", two, true)));
+    const task: Options = .{ .command = .unread, .project = "demo", .task = "demo-3qm.331", .needs_you = true };
+    try t.expectEqualStrings("unread|demo|demo-3qm.331||needs-you|", try identity(a, "unread", task, false));
+    for ([_]Str{ try identity(a, "unread", task, true), try identity(a, "tasks", task, false), try identity(a, "unread", .{ .project = "demo", .task = "demo-3qm.331" }, false), try identity(a, "unread", .{ .project = "demo-int", .task = "demo-3qm.331", .needs_you = true }, false) }) |other| try t.expect(!eql(u8, other, try identity(a, "unread", task, false)));
+}
+
 const Opened = struct { label: Str, reused: bool };
 fn dispatch(i: Instance, o: Options, view: Str) !?Opened {
     const h = try host.read(i);
@@ -99,25 +120,39 @@ fn dispatch(i: Instance, o: Options, view: Str) !?Opened {
     const named = try title(i.r.a, o);
     const label = named.label;
     const unread = o.command == .unread or (o.command == .projects and named.dedicated);
+    const command: Str = if (unread) "unread" else @tagName(o.command);
+    const decisions = o.decisions or (o.command == .projects and unread) or o.entry.len != 0;
+    const key = if (named.dedicated) try identity(i.r.a, command, o, decisions) else "";
     const client = i.r.env.get("REX_CLIENT_ID") orelse "";
     const windows = (try h.snapshot(here.group)).windows;
     if (named.dedicated) for (windows) |win| for (win.layers) |layer| for (layer.blocks) |b| {
         if (!eql(u8, b.creator_name, creator) or !eql(u8, b.flavor, board) or !eql(u8, b.host_id, h.host_id) or b.host.len != 0 or b.availability != null) continue;
         const raw = h.api("block.method", .{ .session_id = here.group, .block_id = b.block_id, .method = "summary", .args = struct {}{} }) catch continue;
-        const summary = i.r.json(struct { target: Str = "" }, raw) catch continue;
-        if (!eql(u8, summary.target, label)) continue;
-        // A board that is in the middle of a reply refuses. Its rows are still this decision.
-        _ = h.api("block.method", .{ .session_id = here.group, .block_id = b.block_id, .method = "show", .args = .{
-            .view = view,
-            .command = if (unread) "unread" else @tagName(o.command),
-            .project = o.project,
-            .decisions = o.decisions or o.command == .projects or o.entry.len != 0,
-            .needs_you = o.needs_you,
-            .commits = o.commits,
-            .task = o.task,
-            .entry = o.entry,
-            .target = label,
-        } }) catch {};
+        const Summary = struct { key: Str = "" };
+        const summary = i.r.json(Summary, raw) catch continue;
+        if (!eql(u8, summary.key, key)) continue;
+        {
+            // A refusal here is handled below. It must not become the message of a later error.
+            const guard = i.r.guardDiagnostic();
+            defer guard.deinit();
+            _ = h.api("block.method", .{ .session_id = here.group, .block_id = b.block_id, .method = "show", .args = .{
+                .view = view,
+                .command = command,
+                .project = o.project,
+                .decisions = decisions,
+                .needs_you = o.needs_you,
+                .commits = o.commits,
+                .task = o.task,
+                .entry = o.entry,
+                .target = label,
+                .key = key,
+            } }) catch {
+                // A board refuses while it holds a reply draft. Keep the draft, and reuse
+                // the tab only if it still shows this exact target. Otherwise open a new tab.
+                const again = h.api("block.method", .{ .session_id = here.group, .block_id = b.block_id, .method = "summary", .args = struct {}{} }) catch continue;
+                if (!eql(u8, (i.r.json(Summary, again) catch continue).key, key)) continue;
+            };
+        }
         if (!o.background) {
             _ = try h.api("session.focus_block", .{ .session_id = here.group, .block_id = b.block_id });
             selectApps(i, h, client, here.group, win.window_id) catch {};
@@ -137,14 +172,15 @@ fn dispatch(i: Instance, o: Options, view: Str) !?Opened {
             .session_id = here.group,
             .host_id = h.host_id,
             .view = view,
-            .command = if (unread) "unread" else @tagName(o.command),
+            .command = command,
             .project = o.project,
-            .decisions = o.decisions or (o.command == .projects and unread) or o.entry.len != 0,
+            .decisions = decisions,
             .needs_you = o.needs_you,
             .commits = o.commits,
             .task = o.task,
             .entry = o.entry,
             .target = if (named.dedicated) label else "",
+            .key = key,
             .dedicated = true,
         };
         const response = try h.api("session.new_window", .{

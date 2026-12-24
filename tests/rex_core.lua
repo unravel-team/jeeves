@@ -902,3 +902,44 @@ do
   result(reload,{projects={},decisions={b}})
   assert(grid(120,30):find('Reply saved. Manager review pending.',1,true))
 end
+-- Tab reuse goes by the exact target, not by the short title. Two entries can share a title.
+do
+  local label='Jeeves: demo · progress abababab'
+  local function open(id)
+    local key='unread|demo||'..id..'||decisions'
+    local fx
+    m,fx=core.init({host='local',session='s',launch={view='reports',command='unread',project='demo',
+      decisions=true,entry=id,target=label,key=key}})
+    local x=note(7)
+    x.id=id
+    result(fx,{projects={},decisions={x}})
+    return key
+  end
+  local one,two='abababab'..string.rep('1',56),'abababab'..string.rep('2',56)
+  local first=open(one)
+  local a=core.rpc(m,'summary',{})
+  local second=open(two)
+  local b=core.rpc(m,'summary',{})
+  assert(a.target==b.target and a.key==first and b.key==second and a.key~=b.key)
+  -- A reply draft keeps the key and refuses another target, so the draft is safe.
+  local prompt=key('r')
+  assert(core.rpc(m,'summary',{}).key==second)
+  local shown,why=core.rpc(m,'show',{view='reports',command='unread',project='demo',decisions=true,entry=one,target=label,key=first})
+  assert(not shown and why:find('Finish the current action') and m.only.entry==two and m.target.id==two)
+  local send=answer(prompt,'for the second entry')
+  assert(send.argv[6]==two and send.stdin=='for the second entry')
+  core.reduce(m,{type='result',seq=send.seq,ok=false,conflict=true})
+  assert(core.rpc(m,'summary',{}).key==second and not core.rpc(m,'show',{view='reports',command='unread',entry=one,key=first}))
+  key('Escape'); key('y')
+  -- An idle board takes the new target and reports its key.
+  local ok,fx=core.rpc(m,'show',{view='reports',command='unread',project='demo',decisions=true,entry=one,target=label,key=first})
+  assert(ok and fx.entry==one and core.rpc(m,'summary',{}).key==first)
+  for _,bad in ipairs({'a b','x;y','unread|demo|\27[31m',string.rep('a',401)}) do
+    assert(not core.rpc(m,'show',{view='reports',command='unread',project='demo',key=bad}),bad)
+  end
+  assert(core.rpc(m,'summary',{}).key==first)
+  -- A board that left its launch view is no longer that target.
+  result(fx,{projects={},decisions={}})
+  result(key('2'),{workers={},tasks={}})
+  assert(not core.rpc(m,'summary',{}).key and not core.rpc(m,'summary',{}).target)
+end

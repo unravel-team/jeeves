@@ -627,6 +627,10 @@ class CLI(unittest.TestCase):
                 options = window["layout"]["block"]["options"]
                 self.assertEqual(label, options["target"])
                 self.assertEqual(expected, {k: options[k] for k in expected})
+                # The reuse key is the exact target: whole IDs and scope flags, not the short title.
+                self.assertEqual("|".join([options["command"], options["project"], options["task"], options["entry"],
+                                           "needs-you" if options["needs_you"] else "",
+                                           "decisions" if options["decisions"] else ""]), options["key"])
                 # The plain board is a different decision. It answers, but it is not reused.
                 self.assertEqual("summary", calls["block.method"]["method"])
         self.assertEqual(len(dedicated) - 2, len(labels))
@@ -638,29 +642,36 @@ class CLI(unittest.TestCase):
             calls = invoke(*args, command=command)
             self.assertEqual("Jeeves: " + name, calls["session.new_window"]["window_label"])
             self.assertEqual("", calls["session.new_window"]["layout"]["block"]["options"]["target"])
+            self.assertEqual("", calls["session.new_window"]["layout"]["block"]["options"]["key"])
             self.assertNotIn("block.method", calls)
 
         # The same decision focuses its open tab. Another decision opens a new one.
         other = dict(block_id="other", creator_name=creator, flavor=creator+".board")
         state["sessions"]["s"]["windows"].append(dict(window_id="w2", layers=[dict(blocks=[other])]))
+        needs_key = "unread|demo|demo-3qm.331||needs-you|"
         state["boards"] = dict(board=dict(summary=dict(view="work")),
-                               other=dict(summary=dict(view="reports", target="Jeeves: demo · demo-3qm.331"),
+                               other=dict(summary=dict(view="reports", target="Jeeves: demo · demo-3qm.331", key=needs_key),
                                           show=dict(view="reports")))
         calls = invoke("demo", "--needs-you", "--task", "demo-3qm.331", command="unread")
         self.assertNotIn("session.new_window", calls)
         self.assertEqual(dict(session_id="s", block_id="other", method="show", args=dict(
             view="reports", command="unread", project="demo", decisions=False, needs_you=True, commits=False,
-            task="demo-3qm.331", entry="", target="Jeeves: demo · demo-3qm.331")), calls["block.method"])
+            task="demo-3qm.331", entry="", target="Jeeves: demo · demo-3qm.331", key=needs_key)), calls["block.method"])
         self.assertEqual(dict(session_id="s", block_id="other"), calls["session.focus_block"])
         self.assertEqual("w2", calls["client.perform"]["args"]["window_id"])
-        for args in (["demo", "--task", "demo-3qm.33"], ["demo-int", "--task", "demo-3qm.331"], ["demo"]):
+        # The same title is not the same target: without --needs-you, or with decisions, it is another tab.
+        for args in (["demo", "--task", "demo-3qm.33"], ["demo-int", "--task", "demo-3qm.331"], ["demo"],
+                     ["demo", "--task", "demo-3qm.331"], ["demo", "--needs-you", "--decisions", "--task", "demo-3qm.331"]):
             calls = invoke(*args, command="unread")
             self.assertEqual("new-board", calls["session.focus_block"]["block_id"], args)
-        # A board that is busy refuses the new selection. It still gets the focus.
+            # A filtered launch asks each board and sends no show. The unfiltered board asks nothing.
+            self.assertEqual("summary" if len(args) > 1 else None, calls.get("block.method", {}).get("method"), args)
+        # A board that is busy refuses the new selection. It still shows this exact target, so it gets the focus.
         del state["boards"]["other"]["show"]
-        calls = invoke("demo", "--task", "demo-3qm.331", command="unread")
+        calls = invoke("demo", "--needs-you", "--task", "demo-3qm.331", command="unread")
         self.assertNotIn("session.new_window", calls)
         self.assertEqual("other", calls["session.focus_block"]["block_id"])
+        self.assertEqual("summary", calls["block.method"]["method"])
 
         # An agent has no terminal on stdout. --open still opens the board and says so.
         def piped(*args, code=0, input=None):
@@ -675,14 +686,14 @@ class CLI(unittest.TestCase):
         self.assertEqual("Opened Jeeves: Tasks · demo-pwfw.185\n", out)
         self.assertTrue(calls["session.new_window"]["focus"])
         self.assertIn("session.focus_block", calls)
-        out, _, calls = piped("unread", "demo", "--task", "demo-3qm.331", "--open")
+        out, _, calls = piped("unread", "demo", "--needs-you", "--task", "demo-3qm.331", "--open")
         self.assertEqual("Focused Jeeves: demo · demo-3qm.331\n", out)
         out, _, calls = piped("unread", "demo", "--task", "demo-9zz.4", "--background")
         self.assertEqual("Opened Jeeves: demo · demo-9zz.4\n", out)
         self.assertFalse(calls["session.new_window"]["focus"])
         self.assertNotIn("session.focus_block", calls)
         self.assertNotIn("client.perform", calls)
-        out, _, calls = piped("unread", "demo", "--task", "demo-3qm.331", "--background")
+        out, _, calls = piped("unread", "demo", "--needs-you", "--task", "demo-3qm.331", "--background")
         self.assertEqual(("Focused Jeeves: demo · demo-3qm.331\n", False), (out, "session.focus_block" in calls))
         out, _, calls = piped("projects", "--open")
         self.assertEqual("Opened Jeeves: Projects\n", out)
@@ -693,10 +704,76 @@ class CLI(unittest.TestCase):
             self.assertEqual("Opened " + label + "\n", out)
             options = calls["session.new_window"]["layout"]["block"]["options"]
             self.assertEqual((noted["entry_id"], True, "demo", label), tuple(options[k] for k in ("entry", "decisions", "project", "target")))
-        state["boards"]["other"] = dict(summary=dict(view="reports", target=label), show=dict(view="reports"))
+        state["boards"]["other"] = dict(summary=dict(view="reports", target=label, key=options["key"]), show=dict(view="reports"))
         out, _, calls = piped("unread", "--entry", choice["entry_id"], "--open")
         self.assertEqual(("Focused " + label + "\n", False), (out, "session.new_window" in calls))
         self.assertEqual((choice["entry_id"], True, "demo"), tuple(calls["block.method"]["args"][k] for k in ("entry", "decisions", "project")))
+
+        # Two entries whose IDs start with the same eight characters have the same title.
+        # Each still gets its own tab, and a reply draft in one tab is never touched for the other.
+        def entry_id(*parts):
+            sha = hashlib.sha256()
+            for part in parts:
+                sha.update(struct.pack(">Q", len(part.encode())) + part.encode())
+            return sha.hexdigest()
+        seen, twins = {}, None
+        for n in range(2_000_000):
+            text = "- **T** twin note %d" % n
+            ident = entry_id("twins", "progress", "unread", text, "0")
+            if ident[:8] in seen:
+                twins = [(seen[ident[:8]], entry_id("twins", "progress", "unread", seen[ident[:8]], "0")), (text, ident)]
+                break
+            seen[ident[:8]] = text
+        del seen
+        (first_text, first), (second_text, second) = twins
+        self.assertEqual((first[:8], True), (second[:8], first != second))
+        (self.home / "projects/twins").mkdir()
+        (self.home / "projects/twins/progress.md").write_text("# Twins: progress\n## Unread\n\n%s\n\n%s\n\n## Log\n" % (first_text, second_text))
+        self.assertEqual([first, second], [e["id"] for e in self.read_json("unread", "twins")["entries"]])
+        twin_label = "Jeeves: twins · progress " + first[:8]
+        def methods():
+            return [(json.loads(c[-1])["block_id"], json.loads(c[-1])["method"])
+                    for c in json.loads(path.read_text()).get("calls", []) if "api" in c and c[-2] == "block.method"]
+        out, _, calls = piped("unread", "twins", "--entry", first, "--open")
+        self.assertEqual("Opened " + twin_label + "\n", out)
+        first_key = calls["session.new_window"]["layout"]["block"]["options"]["key"]
+        self.assertIn(first, first_key)
+        # The tab of the first entry holds a reply draft: it answers summary and refuses show.
+        draft = dict(block_id="draft", creator_name=creator, flavor=creator+".board")
+        state["sessions"]["s"]["windows"].append(dict(window_id="w3", layers=[dict(blocks=[draft])]))
+        state["boards"]["draft"] = dict(summary=dict(view="reports", target=twin_label, key=first_key))
+        out, _, calls = piped("unread", "twins", "--entry", second, "--open")
+        self.assertEqual("Opened " + twin_label + "\n", out)
+        options = calls["session.new_window"]["layout"]["block"]["options"]
+        self.assertEqual((second, twin_label, True), (options["entry"], options["target"], second in options["key"]))
+        self.assertNotEqual(first_key, options["key"])
+        self.assertEqual("new-board", calls["session.focus_block"]["block_id"])
+        self.assertEqual([("draft", "summary")], [m for m in methods() if m[0] == "draft"], "the draft tab got a show call for another entry")
+        # The first entry again: the same tab, with its draft. The refused show is checked, not ignored.
+        out, _, calls = piped("unread", "twins", "--entry", first, "--open")
+        self.assertEqual(("Focused " + twin_label + "\n", False), (out, "session.new_window" in calls))
+        self.assertEqual("draft", calls["session.focus_block"]["block_id"])
+        self.assertEqual([("draft", "summary"), ("draft", "show"), ("draft", "summary")], [m for m in methods() if m[0] == "draft"])
+        # Both tabs open: each entry focuses its own tab.
+        twin = dict(block_id="twin", creator_name=creator, flavor=creator+".board")
+        state["sessions"]["s"]["windows"].append(dict(window_id="w4", layers=[dict(blocks=[twin])]))
+        state["boards"]["twin"] = dict(summary=dict(view="reports", target=twin_label, key=options["key"]), show=dict(view="reports"))
+        for ident, block in ((second, "twin"), (first, "draft"), (second, "twin")):
+            out, _, calls = piped("unread", "twins", "--entry", ident, "--open")
+            self.assertEqual(("Focused " + twin_label + "\n", block, False),
+                             (out, calls["session.focus_block"]["block_id"], "session.new_window" in calls))
+            self.assertEqual(ident, calls["block.method"]["args"]["entry"] if block == "twin" else first)
+        # A board that refuses show and then shows another target is not this target. Jeeves opens a new tab.
+        state["boards"]["draft"] = dict(summary=[dict(key=first_key), dict(key="unread|twins|||needs-you|")])
+        out, _, calls = piped("unread", "twins", "--entry", first, "--open")
+        self.assertEqual(("Opened " + twin_label + "\n", first), (out, calls["session.new_window"]["layout"]["block"]["options"]["entry"]))
+        self.assertEqual("new-board", calls["session.focus_block"]["block_id"])
+        # The same when the board stops answering after the refusal.
+        state["boards"]["draft"] = dict(summary=[dict(key=first_key)])
+        out, _, calls = piped("unread", "twins", "--entry", first, "--open")
+        self.assertEqual("Opened " + twin_label + "\n", out)
+        self.assertEqual([("draft", "summary"), ("draft", "show"), ("draft", "summary")], [m for m in methods() if m[0] == "draft"])
+        state["boards"]["draft"] = dict(summary=dict(view="reports", target=twin_label, key=first_key))
         out, _, calls = piped("unread", "demo", "--entry", update["entry_id"], "--background")
         self.assertEqual(("Opened Jeeves: demo · progress %s\n" % update["entry_id"][:8], False),
                          (out, calls["session.new_window"]["focus"]))

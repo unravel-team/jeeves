@@ -376,8 +376,12 @@ do
   local id=string.rep('b',64)
   local target='Jeeves: demo · decision bbbbbbbb'
   local saved=responses.unread.entries
+  local identity='unread|demo||'..id..'||decisions'
   definition.methods.show.run(self,{session_id='s',host_id='h',command='unread',view='reports',decisions=true,
-    needs_you=false,commits=false,project='demo',task='',entry=id,target=target})
+    needs_you=false,commits=false,project='demo',task='',entry=id,target=target,key=identity})
+  -- The summary gives the exact target back. Jeeves reuses a tab by this key, not by its title.
+  assert(definition.methods.summary.run(self,{}).key==identity)
+  assert(not pcall(definition.methods.show.run,self,{session_id='s',host_id='h',command='unread',view='reports',project='demo',key='a b'}))
   -- The tab was renamed by hand earlier in this file, so only the block label follows.
   assert(block_label==target and unread_argv=='unread demo --decisions --entry '..id..' --json')
   assert(draw():find('One decision',1,true) and draw():find('r reply',1,true))
@@ -390,6 +394,7 @@ do
   assert(done:find('Press q to close this tab',1,true) and not done:find('STALE') and not done:find('Entry missing'))
   assert(block_label==target and definition.methods.summary.run(self,{}).target==target)
   assert(unread_argv=='unread demo --decisions --entry '..id..' --json')
+  assert(definition.methods.summary.run(self,{}).key==identity)
   marks_read,writes[3]=nil,nil
   responses.unread.entries,responses.report.marked_read=saved,nil
   dispatch('reports','unread')

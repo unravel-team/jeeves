@@ -341,7 +341,8 @@ To see one decision only, add a filter. `jeeves unread PROJECT --needs-you --tas
 `jeeves unread PROJECT --entry ID` shows one progress update or one decision. `jeeves note` prints that ID, and `jeeves note PROJECT --open` writes an entry and opens its tab in one command.
 `jeeves tasks --task ID` shows one task. `jeeves tasks --project PROJECT --needs-you` shows the tasks of one project that wait for you.
 A project name and a task ID match in full: `demo` never shows `demo-tools`, and `3qm.33` never shows `3qm.331`.
-A filtered board gets its own tab, for example `Jeeves: demo · demo-3qm.331` or `Jeeves: demo · decision 0123abcd`. The same command focuses that tab again. Other decision tabs and the general boards stay open.
+A filtered board gets its own tab, for example `Jeeves: demo · demo-3qm.331` or `Jeeves: demo · decision 0123abcd`. The same command focuses that tab again.
+Jeeves compares the whole command, not the title: two entries with the same title keep two tabs, and a tab with a reply draft keeps its draft. Other decision tabs and the general boards stay open.
 The manager and its deputies open these tabs when they need your decision. They add `--open`, which opens the board from a shell that is not a terminal and prints the tab title. `--background` does the same without taking focus.
 Press `r` on the row, type your answer and press Enter. A reply to an unread report entry also marks it read.
 

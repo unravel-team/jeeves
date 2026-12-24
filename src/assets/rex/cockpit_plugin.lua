@@ -293,7 +293,7 @@ local keys = {left='Left',right='Right',space=' ',['shift+/']='?',
   pageup='PageUp',pagedown='PageDown',backspace='Backspace'}
 local options = {source_session_id='string?',source_window_id='string?',source_block_id='string?',client_id='string?',session_id='string',host_id='string',view='string?',command='string?',project='string?',
   decisions='boolean?',needs_you='boolean?',commits='boolean?',dedicated='boolean?',
-  task='string?',entry='string?',target='string?'}
+  task='string?',entry='string?',target='string?',key='string?'}
 rex.block_type{
   name='org.jeeves.cockpit.board',title='Jeeves Cockpit',
   options=options,
@@ -351,5 +351,5 @@ rex.block_type{
   methods={summary=method('summary',{}),refresh=method('refresh',{}),
     show=method('show',{client_id='string?',view='string',command='string?',session_id='string?',host_id='string?',
       project='string?',decisions='boolean?',needs_you='boolean?',commits='boolean?',
-      task='string?',entry='string?',target='string?'})},
+      task='string?',entry='string?',target='string?',key='string?'})},
 }

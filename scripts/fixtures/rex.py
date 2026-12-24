@@ -94,6 +94,9 @@ elif command == "api":
     elif method == "block.method":
         # A board answers summary with its decision title. An unknown block fails.
         out = s.get("boards", {}).get(params["block_id"], {}).get(params["method"])
+        # A list answers one call after another, for a board that changes between two calls.
+        if isinstance(out, list):
+            out = out.pop(0) if out else None
         if out is None:
             path.write_text(json.dumps(s))
             sys.exit("synthetic method refusal")

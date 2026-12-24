@@ -449,8 +449,9 @@ local function launch(m,args)
   elseif view=='work' then view='tasks' end
   m.commits=args.commits
   local function given(s) return s and s~='' and s or nil end
-  local task,entry,label=given(args.task),given(args.entry),given(args.target)
-  m.only=(task or entry or label) and {view=view,label=label,task=task,entry=entry} or nil
+  local task,entry,label,key=given(args.task),given(args.entry),given(args.target),given(args.key)
+  -- The label is the short tab title. The key is the exact target, and decides which tab is reused.
+  m.only=(task or entry or label or key) and {view=view,label=label,task=task,entry=entry,key=key} or nil
   local fx=change(m,view)
   if view=='tasks' then
     -- Board filters, so the header shows them and / u or / / widens the view.
@@ -1240,7 +1241,7 @@ function M.rpc(m,method,args)
   local x = current(m)
   if method=='summary' then
     return {view=view_name(m),selected_id=x and not x.repo and not x.safe_actions and x.id or nil,
-      stale=m.stale,count=#m.list,target=on_target(m) and m.only.label or nil}
+      stale=m.stale,count=#m.list,target=on_target(m) and m.only.label or nil,key=on_target(m) and m.only.key or nil}
   end
   if m.prefix or m.pending or (m.mode~='list' and
      not (method=='show' and (m.mode=='help' or m.mode=='filter' or m.mode=='pick'))) then
@@ -1248,7 +1249,7 @@ function M.rpc(m,method,args)
   end
   if method=='refresh' then return {accepted=true},refresh(m,'manual') end
   local fields={client_id='string',session_id='string',host_id='string',view='string',command='string',project='string',
-    decisions='boolean',needs_you='boolean',commits='boolean',task='string',entry='string',target='string'}
+    decisions='boolean',needs_you='boolean',commits='boolean',task='string',entry='string',target='string',key='string'}
   for key,value in pairs(args) do
     if fields[key]~=type(value) then return nil,'invalid argument' end
   end
@@ -1256,7 +1257,7 @@ function M.rpc(m,method,args)
   local function bad(value,pattern,limit)
     return value and value~='' and (#value>limit or not value:match(pattern))
   end
-  if bad(args.task,'^%w[%w._-]*$',96) or bad(args.entry,'^%x+$',64) or
+  if bad(args.task,'^%w[%w._-]*$',96) or bad(args.entry,'^%x+$',64) or bad(args.key,'^[%w._|-]+$',400) or
      bad(args.target,'^Jeeves: [^%c]+$',160) or (args.target or ''):find('\194[\128-\159]') then
     return nil,'invalid selection'
   end

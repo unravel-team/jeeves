@@ -919,13 +919,33 @@ fn clearReceipt(i: Instance, rec: Receipt, name: []const u8, path: []const u8) !
         else => return i.r.failPath("remove", path, err),
     };
 }
-pub fn stop(i: Instance, name: []const u8, keep_tab: bool) !StopResult {
+/// The worker that a caller reviewed before it asked for a stop. A resume, a
+/// new claim or a new launch under the same name changes at least one field.
+pub const Expected = struct {
+    task: ?[]const u8 = null,
+    generation: ?u64 = null,
+    agent_session: ?[]const u8 = null,
+    block: ?[]const u8 = null,
+
+    fn check(e: Expected, r: *Runtime, rec: Receipt) !void {
+        const stale = "worker {s} changed after it was confirmed ({s} is now {s}, not {s}); nothing stopped";
+        if (e.task) |want| if (!eql(u8, want, rec.task_id)) return r.fail(stale, .{ rec.name, "task", rec.task_id, want });
+        if (e.generation) |want| if (want != rec.generation)
+            return r.fail("worker {s} changed after it was confirmed (generation is now {d}, not {d}); nothing stopped", .{ rec.name, rec.generation, want });
+        if (e.agent_session) |want| if (!eql(u8, want, rec.agent_session_id)) return r.fail(stale, .{ rec.name, "agent session", rec.agent_session_id, want });
+        if (e.block) |want| if (!eql(u8, want, rec.block_id)) return r.fail(stale, .{ rec.name, "pane", rec.block_id, want });
+    }
+};
+
+pub fn stop(i: Instance, name: []const u8, keep_tab: bool, confirmed: Expected) !StopResult {
     const r = i.r;
     try validName(r, name);
     const held = try state.lock(r, try r.path(&.{ i.base_state, "workers.lock" }), true);
     defer held.close(r.io);
     const path = try receiptPath(i, name);
     const rec = try readWorker(i, name);
+    // The receipt cannot change while this command holds workers.lock.
+    try confirmed.check(r, rec);
     if (!eql(u8, rec.phase, "launched")) return r.fail("worker receipt is not a confirmed launch; inspect before retrying", .{});
     if (rec.block_id.len > 0 and eql(u8, host.callerPane(i), rec.block_id)) {
         return r.fail("worker stop cannot run inside the worker's own pane", .{});

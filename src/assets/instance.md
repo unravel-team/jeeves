@@ -386,7 +386,8 @@ Press `x` to review the selected tasks and `y` to close them and clear their att
 Jeeves skips tasks with running or unconfirmed workers.
 To stop a worker from the board, press `S` on its task. With marked rows, `S` stops the workers of all marked rows.
 The sheet lists each worker with its task ID and status. Press `y` to stop them, then `x` to close the tasks.
-The board runs `jeeves worker stop NAME --json` and refuses a worker that it cannot find on this Rex host.
+The board runs `jeeves worker stop NAME` with the `--expect-*` flags of the worker that the sheet showed.
+It refuses a worker that it cannot find on this Rex host. Jeeves refuses a worker name that changed after the sheet.
 Press `r` to reply. Enter saves the Beads comment immediately. Esc cancels.
 Jeeves notifies the owning coordinator. The coordinator follows the reply as your instruction and relays what the worker needs.
 For local work, the coordinator does not ask you again in chat. The reply itself does not change the task labels or status.

@@ -1248,6 +1248,15 @@ local function stop_block(m,w)
   if unstoppable[w.live] then return unstoppable[w.live] end
   if w.backend~='rex' or w.host_id~=m.opts.host then return 'not on this Rex host' end
 end
+-- The worker that the sheet shows. jeeves worker stop refuses a receipt that no
+-- longer holds these values, for example after a resume or a new launch.
+local function incarnation(w)
+  local g=w.generation
+  local function id(v) return type(v)=='string' and v~='' and not v:find('%c') and v:sub(1,1)~='-' and v end
+  if type(g)~='number' or g<0 or g%1~=0 then return end
+  local e={task=id(w.task_id),generation=('%d'):format(g),agent_session=id(w.agent_session_id),block=id(w.block_id)}
+  return e.task and e.agent_session and e.block and e
+end
 local function stop(m,x)
   if m.stale then m.notice='Refresh with g first.'; return end
   local n,found=marked(m),0
@@ -1262,9 +1271,11 @@ local function stop(m,x)
         seen[w]=true
         local label=tostring(w.name)..' · '..row.id..' · '..((row.attention or row.status or 'unknown'):gsub('_',' '))
         local why=stop_block(m,w)
+        local expect=not why and incarnation(w)
+        if not why and not expect then why='worker identity incomplete, refresh with g' end
         if why then skipped[#skipped+1]='Skipped '..label..': '..why
         else
-          jobs[#jobs+1]={type='stop',name=w.name,target=row.id,mark=id,progress='Stopping '..w.name,
+          jobs[#jobs+1]={type='stop',name=w.name,expect=expect,target=row.id,mark=id,progress='Stopping '..w.name,
             done='Stopped '..w.name..'.'..(id and ' Press x to close '..row.id..'.' or '')}
           labels[#labels+1]=label
         end

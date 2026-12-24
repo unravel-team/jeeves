@@ -747,7 +747,7 @@ do
   fleet.coordinators={{name='Lead',role='manager',agent='pi',model='example',live='running',phase='running',pid=1,cwd='/tmp'}}
   local function worker(n,host)
     return {task_id='job'..n,name='wk'..n,agent='pi',role='worker',live='running',backend='rex',host_id=host or 'local',
-      attention_state='working',session_id='s',window_id='w',block_id='b'..n}
+      attention_state='working',session_id='s',window_id='w',block_id='b'..n,generation=n,agent_session_id='a'..n}
   end
   local function settle(fx)
     while fx and fx.type=='task' do
@@ -778,6 +778,8 @@ do
   key('S'); grid(100,12)
   local one=key('y')
   assert(one.type=='stop' and one.name=='wk1' and one.target=='job1' and grid(100,12):find('Working 1/1: Stopping wk1'))
+  -- The job holds the worker that the sheet showed: task, generation, agent session and pane.
+  assert(one.expect.task=='job1' and one.expect.generation=='1' and one.expect.agent_session=='a1' and one.expect.block=='b1')
   assert(not key('S') and not key('y'))
   load_fleet(result(one,{}),worker(2),worker(3,'far'),worker(4))
   assert(grid(120,12):find('Stopped wk1. Press x to close job1.',1,true) and m.list[m.pos].id=='job1' and not m.list[m.pos].worker)
@@ -794,9 +796,9 @@ do
     sheet:find('wk2 · job2 · needs review',1,true) and sheet:find('wk4 · job4 · working',1,true) and
     sheet:find('Skipped wk3 · job3 · working: not on this Rex host',1,true) and not sheet:find('wk1'))
   local first=key('y')
-  assert(first.name=='wk2' and grid(100,12):find('Working 1/2: Stopping wk2'))
+  assert(first.name=='wk2' and first.expect.generation=='2' and first.expect.block=='b2' and grid(100,12):find('Working 1/2: Stopping wk2'))
   local second=core.reduce(m,{type='result',seq=first.seq,ok=false,reason='worker foreground changed; refusing signal'})
-  assert(second.name=='wk4' and grid(100,12):find('Working 2/2: Stopping wk4'))
+  assert(second.name=='wk4' and second.expect.task=='job4' and second.expect.agent_session=='a4' and grid(100,12):find('Working 2/2: Stopping wk4'))
   load_fleet(result(second,{}),worker(2),worker(3,'far'))
   assert(grid(140,12):find('Stopped 1 of 2 workers: wk2: worker foreground changed; refusing signal',1,true) and grid(140,12):find('5 marked'))
   pick('id','job2')
@@ -830,8 +832,28 @@ do
   assert(grid(140,30):find('S to stop worker · i for technical details',1,true))
   assert(not key('S') and grid(140,12):find('unsafe worker name'))
   fleet.workers[1].name='wk1'
-  load_fleet(key('g'),fleet.workers[1])
+  -- A row that cannot name its exact worker never reaches jeeves worker stop.
+  for field,bad in pairs({generation={false,-1,1.5,'1'},agent_session_id={false,'','-x'},block_id={false,'','b\n1'}}) do
+    for _,value in ipairs(bad) do
+      local w=worker(1)
+      w.live='pane-gone'
+      w[field]=value or nil
+      load_fleet(key('g'),w)
+      assert(not key('S') and m.mode=='list' and
+        grid(140,12):find('Skipped wk1 · job1 · needs you: worker identity incomplete, refresh with g',1,true),field)
+    end
+  end
+  load_fleet(key('g'),worker(1))
   key('S'); assert(grid(110,14):find('wk1 · job1 · needs you',1,true)); key('n')
+  -- The sheet keeps the worker that it showed. A newer generation cannot replace it before y.
+  key('S'); grid(110,14)
+  fleet.workers[1].generation=9
+  local kept=key('y')
+  assert(kept.expect.generation=='1')
+  load_fleet(core.reduce(m,{type='result',seq=kept.seq,ok=false,
+    reason='worker wk1 changed after it was confirmed (generation is now 9, not 1); nothing stopped'}),fleet.workers[1])
+  assert(grid(160,12):find('wk1: worker wk1 changed after it was confirmed (generation is now 9, not 1); nothing stopped',1,true) and
+    grid(160,30):find('Stop failed: worker wk1 changed after it was confirmed',1,true) and m.list[m.pos].worker.generation==9)
   result(key('g'),nil)
   assert(not key('S') and grid(140,12):find('Refresh with g first'))
   fleet.coordinators={}

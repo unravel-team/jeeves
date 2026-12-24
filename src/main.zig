@@ -169,7 +169,7 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
                 const items = try workers.observeRecords(i, seen.records, false);
                 if (options.json) try writeJSON(out, .{ .status = "ok", .workers = items, .unreadable = seen.unreadable }) else try out.writeAll(try workers.listTable(i, items, seen.unreadable, options.width));
             },
-            .stop => try writeJSON(out, try workers.stop(i, options.name, options.keep_tab)),
+            .stop => try writeJSON(out, try workers.stop(i, options.name, options.keep_tab, options.expected)),
         },
         .note => {
             var buffer: [4096]u8 = undefined;

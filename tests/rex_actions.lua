@@ -42,7 +42,7 @@ local stops,stop_refused={},false
 local clients={{client_id='app'}}
 local agent={name='reader',role='worker',task_id='job.1',agent='pi',backend='rex',
   live='running',attention_state='needs_you',progress_age=187,phase='attached',pid=42,model='example',
-  coordinator='Operator',cwd='/tmp/demo path',host_id='h',session_id='other',window_id='work',block_id='agent'}
+  coordinator='Operator',cwd='/tmp/demo path',host_id='h',session_id='other',window_id='work',block_id='agent',generation=2,agent_session_id='sid-1'}
 local function snapshot()
   if not blocks then return {session_id='s'} end
   return {session_id='s',active_window_id='window:w',windows={{window_id='window:w',focused_block_id=active,label=tab_label,layers={{blocks=blocks}}},extra}}
@@ -182,10 +182,12 @@ rex = {
     if failure then return failure end
     if argv[2]=='unread' then unread_argv=table.concat(argv,' ',2,#argv-2) end
     if argv[2]=='worker' then
-      assert(#argv==7 and table.concat(argv,' ',3,5)=='stop reader --json' and options.timeout==60 and not options.stdin)
+      -- Every board stop names the worker that the sheet showed, never the name alone.
+      assert(#argv==15 and table.concat(argv,' ',3,13)=='stop reader --expect-task job.1 --expect-generation 2 '..
+        '--expect-agent-session sid-1 --expect-block agent --json' and options.timeout==60 and not options.stdin)
       stops[#stops+1]=argv[4]
       if stop_refused then
-        responses.refused={status='runtime_error',message='worker foreground changed; refusing signal'}
+        responses.refused={status='runtime_error',message=stop_refused}
         return {ok=false,code=1,stdout='refused'}
       end
       responses.stopped={name=argv[4],phase='stopped',tab_closed=true}
@@ -887,7 +889,7 @@ keys('shift+/')
 assert(draw():find('Q0 NEEDS YOU'))
 frame.height=16
 assert(not draw():find('Q0 NEEDS YOU') and draw():find('Live tab ready'))
-frame.width,frame.height=100,32
+frame.width,frame.height=100,33
 local task=draw()
 assert(not task:find('Q0 NEEDS YOU'))
 assert(task:find('Live tab ready') and task:find('Tests passed') < task:find('Read the'))
@@ -915,14 +917,29 @@ keys('shift+s')
 local sheet=draw()
 assert(sheet:find('Stop worker reader and close its tab') and sheet:find('reader · job.1 · needs you',1,true) and #stops==0)
 keys('n'); assert(#stops==0)
-stop_refused=true
+stop_refused='worker foreground changed; refusing signal'
 keys('shift+s'); draw(); keys('y')
 assert(#stops==1 and draw():find('reader: worker foreground changed; refusing signal',1,true) and draw():find('⚙ reader',1,true))
+-- The worker resumed after the sheet. jeeves refuses the old generation, and the board loads the new one.
+stop_refused='worker reader changed after it was confirmed (generation is now 3, not 2); nothing stopped'
+keys('shift+s'); draw()
+agent.generation=3
+keys('y')
+assert(#stops==2 and draw():find('reader: worker reader changed after it was confirmed (generation is now 3, not 2)',1,true) and
+  draw():find('⚙ reader',1,true))
+agent.generation=2
+keys('g')
+-- A worker with no agent session ID cannot be named exactly. The board asks for a refresh and runs nothing.
+agent.agent_session_id=nil
+keys('g','shift+s')
+assert(#stops==2 and draw():find('worker identity incomplete, refresh with g',1,true))
+agent.agent_session_id='sid-1'
+keys('g')
 stop_refused=false
 keys('shift+s'); draw(); keys('y')
-assert(#stops==2 and draw():find('Stopped reader. Press x to close job.1.',1,true) and not draw():find('⚙ reader',1,true) and
+assert(#stops==3 and draw():find('Stopped reader. Press x to close job.1.',1,true) and not draw():find('⚙ reader',1,true) and
   draw():find('1 marked'))
-keys('shift+s'); assert(#stops==2 and draw():find('No worker on the marked rows'))
+keys('shift+s'); assert(#stops==3 and draw():find('No worker on the marked rows'))
 responses.overview.workers={agent}
 keys('g')
 keys('shift+u','p')

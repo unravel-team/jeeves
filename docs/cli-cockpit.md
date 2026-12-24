@@ -163,8 +163,10 @@ Jeeves does not close a task while its worker is live. Stop the worker first.
 
 If you press `y` in step 3, a worker with the status `working` loses its unfinished turn. Read the status column first.
 
-For each worker, the board runs `jeeves worker stop NAME --json`. The command ends the agent process,
-closes its tab and removes its receipt. The task stays open. The header shows `Working 2/5: Stopping NAME`
+For each worker, the board runs `jeeves worker stop NAME` with four flags and `--json`.
+The flags are `--expect-task`, `--expect-generation`, `--expect-agent-session` and `--expect-block`.
+They hold the task, generation, agent session and pane of the worker that the sheet showed.
+The command ends the agent process, closes its tab and removes its receipt. The task stays open. The header shows `Working 2/5: Stopping NAME`
 and the board repaints between workers. One stop can wait up to 30 seconds for the agent to exit.
 
 The board refuses a worker in each of these cases:
@@ -174,6 +176,14 @@ The board refuses a worker in each of these cases:
 - The worker is dormant, resuming or not yet confirmed.
 
 `jeeves worker stop` then checks the receipt, the pane and the process again, and refuses a worker that changed.
+A worker name can get a new worker after you read the sheet, for example through `jeeves worker resume` or a new launch.
+`jeeves worker stop` holds the worker lock and compares each flag with the receipt before it sends a signal.
+If one value differs, it stops nothing and reports, for example,
+`worker atlas-review changed after it was confirmed (generation is now 3, not 2); nothing stopped`.
+The board then refreshes. Read the row again before you press `S`.
+If a row does not carry all four values, the sheet shows `Skipped ...: worker identity incomplete, refresh with g`.
+For a receipt that never recorded an agent session, run `jeeves worker stop NAME` in a shell.
+Without the flags, the command stops the worker that the receipt names at that moment.
 The footer shows the result, for example `Stopped 3 of 4 workers: atlas-review: worker foreground changed; refusing signal`.
 Select a failed row to read its reason under `Stop failed`. The board refreshes after the last worker.
 `S` never stops the manager or a deputy. Use `jeeves stop` for the manager.

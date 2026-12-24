@@ -17,6 +17,7 @@ import tempfile
 import termios
 import struct
 import select
+import signal
 import time
 import unittest
 
@@ -4510,6 +4511,99 @@ sys.stdin.readline()
         cleared = json.loads(self.run_cli("worker", "stop", "old", "--json"))
         self.assertEqual(("ok", 1, "old", "cleared"), tuple(cleared[k] for k in ("status", "schema", "name", "phase")))
         self.assertEqual(["review.json"], os.listdir(runs))
+
+    def test_worker_stop_refuses_a_worker_that_changed_after_confirmation(self):
+        """worker stop --expect-* stops only the worker that the caller reviewed. A changed receipt gets no signal."""
+        self.runtime_fixture()
+        tool = self.root / "tools/pi"
+        tool.symlink_to(shutil.which("sleep"))  # ps reports the link name, as it does for a real agent.
+        self.config["tools"]["pi"] = str(tool)
+        self.config["agents"] = dict(worker=dict(program="pi"))
+        self.save_config()
+        runs = self.state / "workers/runs"
+        runs.mkdir(parents=True)
+        owned = dict(backend="rex", server="unix:///synthetic.sock")
+        transport = dict(sessions={}, processes={}, calls=[])
+        agents = {}
+
+        def worker(name, n):
+            child = subprocess.Popen([str(tool), "600"], cwd=self.root)
+            self.addCleanup(lambda: (child.kill(), child.wait()))
+            agents[name] = child
+            block = f"block:{n}"
+            transport["sessions"][f"session:{n}"] = dict(label="Work", windows=[
+                dict(window_id=f"window:{n}", label=name, layers=[dict(blocks=[dict(block_id=block)])])])
+            transport["processes"][block] = dict(foreground=dict(pid=child.pid, argv0=str(tool), cwd=str(self.root)))
+            receipt = dict(name=name, title=name, task_id=f"job.{n}", cwd=str(self.root), phase="launched", generation=2,
+                           agent=dict(program="pi"), agent_session_id=f"agent-{n}", terminal=owned,
+                           session_id=f"session:{n}", window_id=f"window:{n}", block_id=block)
+            (runs / f"{name}.json").write_text(json.dumps(receipt))
+            return receipt
+
+        def confirmed(receipt):
+            return ("--expect-task", receipt["task_id"], "--expect-generation", str(receipt["generation"]),
+                    "--expect-agent-session", receipt["agent_session_id"], "--expect-block", receipt["block_id"])
+
+        def stop(name, *flags):
+            self.rex_state.write_text(json.dumps(transport))
+            result = subprocess.run([BINARY, "worker", "stop", name, *flags, "--json"], env=self.env, capture_output=True, timeout=30)
+            self.assertEqual(b"", result.stderr)
+            calls = json.loads(self.rex_state.read_text())["calls"]
+            return result.returncode, json.loads(result.stdout), calls
+
+        def refused(name, flags, reason):
+            path = runs / f"{name}.json"
+            before = path.read_bytes()
+            code, reply, calls = stop(name, *flags)
+            self.assertEqual((1, dict(status="runtime_error", message=f"worker {name} changed after it was confirmed ({reason}); nothing stopped")),
+                             (code, reply))
+            # No signal, no terminal call (so no tab close) and no receipt change.
+            self.assertIsNone(agents[name].poll())
+            self.assertEqual(([], before), (calls, path.read_bytes()))
+
+        alpha = worker("alpha", 1)
+        beta = worker("beta", 2)
+        seen = confirmed(alpha)
+        self.rex_state.write_text(json.dumps(transport))
+        (self.state / "terminal.json").write_text(json.dumps(owned))
+        listed = {w["name"]: w for w in json.loads(self.run_cli("worker", "list", "--json"))["workers"]}
+        # worker list gives the caller every value that the flags compare.
+        self.assertEqual(seen, confirmed(listed["alpha"]))
+        self.assertEqual("running", listed["alpha"]["live"])
+        # After the review, the same name gets a new generation, task, agent session or pane.
+        for change, reason in ((dict(generation=3), "generation is now 3, not 2"),
+                               (dict(task_id="job.9"), "task is now job.9, not job.1"),
+                               (dict(agent_session_id="agent-9", generation=1), "generation is now 1, not 2"),
+                               (dict(agent_session_id="agent-9"), "agent session is now agent-9, not agent-1"),
+                               (dict(block_id="block:2", window_id="window:2", session_id="session:2"), "pane is now block:2, not block:1")):
+            with self.subTest(change=change):
+                (runs / "alpha.json").write_text(json.dumps(dict(alpha, **change)))
+                refused("alpha", seen, reason)
+        # One flag alone also holds: each supplied value must match.
+        refused("alpha", ("--expect-generation", "2", "--expect-block=block:1"), "pane is now block:2, not block:1")
+        bad = subprocess.run([BINARY, "worker", "stop", "alpha", "--expect-generation", "two"], env=self.env, capture_output=True, timeout=15)
+        self.assertEqual(2, bad.returncode)
+        self.assertIn(b"invalid integer for --expect-generation: two", bad.stderr)
+        self.assertIsNone(agents["alpha"].poll())
+
+        # A batch: alpha resumed after the review, beta did not change. alpha refuses and beta stops.
+        (runs / "alpha.json").write_text(json.dumps(dict(alpha, generation=3)))
+        refused("alpha", seen, "generation is now 3, not 2")
+        code, reply, calls = stop("beta", *confirmed(beta))
+        self.assertEqual((0, "stopped", agents["beta"].pid, True), (code, reply["phase"], reply["pid"], reply["tab_closed"]))
+        self.assertEqual(-signal.SIGTERM, agents["beta"].wait(timeout=5))
+        closed = [json.loads(c[-1]) for c in calls if c[-2] == "block.close"]
+        self.assertEqual([dict(session_id="session:2", block_id="block:2")], closed)
+        self.assertEqual(["alpha.json"], os.listdir(runs))
+        self.assertIsNone(agents["alpha"].poll())
+        transport = json.loads(self.rex_state.read_text())
+        transport["calls"] = []
+
+        # The plain command still stops the worker that the receipt names now.
+        code, reply, calls = stop("alpha")
+        self.assertEqual((0, "stopped", agents["alpha"].pid), (code, reply["phase"], reply["pid"]))
+        self.assertEqual(-signal.SIGTERM, agents["alpha"].wait(timeout=5))
+        self.assertEqual([], os.listdir(runs))
 
     @unittest.skipUnless(shutil.which("jj") and shutil.which("git") and os.geteuid() != 0, "requires jj, git and a non-root user")
     def test_housekeeping_trash_without_read_access(self):

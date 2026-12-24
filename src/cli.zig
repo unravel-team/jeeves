@@ -103,6 +103,7 @@ pub const Options = struct {
     attach: workers.AttachOptions = .{},
     worker_launch: workers.LaunchOptions = .{},
     keep_tab: bool = false,
+    expected: workers.Expected = .{},
     pub fn view(o: Options) ?[]const u8 {
         return switch (o.command) {
             .projects, .unread => "reports",
@@ -352,6 +353,15 @@ fn parseWorker(r: *Runtime, original: Options, args: []const []const u8) !Option
                     o.keep_tab = try parseBool(r, .worker, f.key, f.value);
                 } else if (eql(u8, f.key, "json")) {
                     o.json = try parseBool(r, .worker, f.key, f.value);
+                } else if (eql(u8, f.key, "expect-task")) {
+                    o.expected.task = try needValue(r, .worker, rest, &n, f.key, f.value);
+                } else if (eql(u8, f.key, "expect-generation")) {
+                    const v = try needValue(r, .worker, rest, &n, f.key, f.value);
+                    o.expected.generation = std.fmt.parseInt(u64, v, 10) catch return flagError(r, .worker, "invalid integer for --expect-generation: {s}", .{v});
+                } else if (eql(u8, f.key, "expect-agent-session")) {
+                    o.expected.agent_session = try needValue(r, .worker, rest, &n, f.key, f.value);
+                } else if (eql(u8, f.key, "expect-block")) {
+                    o.expected.block = try needValue(r, .worker, rest, &n, f.key, f.value);
                 } else return flagError(r, .worker, "unknown flag --{s}", .{f.key});
             },
         }

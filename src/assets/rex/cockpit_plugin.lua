@@ -159,7 +159,11 @@ local function execute(ctx,host,fx)
     return r
   end
   if fx.type=='stop' then
-    local r=api.run({'worker','stop',fx.name,'--json'})
+    -- Never stop by name alone. The flags hold the worker that the operator confirmed.
+    local e=fx.expect or {}
+    assert(e.task and e.generation and e.agent_session and e.block,'Worker identity incomplete. Press g to refresh.')
+    local r=api.run({'worker','stop',fx.name,'--expect-task',e.task,'--expect-generation',e.generation,
+      '--expect-agent-session',e.agent_session,'--expect-block',e.block,'--json'})
     assert(r.name==fx.name and (r.phase=='stopped' or r.phase=='cleared'),'Unexpected stop receipt')
     return {}
   end

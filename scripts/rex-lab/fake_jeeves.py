@@ -51,7 +51,8 @@ def worker(name, task, state, live="running", agent="pi", age=20, suspect=""):
             "live": live, "attention_state": state, "phase": "attached", "pid": 4200 + len(name),
             "model": "example-model", "coordinator": "Jeeves", "cwd": HOME + "/src/" + name,
             "host_id": "elsewhere" if name == "pi-lumen-preview" else host(), "session_id": "session:lab", "window_id": "window:lab",
-            "block_id": "block:" + name, "suspect": suspect, "progress_age": age}
+            "block_id": "block:" + name, "generation": 1, "agent_session_id": "agent:" + name,
+            "suspect": suspect, "progress_age": age}
 
 
 def task(tid, title, project, groups, status="open", labels=()):
@@ -221,6 +222,10 @@ def main():
         reply(id=cmd[2], result="closed")
     if name == "worker" and cmd[1] == "stop":
         # As in Jeeves, a changed foreground process refuses the stop. The lab refuses this worker every time.
+        # The board names the exact worker that its sheet showed, as worker(NAME, TASK) builds it.
+        flags = dict(zip(cmd[3:11:2], cmd[4:11:2]))
+        assert flags.pop("--expect-task").startswith("lab-") and flags == {
+            "--expect-generation": "1", "--expect-agent-session": "agent:" + cmd[2], "--expect-block": "block:" + cmd[2]}, cmd
         if cmd[2] == "pi-atlas-upload":
             print(json.dumps({"status": "runtime_error", "message": "worker foreground changed; refusing signal"}))
             sys.exit(1)

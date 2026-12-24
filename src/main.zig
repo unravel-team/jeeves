@@ -106,6 +106,13 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
         else => {},
     }
     const i = try instance.resolve(r, options.home);
+    // One entry gets a tab named after its project and kind. Find both before the board opens.
+    if (options.command == .unread and options.entry.len != 0 and !options.json and !options.plain) {
+        if (try reports.find(i, options.project, options.entry)) |entry| {
+            options.project = entry.project;
+            options.entry_kind = entry.kind;
+        } else if (options.open) return r.fail("{s}", .{reports.no_entry}) else options.plain = true;
+    }
     if (try @import("cockpit.zig").open(i, options, out)) return;
     const explicit_width = options.width != 0;
     if (!explicit_width) options.width = @import("terminal.zig").stdoutWidth();
@@ -168,7 +175,14 @@ fn run(r: *Runtime, original: []const []const u8, out: *std.Io.Writer) !void {
             var buffer: [4096]u8 = undefined;
             var input = std.Io.File.Reader.init(.stdin(), r.io, &buffer);
             const text = try input.interface.allocRemaining(r.a, .unlimited);
-            try out.writeAll(try reports.note(i, options.project, text, options.note));
+            const noted = try reports.note(i, options.project, text, options.note);
+            if (options.json) return writeJSON(out, noted);
+            try out.print("Added to {s}\nEntry ID: {s}\n", .{ noted.path, noted.entry_id });
+            if (!options.open) return;
+            // The entry is saved. A failed board must not look like a failed note.
+            try out.flush();
+            const board: cli.Options = .{ .command = .unread, .project = noted.project, .entry = noted.entry_id, .entry_kind = noted.kind, .open = true, .background = options.background };
+            _ = @import("cockpit.zig").open(i, board, out) catch |err| return r.fail("the entry is saved, but its board did not open: {s}. Do not write the note again. Open it with: jeeves unread {s} --entry {s} --open", .{ r.takeDiagnostic(err), noted.project, noted.entry_id });
         },
         .read => try out.writeAll(try reports.archive(i, options)),
         .unread => try out.writeAll(try reports.unread(i, options.project, options.decisions, .{ .needs_you = options.needs_you, .task = options.task, .entry = options.entry }, options.json)),

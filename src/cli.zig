@@ -86,6 +86,8 @@ pub const Options = struct {
     // One decision: a Bead ID, a report entry ID, and how to open its board.
     task: []const u8 = "",
     entry: []const u8 = "",
+    // progress or decisions, once the entry is found. It names the tab.
+    entry_kind: []const u8 = "",
     open: bool = false,
     background: bool = false,
     // Deputies
@@ -722,7 +724,13 @@ pub fn parse(r: *Runtime, args_: []const []const u8) !Options {
                 } else return flagError(r, o.command, "unknown flag --{s}", .{f.key});
             },
             .note => {
-                if (eql(u8, f.key, "decision")) {
+                if (eql(u8, f.key, "json")) {
+                    o.json = try parseBool(r, o.command, f.key, f.value);
+                } else if (eql(u8, f.key, "open")) {
+                    o.open = try parseBool(r, o.command, f.key, f.value);
+                } else if (eql(u8, f.key, "background")) {
+                    o.background = try parseBool(r, o.command, f.key, f.value);
+                } else if (eql(u8, f.key, "decision")) {
                     o.note.decision = try parseBool(r, o.command, f.key, f.value);
                 } else if (eql(u8, f.key, "title")) {
                     o.note.title = try needValue(r, o.command, rest, &n, f.key, f.value);

@@ -30,7 +30,7 @@ pub fn open(i: Instance, o: Options, out: *std.Io.Writer) !bool {
 pub fn title(a: std.mem.Allocator, o: Options) !struct { label: Str, dedicated: bool } {
     const unread = o.command == .unread or (o.command == .projects and (o.task.len != 0 or o.needs_you));
     const tasks = o.command == .tasks;
-    const target: Str = if (o.task.len != 0) o.task else if (o.entry.len != 0) try std.mem.concat(a, u8, &.{ "entry ", o.entry[0..8] }) else "";
+    const target: Str = if (o.task.len != 0) o.task else if (o.entry.len != 0) try std.mem.concat(a, u8, &.{ if (eql(u8, o.entry_kind, "decisions")) "decision" else if (eql(u8, o.entry_kind, "progress")) "progress" else "entry", " ", o.entry[0..8] }) else "";
     const parts = [_]Str{
         if (tasks and target.len == 0) o.project else "",
         target,
@@ -63,6 +63,9 @@ test title {
         .{ .{ .command = .unread, .project = "demo", .needs_you = true, .task = "demo-3qm.331" }, "Jeeves: demo · demo-3qm.331", true },
         .{ .{ .command = .unread, .task = "demo-3qm.33" }, "Jeeves: Unread · demo-3qm.33", true },
         .{ .{ .command = .unread, .project = "demo", .entry = "0123456789abcdef" }, "Jeeves: demo · entry 01234567", true },
+        .{ .{ .command = .unread, .project = "demo", .entry = "0123456789abcdef", .entry_kind = "progress" }, "Jeeves: demo · progress 01234567", true },
+        .{ .{ .command = .unread, .project = "demo", .entry = "0123456789abcdef", .entry_kind = "decisions" }, "Jeeves: demo · decision 01234567", true },
+        .{ .{ .command = .unread, .project = "demo", .entry = "fedcba9876543210", .entry_kind = "decisions" }, "Jeeves: demo · decision fedcba98", true },
         .{ .{ .command = .projects }, "Jeeves: Projects", false },
         .{ .{ .command = .projects, .project = "demo" }, "Jeeves: demo", false },
         .{ .{ .command = .projects, .project = "demo", .task = "t-1" }, "Jeeves: demo · t-1", true },
@@ -108,7 +111,7 @@ fn dispatch(i: Instance, o: Options, view: Str) !?Opened {
             .view = view,
             .command = if (unread) "unread" else @tagName(o.command),
             .project = o.project,
-            .decisions = o.decisions or o.command == .projects,
+            .decisions = o.decisions or o.command == .projects or o.entry.len != 0,
             .needs_you = o.needs_you,
             .commits = o.commits,
             .task = o.task,
@@ -136,7 +139,7 @@ fn dispatch(i: Instance, o: Options, view: Str) !?Opened {
             .view = view,
             .command = if (unread) "unread" else @tagName(o.command),
             .project = o.project,
-            .decisions = o.decisions or (o.command == .projects and unread),
+            .decisions = o.decisions or (o.command == .projects and unread) or o.entry.len != 0,
             .needs_you = o.needs_you,
             .commits = o.commits,
             .task = o.task,

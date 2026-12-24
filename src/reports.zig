@@ -126,7 +126,7 @@ fn isTableSeparator(line: []const u8) bool {
 }
 
 const Doc = struct { path: Str, revision: Str, text: Str };
-const Entry = struct { project: Str, kind: Str, section: Str, id: Str, revision: Str, needs_you: bool, text: Str };
+pub const Entry = struct { project: Str, kind: Str, section: Str, id: Str, revision: Str, needs_you: bool, text: Str };
 const Report = struct { status: Str = "ok", schema: u8 = 1, document: Doc, unread: []Entry, log: []Entry };
 const Project = struct { project: Str, title: Str, unread: usize, decisions: usize, needs_you: usize, documents: []const Str };
 fn doc(r: *Runtime, path: Str, bytes: Str) !Doc {
@@ -188,6 +188,7 @@ pub fn report(i: Instance, folder: Str, kind: Str) !Report {
     const bytes = (try safe.document(i, try pathFor(i, folder, kind))) orelse return i.r.fail("unavailable: report not found", .{});
     return parse(i, folder, kind, bytes, false);
 }
+pub const no_entry = "No unread entry has this ID. A read or changed entry gets a new ID. List the IDs with unread --decisions --json.";
 pub const Only = struct { needs_you: bool = false, task: Str = "", entry: Str = "" };
 fn shortId(id: Str) Str {
     return id[if (std.mem.lastIndexOfScalar(u8, id, '-')) |at| at + 1 else 0..];
@@ -209,8 +210,18 @@ test mentions {
     for ([_]Str{ "3qm.33", "demo-3qm.33", "demo-3qm", "qm.331", "other-3qm.331", "3qm.3311", "9zz", "" }) |id| try t.expect(!mentions(text, id));
     try t.expect(mentions("closed 3qm.331.", "demo-3qm.331"));
 }
-pub fn unread(i: Instance, project: Str, decisions: bool, only: Only, json: bool) !Str {
+// One entry by ID. The caller need not know which file holds it.
+pub fn find(i: Instance, project: Str, id: Str) !?Entry {
+    const held = try store.lock(i);
+    defer held.close(i.r.io);
+    for (try folders(i, project)) |folder| for ([_]Str{ "progress", "decisions" }) |kind| {
+        for ((try parse(i, folder, kind, try readReport(i, folder, kind), false)).unread) |entry| if (eql(u8, entry.id, id)) return entry;
+    };
+    return null;
+}
+pub fn unread(i: Instance, project: Str, with_decisions: bool, only: Only, json: bool) !Str {
     const needs = only.needs_you;
+    const decisions = with_decisions or only.entry.len != 0;
     const held = try store.lock(i);
     defer held.close(i.r.io);
     var result = List.init(i.r.a);
@@ -235,6 +246,7 @@ pub fn unread(i: Instance, project: Str, decisions: bool, only: Only, json: bool
         }
     }
     if (json) return lineJSON(i.r, .{ .status = "ok", .schema = 1, .entries = all.items });
+    if (result.items.len == 0 and only.entry.len != 0) return i.r.a.dupe(u8, no_entry ++ "\n");
     if (result.items.len == 0) return std.fmt.allocPrint(i.r.a, "{f}\n", .{i.r.color.paint(.green, "Nothing unread.")});
     return std.mem.concat(i.r.a, u8, &.{ try std.mem.join(i.r.a, "\n\n", result.items), "\n" });
 }
@@ -543,7 +555,8 @@ fn stripDate(text: []const u8) []const u8 {
     }
     return rest[14..];
 }
-pub fn note(i: Instance, folder: []const u8, text: []const u8, opts: NoteOptions) ![]const u8 {
+pub const Noted = struct { status: Str = "ok", schema: u8 = 1, result: Str = "added", project: Str, kind: Str, path: Str, entry_id: Str, revision: Str };
+pub fn note(i: Instance, folder: []const u8, text: []const u8, opts: NoteOptions) !Noted {
     const r = i.r;
     try validFolder(r, folder);
     const body = trimSpace(stripDate(trimSpace(text)));
@@ -595,9 +608,12 @@ pub fn note(i: Instance, folder: []const u8, text: []const u8, opts: NoteOptions
         break;
     };
     var links = List.init(r.a);
+    var noted: Entry = undefined;
     for (kinds, reports) |kind, content| {
         var link = try std.fmt.allocPrint(r.a, "[{s}]({s}/{s}.md)", .{ kind, folder, kind });
-        const count = (try parse(i, folder, kind, content, true)).unread.len;
+        const view = try parse(i, folder, kind, content, true);
+        const count = view.unread.len;
+        if (eql(u8, kind, kinds[selected])) noted = view.unread[0];
         if (count > 0) link = try std.fmt.allocPrint(r.a, "{s} ({d})", .{ link, count });
         try links.append(link);
     }
@@ -616,5 +632,5 @@ pub fn note(i: Instance, folder: []const u8, text: []const u8, opts: NoteOptions
     try writes.append(.{ .path = "projects/INDEX.md", .old = try safe.digest(r, index), .bytes = try std.mem.concat(r.a, u8, &.{ try std.mem.join(r.a, "\n", lines.items), "\n" }) });
     try store.commit(i, writes.items);
     @import("projects_watch.zig").recordSelfWrite(i);
-    return std.fmt.allocPrint(r.a, "Added to projects/{s}/{s}.md\n", .{ folder, kinds[selected] });
+    return .{ .project = folder, .kind = kinds[selected], .path = try pathFor(i, folder, kinds[selected]), .entry_id = noted.id, .revision = noted.revision };
 }

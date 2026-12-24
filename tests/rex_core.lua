@@ -822,3 +822,36 @@ do
   result(key('2'),data)
   local plain=key('D'); assert(plain.view=='decisions' and not plain.task and not plain.label)
 end
+-- One entry in its own tab: a progress update or a decision, found by ID.
+do
+  local id=string.rep('ab',32)
+  local function open(kind)
+    local label='Jeeves: demo · '..(kind=='decisions' and 'decision' or 'progress')..' abababab'
+    local fx
+    m,fx=core.init({host='local',session='s',launch={view='reports',command='unread',project='demo',
+      decisions=true,entry=id,target=label}})
+    assert(fx.view=='decisions' and fx.project=='demo' and fx.entry==id and fx.decisions and fx.label==label)
+    local x=note(7)
+    x.id,x.kind=id,kind
+    result(fx,{projects={},decisions={x}})
+    assert(#m.list==1 and core.rpc(m,'summary',{}).target==label and core.rpc(m,'summary',{}).selected_id==id)
+    return x
+  end
+  open('progress')
+  local page=grid(120,30)
+  assert(page:find('One progress update',1,true) and not page:find('Unread & Decisions',1,true))
+  assert(page:find('Shipped X') and page:find('r reply (Enter sends)',1,true))
+  open('decisions')
+  assert(grid(120,30):find('One decision',1,true))
+  -- r and Enter send the reply to that entry at once. No row has to be chosen first.
+  local send=answer(key('r'),'Use port 8080.')
+  assert(send.type=='write' and send.stdin=='Use port 8080.' and
+    table.concat(send.argv,' ')=='report reply demo decisions --entry '..id..' --if-revision rev --stdin --json')
+  -- An entry that another tab or the manager marked read gets a plain statement, and the tab keeps its title.
+  open('progress')
+  result(key('g'),{projects={},decisions={}})
+  page=grid(120,30)
+  assert(page:find('This entry is read or changed. Press q to close this tab.',1,true) and page:find('One entry',1,true))
+  assert(not page:find('All caught up') and core.rpc(m,'summary',{}).target and core.rpc(m,'summary',{}).count==0)
+  assert(key('q').type=='close')
+end

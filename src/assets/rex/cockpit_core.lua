@@ -1521,7 +1521,10 @@ local function scope_text(m)
     m.view=='reports' and (m.section=='unread' and 'Unread' or m.section=='log' and 'Read' or 'All') or
     m.view=='decisions' and (m.needs_you and 'Needs you' or m.decisions and 'Unread & Decisions' or 'Unread') or ''
   if m.view=='decisions' and on_target(m) then
-    scope=scope..(m.only.task and ' · '..m.only.task or '')..(m.only.entry and ' · one entry' or '')
+    local x=m.list[1]
+    -- One entry needs no list scope. Name what it is.
+    if m.only.entry then scope=not x and 'One entry' or x.kind=='decisions' and 'One decision' or 'One progress update'
+    else scope=scope..(m.only.task and ' · '..m.only.task or '') end
   end
   local active=scopes[m.view]
   if active then
@@ -1700,7 +1703,9 @@ local function empty_label(m)
     m.filters[#m.filters] and 'No rows match '..(m.filters[#m.filters].name or m.filters[#m.filters].query) or
     m.view=='local-changes' and 'No local-only commits' or m.view=='housekeeping' and 'No cleanup candidates' or
     m.view=='projects' and (m.show_all and 'No projects' or 'No unread projects. Press a for all.') or m.view=='tasks' and (m.group==1 and 'No work' or 'No work in this group. Press v to switch groups.') or
-    m.view=='decisions' and 'All caught up' or m.view=='research' and 'No files available' or
+    m.view=='decisions' and (on_target(m) and m.only.entry and
+      (m.only.replied and 'Reply saved and marked read. Press q to close this tab.' or
+        'This entry is read or changed. Press q to close this tab.') or 'All caught up') or m.view=='research' and 'No files available' or
     m.section=='unread' and 'All caught up — press v for Read or f for Files' or
     m.section=='log' and 'No Read entries. Press v for all entries.' or 'No report entries'
 end

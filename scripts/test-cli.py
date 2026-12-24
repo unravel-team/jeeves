@@ -591,11 +591,22 @@ class CLI(unittest.TestCase):
 
         # A filtered launch gets its own tab title. Unfiltered launches keep the board names.
         entry = "ab" * 32
+        # One entry: note prints the ID, and the tab is named after the project and the kind of entry.
+        (self.home / "projects").mkdir(exist_ok=True)
+        (self.home / "projects/INDEX.md").write_text("| Project | Unread | News |\n|---|---|---|\n")
+        update = json.loads(self.run_cli("note", "demo", "--title", "Demo", "--json", input=b"Shipped the parser."))
+        choice = json.loads(self.run_cli("note", "demo", "--decision", "--json", input=b"NEEDS YOU: choose a port."))
+        self.assertEqual(("added", "progress", "projects/demo/progress.md"), (update["result"], update["kind"], update["path"]))
+        self.assertEqual(("demo", "decisions", "projects/demo/decisions.md"), (choice["project"], choice["kind"], choice["path"]))
         dedicated = [
             ("unread", ["demo", "--needs-you", "--task", "demo-3qm.331"], "demo · demo-3qm.331",
              dict(command="unread", project="demo", needs_you=True, task="demo-3qm.331", entry="")),
             ("unread", ["--task", "3qm.33"], "Unread · 3qm.33", dict(command="unread", project="", task="3qm.33")),
-            ("unread", ["demo", "--entry", entry], "demo · entry abababab", dict(command="unread", entry=entry, task="")),
+            ("unread", ["demo", "--entry", update["entry_id"]], "demo · progress " + update["entry_id"][:8],
+             dict(command="unread", view="reports", project="demo", entry=update["entry_id"], task="", decisions=True, needs_you=False)),
+            # No project and no --decisions: the entry is found in decisions.md of its own project.
+            ("unread", ["--entry", choice["entry_id"]], "demo · decision " + choice["entry_id"][:8],
+             dict(command="unread", view="reports", project="demo", entry=choice["entry_id"], decisions=True)),
             ("unread", ["demo", "--needs-you"], "demo · needs you", dict(command="unread", needs_you=True, task="")),
             ("projects", ["demo", "--task", "demo-3qm.331"], "demo · demo-3qm.331",
              dict(command="unread", view="reports", decisions=True, project="demo", task="demo-3qm.331")),
@@ -619,6 +630,9 @@ class CLI(unittest.TestCase):
                 # The plain board is a different decision. It answers, but it is not reused.
                 self.assertEqual("summary", calls["block.method"]["method"])
         self.assertEqual(len(dedicated) - 2, len(labels))
+        # An unknown entry opens no empty tab. On a terminal it prints the reason.
+        self.assertNotIn("session.new_window", invoke("demo", "--entry", entry, command="unread"))
+        self.assertIn(b"No unread entry has this ID", os.read(master, 65536))
         for command, args, name in (("unread", ["--needs-you"], "Unread"), ("tasks", ["--needs-you"], "Tasks"),
                                     ("unread", ["demo", "--decisions"], "Unread")):
             calls = invoke(*args, command=command)
@@ -649,9 +663,9 @@ class CLI(unittest.TestCase):
         self.assertEqual("other", calls["session.focus_block"]["block_id"])
 
         # An agent has no terminal on stdout. --open still opens the board and says so.
-        def piped(*args, code=0):
+        def piped(*args, code=0, input=None):
             path.write_text(json.dumps(state))
-            result = subprocess.run([BINARY, *args], capture_output=True, env=self.env, timeout=10)
+            result = subprocess.run([BINARY, *args], capture_output=True, env=self.env, timeout=10, input=input)
             self.assertEqual(code, result.returncode, result.stderr)
             calls = {c[-2]: json.loads(c[-1]) for c in json.loads(path.read_text()).get("calls", []) if "api" in c}
             return result.stdout.decode(), result.stderr.decode(), calls
@@ -672,7 +686,49 @@ class CLI(unittest.TestCase):
         self.assertEqual(("Focused Jeeves: demo · demo-3qm.331\n", False), (out, "session.focus_block" in calls))
         out, _, calls = piped("projects", "--open")
         self.assertEqual("Opened Jeeves: Projects\n", out)
+        # One entry: the same tab for the same ID, one tab for each ID, and no --decisions needed.
+        for noted, kind in ((update, "progress"), (choice, "decision")):
+            label = "Jeeves: demo · %s %s" % (kind, noted["entry_id"][:8])
+            out, _, calls = piped("unread", "demo", "--entry", noted["entry_id"], "--open")
+            self.assertEqual("Opened " + label + "\n", out)
+            options = calls["session.new_window"]["layout"]["block"]["options"]
+            self.assertEqual((noted["entry_id"], True, "demo", label), tuple(options[k] for k in ("entry", "decisions", "project", "target")))
+        state["boards"]["other"] = dict(summary=dict(view="reports", target=label), show=dict(view="reports"))
+        out, _, calls = piped("unread", "--entry", choice["entry_id"], "--open")
+        self.assertEqual(("Focused " + label + "\n", False), (out, "session.new_window" in calls))
+        self.assertEqual((choice["entry_id"], True, "demo"), tuple(calls["block.method"]["args"][k] for k in ("entry", "decisions", "project")))
+        out, _, calls = piped("unread", "demo", "--entry", update["entry_id"], "--background")
+        self.assertEqual(("Opened Jeeves: demo · progress %s\n" % update["entry_id"][:8], False),
+                         (out, calls["session.new_window"]["focus"]))
+        out, err, calls = piped("unread", "demo", "--entry", entry, "--open", code=1)
+        self.assertEqual(("", True, {}), (out, "No unread entry has this ID" in err, calls))
+        # note --open writes the entry and opens its tab in one command.
+        out, _, calls = piped("note", "demo", "--open", input=b"Tests pass on the branch.")
+        added, ident, opened = out.splitlines()
+        self.assertEqual("Added to projects/demo/progress.md", added)
+        fresh = ident.removeprefix("Entry ID: ")
+        self.assertRegex(fresh, "^[0-9a-f]{64}$")
+        self.assertEqual("Opened Jeeves: demo · progress " + fresh[:8], opened)
+        self.assertEqual(fresh, calls["session.new_window"]["layout"]["block"]["options"]["entry"])
+        self.assertTrue(calls["session.new_window"]["focus"])
+        self.assertEqual([fresh], [e["id"] for e in self.read_json("unread", "--entry", fresh)["entries"]])
+        out, _, calls = piped("note", "demo", "--decision", "--background", input=b"NEEDS YOU: pick a name.")
+        named = out.splitlines()[1].removeprefix("Entry ID: ")
+        self.assertEqual("Opened Jeeves: demo · decision " + named[:8], out.splitlines()[2])
+        self.assertFalse(calls["session.new_window"]["focus"])
+        self.assertNotIn("session.focus_block", calls)
+        for args in (("note", "demo", "--open", "--json"), ("note", "demo", "--background", "--json")):
+            self.assertEqual({}, piped(*args, code=2, input=b"x")[2], args)
         state["creators"] = []
+        # A board that cannot open does not undo the note. The error says so and gives the command.
+        before = (self.home / "projects/demo/progress.md").read_text()
+        out, err, calls = piped("note", "demo", "--open", input=b"Saved without a board.", code=1)
+        saved = out.splitlines()[1].removeprefix("Entry ID: ")
+        self.assertEqual("Added to projects/demo/progress.md", out.splitlines()[0])
+        self.assertIn("the entry is saved", err)
+        self.assertIn("jeeves unread demo --entry %s --open" % saved, err)
+        after = (self.home / "projects/demo/progress.md").read_text()
+        self.assertEqual((1, 0), (after.count("Saved without a board."), before.count("Saved without a board.")))
         out, err, calls = piped("tasks", "--task", "demo-pwfw.185", "--open", code=1)
         self.assertEqual(("", True), (out, "jeeves doctor" in err))
         self.env.pop("REX_BLOCK")

@@ -230,10 +230,17 @@ A smaller grid keeps the plain layout. Use the same filter keys without the comm
 - The tab bar shows the four boards. A badge counts the rows that wait: reports that need you,
   tasks that need you, repositories with local commits, and safe cleanup actions.
   The right end shows `live` with the refresh time, `syncing` during a load, or `STALE`.
+- The colors follow the theme of the Rex app. Each color has a light value and a dark value,
+  and body text uses the text color of the theme. You set nothing.
 - On Work, a row of cards shows the manager, the running deputies and five counts: needs you,
-  failed, suspect, working and in review. Each card draws its last 24 refreshes as a small graph.
+  failed, suspect, working and in review. A bar at the left edge of each card has the color of
+  its state. Each card draws its last 24 refreshes as a small graph. A refresh with a count of
+  zero is a faint line.
   Chips show the row count of each `v` group.
 - A colored pill gives the state of each row. A pulsing dot marks a running agent.
+- The details of a Work row start with the project and the task name. The next line shows the
+  state, the task ID, the worker, the queue rank and the minutes since progress. The key hints
+  follow, with each key in the key color.
 - At 101 by 17 cells or more, the comparison column shows the queue rank and the minutes since
   progress, the unread reports, the unpushed commits or the cleanup status. The badge has the
   color of the state. The bars grow in after each refresh.
@@ -250,8 +257,11 @@ The command palette lists the commands of the current board and shows the key of
 It matches letters in order, so `gowo` finds `Go to Work`. With a query, it also lists the rows
 of the board, and Enter selects that row. A command runs the same key that you can press yourself,
 so each confirmation and each stale-data check still applies.
+The palette and the project list float over the middle of the board. The board behind them turns faint.
+The `?` sheet shows each key in the key color.
 
 The board layout shows Work as columns of cards: needs you, attention, in review, working and queue.
+Each card is a filled block of two rows with a bar in the color of its column.
 Next and previous move down a column and then into the next column. The details stay below.
 On the other boards, the board layout acts as auto.
 
@@ -267,6 +277,15 @@ cockpit Lua files of the checkout, and answers with synthetic data. Ctrl+C ends 
 To print one frame of a decision board, pass the block options as JSON:
 
     scripts/rex-lab/live.py shot --summary --launch '{"command":"tasks","task":"lab-101","target":"Jeeves: Tasks · lab-101"}'
+
+A Rex server without an app draws the dark value of each color. To see the light values, fix the theme of one capture.
+The HTML format writes a page with the background of that theme:
+
+    scripts/rex-lab/live.py shot --view work --size 150x34 --theme light --format html > /tmp/cockpit-light.html
+    scripts/rex-lab/live.py shot --view work --size 150x34 --theme dark --format html > /tmp/cockpit-dark.html
+
+`scripts/rex-lab/live.py check` runs `rex config check` on the lab configuration.
+It then makes sure that the private server loads the cockpit plugin.
 
 ## Mark rows and execute
 

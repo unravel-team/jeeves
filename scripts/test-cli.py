@@ -1688,7 +1688,7 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         env = dict(self.env, PATH=str(self.root / "tools"))
         agents = {"worker": {"program": "pi"}}
         self.config["agents"] = agents
-        for override, expected in (({}, ("claude", "claude-opus-5-5", "medium")),
+        for override, expected in (({}, ("claude", "claude-opus-5-6", "medium")),
                                    ({"program": "agy", "model": "gemini-4-carbon", "thinking": "medium"},
                                     ("agy", "gemini-4-carbon", "medium")),
                                    ({"program": "agy", "model": "", "thinking": ""},

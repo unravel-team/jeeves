@@ -197,13 +197,14 @@ No agent configuration is required. The built-in defaults are:
 
 | Role | Program | Model | Thinking |
 | --- | --- | --- | --- |
-| Manager and `new` interview | Claude Code (`claude`) | `claude-opus-5-5` | `medium` |
-| Deputy | Claude Code (`claude`) | `claude-opus-5-5` | `medium` |
-| Worker and session learning | Claude Code (`claude`) | `claude-opus-5-5` | `medium` |
-| Watchdog | Claude Code (`claude`) | `claude-opus-5-5` | `medium` |
+| Manager and `new` interview | Claude Code (`claude`) | `claude-opus-5-6` | `medium` |
+| Deputy | Claude Code (`claude`) | `claude-opus-5-6` | `medium` |
+| Worker and session learning | Claude Code (`claude`) | `claude-opus-5-6` | `medium` |
+| Watchdog | Claude Code (`claude`) | `claude-opus-5-6` | `medium` |
+| Project reviewer | Claude Code (`claude`) | `claude-opus-5-6` | `medium` |
 
 Built-in program defaults when switching programs:
-- `claude`: `claude-opus-5-5`, thinking `medium` (`--effort`)
+- `claude`: `claude-opus-5-6`, thinking `medium` (`--effort`)
 - `agy`: `gemini-4-neon`, thinking `high` (`--effort`)
 - `pi`: `openai/gpt-6.2-sol`, thinking `medium` (`--thinking`)
 
@@ -249,7 +250,7 @@ Another value fails before terminal access and lists the accepted values.
 
 Use `"program": "claude"` under `worker` to select Claude workers.
 Defaults belong to the program: a worker that selects Claude Code without a model
-gets `claude-opus-5-5`, not the Pi default.
+gets `claude-opus-5-6`, not the Pi default.
 When changing programs, replace a configured model or remove it.
 
 All roles support `pi`, `agy`, and `claude`. Other values fail before terminal access.

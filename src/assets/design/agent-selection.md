@@ -1,6 +1,6 @@
 # Agent selection design note
 
-All roles default to Claude Code with Opus 5.5 and medium thinking. Every role can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
+All roles default to Claude Code with Opus 5.6 (`claude-opus-5-6`) and medium thinking. Every role can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
 Read [agent selection](../instance.md#agent-selection) for configuration fields and launch behavior.
 
 ## Configuration resolution
@@ -10,7 +10,7 @@ accept `program`, `model` and `thinking`.
 An omitted model or thinking level uses the built-in default for the selected
 program. An explicit empty string omits that argument and leaves the choice to
 the agent. Defaults belong to the program: Claude Code defaults to
-`claude-opus-5-5` Antigravity defaults to `gemini-4-neon` with high effort, and Pi defaults to `openai/gpt-6.2-sol`.
+`claude-opus-5-6`, Antigravity defaults to `gemini-4-neon` with high effort, and Pi defaults to `openai/gpt-6.2-sol`.
 `agents.deputy` is optional and applies to deputy tabs only. When it is omitted,
 deputies inherit the manager selection. The main manager and interviews keep `agents.manager`.
 The project reviewer defaults to Claude independently of the worker, manager and deputy.

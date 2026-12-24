@@ -984,7 +984,7 @@ fn agentConfig(h: *Harness, manager: []const u8, worker: []const u8, manager_mod
 }
 /// Built-in model and thinking defaults, independent of production helpers.
 fn programModel(program: []const u8) []const u8 {
-    return if (std.mem.eql(u8, program, "claude")) "claude-opus-5-5" else "openai/gpt-6.2-sol";
+    return if (std.mem.eql(u8, program, "claude")) "claude-opus-5-6" else "openai/gpt-6.2-sol";
 }
 fn effective(configured: ?[]const u8, builtin: []const u8) []const u8 {
     return configured orelse builtin;

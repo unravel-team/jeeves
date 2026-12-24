@@ -14,7 +14,7 @@ or [troubleshooting](#12-troubleshoot-without-expanding-authority).
 ## 1. Understand what runs and who decides
 
 Jeeves is a command-line tool for an interactive project coordinator.
-All roles default to Claude Code with Opus 5.5 and medium thinking. Every role can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
+All roles default to Claude Code with Opus 5.6 (`claude-opus-5-6`) and medium thinking. Every role can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
 See [agent selection](../src/assets/instance.md#agent-selection) for per-role settings.
 Beads is the task ledger, which records work and its status.
 Jeeves intercom carries messages between registered agents.

@@ -14,6 +14,6 @@ For live acceptance, use a throwaway project with zero, one or several reference
 
 ## Agent selection
 
-All roles default to Claude Code with Opus 5.5 and medium thinking. Managers, deputies, workers, and watchdogs can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
+All roles default to Claude Code with Opus 5.6 (`claude-opus-5-6`) and medium thinking. Managers, deputies, workers, and watchdogs can use `claude`, `agy`, or `pi`. Session learning uses the worker selection. Jeeves starts `agy` with `--mode auto` for edits and safe commands. Review your agent permissions before the first launch.
 
 The tests check arguments and recorded identities. They cannot prove live model access, terminal readiness, or the effect of an operator's permission policy. See [agent selection](../src/assets/instance.md#agent-selection) and [permissions](permissions.md) before live use.

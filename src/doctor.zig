@@ -170,10 +170,17 @@ pub fn run(r: *Runtime, home: ?[]const u8, machine: bool, out: *std.Io.Writer) !
     try emit(r, out, check, &report);
     for (try @import("doctor_permissions.zig").checks(r, selected)) |permission| try emit(r, out, permission, &report);
     try @import("plugins.zig").doctor(r, if (selected) |si| si.root else home, i.config.watch.interval_seconds orelse 600, out, &report);
-    const message = "required prerequisites are missing or unusable";
+    const message = "required prerequisites are missing or unusable. Fix each missing item that is not optional, then run jeeves doctor again";
     if (machine) {
         try std.json.Stringify.value(.{ .status = if (report.missing) "runtime_error" else "ok", .checks = report.entries.items, .message = if (report.missing) @as(?[]const u8, message) else null }, .{ .emit_null_optional_fields = false }, out);
         try out.writeByte('\n');
+    }
+    if (!machine and !report.missing) {
+        try out.writeAll("\nAll required checks passed. Items marked optional do not stop Jeeves.\n");
+        if (selected) |home_instance|
+            try out.print("To start the manager, run: jeeves start --home {s}\n", .{try @import("template.zig").shellQuote(r, home_instance.root)})
+        else
+            try out.writeAll("No Jeeves home is selected. To create one, run: jeeves init\n");
     }
     try out.flush();
     if (report.missing) {

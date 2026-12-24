@@ -117,9 +117,9 @@ pub fn checks(r: *Runtime, i: ?Instance) ![]const Check {
     const ag = @import("agents.zig");
     const agent = try @import("instance.zig").resolvePath(r, home, r.env.get("PI_CODING_AGENT_DIR") orelse ".pi/agent");
     var result: std.array_list.Managed(Check) = .init(r.a);
-    const pi_used = if (i) |selected| ag.usesProgram(selected.config, "pi") else true;
-    const claude_used = if (i) |selected| ag.usesProgram(selected.config, "claude") else true;
-    const agy_used = if (i) |selected| ag.usesProgram(selected.config, "agy") else true;
+    const pi_used = if (i) |selected| ag.usesProgram(selected.config, "pi") else ag.defaultUses("pi");
+    const claude_used = if (i) |selected| ag.usesProgram(selected.config, "claude") else ag.defaultUses("claude");
+    const agy_used = if (i) |selected| ag.usesProgram(selected.config, "agy") else ag.defaultUses("agy");
     var blocked = false;
     if (pi_used) {
         var worker: Check = .{ .name = "worker safety extension", .optional = true, .fix = fix, .detail = "no recognized Pi damage-control installation found; equivalents need manual review" };

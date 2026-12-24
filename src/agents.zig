@@ -85,6 +85,11 @@ pub fn selected(a: Agent) Agent {
     return .{ .program = a.program, .model = model(a), .thinking = thinking(a) };
 }
 
+/// Whether a home with no agents section selects this program for a role.
+pub fn defaultUses(program: []const u8) bool {
+    return eql(u8, program, default_manager_program) or eql(u8, program, default_worker_program);
+}
+
 pub fn usesProgram(c: Config, program: []const u8) bool {
     return eql(u8, c.agents.manager.program, program) or
         eql(u8, c.agents.deputy.program, program) or

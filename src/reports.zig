@@ -505,10 +505,17 @@ pub fn change(i: Instance, o: @import("cli.zig").Options, body: ?Str) !Str {
     const end = start + entry.text.len;
     const eol: Str = if (std.mem.indexOf(u8, bytes, "\r\n") != null) "\r\n" else "\n";
     const quoted = if (body) |text| try replies.quote(i, text) else null;
-    const edited = if (quoted) |quote| try std.mem.concat(r.a, u8, &.{ bytes[0..end], eol, quote, bytes[end..] }) else blk: {
+    // A reply to an unread entry also marks it read: the entry and its reply move to Log together.
+    const moved = if (quoted) |quote| try std.mem.concat(r.a, u8, &.{ entry.text, eol, quote }) else entry.text;
+    const edited = if (!unread_entry) try std.mem.concat(r.a, u8, &.{ bytes[0..end], eol, quoted.?, bytes[end..] }) else blk: {
         const log = findHeading(bytes, "## Log").?.end;
-        const after = (std.mem.indexOfScalarPos(u8, bytes, end, '\n') orelse return error.InvalidEntry) + 1;
-        break :blk try std.mem.concat(r.a, u8, &.{ bytes[0..start], bytes[after..log], if (bytes[log - 1] == '\n') "" else eol, eol, entry.text, eol, bytes[log..] });
+        var after = (std.mem.indexOfScalarPos(u8, bytes, end, '\n') orelse return error.InvalidEntry) + 1;
+        // Take the blank lines after the entry too, so Unread keeps one gap between entries.
+        while (std.mem.indexOfScalarPos(u8, bytes[0..log], after, '\n')) |stop| {
+            if (trimSpace(bytes[after..stop]).len != 0) break;
+            after = stop + 1;
+        }
+        break :blk try std.mem.concat(r.a, u8, &.{ bytes[0..start], bytes[after..log], if (bytes[log - 1] == '\n') "" else eol, eol, moved, eol, bytes[log..] });
     };
     const next = try parse(i, o.project, o.kind, edited, true);
     const index = (try safe.document(i, "projects/INDEX.md")) orelse return r.fail("invalid: missing report index", .{});
@@ -517,22 +524,25 @@ pub fn change(i: Instance, o: @import("cli.zig").Options, body: ?Str) !Str {
     const other_entries = (try parse(i, o.project, other, try readReport(i, o.project, other), true)).unread;
     const other_count = other_entries.len;
     const remaining = next.unread.len;
-    const updated = try updateIndex(r, index, o.project, if (progress) .{ remaining, other_count } else .{ other_count, remaining }, if (remaining > 0) stripDate(next.unread[0].text) else if (other_count > 0) stripDate(other_entries[0].text) else null);
     const report_write: store.Write = .{ .path = path, .old = o.revision, .bytes = edited };
     const revision = next.document.revision;
+    var writes: std.array_list.Managed(store.Write) = .init(r.a);
+    try writes.append(report_write);
+    if (unread_entry) {
+        if (next.log.len != view.log.len + 1 or remaining + 1 != view.unread.len or !eql(u8, next.log[0].text, moved)) return r.fail("invalid: cannot move this entry safely", .{});
+        const updated = try updateIndex(r, index, o.project, if (progress) .{ remaining, other_count } else .{ other_count, remaining }, if (remaining > 0) stripDate(next.unread[0].text) else if (other_count > 0) stripDate(other_entries[0].text) else null);
+        try writes.append(.{ .path = "projects/INDEX.md", .old = try safe.digest(r, index), .bytes = updated });
+    } else if (next.log.len <= selected.n or next.log.len != view.log.len or remaining != view.unread.len) return r.fail("invalid: cannot reply to this entry safely", .{});
+    const entry_id = next.log[if (unread_entry) 0 else selected.n].id;
     if (quoted) |quote| {
-        const section = if (unread_entry) next.unread else next.log;
-        if (section.len <= selected.n) return error.InvalidEntry;
         const id = try safe.key(r, &.{ o.project, o.kind, o.revision, o.id });
-        const rec: replies.Receipt = .{ .id = id, .path = path, .entry_id = section[selected.n].id, .revision = revision, .old_entry_id = o.id, .old_revision = o.revision, .at = try @import("util").rfc3339.formatTime(r, @intFromFloat(r.now())), .text = quote };
+        const rec: replies.Receipt = .{ .id = id, .path = path, .entry_id = entry_id, .revision = revision, .old_entry_id = o.id, .old_revision = o.revision, .at = try @import("util").rfc3339.formatTime(r, @intFromFloat(r.now())), .text = quote };
         try store.create(i, i.base_state, "", store.mailbox);
-        const name = try std.fmt.allocPrint(r.a, "{s}/{s}.json", .{ store.mailbox, id });
-        try store.commit(i, &.{ report_write, .{ .path = name, .old = null, .bytes = try std.json.Stringify.valueAlloc(r.a, rec, .{}) } });
-        return lineJSON(r, .{ .status = "ok", .schema = 1, .result = "saved", .project = o.project, .kind = o.kind, .entry_id = rec.entry_id, .revision = revision, .notification = "pending" });
+        try writes.append(.{ .path = try std.fmt.allocPrint(r.a, "{s}/{s}.json", .{ store.mailbox, id }), .old = null, .bytes = try std.json.Stringify.valueAlloc(r.a, rec, .{}) });
     }
-    if (next.log.len != view.log.len + 1 or remaining + 1 != view.unread.len or !eql(u8, next.log[0].text, entry.text)) return r.fail("invalid: cannot move this entry safely", .{});
-    try store.commit(i, &.{ report_write, .{ .path = "projects/INDEX.md", .old = try safe.digest(r, index), .bytes = updated } });
-    return lineJSON(r, .{ .status = "ok", .schema = 1, .result = "moved", .project = o.project, .kind = o.kind, .entry_id = next.log[0].id, .revision = revision, .remaining = remaining });
+    try store.commit(i, writes.items);
+    if (quoted == null) return lineJSON(r, .{ .status = "ok", .schema = 1, .result = "moved", .project = o.project, .kind = o.kind, .entry_id = entry_id, .revision = revision, .remaining = remaining });
+    return lineJSON(r, .{ .status = "ok", .schema = 1, .result = "saved", .project = o.project, .kind = o.kind, .entry_id = entry_id, .revision = revision, .notification = "pending", .marked_read = unread_entry, .remaining = remaining });
 }
 pub const NoteOptions = struct { decision: bool = false, whats_new: []const u8 = "", title: []const u8 = "" };
 // The report contract uses the local calendar date, not a UTC day boundary.

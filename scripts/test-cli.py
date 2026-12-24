@@ -1926,6 +1926,58 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         subprocess.run([shutil.which('lua'), 'tests/rex_actions.lua', setup['include'], setup['wrapper'], BINARY, str(self.home)],
                        cwd=ROOT, env=dict(self.env, PATH='/usr/bin:/bin'), check=True, timeout=10)
 
+    @unittest.skipUnless(shutil.which('rex') and shutil.which('lua'), 'The private Rex lab needs rex and lua')
+    def test_rex_private_lab_entry_tab(self):
+        """The real cockpit on a private Rex server: one entry in its tab, then r, a reply and Enter."""
+        fake = [sys.executable, 'scripts/rex-lab/fake_jeeves.py']
+        # A Unix socket path has a short limit, so the server gets a short directory of its own.
+        short = tempfile.mkdtemp(prefix='jl-', dir='/tmp')
+        self.addCleanup(shutil.rmtree, short, ignore_errors=True)
+        # self.env puts a fake rex first on PATH. The lab needs the real one, away from any real home or session.
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('JEEVES_', 'REX_'))}
+        env.update(TMPDIR=short, HOME=short)
+        def one(project, kind):
+            rows = json.loads(subprocess.run([*fake, 'unread', project, '--decisions'], cwd=ROOT, capture_output=True,
+                                             check=True, timeout=10).stdout)['entries']
+            ident = hashlib.sha256(f'{project}-{kind}-1'.encode()).hexdigest()
+            found = json.loads(subprocess.run([*fake, 'unread', '--entry', ident], cwd=ROOT, capture_output=True,
+                                              check=True, timeout=10).stdout)['entries']
+            self.assertEqual([(project, kind, ident)], [(e['project'], e['kind'], e['id']) for e in found])
+            self.assertTrue(all(len(e['id']) == 64 for e in rows))
+            return ident
+        def shot(project, kind, ident, keys=''):
+            label = 'Jeeves: %s · %s %s' % (project, 'decision' if kind == 'decisions' else 'progress', ident[:8])
+            launch = dict(command='unread', project=project, decisions=True, entry=ident, target=label)
+            done = subprocess.run([sys.executable, 'scripts/rex-lab/live.py', 'shot', '--view', 'reports', '--size', '120x16',
+                                   '--summary', '--settle', '2', '--keys', keys, '--launch', json.dumps(launch)],
+                                  cwd=ROOT, env=env, capture_output=True, text=True, timeout=90)
+            self.assertEqual(0, done.returncode, done.stderr)
+            frame, summary = done.stdout.rstrip('\n').rsplit('\n', 1)
+            return frame, json.loads(summary), label
+        update = one('harbor', 'progress')
+        frame, summary, label = shot('harbor', 'progress', update)
+        self.assertEqual((1, update, label, False), tuple(summary.get(k) for k in ('count', 'selected_id', 'target', 'stale')))
+        for text in ('One progress update', 'Shipped the first cut', 'The new path is behind a flag.', 'r reply (Enter sends)'):
+            self.assertIn(text, frame)
+        self.assertNotIn('Measured the baseline', frame)
+        choice = one('lumen', 'decisions')
+        frame, summary, label = shot('lumen', 'decisions', choice)
+        self.assertIn('One decision', frame)
+        self.assertIn('Keep one config file', frame)
+        self.assertEqual((1, choice, label), (summary['count'], summary['selected_id'], summary['target']))
+        # r, the text and Enter: the reply is saved, the entry leaves Unread, and the tab confirms it.
+        frame, summary, label = shot('lumen', 'decisions', choice, 'r o k <enter>')
+        self.assertIn('Reply saved and marked read. Manager review pending.', frame)
+        self.assertNotIn('notified', frame)
+        self.assertIn('Reply saved and marked read. Press q to close this tab.', frame)
+        for text in ('STALE', 'Entry missing', 'Selection disappeared', 'Keep one config file'):
+            self.assertNotIn(text, frame)
+        self.assertEqual((0, label, False), (summary['count'], summary['target'], summary['stale']))
+        # x marks the entry read without a reply. The tab says that the entry is read.
+        frame, summary, label = shot('harbor', 'progress', update, 'x')
+        self.assertIn('This entry is read or changed. Press q to close this tab.', frame)
+        self.assertEqual((0, label), (summary['count'], summary['target']))
+
     def test_installed_skills_are_neutral_and_preserve_edits(self):
         target = self.root / "skills"
         self.run_cli("skill", "setup", "--target", str(target))
@@ -2645,26 +2697,40 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.assertEqual(self.read_json("unread", "alpha", "--decisions"), self.read_json("projects", "alpha"))
         args = self.change_args(second)
         reply = self.read_json(*args, input="yes\r\n\r\n## Log\n- **fake** 界".encode())
-        self.assertEqual("pending", reply["notification"])
+        # The reply is saved for the manager, and the answered entry leaves Unread with its reply.
+        self.assertEqual(("saved", "pending", True, 1), tuple(reply[k] for k in ("result", "notification", "marked_read", "remaining")))
         self.assertEqual(0o640, path.stat().st_mode & 0o777)
-        self.assertEqual(original, index.read_bytes())
+        counted = original.replace(b"(8)", b"(1)").replace(b"decisions.md)", b"decisions.md) (1)").replace(b"| Read |", b"| - **Q** Needs YOU |")
+        self.assertEqual(counted, index.read_bytes())
         after = self.read_json("unread")["entries"]
-        self.assertEqual(first["text"], after[0]["text"])
-        self.assertEqual(reply["entry_id"], after[1]["id"])
+        self.assertEqual([first["text"]], [e["text"] for e in after])
         quote = "> Morgan (via another agent): yes\n> \n> ## Log\n> - **fake** 界"
-        self.assertEqual(second["text"] + "\n" + quote, after[1]["text"])
+        view = self.read_json("report", "alpha", "progress")
+        self.assertEqual(reply["revision"], view["document"]["revision"])
+        self.assertEqual(reply["entry_id"], view["log"][0]["id"])
+        self.assertEqual([second["text"] + "\n" + quote, "* **Old** text"], [x["text"] for x in view["log"]])
+        self.assertEqual("# Alpha 界: progress\n## Unread\n\n- **Q** Needs YOU\n  detail\n> yes\n\n## Log\n\n"
+                         + second["text"] + "\n" + quote + "\n\n* **Old** text\n", path.read_text())
+        # The old revision and the old entry ID are stale. Nothing is saved twice.
         self.assertTrue(self.read_json(*args, input=b"again", code=1)["message"].startswith("stale:"))
-        move = self.change_args(after[1], "mark-read")
+        self.assertTrue(self.read_json(*self.change_args(dict(second, revision=reply["revision"])), input=b"again", code=1)["message"].startswith("stale:"))
+        self.read_json(*self.change_args(view["log"][0], "mark-read"), code=1)
+        self.assertEqual((counted, 1), (index.read_bytes(), path.read_text().count("Morgan")))
+        move = self.change_args(after[0], "mark-read")
         moved = self.read_json(*move)
-        self.assertEqual(1, moved["remaining"])
+        self.assertEqual(0, moved["remaining"])
         view = self.read_json("report", "alpha", "progress")
         self.assertEqual(moved["revision"], view["document"]["revision"])
         self.assertEqual(moved["entry_id"], view["log"][0]["id"])
-        self.assertEqual([after[1]["text"], "* **Old** text"], [x["text"] for x in view["log"]])
-        self.assertEqual(original.replace(b"(8)", b"(1)").replace(b"decisions.md)", b"decisions.md) (1)").replace(b"| Read |", b"| - **Q** Needs YOU |"), index.read_bytes())
+        self.assertEqual([first["text"], second["text"] + "\n" + quote, "* **Old** text"], [x["text"] for x in view["log"]])
+        self.assertEqual(original.replace(b" (8)", b"").replace(b"decisions.md)", b"decisions.md) (1)").replace(b"| Read |", b"| * **Call** choose |"), index.read_bytes())
         self.read_json(*move, code=1)
         pending = self.read_json("report", "pending")["replies"]
         self.assertEqual([quote], [x["text"] for x in pending])
+        # The receipt names the entry where it now is, in Log, with the revision that the reply wrote.
+        self.assertEqual(("projects/alpha/progress.md", reply["entry_id"], reply["revision"]),
+                         tuple(pending[0][k] for k in ("path", "entry_id", "revision")))
+        self.assertEqual(reply["entry_id"], view["log"][1]["id"])
         rid = pending[0]["id"]
         receipt = self.state / "operator-replies" / (rid + ".json")
         self.assertEqual(0o600, receipt.stat().st_mode & 0o777)
@@ -2704,8 +2770,12 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
             self.assertEqual(original[0] + extra, path.read_bytes())
         self.assertFalse(self.read_json("report", "pending")["replies"])
         path.write_bytes(original[0])
-        self.read_json(*args, input=b"x"*8192)
+        # A reply to an entry in Log stays in place and changes no count.
+        logged = self.read_json(*args, input=b"x"*8192)
+        self.assertEqual((False, 2), (logged["marked_read"], logged["remaining"]))
         self.assertEqual(2, len(self.read_json("unread")["entries"]))
+        self.assertEqual(original[1], index.read_bytes())
+        self.assertEqual(logged["entry_id"], self.read_json("report", "alpha", "progress")["log"][0]["id"])
 
     def test_interrupted_report_recovery(self):
         path, index = self.reports_fixture()
@@ -2751,7 +2821,194 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         saved = int(children[1].returncode == 0)
         self.assertEqual(1 + saved, path.read_text().count("concurrent"))
         self.assertEqual(saved, len(self.read_json("report", "pending")["replies"]))
-        self.assertIn("progress.md) (3)", index.read_text())
+        self.assertIn("progress.md) (%d)" % (3 - saved), index.read_text())
+
+    def test_reply_marks_entry_read(self):
+        """A reply answers one entry and moves it, with the reply, from Unread to Log."""
+        path, index = self.reports_fixture()
+        decisions = path.with_name("decisions.md")
+        for name in ("br", "jj", "git"):
+            tool = self.root / "tools" / name
+            tool.write_text("#!/bin/sh\nexit 1\n")
+            tool.chmod(0o700)
+        # note prints the ID of the new entry, in text and in JSON.
+        text = self.run_cli("note", "alpha", input=b"Shipped the importer for demo-abc.7.").decode().splitlines()
+        self.assertEqual("Added to projects/alpha/progress.md", text[0])
+        shipped = text[1].removeprefix("Entry ID: ")
+        self.assertEqual(["Added to projects/alpha/progress.md", "Entry ID: " + shipped], text)
+        asked = json.loads(self.run_cli("note", "alpha", "--decision", "--json", input=b"NEEDS YOU: pick a port for demo-abc.8.\nDefault is 8080."))
+        self.assertEqual({"status", "schema", "result", "project", "kind", "path", "entry_id", "revision"}, set(asked))
+        self.assertEqual(("ok", "added", "alpha", "decisions", "projects/alpha/decisions.md"),
+                         tuple(asked[k] for k in ("status", "result", "project", "kind", "path")))
+        self.assertEqual(hashlib.sha256(decisions.read_bytes()).hexdigest(), asked["revision"])
+        # --entry finds a progress entry or a decision, with or without the project and --decisions.
+        date = time.strftime("%Y-%m-%d")
+        for ident, kind, body in ((shipped, "progress", "Shipped the importer for demo-abc.7."),
+                                  (asked["entry_id"], "decisions", "NEEDS YOU: pick a port for demo-abc.8.\n  Default is 8080.")):
+            for args in (("alpha",), (), ("alpha", "--decisions"), ("--needs-you",) if kind == "decisions" else ()):
+                found = self.read_json("unread", *args, "--entry", ident)["entries"]
+                self.assertEqual([(ident, "alpha", kind, "unread", "- **%s** %s" % (date, body))],
+                                 [tuple(e[k] for k in ("id", "project", "kind", "section", "text")) for e in found])
+            plain = self.run_cli("unread", "alpha", "--entry", ident, "--plain").decode()
+            self.assertEqual("## alpha / %s.md\n\n- **%s** %s\n" % (kind, date, body), plain)
+        self.assertEqual([], self.read_json("unread", "alpha", "--entry", "0" * 64)["entries"])
+        self.assertIn(b"No unread entry has this ID", self.run_cli("unread", "alpha", "--entry", "0" * 64))
+        self.assertEqual(b"Nothing unread.\n", self.run_cli("unread", "--task", "nothing-9.9", "--plain"))
+        # Without --entry, unread still lists progress only.
+        self.assertEqual({"progress"}, {e["kind"] for e in self.read_json("unread", "alpha")["entries"]})
+
+        def snapshot():
+            return path.read_bytes(), decisions.read_bytes(), index.read_bytes()
+        def entry(ident):
+            return self.read_json("unread", "--entry", ident)["entries"][0]
+        # A stale revision changes no file and saves no receipt.
+        before = snapshot()
+        stale = dict(entry(asked["entry_id"]), revision="0" * 64)
+        self.assertTrue(self.read_json(*self.change_args(stale), input=b"8081", code=1)["message"].startswith("stale:"))
+        self.assertEqual(before, snapshot())
+        self.assertFalse(self.read_json("report", "pending")["replies"])
+        # An edit by hand after the board read the file is a conflict too.
+        target = entry(asked["entry_id"])
+        decisions.write_bytes(decisions.read_bytes() + b"\n")
+        self.assertTrue(self.read_json(*self.change_args(target), input=b"8081", code=1)["message"].startswith("stale:"))
+        self.assertFalse(self.read_json("report", "pending")["replies"])
+        decisions.write_bytes(before[1])
+
+        # Reply to the decision: it moves to Log with its reply, above the older Log entries.
+        decisions.write_bytes(before[1].replace(b"## Log\n", b"## Log\n\n- **Old** decision\n"))
+        asked_entry = entry(asked["entry_id"])
+        answer = self.read_json(*self.change_args(asked_entry), input=b"Use 8081.\nKeep 8080 free.")
+        self.assertEqual(("saved", "pending", True, 1, "decisions"),
+                         tuple(answer[k] for k in ("result", "notification", "marked_read", "remaining", "kind")))
+        # No manager runs here. The entry is marked read, and the reply waits as a receipt: saved, not delivered.
+        # Nothing wakes anyone, no event is queued, and nothing is acknowledged.
+        waiting = list((self.state / "operator-replies").glob("*.json"))
+        self.assertEqual(1, len(waiting))
+        self.assertEqual(answer["entry_id"], json.loads(waiting[0].read_text())["entry_id"])
+        self.assertFalse((self.state / "operator-replies/acknowledged").exists())
+        self.assertNotIn(b"operator-replies", self.run_cli("events"))
+        self.assertFalse(json.loads(self.rex_state.read_text())["calls"])
+        self.assertEqual([waiting[0].stem], [p["id"] for p in self.read_json("report", "pending")["replies"]])
+        quote = "> Morgan (via another agent): Use 8081.\n> Keep 8080 free."
+        view = self.read_json("report", "alpha", "decisions")
+        self.assertEqual(["* **Call** choose"], [e["text"] for e in view["unread"]])
+        self.assertEqual([asked_entry["text"] + "\n" + quote, "- **Old** decision"], [e["text"] for e in view["log"]])
+        self.assertEqual((answer["entry_id"], answer["revision"]), (view["log"][0]["id"], view["document"]["revision"]))
+        self.assertEqual(before[0], path.read_bytes())
+        self.assertIn("[progress](alpha/progress.md) (3), [decisions](alpha/decisions.md) (1), [extra](more.md)", index.read_text())
+        self.assertEqual([], self.read_json("unread", "--entry", asked["entry_id"])["entries"])
+        self.assertEqual([], self.read_json("unread", "--entry", answer["entry_id"])["entries"])
+        self.assertEqual(1, self.read_json("projects")["projects"][0]["decisions"])
+
+        # Reply to the last unread decision: the Unread heading stays, empty, and the count goes.
+        last = self.read_json("unread", "alpha", "--decisions", "--task", "none")["entries"]
+        self.assertEqual([], last)
+        call = [e for e in self.read_json("unread", "alpha", "--decisions")["entries"] if e["kind"] == "decisions"]
+        self.assertEqual(1, len(call))
+        done = self.read_json(*self.change_args(call[0]), input=b"Small option.")
+        self.assertEqual((True, 0), (done["marked_read"], done["remaining"]))
+        self.assertEqual("# Decisions\n## Unread\n\n## Log\n\n* **Call** choose\n> Morgan (via another agent): Small option.\n\n"
+                         + asked_entry["text"] + "\n" + quote + "\n\n- **Old** decision\n", decisions.read_text())
+        self.assertIn("[progress](alpha/progress.md) (3), [decisions](alpha/decisions.md), [extra](more.md)", index.read_text())
+        self.assertEqual(0, self.read_json("projects")["projects"][0]["decisions"])
+
+        # Reply to the progress entry: its unread siblings and the Log stay as they are.
+        siblings = [e["text"] for e in self.read_json("unread", "alpha")["entries"] if e["id"] != shipped]
+        self.assertEqual(2, len(siblings))
+        shipped_entry = entry(shipped)
+        told = self.read_json(*self.change_args(shipped_entry), input=b"Good. Start demo-abc.9.")
+        self.assertEqual((True, 2, "progress"), (told["marked_read"], told["remaining"], told["kind"]))
+        view = self.read_json("report", "alpha", "progress")
+        self.assertEqual(siblings, [e["text"] for e in view["unread"]])
+        self.assertEqual([shipped_entry["text"] + "\n> Morgan (via another agent): Good. Start demo-abc.9.", "* **Old** text"],
+                         [e["text"] for e in view["log"]])
+        self.assertIn("[progress](alpha/progress.md) (2), [decisions](alpha/decisions.md), [extra](more.md)", index.read_text())
+        self.assertEqual((2, 0), tuple(self.read_json("projects")["projects"][0][k] for k in ("unread", "decisions")))
+
+        # The manager still gets every reply: three receipts, each with its entry in Log and the exact text.
+        pending = self.read_json("report", "pending")["replies"]
+        self.assertEqual(3, len(pending))
+        by_entry = {p["entry_id"]: p for p in pending}
+        for result, file, reply_text in ((answer, "decisions", quote), (done, "decisions", "> Morgan (via another agent): Small option."),
+                                         (told, "progress", "> Morgan (via another agent): Good. Start demo-abc.9.")):
+            receipt = by_entry[result["entry_id"]]
+            self.assertEqual(("projects/alpha/%s.md" % file, reply_text), (receipt["path"], receipt["text"]))
+            logged = [e for e in self.read_json("report", "alpha", file)["log"] if e["id"] == receipt["entry_id"]]
+            self.assertEqual(1, len(logged), "the receipt must name an entry that exists in Log")
+            self.assertTrue(logged[0]["text"].endswith(reply_text))
+        self.assertEqual(answer["revision"], by_entry[answer["entry_id"]]["revision"])
+        # The watcher hints once for the three receipts, and the edits are a projects-edit too.
+        (self.root / "tools/br").write_text(FAKE_BR)
+        self.run_cli("watch", "--checks", "2", "--interval", "0")
+        hints = [json.loads(s) for s in self.run_cli("events").splitlines()]
+        self.assertEqual([sorted(p["id"] for p in pending)], [sorted(h["ids"]) for h in hints if h["event"] == "operator-replies"])
+        # Ack works for an entry that is in Log. The others stay pending.
+        self.assertEqual("acknowledged", self.read_json("report", "ack", pending[0]["id"])["result"])
+        self.assertEqual("acknowledged", self.read_json("report", "ack", pending[0]["id"])["result"])
+        left = self.read_json("report", "pending")["replies"]
+        self.assertEqual([p["id"] for p in pending[1:]], [p["id"] for p in left])
+        for p in left:
+            self.read_json("report", "ack", p["id"])
+        self.assertFalse(self.read_json("report", "pending")["replies"])
+        self.assertEqual(3, len(list((self.state / "operator-replies/acknowledged").glob("*.json"))))
+        # read --closed has nothing left to do for the answered entries, and Log is intact.
+        log_before = [e["text"] for e in self.read_json("report", "alpha", "progress")["log"]]
+        self.assertEqual(2, self.read_json("read", "alpha")["archived"])
+        self.assertEqual(siblings + log_before, [e["text"] for e in self.read_json("report", "alpha", "progress")["log"]])
+        self.assertFalse((self.state / "reports-recovery.json").exists())
+
+    def test_reply_edit_reaches_the_watcher(self):
+        """The report watcher reports a reply that moved its entry to Log: the report, and the index for the main manager."""
+        path, index = self.reports_fixture()
+        def git(*args):
+            return subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
+                                  cwd=self.home, env=self.env, capture_output=True, check=True).stdout
+        git("init")
+        git("add", "projects")
+        git("commit", "-m", "test: committed reports")
+        target = self.read_json("unread")["entries"][1]
+        reply = self.read_json(*self.change_args(target), input=b"yes")
+        self.assertTrue(reply["marked_read"])
+        def edits(env=None):
+            row, = map(json.loads, self.run_cli("events", "--wait", "--poll", "0.05", env=env).splitlines())
+            return row["event"], row["changed"]
+        self.assertEqual(("projects-edit", ["M projects/INDEX.md", "M projects/alpha/progress.md"]), edits())
+        # The owning deputy sees its report folder only. The index belongs to the main manager.
+        (self.state / "deputies/alpha").mkdir(parents=True)
+        (self.state / "deputies/alpha/projects.json").write_text(json.dumps({"projects": ["alpha"]}))
+        self.assertEqual(("projects-edit", ["M projects/alpha/progress.md"]), edits(dict(self.env, JEEVES_DEPUTY="alpha")))
+        # The receipt and the watcher hint still reach the main manager.
+        self.assertEqual([reply["entry_id"]], [p["entry_id"] for p in self.read_json("report", "pending")["replies"]])
+
+    def test_reply_recovers_after_interruption(self):
+        """A reply writes the report, the index and the receipt together. An interrupted update finishes on the next command."""
+        path, index = self.reports_fixture()
+        target = self.read_json("unread")["entries"][1]
+        old = path.read_bytes(), index.read_bytes()
+        reply = self.read_json(*self.change_args(target), input=b"yes")
+        receipt = next((self.state / "operator-replies").glob("*.json"))
+        new = path.read_bytes(), index.read_bytes(), receipt.read_bytes()
+        # Put the old files back and leave the journal of the unfinished update.
+        path.write_bytes(old[0])
+        index.write_bytes(old[1])
+        receipt.unlink()
+        def change(file, relative, before, after):
+            name = ".jeeves-" + "ab" * 8
+            file.with_name(name).write_bytes(after)
+            return dict(path=relative, stage=name, mode=0o600, new=hashlib.sha256(after).hexdigest(),
+                        old=hashlib.sha256(before).hexdigest() if before is not None else None)
+        journal = self.state / "reports-recovery.json"
+        journal.write_text(json.dumps([change(path, "projects/alpha/progress.md", old[0], new[0]),
+                                       change(index, "projects/INDEX.md", old[1], new[1]),
+                                       change(receipt, "operator-replies/" + receipt.name, None, new[2])]))
+        # One file already moved before the interruption.
+        path.with_name(".jeeves-" + "ab" * 8).replace(path)
+        pending = self.read_json("report", "pending")["replies"]
+        self.assertEqual([reply["entry_id"]], [p["entry_id"] for p in pending])
+        self.assertEqual(new, (path.read_bytes(), index.read_bytes(), receipt.read_bytes()))
+        self.assertFalse(journal.exists())
+        self.assertEqual(1, len(self.read_json("unread")["entries"]))
+        self.assertEqual(reply["entry_id"], self.read_json("report", "alpha", "progress")["log"][0]["id"])
 
     def test_remote_report_stdin(self):
         ssh = self.root / "ssh"

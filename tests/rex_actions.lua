@@ -34,6 +34,7 @@ local capture,files,active={},{}
 local other,selected_session,board_view,refusal
 local shortcut={session_id='s',client_id='desk',block_id='shell',origin='key'}
 local queued
+local marks_read
 local attempts,decline={},{}
 local clients={{client_id='app'}}
 local agent={name='reader',role='worker',task_id='job.1',agent='pi',backend='rex',
@@ -196,6 +197,8 @@ rex = {
       writes[#writes+1]={cmd=table.concat(argv,' ',2,#argv-2),stdin=options.stdin}
       responses.report.result=options.stdin and 'saved' or 'moved'
       responses.report.notification=options.stdin and 'pending'
+      responses.report.marked_read=options.stdin and marks_read or nil
+      if options.stdin and marks_read then responses.unread.entries={} end
     else assert(not options.stdin) end
     local key=argv[2]
     if key=='report' and argv[3]=='demo' then responses.report.unread=argv[4]=='decisions' and responses.unread.entries or {} end
@@ -368,6 +371,30 @@ assert(#writes==2 and not next(self.state))
 assert(writes[1].cmd=='report reply demo decisions --entry note --if-revision rev --stdin --json')
 assert(writes[1].stdin=='details')
 assert(writes[2].cmd=='report mark-read demo decisions --entry note --if-revision rev --json' and not writes[2].stdin)
+-- One entry in its own tab. The reply marks it read, and the tab says so and keeps its title.
+do
+  local id=string.rep('b',64)
+  local target='Jeeves: demo · decision bbbbbbbb'
+  local saved=responses.unread.entries
+  definition.methods.show.run(self,{session_id='s',host_id='h',command='unread',view='reports',decisions=true,
+    needs_you=false,commits=false,project='demo',task='',entry=id,target=target})
+  -- The tab was renamed by hand earlier in this file, so only the block label follows.
+  assert(block_label==target and unread_argv=='unread demo --decisions --entry '..id..' --json')
+  assert(draw():find('One decision',1,true) and draw():find('r reply',1,true))
+  marks_read=true
+  keys('r')
+  assert(#writes==3 and writes[3].stdin=='details' and
+    writes[3].cmd=='report reply demo decisions --entry note --if-revision rev --stdin --json')
+  local done=draw()
+  assert(done:find('Reply saved and marked read. Manager review pending.',1,true) and not done:find('notified'))
+  assert(done:find('Press q to close this tab',1,true) and not done:find('STALE') and not done:find('Entry missing'))
+  assert(block_label==target and definition.methods.summary.run(self,{}).target==target)
+  assert(unread_argv=='unread demo --decisions --entry '..id..' --json')
+  marks_read,writes[3]=nil,nil
+  responses.unread.entries,responses.report.marked_read=saved,nil
+  dispatch('reports','unread')
+  assert(block_label=='Jeeves: Unread' and draw():find('Read "this"'))
+end
 self.input=function() blocks={}; return 'lost placement' end
 keys('r')
 self.input=input

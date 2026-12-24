@@ -643,6 +643,12 @@ local function complete(m,e)
   if op == 'write' then
     cancel(m)
     local notice='Reply saved. Manager review pending.'
+    -- A reply moves an unread entry to Log. A tab for that one entry is then done.
+    -- The receipt is saved, not delivered: never say that the manager has the reply.
+    if e.marked_read then
+      notice='Reply saved and marked read. Manager review pending.'
+      if on_target(m) and m.only.entry then m.only.replied=true end
+    end
     if e.coordinator then
       notice=e.notification=='queued' and 'Reply saved. Wake queued for '..e.coordinator or
         'Saved in Beads. Wake failed. Contact '..e.coordinator..' without reposting.'

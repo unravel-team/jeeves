@@ -7,6 +7,7 @@ The lab points the cockpit plugin at this file instead of a real jeeves
 binary. Nothing here reads or changes a Jeeves home. Write commands return
 a success receipt and change only the lab state file beside the socket.
 """
+import hashlib
 import json
 import os
 import sys
@@ -23,7 +24,7 @@ def load():
         with open(STATE, encoding="utf-8") as handle:
             return json.load(handle)
     except (OSError, ValueError):
-        return {"closed": [], "cleaned": [], "read": []}
+        return {"closed": [], "cleaned": [], "read": [], "gone": []}
 
 
 def save(state):
@@ -109,7 +110,9 @@ NEWS = {"atlas": "Index rebuild is 80% done", "harbor": "Parser port passed revi
 
 
 def entry(project, kind, n, text, needs_you=False, section="unread"):
-    return {"project": project, "kind": kind, "id": "%s-%s-%d" % (project, kind, n), "revision": REV,
+    # A real entry ID is a SHA-256 in hexadecimal. --entry accepts nothing else.
+    ident = hashlib.sha256(("%s-%s-%d" % (project, kind, n)).encode()).hexdigest()
+    return {"project": project, "kind": kind, "id": ident, "revision": REV,
             "section": section, "needs_you": needs_you, "text": text}
 
 
@@ -206,8 +209,14 @@ def main():
               destination="/lab/Trash/item" if kind == "trash-workspace" else "")
     if name == "housekeeping":
         reply(items=housekeeping(), errors=[])
+    gone = state.get("gone", [])
+    if name == "unread" and "--entry" in cmd:
+        # One entry by ID, from progress or decisions. A replied or read entry has left Unread.
+        wanted = cmd[cmd.index("--entry") + 1]
+        reply(entries=[e for p in PROJECTS for e in entries(p["project"]) if e["id"] == wanted and wanted not in gone])
     if name == "unread":
         rows = [e for p in PROJECTS for e in entries(p["project"])[:1] if p["unread"] and p["project"] not in state["read"]]
+        rows = [e for e in rows if e["id"] not in gone]
         if len(cmd) > 1 and not cmd[1].startswith("--"):
             rows = [e for e in rows if e["project"] == cmd[1]]
         if "--needs-you" in cmd:
@@ -217,13 +226,19 @@ def main():
             rows = [e for e in rows if e["text"].endswith(" " + cmd[cmd.index("--task") + 1] + ".")]
         reply(entries=rows)
     if name == "report" and cmd[1] in ("mark-read", "reply"):
+        # As in Jeeves, a reply marks an unread entry read. The entry then leaves the Unread lists.
+        ident = cmd[cmd.index("--entry") + 1]
+        state["gone"] = gone + [ident]
+        save(state)
         reply(result="moved" if cmd[1] == "mark-read" else "saved", notification="pending", revision=REV,
-              entry_id=cmd[cmd.index("--entry") + 1])
+              entry_id=ident, marked_read=cmd[1] == "reply", remaining=0)
     if name == "report":
         rows = [e for e in entries(cmd[1]) if e["kind"] == cmd[2]]
         if cmd[1] in state["read"]:
             reply(document={}, unread=[], log=[dict(e, section="log") for e in rows])
-        reply(document={}, unread=rows, log=[entry(cmd[1], cmd[2], 9, "- **2026-12-01** Older note", section="log")])
+        reply(document={}, unread=[e for e in rows if e["id"] not in gone],
+              log=[dict(e, section="log") for e in rows if e["id"] in gone] +
+                  [entry(cmd[1], cmd[2], 9, "- **2026-12-01** Older note", section="log")])
     if name == "read":
         if len(cmd) > 1 and not cmd[1].startswith("--"):
             state["read"].append(cmd[1])

@@ -823,6 +823,7 @@ do
   local plain=key('D'); assert(plain.view=='decisions' and not plain.task and not plain.label)
 end
 -- One entry in its own tab: a progress update or a decision, found by ID.
+-- A reply marks it read, so the tab ends in a confirmation, not an error.
 do
   local id=string.rep('ab',32)
   local function open(kind)
@@ -837,7 +838,7 @@ do
     assert(#m.list==1 and core.rpc(m,'summary',{}).target==label and core.rpc(m,'summary',{}).selected_id==id)
     return x
   end
-  open('progress')
+  local x=open('progress')
   local page=grid(120,30)
   assert(page:find('One progress update',1,true) and not page:find('Unread & Decisions',1,true))
   assert(page:find('Shipped X') and page:find('r reply (Enter sends)',1,true))
@@ -847,11 +848,57 @@ do
   local send=answer(key('r'),'Use port 8080.')
   assert(send.type=='write' and send.stdin=='Use port 8080.' and
     table.concat(send.argv,' ')=='report reply demo decisions --entry '..id..' --if-revision rev --stdin --json')
-  -- An entry that another tab or the manager marked read gets a plain statement, and the tab keeps its title.
+  local reload=core.reduce(m,{type='result',seq=send.seq,ok=true,result='saved',notification='pending',
+    marked_read=true,remaining=0,entry_id=string.rep('cd',32),revision='next'})
+  assert(reload.type=='load' and reload.entry==id and reload.label)
+  result(reload,{projects={},decisions={}})
+  page=grid(120,30)
+  assert(#m.list==0 and not m.stale and m.mode=='list')
+  -- A saved receipt is not a delivered one. The board must not claim that the manager has the reply.
+  assert(page:find('Reply saved and marked read. Manager review pending.',1,true))
+  assert(not page:find('notified') and not page:find('delivered'))
+  assert(page:find('Reply saved and marked read. Press q to close this tab.',1,true))
+  assert(page:find('One entry',1,true) and not page:find('All caught up') and not page:find('STALE') and
+    not page:find('Selection disappeared') and not page:find('Entry missing'))
+  -- The tab keeps its title. A second r has nothing to answer, so it only refreshes.
+  assert(core.rpc(m,'summary',{}).target and core.rpc(m,'summary',{}).count==0)
+  local again=key('r'); assert(again.type=='load' and again.entry==id)
+  result(again,{projects={},decisions={}})
+  local poll=core.reduce(m,{type='poll'})
+  if poll then result(poll,{projects={},decisions={}}) end
+  assert(grid(120,30):find('Press q to close this tab',1,true))
+  assert(key('q').type=='close')
+  -- An entry that another tab or the manager marked read gets a plain statement.
   open('progress')
   result(key('g'),{projects={},decisions={}})
   page=grid(120,30)
-  assert(page:find('This entry is read or changed. Press q to close this tab.',1,true) and page:find('One entry',1,true))
-  assert(not page:find('All caught up') and core.rpc(m,'summary',{}).target and core.rpc(m,'summary',{}).count==0)
-  assert(key('q').type=='close')
+  assert(page:find('This entry is read or changed. Press q to close this tab.',1,true) and not page:find('Reply saved'))
+  -- A stale revision saves nothing and keeps the draft in the same tab.
+  x=open('progress')
+  send=answer(key('r'),'keep me')
+  core.reduce(m,{type='result',seq=send.seq,ok=false,conflict=true})
+  page=grid(120,30)
+  assert(page:find('Report changed. Nothing saved.',1,true) and page:find('keep me') and not m.only.replied)
+  local newer=note(7)
+  newer.id,newer.revision=id,'two'
+  result(key('R'),{projects={},decisions={newer}})
+  local retry=answer(key('r'),'keep me')
+  assert(retry.argv[8]=='two' and retry.stdin=='keep me')
+  -- The plain unread board keeps the entry out of Unread and keeps its other rows.
+  m,load=core.init(opts)
+  local a,b=note(1),note(2)
+  result(load,{projects={},decisions={a,b}})
+  send=answer(key('r'),'done')
+  reload=core.reduce(m,{type='result',seq=send.seq,ok=true,result='saved',notification='pending',marked_read=true,
+    entry_id='moved',revision='next'})
+  result(reload,{projects={},decisions={b}})
+  page=grid(120,30)
+  assert(#m.list==1 and m.list[1].id=='2' and not m.only)
+  assert(page:find('Reply saved and marked read. Manager review pending.',1,true) and not page:find('Press q to close') and not page:find('notified'))
+  -- A reply to an entry in Log moves nothing. The older notice stays.
+  send=answer(key('r'),'again')
+  reload=core.reduce(m,{type='result',seq=send.seq,ok=true,result='saved',notification='pending',marked_read=false,
+    entry_id='2',revision='next'})
+  result(reload,{projects={},decisions={b}})
+  assert(grid(120,30):find('Reply saved. Manager review pending.',1,true))
 end

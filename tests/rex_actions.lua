@@ -628,7 +628,8 @@ responses.detail={task={id='job.1',title='Review',description='Read the [notes](
   comments={{author='Lead',created_at='today',text='NEEDS YOU: which version?'},
     {author='Reviewer',created_at='now',text='Result: **Tests passed**'},
     {text='Launch intent: run'}, {text='Launched read-only worker session:uuid'},
-    {text='Launch receipt: block:uuid'}, {text='Attempt-2 launch receipt: pid'}}},revision=rev,coordinator='Operator'}
+    {text='Launch receipt: block:uuid'}, {text='Attempt-2 launch receipt: pid'},
+    {text='Launch intent (attempt 2, Pi): worker=w uuid'}, {text='Launch receipt (attempt 2, Pi): worker=w uuid'}}},revision=rev,coordinator='Operator'}
 responses.saved={coordinator='Operator',result='saved',notification='queued'}
 dispatch('work','tasks')
 frame.width,frame.height=101,17

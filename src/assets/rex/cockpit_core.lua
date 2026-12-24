@@ -1343,8 +1343,9 @@ local function latest_update(comments)
   for n=#comments,1,-1 do
     local text=comments[n].text
     local s=text:lower():gsub('^%s*[%*#%-]*%s*','')
-    if s~='' and not (s:match('^launch intent:') or s:match('^launched%s') or
-       s:match('^launch receipt:') or s:match('^attempt[%s%-]+%d+.-launch') or
+    -- A launch note can name its attempt before the colon.
+    if s~='' and not (s:match('^launch intent%f[%W]') or s:match('^launched%s') or
+       s:match('^launch receipt%f[%W]') or s:match('^attempt[%s%-]+%d+.-launch') or
        s:match('^attempt%-%d+%.md') or s:match('^rex:') or s:match('^worker receipt:')) then
       return text
     end

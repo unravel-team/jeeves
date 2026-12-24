@@ -102,7 +102,12 @@ pub const Host = struct {
     i: Instance,
     owned: Ownership,
     pub fn probe(h: Host, allow: bool) ![]const u8 {
-        return (try rex(h.i, struct { endpoint: []const u8 = "" }, allow, &.{ "whoami", "--json" })).endpoint;
+        const reply = rex(h.i, struct { endpoint: []const u8 = "" }, allow, &.{ "whoami", "--json" }) catch |err| {
+            // Without autostart, the usual cause is that the Rex app is not open. Say so before the tool's own words.
+            if (err != error.Reported or allow) return err;
+            return h.i.r.fail("Rex is not running or not reachable. Open the Rex app, then run this command again. Detail: {s}", .{h.i.r.diagnostic orelse "no detail"});
+        };
+        return reply.endpoint;
     }
     pub fn callerSession(h: Host, pane: Str) !Str {
         const here = try rex(h.i, struct { session_id: Str }, false, &.{ "block", "inspect", pane, "--json" });

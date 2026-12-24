@@ -4513,7 +4513,7 @@ sys.stdin.readline()
         transport["fail_after_create"] = True
         self.rex_state.write_text(json.dumps(transport))
         result = subprocess.run([BINARY, "start"], env=self.env, capture_output=True, timeout=10)
-        self.assertEqual((1, b"", f"jeeves: {ROOT / 'scripts/fixtures/rex.py'}: exit status 1: simulated transport error after creation\n; inspect before retrying\n".encode()), (result.returncode, result.stdout, result.stderr))
+        self.assertEqual((1, b"", f"jeeves: {ROOT / 'scripts/fixtures/rex.py'}: exit status 1: simulated transport error after creation; inspect before retrying\n".encode()), (result.returncode, result.stdout, result.stderr))
         self.assertEqual("launching", json.loads((self.state / "manager.json").read_text())["phase"])
         self.assertEqual("existing-unmanaged-claude", json.loads(self.run_cli("start"))["phase"])
         transport = json.loads(self.rex_state.read_text())

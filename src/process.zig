@@ -39,7 +39,7 @@ pub fn commandFor(r: *Runtime, cwd: []const u8, argv: []const []const u8, second
     const result = try captureFor(r, cwd, argv, seconds, .unlimited);
     switch (result.term) {
         .exited => |code| if (code != 0) {
-            return r.fail("{s}: exit status {d}: {s}; inspect before retrying", .{ argv[0], code, result.stderr });
+            return r.fail("{s}: exit status {d}: {s}; inspect before retrying", .{ argv[0], code, std.mem.trim(u8, result.stderr, " \t\r\n") });
         },
         else => return r.fail("{s}: terminated; inspect before retrying", .{argv[0]}),
     }

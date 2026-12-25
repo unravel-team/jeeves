@@ -64,7 +64,7 @@ Then open **Settings** in the Rex app and turn on **Remote Control**. Remote Con
 
 - A board command such as `jeeves tasks` selects its new tab for you.
 - Enter or `J` on a board jumps to an agent in another Rex session.
-- The Rex palette opens Projects or Tasks. Inside the cockpit, use keys 1 to 4 to switch boards.
+- The Rex palette offers `Jeeves: Open Projects`, `Jeeves: Open Tasks` and `Jeeves: Open Cockpit`. Inside the cockpit, use keys 1 to 4 to switch boards.
 
 Without Remote Control, Jeeves opens the tab but the app does not show it. Turn the setting on at each Mac where you use the boards.
 
@@ -153,7 +153,7 @@ If a private download fails, run `gh auth status --hostname github.com`. Make su
 In a scratch directory, set `tag` to a published release:
 
 ```sh
-tag=v2.2.144
+tag=v3.1.327
 ```
 
 For private access, download the script with your GitHub login:
@@ -181,12 +181,12 @@ sh install-jeeves.sh "$tag"
 If you do not want to run the installer, use this procedure. In a scratch directory, download the two release files:
 
 ```sh
-tag=v2.2.144
+tag=v3.1.327
 gh release download "$tag" --repo unravel-team/jeeves \
   --pattern "jeeves-${tag#v}-darwin_arm64.tar.gz" --pattern SHA256SUMS
 ```
 
-Compare the digest. The command must print `OK` for the archive:
+Compare the digest. For this release, the command must print `jeeves-3.1.327-darwin_arm64.tar.gz: OK`:
 
 ```sh
 shasum -a 256 -c SHA256SUMS
@@ -224,13 +224,15 @@ Run this command:
 jeeves --version
 ```
 
-The output is one line such as `jeeves 2.2.144`. If the shell cannot find `jeeves`, add `~/.local/bin` to the `PATH` of your shell and open a new terminal. For zsh, add this line to `~/.zshrc`:
+For release `v3.1.327`, the output is `jeeves 3.1.327`.
+
+If the shell cannot find `jeeves`, add `~/.local/bin` to your shell’s `PATH`. For zsh, add this line to `~/.zshrc`:
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-For fish, run `fish_add_path ~/.local/bin` once.
+For fish, run `fish_add_path ~/.local/bin` once. Open a new terminal and run `jeeves --version` again.
 
 Then run doctor:
 
@@ -331,6 +333,8 @@ Stop prints one JSON result. The `phase` field is `stopped`, `cleared` or `not-r
 The installation is complete. Continue with [onboarding](docs/onboarding.md) to approve local work and review a result.
 
 ## Update
+
+Before you upgrade to 3.1.327, remove Rex shortcuts that call retired Jeeves actions. If you use `jeeves_view_file`, [replace the shortcut](docs/cli-cockpit.md#view-a-file-from-a-terminal).
 
 On 2.0 or later, run `jeeves update --check` to compare versions. Run `jeeves update` to install the newer release. `jeeves update vN.N.N` installs one specific release. If the release has notes, Jeeves prints them after installation.
 

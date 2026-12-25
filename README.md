@@ -52,6 +52,10 @@ configuration and reload the running cockpit. Neither starts Rex.
 After a local build, run `jeeves init` again. Use `jeeves init --dry-run`
 to preview changes or `jeeves doctor` to check the files.
 
+The Rex command palette has three Jeeves actions. **Jeeves: Open Projects**
+and **Jeeves: Open Cockpit** both open a new tab on Projects.
+**Jeeves: Open Tasks** focuses an open Work board or opens a new Tasks tab.
+
 In a local Rex terminal, each board command opens a new tab with keyboard focus.
 Press `q` at the top level to return to the original terminal. Enable Remote Control for automatic tab selection.
 Run `jeeves projects`. Only unread report entries count here. Enter opens the same unread reports as `jeeves projects NAME`.
@@ -70,7 +74,7 @@ To stop a finished worker, press `S` on its task, read the list and press `y`. M
 Press Enter or `J` to jump to a live worker, manager or deputy.
 To jump to another Rex session, enable **Remote Control** in the Rex app’s **Settings**
 on each Mac where you use the boards.
-Choose **Jeeves: Tasks board** to return. For an optional shortcut, add this
+Choose **Jeeves: Open Tasks** to return. For an optional shortcut, add this
 line after the Jeeves include in `~/.config/rex/init.lua`:
 
     rex.bind("cmd+j>t", "jeeves_tasks_board")

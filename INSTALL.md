@@ -64,7 +64,7 @@ Then open **Settings** in the Rex app and turn on **Remote Control**. Remote Con
 
 - A board command such as `jeeves tasks` selects its new tab for you.
 - Enter or `J` on a board jumps to an agent in another Rex session.
-- The keys 1 to 4 and the **Jeeves** actions switch between boards.
+- The Rex palette opens Projects or Tasks. Inside the cockpit, use keys 1 to 4 to switch boards.
 
 Without Remote Control, Jeeves opens the tab but the app does not show it. Turn the setting on at each Mac where you use the boards.
 

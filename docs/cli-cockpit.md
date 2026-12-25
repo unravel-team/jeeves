@@ -80,8 +80,13 @@ The command determines the view:
 | 3 | Local Changes | `local-changes` lists local commits and shows recent file statistics. `--commits` puts focus on the details. |
 | 4 | Housekeeping | `housekeeping` shows idle tabs, empty sessions and workspace candidates. |
 
-Palette launchers also open a new tab. Only **Jeeves: Tasks board** can
-return to an open Work board. The block title follows the view, for example
+The Rex command palette has three Jeeves actions. **Jeeves: Open Projects**
+and **Jeeves: Open Cockpit** both open a new tab on Projects.
+**Jeeves: Open Tasks** focuses an open Work board or opens a new Tasks tab.
+Use keys 1–4 to switch boards. The cockpit's own `:` menu is separate
+from the Rex palette.
+
+The block title follows the view, for example
 `Jeeves: Projects` or `Jeeves: demo`. The tab title follows it while the board
 is the only block and you keep the default title.
 If Rex has not drawn a frame, the board requests a 100 by 24 grid. A connected client supplies its own dimensions.
@@ -198,7 +203,7 @@ on each Mac where you use the boards.
 Jeeves checks the live agent and its Rex location again.
 If the pane moved or closed, press `g` and select again.
 
-To return from any tab or session, choose **Jeeves: Tasks board**.
+To return from any tab or session, choose **Jeeves: Open Tasks**.
 Rex looks for a Tasks board in the current session first, then in other sessions.
 If none is open, Rex opens a new `Jeeves: Tasks` tab.
 For a shortcut, add this line after the Jeeves include in `~/.config/rex/init.lua`:
@@ -531,16 +536,17 @@ Jeeves tries local `open` or `xdg-open` after you press `y`.
 
 ## View a file from a terminal
 
-In a terminal, choose **Jeeves: View file from pane** in the Rex palette.
-Pick a visible server path or file URI, newest first. If none match, type
-a path. Relative paths use the terminal's reported directory. Check the
-full path before you choose. The action opens a focused tab for text and
-raster images. It does not change what a mouse click does.
+The file picker has no Rex palette entry. Check the client shortcuts and
+`rex keymap` first. If the sequence is free, add this line after the Jeeves
+include in `init.lua`. If you used `jeeves_view_file`, replace that binding:
 
-To add a shortcut, check the client shortcuts and `rex keymap` first.
-If the sequence is free, add this after the Jeeves include in `init.lua`:
+    rex.bind("ctrl+j>f", "jeeves_cockpit", {view_file=true})
 
-    rex.bind("ctrl+j>f", "jeeves_view_file")
+In a terminal, press Ctrl+J then F. Pick a visible server path or file URI,
+newest first. If none match, type a path. Relative paths use the terminal's
+reported directory. Check the full path before you choose. The picker opens
+a focused tab for text and raster images. It does not change what a mouse
+click does.
 
 The action reads up to 64 KiB from the active grid, not scrollback.
 It checks at most 64 distinct candidates and ignores hidden link targets.

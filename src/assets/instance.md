@@ -367,8 +367,9 @@ default. Use `--plain` for terminal output. Press 1–4 to switch views:
    or see what blocks it. Press `o` to open a focused shell in the selected
    workspace. Press `r` to refresh.
 
-To return from any tab or session, choose **Jeeves: Tasks board**.
-Rex focuses an open Work board or opens a new `Jeeves: Tasks` tab.
+The Rex command palette has three Jeeves actions. **Jeeves: Open Projects**
+and **Jeeves: Open Cockpit** both open a new tab on Projects.
+**Jeeves: Open Tasks** focuses an open Work board or opens a new Tasks tab.
 For a shortcut, add this line after the Jeeves include in `~/.config/rex/init.lua`:
 
     rex.bind("cmd+j>t", "jeeves_tasks_board")
@@ -426,16 +427,17 @@ or any other key to cancel. After confirmation Jeeves uses `rex open` on
 the connected client. If Rex or a client is absent, it tries the local app.
 Other connected clients can confirm actions. Use a trusted session.
 
-In a terminal, choose **Jeeves: View file from pane** in the Rex palette.
-Pick a visible server path or file URI, newest first. If none match, type
-a path. Relative paths use the terminal's reported directory. Check the
-full path before you choose. The action opens a focused tab for text and
-raster images. It does not change what a mouse click does.
+The file picker has no Rex palette entry. Check the client shortcuts and
+`rex keymap` first. If the sequence is free, add this line after the Jeeves
+include in `init.lua`. If you used `jeeves_view_file`, replace that binding:
 
-To add a shortcut, check the client shortcuts and `rex keymap` first.
-If the sequence is free, add this after the Jeeves include in `init.lua`:
+    rex.bind("ctrl+j>f", "jeeves_cockpit", {view_file=true})
 
-    rex.bind("ctrl+j>f", "jeeves_view_file")
+In a terminal, press Ctrl+J then F. Pick a visible server path or file URI,
+newest first. If none match, type a path. Relative paths use the terminal's
+reported directory. Check the full path before you choose. The picker opens
+a focused tab for text and raster images. It does not change what a mouse
+click does.
 
 **Never type secrets or credentials in a shared Rex session.** Rex displays
 `self:input` on the block grid. Attached clients can read and submit a draft.

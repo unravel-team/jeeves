@@ -2000,7 +2000,20 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         init.write_text(user)
         self.assertEqual('not_configured', preview()['rex_config']['actions'])
         self.run_cli('init')
+
+        # An older managed palette is an upgrade, not a user edit.
+        action = self.state / 'rex/actions.lua'
+        current = action.read_bytes()
+        action.write_text("rex.action{name='jeeves_jump',title='Jeeves: Jump to worker',run=function() end}\n")
+        marker = action.with_name('.jeeves-rex.json')
+        receipt = json.loads(marker.read_text())
+        old = next(item for item in receipt if item['name'] == action.name)
+        old['sha256'] = hashlib.sha256(action.read_bytes()).hexdigest()
+        marker.write_text(json.dumps(receipt, separators=(',', ':')))
+        self.assertIn('actions.lua: outdated', cockpit()['detail'])
         self.run_cli('init')
+        self.assertEqual(current, action.read_bytes())
+        self.assertEqual('ok', cockpit()['status'])
         self.assertEqual(user+'\n'+actions+'\n'+plugin+'\n', init.read_text())
         self.assertEqual(load+'\n', wrapper.read_text())
         init.write_text(actions.replace('"', "'").replace(' .. ', '..')+'\n'+user)
@@ -2303,6 +2316,15 @@ os.execvp("node", ["node", "{ROOT / 'tests/pi-extension.mjs'}", *sys.argv[sys.ar
         self.config['state_dir'] = str(self.root / 'state "x"\\1')
         self.save_config()
         setup = json.loads(self.run_cli('init', '--json'))
+        if rex := shutil.which('rex'):
+            init = self.root / '.config/rex/init.lua'
+            with init.open('a') as config:
+                config.write('rex.bind("cmd+j>t", "jeeves_tasks_board")\n')
+                config.write('rex.bind("ctrl+j>f", "jeeves_cockpit", {view_file=true})\n')
+            report = json.loads(subprocess.check_output([rex, 'config', 'check', '--json', init], env=self.env, timeout=10))
+            self.assertEqual(3, len(report['actions']))
+            self.assertEqual(2, report['bindings'])
+            self.assertFalse(report.get('warnings'))
         subprocess.run([shutil.which('lua'), 'tests/rex_actions.lua', setup['include'], setup['wrapper'], BINARY, str(self.home)],
                        cwd=ROOT, env=dict(self.env, PATH='/usr/bin:/bin'), check=True, timeout=10)
 

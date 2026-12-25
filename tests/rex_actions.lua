@@ -4,6 +4,11 @@
 local include,wrapper,exe,home = arg[1],arg[2],arg[3],arg[4]
 local unread_argv
 local actions,blocks = {},{}
+local titles={
+  jeeves_open='Jeeves: Open Projects',
+  jeeves_tasks_board='Jeeves: Open Tasks',
+  jeeves_cockpit='Jeeves: Open Cockpit',
+}
 local ctx = {session_id='s',host_id='h'}
 local rev,later = string.rep('abcdef01',8),string.rep('12345678',8)
 local function exported(revision) return '/private/evidence/'..revision..'/paper.md' end
@@ -68,7 +73,10 @@ rex = {
   json={decode=function(key)
     local obj=assert(responses[key]); obj.status=obj.status or 'ok'; obj.schema=obj.schema or 1; return obj
   end},
-  action=function(x) actions[x.name]=x.run end,
+  action=function(x)
+    assert(titles[x.name] and x.title==titles[x.name] and not actions[x.name],x.name)
+    actions[x.name]=x.run
+  end,
   ui={pick=function() error('No prompt client') end,input=function() error('No prompt client') end},
   call=function(method,args)
     if method=='server.status' then return {host_id='h'} end
@@ -250,21 +258,24 @@ rex = {
   end,
 }
 assert((loadstring or load)(include))()
-local ok,err=pcall(actions.jeeves_reader,ctx)
+local ok,err=pcall(actions.jeeves_open,ctx)
 assert(not ok and err:find('unavailable') and not window)
-assert(not pcall(actions.jeeves_reader,{session_id='s',server='remote'}))
-assert(not pcall(actions.jeeves_reader,{session_id='s',host_id='other'}))
+assert(not pcall(actions.jeeves_open,{session_id='s',server='remote'}))
+assert(not pcall(actions.jeeves_open,{session_id='s',host_id='other'}))
 registered=true
-for action,title in pairs({tasks_board='Tasks',open='Projects',reader='Projects',decisions='Unread',work='Tasks',jump='Tasks',
-    changes='Local Changes',housekeeping='Housekeeping'}) do
+for name in pairs(titles) do
+  local tasks=name=='jeeves_tasks_board'
+  local title=tasks and 'Tasks' or 'Projects'
   blocks={board('one'),board('two')}
   local before=new_windows
   focus,selected_session=nil,nil
-  assert(actions['jeeves_'..action](ctx))
+  assert(actions[name](ctx))
   assert(selected_session.window_id=='new-tab')
   assert(new_windows==before+1 and window.focus and focus=='new')
   assert(window.window_label=='Jeeves: '..title and window.layout.block.label==window.window_label)
-  assert(window.layout.block.options.dedicated)
+  local options=window.layout.block.options
+  assert(options.dedicated and options.command==(tasks and 'tasks' or 'projects'))
+  assert(options.view==(tasks and 'work' or 'reports') and not options.decisions)
 end
 local caller={block_id='shell',host_id='h',creator_name='com.superlogical.terminal',flavor='com.superlogical.terminal.shell'}
 blocks={caller}
@@ -281,7 +292,7 @@ assert(queued and queued.session_id=='s' and queued.window_id=='new-tab' and #at
 assert(new_windows==before_shortcut+2 and focus=='new' and not window.layout.block.options.source_block_id)
 queued=nil
 blocks={caller}
-assert(actions.jeeves_open({session_id='s',client_id='desk',block_id='shell'}))
+assert(actions.jeeves_cockpit({session_id='s',client_id='desk',block_id='shell'},{}))
 assert(window.layout.block.options.command=='projects' and attempts[#attempts]=='desk')
 blocks={board('one')}
 assert((loadstring or load)(wrapper))()
@@ -1006,7 +1017,7 @@ keys('q')
 assert(#blocks==1 and blocks[1].block_id=='live')
 
 local pane={session_id='s',block_id='live'}
-local view=actions.jeeves_view_file
+local function view(ctx) return actions.jeeves_cockpit(ctx,{view_file=true}) end
 active='another'
 local valid,reason=pcall(view,pane)
 assert(not valid and reason:find('focused local terminal'))

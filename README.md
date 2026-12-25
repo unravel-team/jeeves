@@ -2,6 +2,10 @@
 
 Jeeves coordinates coding agents on your Mac. A manager records your requests in Beads, a task tracker. It gives approved work to agents in visible terminal tabs. You set the limits, review the changes, and accept the result.
 
+[Watch the Jeeves 3.1 launch video on YouTube](https://youtu.be/xz_qFjS2d6Y).
+
+[![Play the Jeeves 3.1 launch video](https://img.youtube.com/vi/xz_qFjS2d6Y/hqdefault.jpg)](https://youtu.be/xz_qFjS2d6Y)
+
 ## Install
 
 Point your agent to https://github.com/unravel-team/jeeves/blob/main/INSTALL.md to install Jeeves.
